@@ -113,13 +113,6 @@ public abstract class MediaBlock extends DataContentBlock {
         return sha256;
     }
 
-    // Left out when empty, so media blocks without metadata serialize as before it existed.
-    @Override
-    @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    public Map<String, Object> getMetadata() {
-        return super.getMetadata();
-    }
-
     /**
      * The metadata-only Trace Log projection: type, media type, the optional {@code name}/{@code
      * size_bytes}/{@code sha256} (with {@code size_bytes} derived from the source when not stored),

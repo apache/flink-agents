@@ -8,7 +8,6 @@
       "input" : {
         "value" : "ping"
       },
-      "metadata" : { },
       "type" : "tool_call"
     } ],
     "chat_request_id" : "00000000-0000-0000-0000-000000000003"

@@ -358,6 +358,15 @@ class ChatMessageSerializationTest {
 
         assertThat(MAPPER.<JsonNode>valueToTree(plain))
                 .isEqualTo(MAPPER.readTree("{\"type\":\"text\",\"text\":\"hi\"}"));
+        // Every block type leaves out empty metadata.
+        for (ContentBlock block : blocksWithMetadata(Map.of())) {
+            assertThat(MAPPER.<JsonNode>valueToTree(block).has("metadata"))
+                    .as(block.getType())
+                    .isFalse();
+            assertThat(MAPPER.readValue(MAPPER.writeValueAsString(block), ContentBlock.class))
+                    .as(block.getType())
+                    .isEqualTo(block);
+        }
         assertThat(MAPPER.valueToTree(signed).get("metadata"))
                 .isEqualTo(MAPPER.valueToTree(Map.of("thought_signature", "c2ln")));
         assertThat(MAPPER.readValue(MAPPER.writeValueAsString(signed), ContentBlock.class))

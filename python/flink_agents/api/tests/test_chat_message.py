@@ -484,18 +484,27 @@ def test_block_metadata_survives_copies_and_serialization(block) -> None:
     assert "k" not in block.metadata
 
 
-def test_text_and_media_blocks_omit_empty_metadata() -> None:
+def test_blocks_omit_empty_metadata() -> None:
     blocks = [TextBlock(text="hi"), ImageBlock.from_base64("image/png", "aGk=")]
     result = ToolResultBlock(call_id="call", blocks=blocks)
+    others = [
+        result,
+        ReasoningBlock(text="why"),
+        ToolCallBlock(call_id="call", name="tool"),
+    ]
     for dumped in (
-        [b.model_dump(mode="json") for b in blocks],
+        [b.model_dump(mode="json") for b in blocks + others],
+        [b.model_dump() for b in blocks + others],
         result.model_dump(mode="json")["blocks"],
         json.loads(result.model_dump_json())["blocks"],
     ):
         assert all("metadata" not in b for b in dumped)
-    assert "metadata" in TextBlock(text="hi", metadata={"k": 1}).model_dump()
-    # Blocks that always had metadata keep writing it.
-    assert result.model_dump()["metadata"] == {}
+    for block in _blocks_with_metadata({"k": 1}):
+        assert block.model_dump()["metadata"] == {"k": 1}
+    # Blocks written before empty metadata was left out still load.
+    assert ToolCallBlock.model_validate(
+        {"type": "tool_call", "call_id": "call", "name": "tool", "metadata": {}}
+    ) == ToolCallBlock(call_id="call", name="tool")
     assert hash(TextBlock(text="hi")) == hash(TextBlock(text="hi"))
 
 

@@ -75,13 +75,10 @@ _BlockMetadata = Annotated[Dict[str, Any], AfterValidator(_ReadOnlyDict)]
 """Provider- or application-specific data of a content block, read-only."""
 
 
-def _block_metadata(*, omit_empty: bool) -> Any:
-    # Text and media blocks did not always have metadata; omitting it when empty
-    # keeps their serialized form unchanged.
+def _block_metadata() -> Any:
+    # Serialized blocks leave out empty metadata, as Java does.
     return Field(
-        default_factory=_ReadOnlyDict,
-        repr=False,
-        exclude_if=(lambda value: not value) if omit_empty else None,
+        default_factory=_ReadOnlyDict, repr=False, exclude_if=lambda value: not value
     )
 
 
@@ -120,7 +117,7 @@ class TextBlock(BaseModel):
 
     type: Literal["text"] = "text"
     text: str = ""
-    metadata: _BlockMetadata = _block_metadata(omit_empty=True)
+    metadata: _BlockMetadata = _block_metadata()
 
     def __str__(self) -> str:
         return self.text
@@ -203,7 +200,7 @@ class MediaBlock(BaseModel):
     name: StrictStr | None = None
     size_bytes: Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)] | None = None
     sha256: StrictStr | None = None
-    metadata: _BlockMetadata = _block_metadata(omit_empty=True)
+    metadata: _BlockMetadata = _block_metadata()
 
     @classmethod
     def from_base64(cls, media_type: str, data: str, **kwargs: Any) -> Self:
@@ -290,7 +287,7 @@ class ReasoningBlock(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
     type: Literal["reasoning"] = "reasoning"
     text: str | None = None
-    metadata: _BlockMetadata = _block_metadata(omit_empty=False)
+    metadata: _BlockMetadata = _block_metadata()
 
 
 @stable(since=V1_0_0)
@@ -302,7 +299,7 @@ class ToolCallBlock(BaseModel):
     call_id: StrictStr = Field(min_length=1)
     name: StrictStr = Field(min_length=1)
     input: Dict[str, Any] = Field(default_factory=dict)
-    metadata: _BlockMetadata = _block_metadata(omit_empty=False)
+    metadata: _BlockMetadata = _block_metadata()
 
 
 @stable(since=V1_0_0)
@@ -318,7 +315,7 @@ class ToolResultBlock(BaseModel):
     call_id: StrictStr = Field(min_length=1)
     blocks: tuple[DataContentBlock, ...] = ()
     is_error: bool = False
-    metadata: _BlockMetadata = _block_metadata(omit_empty=False)
+    metadata: _BlockMetadata = _block_metadata()
 
     @property
     def text(self) -> str:

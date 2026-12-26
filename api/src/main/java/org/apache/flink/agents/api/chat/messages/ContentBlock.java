@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api.chat.messages;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -80,9 +81,10 @@ public abstract class ContentBlock {
     /**
      * Provider- or application-specific data that belongs to this block, such as a signature that a
      * provider needs back with the block. The map is read-only and empty if there is none; to
-     * change it, create a new block.
+     * change it, create a new block. Serialized blocks leave it out when it is empty.
      */
     @JsonProperty("metadata")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String, Object> getMetadata() {
         return Collections.unmodifiableMap(metadata);
     }

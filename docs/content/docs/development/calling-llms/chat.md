@@ -54,7 +54,7 @@ response when you send it back in the conversation history. Block metadata is re
 because a block can be shared by several messages and requests: create a new block to change
 it. In Python, construct the block rather than calling `model_copy(update=...)`, which skips
 validation. Omit `metadata` when a block has none; an explicit `null` is rejected in Java and
-Python.
+Python. Serialized blocks leave out empty metadata.
 
 | Role | Purpose | Construction |
 |---|---|---|

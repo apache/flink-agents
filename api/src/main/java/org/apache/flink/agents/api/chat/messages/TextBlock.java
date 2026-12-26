@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.chat.messages;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -86,13 +85,6 @@ public final class TextBlock extends DataContentBlock {
     @Override
     public String getType() {
         return "text";
-    }
-
-    // Left out when empty, so text blocks without metadata serialize as before it existed.
-    @Override
-    @JsonInclude(JsonInclude.Include.NON_EMPTY)
-    public Map<String, Object> getMetadata() {
-        return super.getMetadata();
     }
 
     @Override
