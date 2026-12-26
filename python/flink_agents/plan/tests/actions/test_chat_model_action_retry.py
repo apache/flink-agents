@@ -34,6 +34,7 @@ from flink_agents.api.chat_message import (
     ChatMessage,
     ImageBlock,
     MessageRole,
+    TextBlock,
     ToolCallBlock,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
@@ -44,6 +45,7 @@ from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEve
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.metric_group import Counter, MetricGroup
 from flink_agents.api.react_loop_budget import ReActLoopBudget
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.trace import (
     ExecutionEntityTypes,
     ExecutionProblemCategories,
@@ -977,7 +979,9 @@ class TestProcessToolResponsePromptArgsForwarding:
 
         tool_response_event = ToolResponseEvent(
             request_id=tool_request_event_id,
-            responses={tool_call_id: "42"},
+            responses=[
+                ToolResponse(call_id=tool_call_id, blocks=[TextBlock(text="42")])
+            ],
             chat_request_id=initial_request_id,
         )
 
@@ -1020,11 +1024,15 @@ class TestProcessToolResponsePromptArgsForwarding:
 
         tool_response_event = ToolResponseEvent(
             request_id=tool_request_event_id,
-            responses={tool_call_id: "Tool `query_order` execute failed."},
-            success={tool_call_id: False},
-            error={
-                tool_call_id: "Missing config for injected tool parameter: tenant_id"
-            },
+            responses=[
+                ToolResponse(
+                    call_id=tool_call_id,
+                    blocks=[TextBlock(text="Tool `query_order` execute failed.")],
+                    error_message=(
+                        "Missing config for injected tool parameter: tenant_id"
+                    ),
+                )
+            ],
             chat_request_id=initial_request_id,
         )
 
@@ -1523,7 +1531,10 @@ def test_hard_turn_limit_allows_last_batch_and_stops_next_normal_turn() -> None:
     assert batch.tool_calls == calls
     result = ToolResponseEvent(
         request_id=batch.id,
-        responses={"a": "A", "b": "B"},
+        responses=[
+            ToolResponse(call_id="a", blocks=[TextBlock(text="A")]),
+            ToolResponse(call_id="b", blocks=[TextBlock(text="B")]),
+        ],
         chat_request_id=batch.chat_request_id,
     )
     asyncio.run(process_chat_request_or_tool_response(result, ctx))
@@ -1569,7 +1580,7 @@ def test_turn_budget_closes_with_structured_conversion_and_retries(valid: bool) 
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=events[0].id,
-                responses={"a": "42"},
+                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
                 chat_request_id=events[0].chat_request_id,
             ),
             ctx,
@@ -1735,7 +1746,7 @@ def test_request_budget_replaces_global_limits(override, limited: bool) -> None:
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=batch.id,
-                responses={"a": "42"},
+                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
                 chat_request_id=batch.chat_request_id,
             ),
             ctx,
@@ -1781,7 +1792,7 @@ def test_first_limit_stops_the_next_round(
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=batch.id,
-                responses={"a": "42"},
+                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
                 chat_request_id=batch.chat_request_id,
             ),
             ctx,
@@ -1828,7 +1839,9 @@ def test_token_usage_spans_rounds_missing_reports_and_retries(
             process_chat_request_or_tool_response(
                 ToolResponseEvent(
                     request_id=events[-1].id,
-                    responses={"a": "42"},
+                    responses=[
+                        ToolResponse(call_id="a", blocks=[TextBlock(text="42")])
+                    ],
                     chat_request_id=events[-1].chat_request_id,
                 ),
                 ctx,
@@ -1865,7 +1878,9 @@ def test_closing_tool_request_fails_without_dispatch() -> None:
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=first.id,
-                responses={"unexpected": "42"},
+                responses=[
+                    ToolResponse(call_id="unexpected", blocks=[TextBlock(text="42")])
+                ],
                 chat_request_id=first.chat_request_id,
             ),
             ctx,

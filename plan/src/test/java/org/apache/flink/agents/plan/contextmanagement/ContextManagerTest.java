@@ -86,7 +86,10 @@ class ContextManagerTest {
                         ChatMessage.user("question"),
                         ChatMessage.assistant(
                                 List.of(new ToolCallBlock("call-1", "search", Map.of()))),
-                        ChatMessage.tool(ToolResponse.text(result).toResultBlock("call-1")));
+                        ChatMessage.tool(
+                                ToolResponse.text(result)
+                                        .withCall("call-1", "tool")
+                                        .toResultBlock()));
 
         List<ChatMessage> sent =
                 ContextManager.apply(

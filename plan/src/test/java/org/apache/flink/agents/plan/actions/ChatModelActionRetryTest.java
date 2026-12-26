@@ -28,8 +28,10 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.MemoryObject;
@@ -500,6 +502,44 @@ class ChatModelActionRetryTest {
         verify(mockChatModel, times(2)).chat(any(), eq(List.of()), any(), any());
         verify(mockChatModel, times(2)).chat(any(), any(), any(), eq(Map.class));
         assertThat(end.getRetryCount()).isEqualTo(1);
+    }
+
+    @Test
+    void followUpKeepsResponseOrderAndHidesDiagnosticsAfterEventRestore() throws Exception {
+        configureRetryStrategy(0, 0);
+        ChatMessage assistant =
+                ChatMessage.assistant(
+                        List.of(
+                                new ToolCallBlock("b", "lookup", Map.of()),
+                                new ToolCallBlock("a", "lookup", Map.of())));
+        when(mockChatModel.chat(any(), any(), any()))
+                .thenReturn(new ChatResult(assistant), ChatFixtures.response("done"));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi"))), mockCtx);
+        ToolRequestEvent request = ToolRequestEvent.fromEvent(sentEvents.get(0));
+        ToolResponse first = ToolResponse.text("found");
+        ToolResponse second =
+                ToolResponse.error("connection refused by db-7")
+                        .withBlocks(List.of(new TextBlock("Lookup failed.")));
+        ToolResponseEvent reply =
+                new ToolResponseEvent(
+                                request.getId(),
+                                List.of(
+                                        first.withCall("b", "lookup"),
+                                        second.withCall("a", "lookup")))
+                        .withChatRequestId(request.getChatRequestId());
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                Event.fromJson(MAPPER.writeValueAsString(reply)), mockCtx);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
+        verify(mockChatModel, times(2)).chat(messages.capture(), any(), any());
+        assertThat(messages.getValue())
+                .endsWith(
+                        assistant,
+                        ChatMessage.tool(new ToolResultBlock("b", first.getBlocks(), false)),
+                        ChatMessage.tool(new ToolResultBlock("a", second.getBlocks(), true)));
     }
 
     @Test
@@ -1041,9 +1081,7 @@ class ChatModelActionRetryTest {
         ToolResponseEvent toolResponseEvent =
                 new ToolResponseEvent(
                                 toolRequestEventId,
-                                Map.of(toolCallId, ToolResponse.text("42")),
-                                Map.of(toolCallId, true),
-                                Map.of())
+                                List.of(ToolResponse.text("42").withCall(toolCallId, "tool")))
                         .withChatRequestId(initialRequestId);
 
         ChatModelAction.processChatRequestOrToolResponse(toolResponseEvent, mockCtx);

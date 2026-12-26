@@ -503,8 +503,8 @@ public class ChatModelAction {
         }
 
         List<ChatMessage> messages = new ArrayList<>((List<ChatMessage>) context.get(MESSAGES));
-        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
-            messages.add(ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
+        for (ToolResponse response : event.getResponses()) {
+            messages.add(ChatMessage.tool(response.toResultBlock()));
         }
         // Retain the full history during the model call, but consume this round only once.
         contexts.put(initialRequestId, Collections.singletonMap(MESSAGES, messages));

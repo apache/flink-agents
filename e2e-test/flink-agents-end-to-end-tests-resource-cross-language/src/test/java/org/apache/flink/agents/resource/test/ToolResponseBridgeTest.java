@@ -122,15 +122,41 @@ public class ToolResponseBridgeTest {
                         ImageBlock.fromBytes("image/png", new byte[] {(byte) 0xff, 0}),
                         new TextBlock("after"));
         assertThat((byte[]) response.getMetadata().get("binary")).containsExactly((byte) 0xff, 0);
-        assertThat(response.toResultBlock("call").getMetadata()).isEmpty();
-        assertThat(response.getExecutionTimeMs()).isEqualTo(7);
-        assertThat(response.getToolName()).isEqualTo("media");
+        assertThat(response.withCall("call", "tool").toResultBlock().getMetadata()).isEmpty();
 
         JavaResourceAdapter javaAdapter =
                 new JavaResourceAdapter(null, getClass().getClassLoader());
         assertThat(
                         interpreter.invoke(
                                 "bridge.check_java_response", javaAdapter, getClass().getName()))
+                .isEqualTo(true);
+    }
+
+    @Test
+    void preservesFailedResponseBlocksAndErrorFromPythonTool() {
+        FunctionTool tool =
+                FunctionTool.forResource(
+                        "failed_response",
+                        new PythonFunction(
+                                "flink_agents.runtime.tests.tool_response_bridge",
+                                "failed_response"),
+                        Map.of());
+        tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
+        ToolResponse response = tool.call(new ToolParameters(Map.of()));
+        assertThat(response.isError()).isTrue();
+        assertThat(response.getError()).isEqualTo("diagnostic only");
+        assertThat(response.getBlocks()).containsExactly(new TextBlock("model sees this"));
+    }
+
+    @Test
+    void preservesFailedResponseBlocksAndErrorFromJavaTool() throws Exception {
+        JavaResourceAdapter javaAdapter =
+                new JavaResourceAdapter(null, getClass().getClassLoader());
+        assertThat(
+                        interpreter.invoke(
+                                "bridge.check_java_failed_response",
+                                javaAdapter,
+                                getClass().getName()))
                 .isEqualTo(true);
     }
 
@@ -434,9 +460,12 @@ public class ToolResponseBridgeTest {
                         List.of(
                                 new TextBlock("before"),
                                 ImageBlock.fromBytes("image/png", new byte[] {(byte) 0xff, 0}),
-                                new TextBlock("after")),
-                        7,
-                        "media")
+                                new TextBlock("after")))
                 .withMetadata(Map.of("binary", new byte[] {(byte) 0xff, 0}));
+    }
+
+    public static ToolResponse failedResponse() {
+        return ToolResponse.error("diagnostic only")
+                .withBlocks(List.of(new TextBlock("model sees this")));
     }
 }

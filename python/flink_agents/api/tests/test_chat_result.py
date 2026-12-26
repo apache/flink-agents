@@ -166,13 +166,16 @@ def test_tool_cycle_recovers_typed_results_with_original_id():
     )
     assert restored_request.tool_calls == request.tool_calls
     assert restored_request.model == "local"
-    response = ToolResponse(metadata={"private": 1}, blocks=[TextBlock(text="public")])
-    event = ToolResponseEvent(request.id, {"provider-id": response})
+    response = ToolResponse(
+        call_id="provider-id",
+        metadata={"private": 1},
+        blocks=[TextBlock(text="public")],
+    )
+    event = ToolResponseEvent(request.id, [response])
     restored = ToolResponseEvent.from_event(Event.from_json(event.model_dump_json()))
-    result = restored.responses["provider-id"].to_result_block("provider-id")
+    result = restored.responses[0].to_result_block()
     assert result == ToolResultBlock(
         call_id="provider-id", blocks=[TextBlock(text="public")]
     )
     assert restored.request_id == request.id
     assert "external_ids" not in restored.attributes
-    assert ToolResponse.error("failed").to_result_block("provider-id").is_error

@@ -30,6 +30,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
@@ -221,14 +222,13 @@ public class InternalSubagentFrameworkFaultTest {
 
     public static void receive(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        if (response.getSuccess().values().stream().allMatch(Boolean.TRUE::equals)) {
+        if (response.getResponses().stream().allMatch(ToolResponse::isSuccess)) {
             ctx.sendEvent(new OutputEvent("handled child success"));
             return;
         }
-        for (String call : List.of("call-1", "call-2")) {
-            assertThat(response.getSuccess().get(call)).isFalse();
-            assertThat(response.getError().get(call)).contains("child rejected");
-        }
+        assertThat(response.getResponses())
+                .hasSize(2)
+                .allSatisfy(child -> assertThat(child.getError()).contains("child rejected"));
         ctx.sendEvent(new OutputEvent("handled child failure"));
     }
 

@@ -212,6 +212,8 @@ ReActAgent reviewAnalysisReactAgent =
 
 Function tools validate arguments before execution. Unknown fields, incorrect types,
 and violated constraints produce a failed tool response without running the function.
+The model receives a generic failure message; the violation is kept in the response's
+`error`, as described in [Reporting failures](#reporting-failures).
 Validation uses the complete function signature, including injected parameters.
 Numeric strings and booleans are not converted to numbers.
 
@@ -464,10 +466,13 @@ To send images, audio, or other media to the model, return media blocks in a
 Return a `ToolResponse` when you want to choose the content sent to the model or
 attach additional data for your application:
 
-- `blocks` contains the response content in order. It accepts text and media
-  blocks; reasoning, tool calls, and nested tool results are not supported.
+- `blocks` contains the response content in order. The model receives exactly these
+  blocks, whether the call succeeded or failed. It accepts text and media blocks;
+  reasoning, tool calls, and nested tool results are not supported.
 - `metadata` holds application data, such as a record ID, that is not sent to the
   model. Use JSON-serializable values when the response needs to be persisted.
+- `error` (`error_message` in Python) is a diagnostic for your application. The call
+  failed exactly when it is set, and it is not sent to the model.
 
 For example, this tool returns a weather description for the model and a station
 ID for application code:
@@ -515,9 +520,41 @@ public static ToolResponse getWeather(@ToolParam(name = "city") String city) {
 {{< /tab >}}
 {{< /tabs >}}
 
-Application code can read `metadata` without parsing the response text. Use
-`ToolResponse.error("reason")` to report an operation that could not be completed;
-the model receives the error description as the tool result.
+Application code can read `metadata` without parsing the response text.
+
+### Reporting failures
+
+Return `ToolResponse.error("reason")` to report an operation that could not be
+completed. The reason becomes both the text sent to the model and the diagnostic.
+To keep internal details from the model, set the two separately:
+
+{{< tabs "tool-response-error" >}}
+{{< tab "Python" >}}
+```python
+ToolResponse(
+    blocks=[TextBlock(text="Failed to retrieve customer information.")],
+    error_message="Database connection timed out after 30 seconds.",
+)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+ToolResponse.error("Database connection timed out after 30 seconds.")
+        .withBlocks(List.of(new TextBlock("Failed to retrieve customer information.")));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+When a function tool raises an exception instead, the model receives only a generic
+message that the tool failed, and the exception message is kept in `error`. Return a
+`ToolResponse` as shown above when the model needs the reason to correct its call.
+An MCP tool behaves the same way, except that when the MCP server returns an error result
+(`isError`), its text is also shown to the model. Sub-agent failures always include the
+reason in the text sent to the model.
+
+A failed response requires at least one block. Say in the text that the call failed,
+because not every model integration forwards the failure status separately, and prefer
+text over media, which some integrations reject.
 
 ### Representing media returned by tools
 
@@ -573,13 +610,16 @@ See [MCP]({{< ref "docs/development/calling-llms/mcp" >}}) for details.
 
 The built-in `tool_call_action` executes the tool calls requested by a
 `ToolRequestEvent` and emits a `ToolResponseEvent` containing the results.
-Each result retains its original tool call ID.
+Its `responses` list has exactly one `ToolResponse` per requested call, in the same
+order, including calls that fail before the tool runs. The framework sets the call ID
+and tool name on each response, so tools do not need to: read them with `call_id` and
+`tool_name` in Python, or `getCallId()` and `getToolName()` in Java.
 
 Tool return values are converted to responses as described in
 [Tool response content and metadata](#tool-response-content-and-metadata).
-A tool can return `ToolResponse.error("reason")` when it cannot perform the
-requested operation. Both this response and ordinary tool exceptions are reported
-as failed tool calls in `ToolResponseEvent`, allowing the model to handle the failure.
+Both a returned `ToolResponse.error("reason")` and an ordinary tool exception are
+reported as failed responses in `ToolResponseEvent`, allowing the model to handle the
+failure. See [Reporting failures](#reporting-failures) for what the model receives.
 Cancellation, interruption, and framework faults propagate to the runtime instead
 of being returned to the model as tool failures.
 
@@ -608,9 +648,10 @@ def request_tool(event: Event, ctx: RunnerContext) -> None:
 @staticmethod
 def handle_tool_response(event: Event, ctx: RunnerContext) -> None:
     response = ToolResponseEvent.from_event(event)
+    result = response.responses[0]  # One response per call, in request order.
     ctx.send_event(OutputEvent(output={
         "item_id": response.user_context["item_id"],
-        "notified": response.success["notify"],
+        "notified": result.is_success(),
     }))
 ```
 {{< /tab >}}
@@ -630,9 +671,11 @@ public static void requestTool(Event event, RunnerContext ctx) {
 @Action("type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)")
 public static void handleToolResponse(Event event, RunnerContext ctx) {
     ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
+    // One response per call, in request order.
+    ToolResponse result = response.getResponses().get(0);
     ctx.sendEvent(new OutputEvent(Map.of(
             "item_id", response.getUserContext().get("item_id"),
-            "notified", response.getSuccess().get("notify"))));
+            "notified", result.isSuccess())));
 }
 ```
 {{< /tab >}}
@@ -649,14 +692,15 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
   supply `model`, its `tools` list limits which tools the request can invoke.
   The model itself is not called. An unknown name or the name of a
   model router fails the job; a tool that is not in the list is reported as a failed call.
-- The response's `request_id` is the ID of the `ToolRequestEvent`, and its results are
-  keyed by the tool call IDs you chose.
+- The response's `request_id` is the ID of the `ToolRequestEvent`. Its results are in
+  request order and carry the tool call IDs you chose.
 - An Action that listens to every `ToolResponseEvent` also receives the responses of
   chat tool calls. The framework sets `chat_request_id` (`getChatRequestId()` in Java)
   on those to the ID of the `ChatRequestEvent`. Responses to direct requests do not have
   this attribute, which is what the condition above checks.
 
-When upgrading from a version that did not set `chat_request_id`, let pending chat
-tool calls finish before taking the savepoint used for the upgrade. Restored tool
-requests without this ID are treated as direct requests, so their responses cannot
-resume the original chat.
+When upgrading from a version that did not set `chat_request_id`, or whose tool
+responses were maps keyed by call ID, let pending tool calls finish before taking the
+savepoint used for the upgrade. Restored tool requests without the ID are treated as
+direct requests, so their responses cannot resume the original chat. Tool responses
+saved in the map format cannot be read.

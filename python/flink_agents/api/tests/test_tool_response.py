@@ -37,7 +37,7 @@ from flink_agents.api.tools import ToolResponse
 
 
 def test_tool_response_represents_success() -> None:
-    response = ToolResponse.text("42", tool_name="calculator")
+    response = ToolResponse.text("42")
 
     assert response.is_success()
     assert not response.is_error()
@@ -46,7 +46,7 @@ def test_tool_response_represents_success() -> None:
 
 
 def test_tool_response_represents_failure() -> None:
-    response = ToolResponse.error("not found", tool_name="lookup")
+    response = ToolResponse.error("not found")
 
     assert response.is_error()
     assert not response.is_success()
@@ -64,8 +64,8 @@ def test_tool_output_preserves_ordered_text_and_media() -> None:
         TextBlock(text="after"),
     )
     result = ToolResultBlock(call_id="call", blocks=blocks)
-    response = ToolResponse(blocks=blocks, metadata={"internal": 42})
-    assert response.to_result_block("call") == result
+    response = ToolResponse(call_id="call", blocks=blocks, metadata={"internal": 42})
+    assert response.to_result_block() == result
     assert result.text == "beforeafter"
     assert ToolResultBlock.model_validate_json(result.model_dump_json()) == result
     assert ToolResponse.model_validate_json(response.model_dump_json()) == response
@@ -97,7 +97,7 @@ def test_tool_output_rejects_non_data_blocks(block: ContentBlock) -> None:
             ToolResponse(blocks=[value])
     for model, payload in (
         (ToolResultBlock, {"call_id": "call", "blocks": [block.model_dump()]}),
-        (ToolResponse, {"success": True, "blocks": [block.model_dump()]}),
+        (ToolResponse, {"blocks": [block.model_dump()]}),
         (
             ChatMessage,
             {
@@ -127,34 +127,108 @@ def test_tool_result_schema_lists_only_data_block_types() -> None:
 
 def test_metadata_is_not_model_content() -> None:
     response = ToolResponse(
-        blocks=[TextBlock(text="visible")], metadata={"private": "internal"}
+        call_id="call",
+        blocks=[TextBlock(text="visible")],
+        metadata={"private": "internal"},
     )
-    block = response.to_result_block("call")
+    block = response.to_result_block()
     assert block.text == "visible"
     assert block.metadata == {}
     assert "internal" not in block.model_dump_json()
     wire = response.model_dump(mode="json")
     assert set(wire) == {
+        "call_id",
+        "tool_name",
         "blocks",
         "metadata",
-        "success",
         "error",
-        "execution_time_ms",
-        "tool_name",
     }
     assert ToolResponse.model_validate(wire) == response
 
 
 def test_empty_response_stays_empty_without_null_text_fallback() -> None:
-    response = ToolResponse()
+    response = ToolResponse(call_id="call")
     assert response.blocks == ()
-    assert response.to_result_block("call").blocks == ()
+    assert response.to_result_block().blocks == ()
     assert response.get_text() == ""
 
 
 def test_error_projection_excludes_metadata() -> None:
-    response = ToolResponse(error_message="failed", metadata={"binary": b"\xff"})
-    block = response.to_result_block("call")
+    response = ToolResponse(
+        call_id="call",
+        blocks=[TextBlock(text="failed")],
+        error_message="connection refused",
+        metadata={"binary": b"\xff"},
+    )
+    block = response.to_result_block()
     assert block.is_error
     assert block.text == "failed"
     assert block.metadata == {}
+
+
+def test_error_response_uses_the_message_as_text_and_diagnostic() -> None:
+    response = ToolResponse.error("not found")
+
+    assert response.blocks == (TextBlock(text="not found"),)
+    assert response.error_message == "not found"
+    assert ToolResponse.error("").is_error()
+    assert ToolResponse.error("").blocks == (TextBlock(text=""),)
+
+
+def test_error_alone_decides_failure() -> None:
+    assert ToolResponse(blocks=[TextBlock(text="failed")]).is_success()
+    assert ToolResponse(blocks=[TextBlock(text="shown")], error_message="").is_error()
+
+
+def test_error_response_without_blocks_is_rejected_on_creation_and_from_json() -> None:
+    with pytest.raises(ValidationError, match="at least one content block"):
+        ToolResponse(error_message="failed")
+    with pytest.raises(ValidationError, match="at least one content block"):
+        ToolResponse.model_validate({"blocks": [], "error": "failed"})
+
+
+def test_error_response_sends_its_own_blocks_and_never_the_diagnostic() -> None:
+    response = ToolResponse(
+        call_id="call",
+        blocks=[TextBlock(text="try another query")],
+        error_message="connection refused: db-7",
+    )
+
+    block = response.to_result_block()
+
+    assert block.is_error
+    assert block.text == "try another query"
+    assert "db-7" not in block.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"success": True},
+        {"success": False},
+        {"execution_time_ms": 7},
+        {"error_message": "x"},
+    ],
+)
+def test_wire_payload_with_a_removed_or_duplicate_field_is_rejected(
+    extra: dict,
+) -> None:
+    payload = {"blocks": [{"type": "text", "text": "x"}], "error": "x", **extra}
+
+    with pytest.raises(ValidationError):
+        ToolResponse.model_validate(payload)
+
+
+def test_wire_error_key_round_trips_as_error() -> None:
+    response = ToolResponse(
+        call_id="c",
+        tool_name="t",
+        blocks=[TextBlock(text="shown")],
+        error_message="why",
+    )
+
+    wire = json.loads(response.model_dump_json())
+
+    assert wire["error"] == "why"
+    assert "success" not in wire
+    assert ToolResponse.model_validate(wire) == response

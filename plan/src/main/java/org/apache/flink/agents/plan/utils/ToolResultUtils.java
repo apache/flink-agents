@@ -21,6 +21,7 @@ package org.apache.flink.agents.plan.utils;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
@@ -45,6 +46,8 @@ import java.util.Set;
  */
 public final class ToolResultUtils {
 
+    public static final String NULL_RESPONSE_MESSAGE = "Tool returned a null response.";
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /**
@@ -63,6 +66,20 @@ public final class ToolResultUtils {
             text = String.valueOf(value);
         }
         return ToolResponse.text(text);
+    }
+
+    /**
+     * Describe an exception the framework caught while preparing or running a tool. The reason is
+     * always kept as the application diagnostic, and reaches the model only when {@code showReason}
+     * is set.
+     */
+    public static ToolResponse executionFailure(
+            String toolName, Exception failure, boolean showReason) {
+        String prefix = "Tool " + toolName + " execution failed";
+        String reason = showReason ? failure.getMessage() : null;
+        String modelText =
+                reason == null || reason.isBlank() ? prefix + "." : prefix + ": " + reason;
+        return ToolResponse.error(failure).withBlocks(List.of(new TextBlock(modelText)));
     }
 
     /**

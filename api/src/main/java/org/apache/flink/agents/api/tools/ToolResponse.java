@@ -18,15 +18,19 @@
 
 package org.apache.flink.agents.api.tools;
 
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -39,105 +43,98 @@ import java.util.stream.Collectors;
 /**
  * Represents the content and status of one tool execution.
  *
- * <p>The ordered {@link #getBlocks() blocks} contain the text and media intended for the model.
- * Optional {@link #getMetadata() metadata} holds application data and is not copied into the
- * model's tool-result message. A tool does not have to duplicate its content in metadata.
+ * <p>The ordered {@link #getBlocks() blocks} contain the text and media sent to the model, whether
+ * the call succeeded or failed. {@link #getError() error} is a diagnostic for the application: the
+ * call failed exactly when it is set, and it is never added to what the model receives. Optional
+ * {@link #getMetadata() metadata} holds application data and is not copied into the model's
+ * tool-result message. A tool does not have to duplicate its content in metadata.
  *
  * <p>Use {@link #text(String)} for text, {@link #success(List)} for explicit content blocks, and
  * {@link #error(String)} for an unsuccessful operation. Function-tool adapters convert ordinary
  * return values into text blocks before constructing a response. Media content still requires
  * support from the selected model and provider adapter.
+ *
+ * <p>The framework sets the call ID and tool name on the responses of a {@code ToolResponseEvent}.
+ * Both are {@code null} before that, including inside tools and tool hooks.
  */
 @Stable(since = ApiVersions.V1_0_0)
+// Without this, Jackson would accept and ignore "success" instead of rejecting it.
+@JsonAutoDetect(isGetterVisibility = JsonAutoDetect.Visibility.NONE)
 public class ToolResponse {
 
+    private final String callId;
+    private final String toolName;
     private final List<DataContentBlock> blocks;
     private final Map<String, Object> metadata;
-    private final boolean success;
     private final String error;
-
-    @JsonProperty("execution_time_ms")
-    private final long executionTimeMs;
-
-    @JsonProperty("tool_name")
-    private final String toolName;
 
     @JsonCreator
     private ToolResponse(
+            @JsonProperty("call_id") String callId,
+            @JsonProperty("tool_name") String toolName,
             @JsonProperty("blocks") List<? extends DataContentBlock> blocks,
             @JsonProperty("metadata") Map<String, Object> metadata,
-            @JsonProperty("success") boolean success,
-            @JsonProperty("error") String error,
-            @JsonProperty("execution_time_ms") long executionTimeMs,
-            @JsonProperty("tool_name") String toolName) {
-        if (success != (error == null)) {
-            throw new IllegalArgumentException("ToolResponse success and error disagree");
-        }
+            @JsonProperty("error") String error) {
         // Kryo restores collections by adding entries; older versions cannot restore Map.of().
         this.blocks = blocks == null ? new ArrayList<>() : new ArrayList<>(List.copyOf(blocks));
-        this.metadata = metadata == null ? new HashMap<>() : new HashMap<>(metadata);
-        this.success = success;
-        this.error = error;
-        this.executionTimeMs = executionTimeMs;
+        if (error != null && this.blocks.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "A failed ToolResponse requires at least one content block for the model. Use "
+                            + "ToolResponse.error(...) or supply blocks.");
+        }
+        this.callId = callId;
         this.toolName = toolName;
+        this.metadata = metadata == null ? new HashMap<>() : new HashMap<>(metadata);
+        this.error = error;
     }
 
     /** Create a successful response with ordered text and media blocks. */
     public static ToolResponse success(List<? extends DataContentBlock> blocks) {
-        return success(blocks, 0, null);
-    }
-
-    /** Create a successful response with execution time and tool name. */
-    public static ToolResponse success(
-            List<? extends DataContentBlock> blocks, long executionTimeMs, String toolName) {
-        return new ToolResponse(blocks, null, true, null, executionTimeMs, toolName);
+        return new ToolResponse(null, null, blocks, null, null);
     }
 
     /** Create a successful response containing one text block. */
     public static ToolResponse text(String text) {
-        return text(text, 0, null);
+        return success(List.of(new TextBlock(text)));
     }
 
-    /** Create a text response with execution time and tool name. */
-    public static ToolResponse text(String text, long executionTimeMs, String toolName) {
-        return success(List.of(new TextBlock(text)), executionTimeMs, toolName);
-    }
-
-    /** Create an error response. */
+    /**
+     * Create a failed response that uses the message as both the model-facing text and the
+     * diagnostic. Use {@link #withBlocks} to show the model something else.
+     */
     public static ToolResponse error(String error) {
-        return error(error, 0, null);
+        Objects.requireNonNull(error, "error cannot be null");
+        return new ToolResponse(null, null, List.of(new TextBlock(error)), null, error);
     }
 
-    /** Create an error response with execution time. */
-    public static ToolResponse error(String error, long executionTimeMs) {
-        return error(error, executionTimeMs, null);
-    }
-
-    /** Create an error response with execution time and tool name. */
-    public static ToolResponse error(String error, long executionTimeMs, String toolName) {
-        return new ToolResponse(
-                List.of(),
-                null,
-                false,
-                Objects.requireNonNull(error, "error cannot be null"),
-                executionTimeMs,
-                toolName);
-    }
-
-    /** Create an error response from an exception. */
+    /**
+     * Create a failed response from an exception message, or the exception's simple class name when
+     * it has no message. Like {@link #error(String)}, this shows the message to the model.
+     */
     public static ToolResponse error(Throwable throwable) {
-        return error(throwable, 0);
-    }
-
-    /** Create an error response from an exception with execution time. */
-    public static ToolResponse error(Throwable throwable, long executionTimeMs) {
         String message = throwable.getMessage();
         if (message == null || message.isEmpty()) {
             message = throwable.getClass().getSimpleName();
         }
-        return error(message, executionTimeMs);
+        return error(message);
     }
 
+    /** Return the ID of the tool call, or {@code null} until the framework sets it. */
+    @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
+    @JsonProperty("call_id")
+    public String getCallId() {
+        return callId;
+    }
+
+    /** Return the requested tool name, or {@code null} until the framework sets it. */
+    @Nullable
+    @JsonProperty("tool_name")
+    public String getToolName() {
+        return toolName;
+    }
+
+    /** Return the ordered content sent to the model, for successful and failed calls. */
     public List<DataContentBlock> getBlocks() {
         return Collections.unmodifiableList(blocks);
     }
@@ -147,21 +144,25 @@ public class ToolResponse {
         return metadata;
     }
 
+    /** Return a copy with other model-facing content. A failed response requires a block. */
     public ToolResponse withBlocks(List<? extends DataContentBlock> blocks) {
-        return new ToolResponse(blocks, metadata, success, error, executionTimeMs, toolName);
+        return new ToolResponse(callId, toolName, blocks, metadata, error);
     }
 
     public ToolResponse withMetadata(Map<String, Object> metadata) {
-        return new ToolResponse(blocks, metadata, success, error, executionTimeMs, toolName);
+        return new ToolResponse(callId, toolName, blocks, metadata, error);
     }
 
-    /** Associate model-facing content with a tool call without copying execution metadata. */
+    /** Return a copy identifying the tool call this response answers. */
     @Internal
-    public ToolResultBlock toResultBlock(String callId) {
-        if (!success) {
-            return new ToolResultBlock(callId, List.of(new TextBlock(error)), true);
-        }
-        return new ToolResultBlock(callId, blocks, false);
+    public ToolResponse withCall(String callId, String toolName) {
+        return new ToolResponse(callId, toolName, blocks, metadata, error);
+    }
+
+    /** Project the model-facing content, leaving out metadata and the diagnostic. */
+    @Internal
+    public ToolResultBlock toResultBlock() {
+        return new ToolResultBlock(callId, blocks, isError());
     }
 
     /** Concatenate text blocks in order; media and metadata are excluded. */
@@ -174,24 +175,17 @@ public class ToolResponse {
     }
 
     public boolean isSuccess() {
-        return success;
+        return error == null;
     }
 
-    @JsonIgnore
     public boolean isError() {
-        return !success;
+        return error != null;
     }
 
+    /** Return the application diagnostic, or {@code null} when the call succeeded. */
+    @Nullable
     public String getError() {
         return error;
-    }
-
-    public long getExecutionTimeMs() {
-        return executionTimeMs;
-    }
-
-    public String getToolName() {
-        return toolName;
     }
 
     @Override
@@ -203,21 +197,20 @@ public class ToolResponse {
             return false;
         }
         ToolResponse that = (ToolResponse) o;
-        return success == that.success
-                && executionTimeMs == that.executionTimeMs
+        return Objects.equals(callId, that.callId)
+                && Objects.equals(toolName, that.toolName)
                 && Objects.equals(blocks, that.blocks)
                 && Objects.equals(metadata, that.metadata)
-                && Objects.equals(error, that.error)
-                && Objects.equals(toolName, that.toolName);
+                && Objects.equals(error, that.error);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(blocks, metadata, success, error, executionTimeMs, toolName);
+        return Objects.hash(callId, toolName, blocks, metadata, error);
     }
 
     @Override
     public String toString() {
-        return success ? getText() : error;
+        return isSuccess() ? getText() : error;
     }
 }

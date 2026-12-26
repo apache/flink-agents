@@ -57,7 +57,12 @@ from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.exceptions import UncapturableException
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
+from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.durable_execution import durable_identity_for_call
+
+
+def _by_id(event: ToolResponseEvent) -> dict[str, ToolResponse]:
+    return {response.call_id: response for response in event.responses}
 
 
 def query_order(order_id: str, tenant_id: str) -> str:
@@ -255,8 +260,8 @@ def test_restored_tool_request_reaches_action_as_concrete_type() -> None:
     ctx = _Context()
     asyncio.run(process_tool_request(restored, ctx))
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.responses["call-1"].get_text() == "tenant-1:order-1"
-    assert response.success["call-1"] is True
+    assert _by_id(response)["call-1"].get_text() == "tenant-1:order-1"
+    assert _by_id(response)["call-1"].is_success() is True
 
 
 def test_tool_response_echoes_context_on_success_and_failure() -> None:
@@ -285,9 +290,9 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     assert response.user_context == context
     assert "chat_request_id" not in response.attributes
     assert response.request_id == event.id
-    assert response.responses["call-1"].get_text() == "tenant-1:order-1"
+    assert _by_id(response)["call-1"].get_text() == "tenant-1:order-1"
     assert response.attachments == {}
-    assert response.success["call-1"] is True
+    assert _by_id(response)["call-1"].is_success() is True
     _func, _args, executed = ctx.durable_execute_calls[0]
     assert "user_context" not in executed
     assert executed["order_id"] == "order-1"
@@ -304,7 +309,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     failed_ctx = _Context()
     asyncio.run(process_tool_request(missing, failed_ctx))
     failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
-    assert failure.success["call-1"] is False
+    assert _by_id(failure)["call-1"].is_success() is False
     assert failure.user_context == context
     assert "chat_request_id" not in failure.attributes
     assert failure.attachments == {}
@@ -342,7 +347,7 @@ def test_tool_response_copies_the_chat_request_id_on_success_and_failure() -> No
     failed_ctx = _Context()
     asyncio.run(process_tool_request(missing, failed_ctx))
     failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
-    assert failure.success["call-1"] is False
+    assert _by_id(failure)["call-1"].is_success() is False
     assert failure.chat_request_id == chat_request_id
 
 
@@ -371,11 +376,9 @@ def test_tool_call_action_injects_args_from_config_without_mutating_request() ->
     asyncio.run(process_tool_request(event, ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert (
-        response.responses["call-1"].to_result_block("call").text == "tenant-1:order-1"
-    )
-    assert response.success["call-1"] is True
-    assert response.error == {}
+    assert _by_id(response)["call-1"].get_text() == "tenant-1:order-1"
+    assert _by_id(response)["call-1"].is_success() is True
+    assert all(r.is_success() for r in response.responses)
     assert arguments == {"order_id": "order-1"}
 
 
@@ -396,11 +399,9 @@ def test_tool_call_action_overrides_model_supplied_injected_argument() -> None:
     asyncio.run(process_tool_request(event, ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is True
-    assert (
-        response.responses["call-1"].to_result_block("call").text == "tenant-1:order-1"
-    )
-    assert response.error == {}
+    assert _by_id(response)["call-1"].is_success() is True
+    assert _by_id(response)["call-1"].get_text() == "tenant-1:order-1"
+    assert all(r.is_success() for r in response.responses)
     assert arguments == {"order_id": "order-1", "tenant_id": "model-tenant"}
 
 
@@ -415,11 +416,8 @@ def test_tool_call_action_injects_args_from_sensory_memory() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "tenant-sensory:order-1"
-    )
-    assert response.success["call-1"] is True
+    assert _by_id(response)["call-1"].get_text() == "tenant-sensory:order-1"
+    assert _by_id(response)["call-1"].is_success() is True
 
 
 def test_tool_call_action_injects_args_from_short_term_memory() -> None:
@@ -433,11 +431,8 @@ def test_tool_call_action_injects_args_from_short_term_memory() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "tenant-short:order-1"
-    )
-    assert response.success["call-1"] is True
+    assert _by_id(response)["call-1"].get_text() == "tenant-short:order-1"
+    assert _by_id(response)["call-1"].is_success() is True
 
 
 def test_tool_call_action_reports_missing_config_injected_arg() -> None:
@@ -459,13 +454,10 @@ def test_tool_call_action_reports_missing_config_injected_arg() -> None:
     asyncio.run(process_tool_request(event, ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-1"] is False
-    assert (
-        response.error["call-1"]
+        _by_id(response)["call-1"].error_message
         == "Missing config for injected tool parameter: tenant_id"
     )
 
@@ -481,13 +473,10 @@ def test_tool_call_action_reports_missing_memory_path() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-1"] is False
-    assert (
-        response.error["call-1"]
+        _by_id(response)["call-1"].error_message
         == "Missing memory path for injected tool parameter: request.tenant_id"
     )
 
@@ -503,13 +492,10 @@ def test_tool_call_action_reports_nested_memory_path() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-1"] is False
-    assert (
-        response.error["call-1"]
+        _by_id(response)["call-1"].error_message
         == "Memory path for injected tool parameter must reference a value: request.tenant_id"
     )
 
@@ -524,13 +510,10 @@ def test_tool_call_action_reports_uninitialized_memory() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-1"] is False
-    assert (
-        response.error["call-1"]
+        _by_id(response)["call-1"].error_message
         == "Cannot inject tool parameter from sensory_memory because memory is not initialized."
     )
 
@@ -541,13 +524,11 @@ def test_tool_call_action_exposes_wrong_config_type() -> None:
     asyncio.run(process_tool_request(tool_request(), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-1"] is False
-    assert (
-        response.error["call-1"] == "'_WrongConfig' object has no attribute 'conf_data'"
+        _by_id(response)["call-1"].error_message
+        == "'_WrongConfig' object has no attribute 'conf_data'"
     )
 
 
@@ -566,11 +547,14 @@ def test_tool_call_action_uses_parallel_batch_for_multiple_tools() -> None:
     asyncio.run(process_tool_request(tool_request("call-1", "call-2"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert {k: v.to_result_block(k).text for k, v in response.responses.items()} == {
+    assert {r.call_id: r.get_text() for r in response.responses} == {
         "call-1": "tenant-1:order-call-1",
         "call-2": "tenant-1:order-call-2",
     }
-    assert response.success == {"call-1": True, "call-2": True}
+    assert {r.call_id: r.is_success() for r in response.responses} == {
+        "call-1": True,
+        "call-2": True,
+    }
     assert len(ctx.gather_calls) == 1
     assert [
         durable_identity_for_call(func, args, kwargs)
@@ -658,12 +642,12 @@ def test_parallel_tool_calls_report_independent_occurrences() -> None:
     assert terminal_call_ids == {"call-1", "call-2", "call-3"}
 
     response = ToolResponseEvent.from_event(sent_events[0])
-    assert response.success == {
+    assert {r.call_id: r.is_success() for r in response.responses} == {
         "call-1": True,
         "call-2": False,
         "call-3": False,
     }
-    assert response.error == {
+    assert {r.call_id: r.error_message for r in response.responses if r.is_error()} == {
         "call-2": "call-2 failed",
         "call-3": "call-3 rejected",
     }
@@ -754,7 +738,7 @@ def test_response_processing_failure_does_not_repeat_occurrences() -> None:
     assert_occurrence_reports(
         ctx, ["call-1", "call-2", "call-3"], ["call-1", "call-3"], ["call-2"]
     )
-    assert sent_events[0].success == {
+    assert {r.call_id: r.is_success() for r in sent_events[0].responses} == {
         "call-1": True,
         "call-2": False,
         "call-3": True,
@@ -810,8 +794,8 @@ def test_durable_failure_is_reported_as_tool_failure(mode: str) -> None:
         call.args[4] is failure
         for call in ctx.report_execution_failed_at.call_args_list
     )
-    assert sent_events[0].success["call-2"] is False
-    assert sent_events[0].error["call-2"] == "persist failed"
+    assert _by_id(sent_events[0])["call-2"].is_success() is False
+    assert _by_id(sent_events[0])["call-2"].error_message == "persist failed"
 
 
 def test_parallel_batch_failure_before_invocation_retains_created_executions() -> None:
@@ -884,7 +868,7 @@ def test_timeout_reports_failure_without_repeating_on_late_completion() -> None:
             datetime.fromisoformat(finished_at.replace("Z", "+00:00"))
             <= (reporting_started_at[0])
         )
-        assert sent_events[0].success["call-1"] is False
+        assert _by_id(sent_events[0])["call-1"].is_success() is False
     finally:
         release.set()
         worker.shutdown(wait=True)
@@ -963,7 +947,7 @@ def test_parallel_timeout_timestamp_precedes_response_processing_and_reporting(
                 call.args[-1] for call in ctx.report_execution_failed_at.call_args_list
             ]
             assert timestamps == ["2026-01-01T00:00:01Z"] * 2
-            assert sent_events[0].success == {
+            assert {r.call_id: r.is_success() for r in sent_events[0].responses} == {
                 "call-1": True,
                 "call-2": False,
                 "call-3": False,
@@ -1032,7 +1016,7 @@ def test_parallel_timeout_omits_starts_after_result_observation(
         call.args[4] is failure and call.args[-1] == "2026-01-01T00:00:01Z"
         for call in ctx.report_execution_failed_at.call_args_list
     )
-    assert sent_events[0].success == {
+    assert {r.call_id: r.is_success() for r in sent_events[0].responses} == {
         "call-1": True,
         "call-2": False,
         "call-3": False,
@@ -1062,7 +1046,7 @@ def test_partial_cache_replay_only_reports_start_for_invoked_tool() -> None:
     asyncio.run(process_tool_request(parallel_trace_request(), ctx))
 
     assert_occurrence_reports(ctx, ["call-2"], ["call-1", "call-2", "call-3"], [])
-    assert all(sent_events[0].success.values())
+    assert all(r.is_success() for r in sent_events[0].responses)
     tool.call.assert_called_once()
 
 
@@ -1098,13 +1082,15 @@ def test_tool_result_conversion_failure_is_isolated_and_reported(
     call_ids = ["call-1", "call-2", "call-3"]
     valid_call_ids = [call_id for call_id in call_ids if call_id != invalid_call_id]
     response = sent_events[0]
-    assert response.success == {
+    assert {r.call_id: r.is_success() for r in response.responses} == {
         call_id: call_id != invalid_call_id for call_id in call_ids
     }
     for call_id in valid_call_ids:
-        assert response.responses[call_id].get_text() == "ok:" + call_id
-    assert response.responses[invalid_call_id].is_error()
-    assert response.error == {invalid_call_id: str(failure)}
+        assert _by_id(response)[call_id].get_text() == "ok:" + call_id
+    assert _by_id(response)[invalid_call_id].is_error()
+    assert {r.call_id: r.error_message for r in response.responses if r.is_error()} == {
+        invalid_call_id: str(failure)
+    }
     assert_occurrence_reports(ctx, call_ids, valid_call_ids, [invalid_call_id])
     assert ctx.report_execution_failed_at.call_args.args[4] is failure
 
@@ -1129,10 +1115,12 @@ def test_non_json_tool_result_is_reported_as_success(mode: str) -> None:
 
     call_ids = ["call-1", "call-2", "call-3"]
     response = sent_events[0]
-    assert response.success == dict.fromkeys(call_ids, True)
-    assert response.error == {}
+    assert {r.call_id: r.is_success() for r in response.responses} == dict.fromkeys(
+        call_ids, True
+    )
+    assert all(r.is_success() for r in response.responses)
     for call_id in call_ids:
-        assert response.responses[call_id].get_text() == "2026-01-01"
+        assert _by_id(response)[call_id].get_text() == "2026-01-01"
     assert_occurrence_reports(ctx, call_ids, call_ids, [])
 
 
@@ -1217,8 +1205,8 @@ def test_tool_call_action_excludes_missing_tool_from_parallel_batch() -> None:
     asyncio.run(process_tool_request(tool_request("call-1", "missing"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is True
-    assert response.success["missing"] is False
+    assert _by_id(response)["call-1"].is_success() is True
+    assert _by_id(response)["missing"].is_success() is False
     assert len(ctx.durable_execute_async_calls) == 1
     assert ctx.gather_calls == []
 
@@ -1236,14 +1224,11 @@ def test_tool_call_action_records_parallel_outcome_failure() -> None:
     asyncio.run(process_tool_request(tool_request("call-1", "call-2"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.responses["call-1"].to_result_block("call").text == "ok"
-    assert response.success["call-1"] is True
-    assert (
-        response.responses["call-2"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.success["call-2"] is False
-    assert response.error["call-2"] == "boom"
+    assert _by_id(response)["call-1"].get_text() == "ok"
+    assert _by_id(response)["call-1"].is_success() is True
+    assert _by_id(response)["call-2"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-2"].is_success() is False
+    assert _by_id(response)["call-2"].error_message == "boom"
 
 
 def test_tool_call_action_records_parallel_tool_response_failure() -> None:
@@ -1259,11 +1244,12 @@ def test_tool_call_action_records_parallel_tool_response_failure() -> None:
     asyncio.run(process_tool_request(tool_request("call-1", "call-2"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success == {"call-1": True, "call-2": False}
-    assert (
-        response.responses["call-2"].to_result_block("call").text == "business failure"
-    )
-    assert response.error["call-2"] == "business failure"
+    assert {r.call_id: r.is_success() for r in response.responses} == {
+        "call-1": True,
+        "call-2": False,
+    }
+    assert _by_id(response)["call-2"].get_text() == "business failure"
+    assert _by_id(response)["call-2"].error_message == "business failure"
 
 
 def test_tool_call_action_uses_sync_when_async_disabled_multi_tool() -> None:
@@ -1291,12 +1277,9 @@ def test_tool_call_action_records_tool_execution_exception() -> None:
     asyncio.run(process_tool_request(tool_request("call-1"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is False
-    assert (
-        response.responses["call-1"].to_result_block("call").text
-        == "Tool `query_order` execute failed."
-    )
-    assert response.error["call-1"] == "boom"
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-1"].get_text() == "Tool `query_order` execute failed."
+    assert _by_id(response)["call-1"].error_message == "boom"
 
 
 def test_tool_call_action_records_infrastructure_failure_for_all_parallel_tools() -> (
@@ -1317,10 +1300,10 @@ def test_tool_call_action_records_infrastructure_failure_for_all_parallel_tools(
     asyncio.run(process_tool_request(tool_request("call-1", "call-2"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is False
-    assert response.success["call-2"] is False
-    assert response.error["call-1"] == "persist failed"
-    assert response.error["call-2"] == "persist failed"
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-2"].is_success() is False
+    assert _by_id(response)["call-1"].error_message == "persist failed"
+    assert _by_id(response)["call-2"].error_message == "persist failed"
 
 
 def tool_request(*call_ids: str) -> ToolRequestEvent:
@@ -1407,11 +1390,9 @@ def test_tool_call_reports_explicit_tool_response_failure() -> None:
     asyncio.run(process_tool_request(request, ctx))
 
     response = ToolResponseEvent.from_event(sent_events[0])
-    assert (
-        response.responses["call-1"].to_result_block("call").text == "business failure"
-    )
-    assert response.success["call-1"] is False
-    assert response.error["call-1"] == "business failure"
+    assert _by_id(response)["call-1"].get_text() == "business failure"
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-1"].error_message == "business failure"
     ctx.report_execution_failed_at.assert_called_once()
     ctx.report_execution_succeeded_at.assert_not_called()
 
@@ -1426,9 +1407,9 @@ def test_tool_call_preserves_empty_tool_response_error() -> None:
     asyncio.run(process_tool_request(request, ctx))
 
     response = ToolResponseEvent.from_event(sent_events[0])
-    assert response.responses["call-1"].to_result_block("call").text == ""
-    assert response.success["call-1"] is False
-    assert response.error["call-1"] == ""
+    assert _by_id(response)["call-1"].get_text() == ""
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-1"].error_message == ""
 
 
 def test_missing_tool_reports_creation_and_failure_without_start() -> None:
@@ -1489,7 +1470,9 @@ def test_metadata_only_propagates_framework_faults(framework):
         tool.call.assert_not_called()
     else:
         asyncio.run(process_tool_request(request, ctx))
-        assert ToolResponseEvent.from_event(sent_events[0]).success["call-1"]
+        assert _by_id(ToolResponseEvent.from_event(sent_events[0]))[
+            "call-1"
+        ].is_success()
 
 
 def test_tool_call_includes_provider_metadata() -> None:
@@ -1591,7 +1574,7 @@ def test_tool_execution_metadata_cannot_mutate_call_arguments() -> None:
     )
 
     response = ToolResponseEvent.from_event(sent_events[0])
-    assert response.responses["call-1"].to_result_block("call").text == "flink"
+    assert _by_id(response)["call-1"].get_text() == "flink"
 
 
 def trace_context(tool: object) -> tuple[MagicMock, list[ToolResponseEvent]]:
@@ -1644,13 +1627,16 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
     )
     asyncio.run(process_tool_request(request, ctx))
     response = events[0]
-    assert not response.success["id"]
+    assert not _by_id(response)["id"].is_success()
     if enabled:
-        assert "registered resource initialization failed" in response.error["id"]
+        assert (
+            "registered resource initialization failed"
+            in _by_id(response)["id"].error_message
+        )
         assert ctx.get_resource.call_count == 2
         ctx.get_resource.assert_called_with(name, ResourceType.TOOL)
     else:
-        assert response.error["id"] == (
+        assert _by_id(response)["id"].error_message == (
             f"Tool '{name}' is not enabled for model 'selected-model'."
         )
         ctx.get_resource.assert_called_once_with(
@@ -1673,7 +1659,10 @@ def test_disallowed_call_does_not_block_allowed_calls() -> None:
     )
     asyncio.run(process_tool_request(request, ctx))
     response = ctx.sent_events[0]
-    assert response.success == {"denied": False, "allowed": True}
+    assert {r.call_id: r.is_success() for r in response.responses} == {
+        "denied": False,
+        "allowed": True,
+    }
     assert len(ctx.durable_execute_calls) == 1
 
 
@@ -1778,7 +1767,10 @@ def test_time_expires_while_parallel_tools_are_running(mode: str, monkeypatch) -
     assert len(ctx.gather_calls[0]) == 2
     tools = ctx.sent_events[1]
     assert isinstance(tools, ToolResponseEvent)
-    assert tools.success == {"a": True, "b": True}
+    assert {r.call_id: r.is_success() for r in tools.responses} == {
+        "a": True,
+        "b": True,
+    }
     asyncio.run(process_chat_request_or_tool_response(tools, ctx))
     if mode == "soft":
         assert model.chat.call_count == 2
@@ -1788,3 +1780,261 @@ def test_time_expires_while_parallel_tools_are_running(mode: str, monkeypatch) -
         assert "TIME_BUDGET_EXCEEDED" in ctx.sent_events[-1].error
     assert ctx.sent_events[-1].request_id == request.id
     assert model.chat.call_count == (2 if mode == "soft" else 1)
+
+
+def boom(order_id: str) -> str:
+    msg = "db down: secret-reason"
+    raise RuntimeError(msg)
+
+
+def stamped(order_id: str) -> ToolResponse:
+    return ToolResponse.text("stamped").model_copy(
+        update={"call_id": "other-id", "tool_name": "other-tool"}
+    )
+
+
+_MIXED_TOOLS = {"query_order", "missing", "boom", "stamped"}
+
+
+class _MixedContext(_Context):
+    def __init__(self, mode: str) -> None:
+        config = AgentConfiguration({"tenant_id": "tenant-1"})
+        config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, mode != "sync")
+        config.set(
+            AgentExecutionOptions.ASYNC_BATCH_PARALLELISM,
+            4 if mode == "parallel" else 1,
+        )
+        super().__init__(config=config)
+        self.stored: list[Any] = []
+
+    def get_resource(self, name: str, type: ResourceType) -> Any:
+        if type == ResourceType.CHAT_MODEL:
+            return SimpleNamespace(get_tool_names=lambda: _MIXED_TOOLS)
+        if name == "boom":
+            return FunctionTool(func=PythonFunction.from_callable(boom))
+        if name == "stamped":
+            return FunctionTool(func=PythonFunction.from_callable(stamped))
+        return super().get_resource(name, type)
+
+    def durable_execute(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        result = super().durable_execute(func, *args, **kwargs)
+        self.stored.append(result)
+        return result
+
+    def durable_execute_async(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        future = super().durable_execute_async(func, *args, **kwargs)
+
+        async def record() -> Any:
+            result = await future
+            self.stored.append(result)
+            return result
+
+        return record()
+
+
+def _call(call_id: str, name: str, order_id: str = "o") -> dict:
+    return {
+        "id": call_id,
+        "function": {"name": name, "arguments": {"order_id": order_id}},
+    }
+
+
+@pytest.mark.parametrize("mode", ["sync", "serial_async", "parallel"])
+def test_a_mixed_batch_answers_every_call_at_its_own_position(mode: str) -> None:
+    ctx = _MixedContext(mode)
+
+    asyncio.run(
+        process_tool_request(
+            _request(
+                "model",
+                [
+                    _call("c-ok1", "query_order", "order-1"),
+                    _call("c-missing", "missing"),
+                    _call("c-throws", "boom"),
+                    _call("c-stamped", "stamped"),
+                    _call("c-ok2", "query_order", "order-6"),
+                ],
+            ),
+            ctx,
+        )
+    )
+
+    responses = ctx.sent_events[0].responses
+    assert [(r.call_id, r.tool_name, r.is_success()) for r in responses] == [
+        ("c-ok1", "query_order", True),
+        ("c-missing", "missing", False),
+        ("c-throws", "boom", False),
+        ("c-stamped", "stamped", True),
+        ("c-ok2", "query_order", True),
+    ]
+    assert [r.get_text() for r in responses] == [
+        "tenant-1:order-1",
+        "Tool `missing` does not exist.",
+        "Tool `boom` execute failed.",
+        "stamped",
+        "tenant-1:order-6",
+    ]
+    assert [r.error_message for r in responses] == [
+        None,
+        "Tool `missing` does not exist.",
+        "db down: secret-reason",
+        None,
+        None,
+    ]
+    # The identity is added after the durable boundary, so what a tool stores never
+    # gets it.
+    unidentified = [
+        r
+        for r in ctx.stored
+        if isinstance(r, ToolResponse) and r.get_text() != "stamped"
+    ]
+    assert all(r.call_id is None and r.tool_name is None for r in unidentified)
+
+
+@pytest.mark.parametrize("mode", ["sync", "serial_async", "parallel"])
+def test_a_replayed_result_without_identity_is_identified_again(mode: str) -> None:
+    stored = ToolResponse.text("stored")
+    ctx = _MixedContext(mode)
+    ctx.durable_execute = lambda func, *args, **kwargs: stored
+
+    async def replay(func: Any, *args: Any, **kwargs: Any) -> Any:
+        return stored
+
+    ctx.durable_execute_async = lambda func, *args, **kwargs: replay(func)
+
+    asyncio.run(
+        process_tool_request(
+            _request(
+                "model",
+                [_call("call-1", "query_order"), _call("call-2", "query_order")],
+            ),
+            ctx,
+        )
+    )
+
+    assert [
+        (r.call_id, r.tool_name, r.get_text()) for r in ctx.sent_events[0].responses
+    ] == [
+        ("call-1", "query_order", "stored"),
+        ("call-2", "query_order", "stored"),
+    ]
+    assert stored.call_id is None
+    assert stored.tool_name is None
+
+
+def test_a_call_that_fails_to_start_in_a_parallel_batch_keeps_its_position() -> None:
+    ctx = _MixedContext("parallel")
+    original = ctx.durable_execute_async
+
+    def start(func: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs["durable_id"] == "tool-call:c-mid":
+            msg = "cannot start"
+            raise RuntimeError(msg)
+        return original(func, *args, **kwargs)
+
+    ctx.durable_execute_async = start
+
+    asyncio.run(
+        process_tool_request(
+            _request(
+                "model",
+                [
+                    _call("c-first", "query_order", "order-1"),
+                    _call("c-mid", "query_order", "order-2"),
+                    _call("c-last", "query_order", "order-3"),
+                ],
+            ),
+            ctx,
+        )
+    )
+
+    responses = ctx.sent_events[0].responses
+    assert [(r.call_id, r.is_success()) for r in responses] == [
+        ("c-first", True),
+        ("c-mid", False),
+        ("c-last", True),
+    ]
+    assert responses[1].get_text() == "Tool `query_order` execute failed."
+    assert responses[1].error_message == "cannot start"
+    assert responses[2].get_text() == "tenant-1:order-3"
+
+
+@pytest.mark.parametrize("with_post_hook", [False, True])
+def test_a_function_tool_exception_shows_the_model_only_that_the_call_failed(
+    with_post_hook: bool,
+) -> None:
+    ctx = _MixedContext("sync")
+    function_tool = FunctionTool(func=PythonFunction.from_callable(boom))
+    tool = HookedTool(
+        function_tool, (), (lambda context: context,) if with_post_hook else ()
+    )
+    ctx.get_resource = lambda name, type: (
+        SimpleNamespace(get_tool_names=lambda: {"boom"})
+        if type == ResourceType.CHAT_MODEL
+        else tool
+    )
+
+    asyncio.run(process_tool_request(_request("model", [_call("c1", "boom")]), ctx))
+
+    response = ctx.sent_events[0].responses[0]
+    assert response.is_error()
+    assert response.get_text() == "Tool `boom` execute failed."
+    assert response.error_message == "db down: secret-reason"
+
+
+def test_a_hook_rejection_shows_the_model_only_that_the_call_failed() -> None:
+    ctx = _MixedContext("sync")
+    tool = HookedTool(
+        FunctionTool(func=PythonFunction.from_callable(boom)),
+        (lambda context: context.reject_tool_call("policy: no deletes"),),
+        (),
+    )
+    ctx.get_resource = lambda name, type: (
+        SimpleNamespace(get_tool_names=lambda: {"boom"})
+        if type == ResourceType.CHAT_MODEL
+        else tool
+    )
+
+    asyncio.run(process_tool_request(_request("model", [_call("c1", "boom")]), ctx))
+
+    response = ctx.sent_events[0].responses[0]
+    assert response.get_text() == "Tool `boom` execute failed."
+    assert "policy: no deletes" in response.error_message
+
+
+def test_a_post_hook_that_empties_the_blocks_of_a_failure_fails_only_that_call() -> (
+    None
+):
+    def clear(context: Any) -> Any:
+        failed = context.result
+        assert failed.is_error()
+        return context.set_result(
+            ToolResponse(blocks=[], error_message=failed.error_message)
+        )
+
+    ctx = _MixedContext("parallel")
+    hooked = HookedTool(
+        FunctionTool(func=PythonFunction.from_callable(boom)), (), (clear,)
+    )
+    ctx.get_resource = lambda name, type: (
+        SimpleNamespace(get_tool_names=lambda: {"boom", "query_order"})
+        if type == ResourceType.CHAT_MODEL
+        else (hooked if name == "boom" else _query_order_tool())
+    )
+
+    asyncio.run(
+        process_tool_request(
+            _request(
+                "model", [_call("c-bad", "boom"), _call("c-ok", "query_order", "o-2")]
+            ),
+            ctx,
+        )
+    )
+
+    responses = ctx.sent_events[0].responses
+    assert [(r.call_id, r.is_success()) for r in responses] == [
+        ("c-bad", False),
+        ("c-ok", True),
+    ]
+    assert responses[0].get_text() == "Tool `boom` execute failed."
+    assert "Hook failed for tool" in responses[0].error_message

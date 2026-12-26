@@ -15,7 +15,6 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import json
 from typing import Annotated, Any, ClassVar, Dict, List, Tuple
 
 try:
@@ -137,8 +136,9 @@ class ToolResponseEvent(Event):
     ----------
     request_id : UUID
         The id of the request event.
-    responses : Dict[str, Any]
-        The dict maps tool call id to result.
+    responses : List[ToolResponse]
+        One response per requested call, in request order, including calls that
+        failed before the tool ran. Each carries its call ID and tool name.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
     chat_request_id : UUID | None
@@ -150,9 +150,9 @@ class ToolResponseEvent(Event):
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_uuid("request_id"),
-        BuiltInAttribute.required("responses", dict),
-        BuiltInAttribute.optional("success", dict),
-        BuiltInAttribute.optional("error", dict),
+        BuiltInAttribute.required_list(
+            "responses", "a tool response", (dict, ToolResponse)
+        ),
         BuiltInAttribute.optional("user_context", dict),
         BuiltInAttribute.optional_uuid("chat_request_id"),
     )
@@ -160,36 +160,16 @@ class ToolResponseEvent(Event):
     def __init__(
         self,
         request_id: UUID,
-        responses: Dict[str, Any],
-        success: Dict[str, bool] | None = None,
-        error: Dict[str, str] | None = None,
+        responses: List[ToolResponse],
         user_context: Annotated[
             dict[str, Any] | None, Experimental(since=V1_0_0)
         ] = None,
         chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolResponseEvent."""
-        responses = {
-            str(k): ToolResponse.model_validate(v)
-            if isinstance(v, dict) and "success" in v and "blocks" in v
-            else v
-            if isinstance(v, ToolResponse)
-            else ToolResponse.error(str(v))
-            if not (success or {}).get(k, True)
-            else ToolResponse.text(
-                v
-                if isinstance(v, str)
-                else json.dumps(v, ensure_ascii=False, allow_nan=False)
-            )
-            for k, v in responses.items()
-        }
-        if success is None:
-            success = {k: v.is_success() for k, v in responses.items()}
         attributes: Dict[str, Any] = {
             "request_id": request_id,
-            "responses": responses,
-            "success": success,
-            "error": error if error is not None else {},
+            "responses": [ToolResponse.model_validate(r) for r in responses],
         }
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
@@ -206,12 +186,9 @@ class ToolResponseEvent(Event):
         cls._validate_attribute_schema(
             cls.EVENT_TYPE, event.attributes, cls._ATTRIBUTE_SCHEMA
         )
-        responses = event.attributes["responses"]
         result = ToolResponseEvent(
             request_id=event.attributes["request_id"],
-            responses=responses,
-            success=event.attributes.get("success", dict.fromkeys(responses, True)),
-            error=event.attributes.get("error", {}),
+            responses=event.attributes["responses"],
             user_context=event.attributes.get("user_context"),
             chat_request_id=event.attributes.get("chat_request_id"),
         )
@@ -224,19 +201,9 @@ class ToolResponseEvent(Event):
         return UUID(val) if isinstance(val, str) else val
 
     @property
-    def responses(self) -> Dict[str, ToolResponse]:
-        """Return the tool call responses."""
+    def responses(self) -> List[ToolResponse]:
+        """Return one response per requested call, in request order."""
         return self.get_attr("responses")
-
-    @property
-    def success(self) -> Dict[str, bool]:
-        """Return whether each tool call succeeded."""
-        return self.get_attr("success")
-
-    @property
-    def error(self) -> Dict[str, str]:
-        """Return diagnostic errors for failed tool calls."""
-        return self.get_attr("error")
 
     @property
     @experimental(since=V1_0_0)

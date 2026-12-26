@@ -126,18 +126,15 @@ class FunctionToolSetPythonAdapterTest {
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__", "response",
-                                "success", false,
-                                "error", "recipient not found",
-                                "execution_time_ms", 7L,
-                                "tool_name", "notify"));
+                                "blocks", List.of(Map.of("type", "text", "text", "Not notified.")),
+                                "error", "recipient not found"));
         tool.setPythonResourceAdapter(adapter);
 
         ToolResponse response = tool.call(new ToolParameters(Map.of("id", "1")));
 
         assertThat(response.isError()).isTrue();
         assertThat(response.getError()).isEqualTo("recipient not found");
-        assertThat(response.getExecutionTimeMs()).isEqualTo(7L);
-        assertThat(response.getToolName()).isEqualTo("notify");
+        assertThat(response.getText()).isEqualTo("Not notified.");
     }
 
     @Test
@@ -151,21 +148,13 @@ class FunctionToolSetPythonAdapterTest {
                                 "__flink_agents_tool_result__",
                                 "response",
                                 "blocks",
-                                List.of(Map.of("type", "text", "text", "sent")),
-                                "success",
-                                true,
-                                "execution_time_ms",
-                                5L,
-                                "tool_name",
-                                "notify"));
+                                List.of(Map.of("type", "text", "text", "sent"))));
         tool.setPythonResourceAdapter(adapter);
 
         ToolResponse response = tool.call(new ToolParameters(Map.of("id", "1")));
 
         assertThat(response.isSuccess()).isTrue();
         assertThat(response.getText()).isEqualTo("sent");
-        assertThat(response.getExecutionTimeMs()).isEqualTo(5L);
-        assertThat(response.getToolName()).isEqualTo("notify");
     }
 
     @Test

@@ -51,8 +51,12 @@ import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
+import org.apache.flink.agents.plan.utils.ToolResultUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -67,6 +71,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 public class ToolCallActionTest {
 
@@ -81,9 +86,9 @@ public class ToolCallActionTest {
                                 toolCall("queryOrder", "allowed", "order-1"))),
                 ctx);
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess())
-                .containsEntry("denied", false)
-                .containsEntry("allowed", true);
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("denied", false), tuple("allowed", true));
         assertThat(ctx.durableExecuteIds).containsExactly("tool-call:allowed");
     }
 
@@ -110,7 +115,7 @@ public class ToolCallActionTest {
     }
 
     static class FakeRunnerContext implements RunnerContext {
-        private final List<Event> sentEvents = new ArrayList<>();
+        final List<Event> sentEvents = new ArrayList<>();
         private final AgentConfiguration config =
                 new AgentConfiguration(
                         Map.of(
@@ -389,9 +394,10 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(event, ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").isSuccess()).isTrue();
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
-        assertThat(response.getError()).isEmpty();
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("tenant-1:order-1");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError()).isNull();
         assertThat(arguments)
                 .containsOnly(
                         Map.entry("orderId", "order-1"), Map.entry("tenant_id", "model-tenant"));
@@ -408,7 +414,7 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").getText())
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
                 .isEqualTo("tenant-sensory:order-1");
     }
 
@@ -423,7 +429,7 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").getText())
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
                 .isEqualTo("tenant-short:order-1");
     }
 
@@ -457,11 +463,9 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(request, ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getError())
-                .containsEntry(
-                        "call-1",
-                        "Missing memory path for injected tool parameter: request.tenant_id");
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo("Missing memory path for injected tool parameter: request.tenant_id");
     }
 
     @Test
@@ -475,10 +479,9 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getError())
-                .containsEntry(
-                        "call-1",
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo(
                         "Memory path for injected tool parameter must reference a value:"
                                 + " request.tenant_id");
     }
@@ -493,10 +496,9 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getError())
-                .containsEntry(
-                        "call-1",
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo(
                         "Cannot inject tool parameter from sensory_memory because memory is not"
                                 + " initialized.");
     }
@@ -514,9 +516,10 @@ public class ToolCallActionTest {
         assertThat(response.getUserContext()).isEqualTo(context);
         assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(response.getRequestId()).isEqualTo(request.getId());
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("tenant-1:order-1");
         assertThat(response.getAttachments()).isEmpty();
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
 
         FakeRunnerContext failed =
                 new FakeRunnerContext() {
@@ -531,8 +534,9 @@ public class ToolCallActionTest {
         ToolRequestEvent failing = toolRequest("queryOrder", context);
         ToolCallAction.processToolRequest(failing, failed);
         ToolResponseEvent failure = ToolResponseEvent.fromEvent(failed.sentEvents.get(0));
-        assertThat(failure.getSuccess()).containsEntry("call-1", false);
-        assertThat(failure.getError()).containsEntry("call-1", "database timeout");
+        assertThat(ChatFixtures.responseFor(failure, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(failure, "call-1").getError())
+                .isEqualTo("database timeout");
         assertThat(failure.getUserContext()).isEqualTo(context);
         assertThat(failure.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(failure.getAttachments()).isEmpty();
@@ -558,13 +562,13 @@ public class ToolCallActionTest {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(success.sentEvents.get(0));
         assertThat(response.getChatRequestId()).isEqualTo(chatRequestId);
         assertThat(response.getRequestId()).isEqualTo(request.getId());
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
 
         FakeRunnerContext failed = new FakeRunnerContext();
         ToolCallAction.processToolRequest(
                 toolRequest("deleteOrder").withChatRequestId(chatRequestId), failed);
         ToolResponseEvent failure = ToolResponseEvent.fromEvent(failed.sentEvents.get(0));
-        assertThat(failure.getSuccess()).containsEntry("call-1", false);
+        assertThat(ChatFixtures.responseFor(failure, "call-1").isSuccess()).isFalse();
         assertThat(failure.getChatRequestId()).isEqualTo(chatRequestId);
     }
 
@@ -595,10 +599,11 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
-                .isEqualTo("Tool queryOrder execution failed: database timeout");
-        assertThat(response.getError()).containsEntry("call-1", "database timeout");
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("Tool queryOrder execution failed.");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo("database timeout");
     }
 
     @Test
@@ -617,10 +622,11 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
                 .isEqualTo("Failed to resolve tool queryOrder.");
-        assertThat(response.getError()).containsEntry("call-1", "missing resource");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo("missing resource");
     }
 
     @Test
@@ -639,7 +645,8 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getError()).containsEntry("call-1", "Tool does not exist.");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo("Tool does not exist.");
     }
 
     @Test
@@ -653,8 +660,10 @@ public class ToolCallActionTest {
                 .containsExactly("tool-call:call-1", "tool-call:call-2");
         assertThat(ctx.durableExecuteIds).isEmpty();
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
-        assertThat(response.getResponses().get("call-2").getText()).isEqualTo("tenant-1:order-2");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("tenant-1:order-1");
+        assertThat(ChatFixtures.responseFor(response, "call-2").getText())
+                .isEqualTo("tenant-1:order-2");
     }
 
     /** An async-capable tool with an ordinary name: dispatch must not depend on subagent names. */
@@ -702,8 +711,10 @@ public class ToolCallActionTest {
         assertThat(ctx.durableExecuteAsyncIds).containsExactly("tool-call:call-2");
         assertThat(ctx.durableExecuteIds).isEmpty();
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("async-result");
-        assertThat(response.getResponses().get("call-2").getText()).isEqualTo("tenant-1:order-2");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("async-result");
+        assertThat(ChatFixtures.responseFor(response, "call-2").getText())
+                .isEqualTo("tenant-1:order-2");
     }
 
     @Test
@@ -724,7 +735,8 @@ public class ToolCallActionTest {
         assertThat(ctx.durableExecuteAsyncIds).isEmpty();
         assertThat(ctx.gatherIds).isEmpty();
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("async-result");
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("async-result");
     }
 
     @Test
@@ -788,8 +800,9 @@ public class ToolCallActionTest {
 
         assertThat(ctx.gatherIds).containsExactly(List.of("tool-call:call-1", "tool-call:call-2"));
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("missing-call", false);
-        assertThat(response.getError()).containsEntry("missing-call", "missing resource");
+        assertThat(ChatFixtures.responseFor(response, "missing-call").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "missing-call").getError())
+                .isEqualTo("missing resource");
     }
 
     @Test
@@ -804,12 +817,12 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder", "call-1", "call-2"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("ok");
-        assertThat(response.getSuccess()).containsEntry("call-2", false);
-        assertThat(response.getResponses().get("call-2").getError())
-                .isEqualTo("Tool queryOrder execution failed: boom");
-        assertThat(response.getError()).containsEntry("call-2", "boom");
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText()).isEqualTo("ok");
+        assertThat(ChatFixtures.responseFor(response, "call-2").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-2").getText())
+                .isEqualTo("Tool queryOrder execution failed.");
+        assertThat(ChatFixtures.responseFor(response, "call-2").getError()).isEqualTo("boom");
     }
 
     @Test
@@ -830,10 +843,12 @@ public class ToolCallActionTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder", "call-1", "call-2"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getSuccess()).containsEntry("call-2", false);
-        assertThat(response.getError()).containsEntry("call-1", "persist failed");
-        assertThat(response.getError()).containsEntry("call-2", "persist failed");
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-2").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getError())
+                .isEqualTo("persist failed");
+        assertThat(ChatFixtures.responseFor(response, "call-2").getError())
+                .isEqualTo("persist failed");
     }
 
     @Test
@@ -976,8 +991,340 @@ public class ToolCallActionTest {
         FakeRunnerContext ctx = new FakeRunnerContext();
         ToolCallAction.processToolRequest(restored, ctx);
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getResponses().get("call-1").isSuccess()).isTrue();
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
+        assertThat(ChatFixtures.responseFor(response, "call-1").getText())
+                .isEqualTo("tenant-1:order-1");
+    }
+
+    /** Returns a response that already carries another call's identity. */
+    static class StampedTool extends Tool {
+        StampedTool() {
+            super(new ToolMetadata("stamped", "Stamped.", "{}"));
+        }
+
+        @Override
+        public ToolType getToolType() {
+            return ToolType.FUNCTION;
+        }
+
+        @Override
+        public ToolResponse call(ToolParameters parameters) {
+            return ToolResponse.text("stamped").withCall("other-id", "other-tool");
+        }
+    }
+
+    static class NullTool extends Tool {
+        NullTool() {
+            super(new ToolMetadata("nullTool", "Null.", "{}"));
+        }
+
+        @Override
+        public ToolType getToolType() {
+            return ToolType.FUNCTION;
+        }
+
+        @Override
+        public ToolResponse call(ToolParameters parameters) {
+            return null;
+        }
+    }
+
+    public static String explode(@ToolParam(name = "orderId") String orderId) {
+        throw new IllegalStateException("db down: secret-reason");
+    }
+
+    /** Resolves one tool per name, remembers what the durable boundary stored. */
+    static class MixedContext extends FakeRunnerContext {
+        final List<ToolResponse> stored = new ArrayList<>();
+
+        @Override
+        public Resource getResource(String name, ResourceType type) throws Exception {
+            if (type == ResourceType.CHAT_MODEL) {
+                return ChatFixtures.modelWithCallables(
+                        "queryOrder", "absent", "failing", "stamped", "nullTool");
+            }
+            switch (name) {
+                case "absent":
+                    throw new RuntimeException("missing resource");
+                case "failing":
+                    return new FailingTool();
+                case "stamped":
+                    return new StampedTool();
+                case "nullTool":
+                    return new NullTool();
+                default:
+                    return super.getResource(name, type);
+            }
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T durableExecute(DurableCallable<T> callable) throws Exception {
+            T value = super.durableExecute(callable);
+            stored.add((ToolResponse) value);
+            return value;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable) {
+            return new TestDurableFuture<>(
+                    callable.getId(),
+                    () -> {
+                        T value = callable.call();
+                        stored.add((ToolResponse) value);
+                        return value;
+                    });
+        }
+    }
+
+    private static MixedContext mixedContext(String mode) {
+        MixedContext ctx = new MixedContext();
+        switch (mode) {
+            case "sync":
+                return (MixedContext) ctx.withToolCallAsync(false);
+            case "serial":
+                return (MixedContext) ctx.withToolCallParallelism(1);
+            default:
+                return (MixedContext) ctx.withToolCallParallelism(4);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sync", "serial", "parallel"})
+    void aMixedBatchAnswersEveryCallAtItsOwnPositionWithTheRequestsIdentity(String mode)
+            throws Exception {
+        MixedContext ctx = mixedContext(mode);
+
+        ToolCallAction.processToolRequest(
+                ChatFixtures.request(
+                        "model",
+                        List.of(
+                                toolCall("queryOrder", "c-ok1", "order-1"),
+                                toolCall("absent", "c-missing", "order-2"),
+                                toolCall("failing", "c-throws", "order-3"),
+                                toolCall("stamped", "c-stamped", "order-4"),
+                                toolCall("nullTool", "c-null", "order-5"),
+                                toolCall("queryOrder", "c-ok2", "order-6"))),
+                ctx);
+
+        ToolResponseEvent event = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
+        assertThat(event.getResponses())
+                .extracting(
+                        ToolResponse::getCallId, ToolResponse::getToolName, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("c-ok1", "queryOrder", true),
+                        tuple("c-missing", "absent", false),
+                        tuple("c-throws", "failing", false),
+                        tuple("c-stamped", "stamped", true),
+                        tuple("c-null", "nullTool", false),
+                        tuple("c-ok2", "queryOrder", true));
+        assertThat(event.getResponses())
+                .extracting(ToolResponse::getText)
+                .containsExactly(
+                        "tenant-1:order-1",
+                        "Failed to resolve tool absent.",
+                        "Tool failing execution failed.",
+                        "stamped",
+                        "Tool nullTool execution failed.",
+                        "tenant-1:order-6");
+        assertThat(event.getResponses())
+                .extracting(ToolResponse::getError)
+                .containsExactly(
+                        null,
+                        "missing resource",
+                        "database timeout",
+                        null,
+                        ToolResultUtils.NULL_RESPONSE_MESSAGE,
+                        null);
+        // The identity is added after the durable boundary, so what a tool stores never gets it.
+        assertThat(ctx.stored)
+                .filteredOn(response -> response != null && !response.getText().equals("stamped"))
+                .isNotEmpty()
+                .allSatisfy(
+                        response -> {
+                            assertThat(response.getCallId()).isNull();
+                            assertThat(response.getToolName()).isNull();
+                        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sync", "serial", "parallel"})
+    void aReplayedStoredResultWithoutIdentityIsIdentifiedAgainWithoutRunningTheTool(String mode)
+            throws Exception {
+        ToolResponse stored = ToolResponse.text("stored");
+        FakeRunnerContext ctx =
+                new FakeRunnerContext() {
+                    @Override
+                    @SuppressWarnings("unchecked")
+                    public <T> T durableExecute(DurableCallable<T> callable) {
+                        return (T) stored;
+                    }
+
+                    @Override
+                    @SuppressWarnings("unchecked")
+                    public <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable) {
+                        return new TestDurableFuture<>(callable.getId(), () -> (T) stored);
+                    }
+                };
+        if (mode.equals("sync")) {
+            ctx.withToolCallAsync(false);
+        } else {
+            ctx.withToolCallParallelism(mode.equals("serial") ? 1 : 4);
+        }
+
+        ToolCallAction.processToolRequest(toolRequest("queryOrder", "call-1", "call-2"), ctx);
+
+        ToolResponseEvent event = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
+        assertThat(event.getResponses())
+                .extracting(
+                        ToolResponse::getCallId, ToolResponse::getToolName, ToolResponse::getText)
+                .containsExactly(
+                        tuple("call-1", "queryOrder", "stored"),
+                        tuple("call-2", "queryOrder", "stored"));
+        assertThat(stored.getCallId()).isNull();
+        assertThat(stored.getToolName()).isNull();
+    }
+
+    private static FakeRunnerContext explodingToolContext(boolean withPostHook) {
+        return new FakeRunnerContext() {
+            @Override
+            public Resource getResource(String name, ResourceType type) throws Exception {
+                if (type == ResourceType.CHAT_MODEL) {
+                    return ChatFixtures.modelWithCallables("explode");
+                }
+                Tool tool =
+                        FunctionTool.fromSerialized(
+                                new ToolMetadata("explode", "Explode.", "{}"),
+                                new JavaFunction(
+                                        ToolCallActionTest.class,
+                                        "explode",
+                                        new Class[] {String.class}),
+                                Map.of());
+                return withPostHook ? new HookedTool(tool, List.of(), List.of(ctx -> ctx)) : tool;
+            }
+        };
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFunctionToolExceptionShowsTheModelOnlyThatTheCallFailed(boolean withPostHook)
+            throws Exception {
+        FakeRunnerContext ctx = explodingToolContext(withPostHook);
+
+        ToolCallAction.processToolRequest(
+                ChatFixtures.request("model", List.of(toolCall("explode", "call-1", "order-1"))),
+                ctx);
+
+        ToolResponse response =
+                ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getResponses().get(0);
+        assertThat(response.isError()).isTrue();
+        assertThat(response.getText()).isEqualTo("Tool explode execution failed.");
+        assertThat(response.getError()).isEqualTo("db down: secret-reason");
+    }
+
+    @Test
+    void aHookRejectionShowsTheModelOnlyThatTheCallFailed() throws Exception {
+        FakeRunnerContext ctx =
+                new FakeRunnerContext() {
+                    @Override
+                    public Resource getResource(String name, ResourceType type) throws Exception {
+                        if (type == ResourceType.CHAT_MODEL) {
+                            return ChatFixtures.modelWithCallables("queryOrder");
+                        }
+                        return new HookedTool(
+                                new FailingTool(),
+                                List.of(c -> c.rejectToolCall("policy: no deletes")),
+                                List.of());
+                    }
+                };
+
+        ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
+
+        ToolResponse response =
+                ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getResponses().get(0);
+        assertThat(response.getText()).isEqualTo("Tool queryOrder execution failed.");
+        assertThat(response.getError()).contains("policy: no deletes");
+    }
+
+    @Test
+    void aPostHookThatClearsTheBlocksOfAFailedResponseFailsOnlyThatCall() throws Exception {
+        FakeRunnerContext ctx =
+                new FakeRunnerContext() {
+                    @Override
+                    public Resource getResource(String name, ResourceType type) throws Exception {
+                        if (type == ResourceType.CHAT_MODEL) {
+                            return ChatFixtures.modelWithCallables("queryOrder", "failing");
+                        }
+                        if (name.equals("failing")) {
+                            return new HookedTool(
+                                    new FailingToolReturningError(),
+                                    List.of(),
+                                    List.of(
+                                            c -> {
+                                                c.setResult(c.getResult().withBlocks(List.of()));
+                                                return c;
+                                            }));
+                        }
+                        return super.getResource(name, type);
+                    }
+                }.withToolCallParallelism(4);
+
+        ToolCallAction.processToolRequest(
+                ChatFixtures.request(
+                        "model",
+                        List.of(
+                                toolCall("failing", "c-bad", "order-1"),
+                                toolCall("queryOrder", "c-ok", "order-2"))),
+                ctx);
+
+        ToolResponseEvent event = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
+        assertThat(event.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("c-bad", false), tuple("c-ok", true));
+        assertThat(event.getResponses().get(0).getText())
+                .isEqualTo("Tool failing execution failed.");
+        assertThat(event.getResponses().get(0).getError()).contains("Hook failed for tool");
+    }
+
+    @Test
+    void aNullResultFromAToolWithPostHooksIsReportedAsNull() throws Exception {
+        FakeRunnerContext ctx =
+                new FakeRunnerContext() {
+                    @Override
+                    public Resource getResource(String name, ResourceType type) throws Exception {
+                        if (type == ResourceType.CHAT_MODEL) {
+                            return ChatFixtures.modelWithCallables("nullTool");
+                        }
+                        return new HookedTool(new NullTool(), List.of(), List.of(c -> c));
+                    }
+                };
+
+        ToolCallAction.processToolRequest(
+                ChatFixtures.request("model", List.of(toolCall("nullTool", "call-1", "order-1"))),
+                ctx);
+
+        ToolResponse response =
+                ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getResponses().get(0);
+        assertThat(response.getText()).isEqualTo("Tool nullTool execution failed.");
+        assertThat(response.getError()).isEqualTo(ToolResultUtils.NULL_RESPONSE_MESSAGE);
+    }
+
+    /** Returns a failed response, as a tool reporting its own failure does. */
+    static class FailingToolReturningError extends Tool {
+        FailingToolReturningError() {
+            super(new ToolMetadata("failing", "Fails.", "{}"));
+        }
+
+        @Override
+        public ToolType getToolType() {
+            return ToolType.FUNCTION;
+        }
+
+        @Override
+        public ToolResponse call(ToolParameters parameters) {
+            return ToolResponse.error("tool says no");
+        }
     }
 
     private static ToolRequestEvent toolRequest(String toolName) {

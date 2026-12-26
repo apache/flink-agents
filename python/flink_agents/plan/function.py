@@ -360,10 +360,7 @@ def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
     response = to_tool_response(result)
     return {
         _TOOL_RESULT_MARKER: "response",
-        "success": response.is_success(),
         "error": response.error_message,
-        "execution_time_ms": response.execution_time_ms,
-        "tool_name": response.tool_name,
         "blocks": [block.model_dump(mode="json") for block in response.blocks],
         "metadata": response.metadata,
     }

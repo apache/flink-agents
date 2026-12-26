@@ -307,7 +307,7 @@ class ToolResultBlock(BaseModel):
     """The model-facing result of a call, containing ordered text and media.
 
     Reasoning, tool calls, and nested tool results are excluded from its content.
-    Execution data belongs to ToolResponse.
+    Diagnostics and application metadata remain in ToolResponse.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)

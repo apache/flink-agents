@@ -36,6 +36,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -50,6 +51,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +62,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Tool requests that an application sends without a chat (issue #1694), through the real operator,
@@ -130,6 +133,12 @@ public class StandaloneToolRequestTest {
         throw new IllegalStateException("boom failed");
     }
 
+    private static Map<String, Object> args(String value) {
+        Map<String, Object> input = new HashMap<>();
+        input.put("value", value);
+        return input;
+    }
+
     private static ToolRequestEvent direct(String tool) {
         Map<String, Object> input = new HashMap<>();
         input.put("value", "direct");
@@ -145,6 +154,33 @@ public class StandaloneToolRequestTest {
             case "failing":
                 ctx.sendEvent(direct("boom"));
                 break;
+            case "batch":
+                ctx.sendEvent(
+                        new ToolRequestEvent(
+                                List.of(
+                                        new ToolCallBlock("b1", "echo", args("one")),
+                                        new ToolCallBlock("b2", "absent", args("two")),
+                                        new ToolCallBlock("b3", "boom", args("three")),
+                                        new ToolCallBlock("b4", "echo", args("four")))));
+                break;
+            case "app":
+                ctx.sendEvent(
+                        new ToolResponseEvent(
+                                UUID.randomUUID(),
+                                Collections.unmodifiableList(
+                                        new ArrayList<>(
+                                                List.of(
+                                                        ToolResponse.text("a")
+                                                                .withMetadata(
+                                                                        Collections.unmodifiableMap(
+                                                                                new HashMap<>(
+                                                                                        Map.of(
+                                                                                                "k",
+                                                                                                "v"))))
+                                                                .withCall("a1", "t"),
+                                                        ToolResponse.error("b")
+                                                                .withCall("a2", "t"))))));
+                break;
             case "mixed":
                 ChatRequestEvent request =
                         new ChatRequestEvent("model", List.of(ChatMessage.user("tool")));
@@ -158,12 +194,7 @@ public class StandaloneToolRequestTest {
                 ctx.sendEvent(
                         new ToolResponseEvent(
                                         foreignToolRequestId,
-                                        Map.of(
-                                                "c",
-                                                org.apache.flink.agents.api.tools.ToolResponse.text(
-                                                        "x")),
-                                        Map.of("c", true),
-                                        Map.of())
+                                        List.of(ToolResponse.text("x").withCall("c", "tool")))
                                 .withChatRequestId(foreignChatRequestId));
                 break;
             default:
@@ -177,9 +208,9 @@ public class StandaloneToolRequestTest {
         RESPONSES.add(response);
         String source = response.getChatRequestId() == null ? "direct" : "chat";
         String text =
-                response.getResponses().values().iterator().next().isSuccess()
-                        ? response.getResponses().values().iterator().next().getText()
-                        : "failed:" + response.getError().values().iterator().next();
+                response.getResponses().get(0).isSuccess()
+                        ? response.getResponses().get(0).getText()
+                        : "failed:" + response.getResponses().get(0).getError();
         ctx.sendEvent(new OutputEvent(source + ":" + text));
     }
 
@@ -258,8 +289,43 @@ public class StandaloneToolRequestTest {
         assertThat(response.getChatRequestId()).isNull();
         assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
-        assertThat(response.getResponses()).containsOnlyKeys("d1");
-        assertThat(response.getSuccess()).containsEntry("d1", true);
+        assertThat(response.getResponses()).hasSize(1);
+        assertThat(response.getResponses().get(0).isSuccess()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMixedBatchIsAnsweredInRequestOrderWithEachCallsOwnFailure(boolean rocksDb)
+            throws Exception {
+        run("batch", rocksDb);
+
+        assertThat(RESPONSES).hasSize(1);
+        List<ToolResponse> responses = RESPONSES.get(0).getResponses();
+        assertThat(responses)
+                .extracting(
+                        ToolResponse::getCallId, ToolResponse::getToolName, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("b1", "echo", true),
+                        tuple("b2", "absent", false),
+                        tuple("b3", "boom", false),
+                        tuple("b4", "echo", true));
+        assertThat(responses.get(0).getText()).isEqualTo("echo:one");
+        assertThat(responses.get(2).getText()).isEqualTo("Tool boom execution failed.");
+        assertThat(responses.get(2).getError()).contains("boom failed");
+        assertThat(responses.get(3).getText()).isEqualTo("echo:four");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anApplicationBuiltResponseEventWithImmutableInputSurvivesTheOperatorState(boolean rocksDb)
+            throws Exception {
+        assertThat(run("app", rocksDb)).containsExactly("direct:a");
+
+        assertThat(RESPONSES).hasSize(1);
+        assertThat(RESPONSES.get(0).getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("a1", true), tuple("a2", false));
+        assertThat(RESPONSES.get(0).getResponses().get(0).getMetadata()).containsEntry("k", "v");
     }
 
     @Test
@@ -269,8 +335,8 @@ public class StandaloneToolRequestTest {
         assertThat(MODEL_CALLS.get()).isZero();
         assertThat(RESPONSES).hasSize(1);
         ToolResponseEvent response = RESPONSES.get(0);
-        assertThat(response.getSuccess()).containsEntry("d1", false);
-        assertThat(response.getError().get("d1").toString()).contains("boom failed");
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getError()).contains("boom failed");
         assertThat(response.getChatRequestId()).isNull();
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
     }
@@ -291,7 +357,7 @@ public class StandaloneToolRequestTest {
                 .singleElement()
                 .satisfies(
                         response ->
-                                assertThat(response.getResponses().get("d1").getText())
+                                assertThat(response.getResponses().get(0).getText())
                                         .isEqualTo("echo:direct"));
         assertThat(RESPONSES)
                 .filteredOn(response -> response.getChatRequestId() != null)

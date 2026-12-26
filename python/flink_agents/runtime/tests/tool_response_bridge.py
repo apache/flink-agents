@@ -364,8 +364,6 @@ def media_response() -> ToolResponse:
             TextBlock(text="after"),
         ],
         metadata={"binary": b"\xff\x00"},
-        execution_time_ms=7,
-        tool_name="media",
     )
 
 
@@ -379,5 +377,31 @@ def check_java_response(adapter: Any, class_name: str) -> bool:
     tool.set_java_resource_adapter(adapter)
     response = tool.call()
     assert response == media_response()
-    assert response.to_result_block("call").metadata == {}
+    assert (
+        response.model_copy(update={"call_id": "call"}).to_result_block().metadata == {}
+    )
+    return True
+
+
+def failed_response() -> ToolResponse:
+    """Return a failed response whose model-facing blocks differ from its error."""
+    return ToolResponse(
+        blocks=[TextBlock(text="model sees this")],
+        error_message="diagnostic only",
+    )
+
+
+def check_java_failed_response(adapter: Any, class_name: str) -> bool:
+    """Check a failed Java response after actual JNI conversion to Python."""
+    tool = FunctionTool(
+        func=JavaFunction(
+            qualname=class_name, method_name="failedResponse", parameter_types=[]
+        )
+    )
+    tool.set_java_resource_adapter(adapter)
+    response = tool.call()
+    assert response.is_error()
+    assert response.error_message == "diagnostic only"
+    assert response.blocks == (TextBlock(text="model sees this"),)
+    assert response == failed_response()
     return True

@@ -1160,10 +1160,7 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         sensory_memory,
         event.request_id,
         initial_request_id,
-        [
-            ChatMessage.tool(response.to_result_block(str(tool_id)))
-            for tool_id, response in event.responses.items()
-        ],
+        [ChatMessage.tool(r.to_result_block()) for r in event.responses],
     )
     if tool_request_event_context is None:
         msg = (

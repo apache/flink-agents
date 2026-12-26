@@ -773,9 +773,7 @@ public class ActionStateSerdeTest {
         originalState.addEvent(
                 new ToolResponseEvent(
                         requestId,
-                        Map.of("call-1", ToolResponse.text("result")),
-                        Map.of("call-1", true),
-                        Map.of()));
+                        List.of(ToolResponse.text("result").withCall("call-1", "tool"))));
         originalState.addEvent(
                 new ContextRetrievalRequestEvent("query text", "myVectorStore").withMaxResults(5));
         originalState.addEvent(
@@ -806,7 +804,7 @@ public class ActionStateSerdeTest {
 
         ToolResponseEvent toolResponse = (ToolResponseEvent) outputEvents.get(3);
         assertEquals(requestId, toolResponse.getRequestId());
-        assertEquals("result", toolResponse.getResponses().get("call-1").getText());
+        assertEquals("result", toolResponse.getResponses().get(0).getText());
 
         ContextRetrievalResponseEvent retrievalResponse =
                 (ContextRetrievalResponseEvent) outputEvents.get(5);
@@ -830,16 +828,12 @@ public class ActionStateSerdeTest {
         originalState.addEvent(
                 new ToolResponseEvent(
                                 requestId,
-                                Map.of("call-1", ToolResponse.text("result")),
-                                Map.of("call-1", true),
-                                Map.of())
+                                List.of(ToolResponse.text("result").withCall("call-1", "tool")))
                         .withChatRequestId(chatRequestId));
         originalState.addEvent(
                 new ToolResponseEvent(
                         requestId,
-                        Map.of("call-1", ToolResponse.text("result")),
-                        Map.of("call-1", true),
-                        Map.of()));
+                        List.of(ToolResponse.text("result").withCall("call-1", "tool"))));
         originalState.addEvent(
                 new ToolRequestEvent("myModel", List.of(call))
                         .withChatRequestId(chatRequestId)

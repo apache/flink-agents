@@ -86,7 +86,12 @@ from flink_agents.integrations.mcp.auth import (
     CustomAuth,
     MCPAuth,
 )
-from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
+from flink_agents.integrations.mcp.mcp import (
+    _EXCEPTION_GROUP_TYPES,
+    MCPPrompt,
+    MCPServer,
+    MCPTool,
+)
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
@@ -922,6 +927,74 @@ def test_mcp_protocol_error_maps_to_tool_failure() -> None:
     assert "business failure" in response.error_message
 
 
+def _lookup_tool(endpoint: str) -> MCPTool:
+    return MCPTool(
+        metadata=ToolMetadata(
+            name="lookup",
+            description="Lookup a value.",
+            args_schema={"type": "object", "properties": {}},
+        ),
+        mcp_server=MCPServer(endpoint=endpoint, max_retries=0),
+    )
+
+
+def test_error_reported_by_a_real_server_reaches_the_model(mcp_endpoint: str) -> None:
+    # The test server has no such tool, which it reports as an error result.
+    response = _lookup_tool(mcp_endpoint).call()
+
+    assert response == ToolResponse.error(
+        "Error calling MCP tool 'lookup': "
+        "MCP tool 'lookup' returned an error: Unknown tool: lookup"
+    )
+
+
+def test_connection_failure_hides_the_reason_from_the_model() -> None:
+    with socket.socket() as sock:
+        # Bound but not listening, so the connection is refused.
+        sock.bind(("127.0.0.1", 0))
+        response = _lookup_tool(f"http://127.0.0.1:{sock.getsockname()[1]}/mcp").call()
+
+    assert response == ToolResponse(
+        blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
+        error_message="All connection attempts failed",
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (McpError(ErrorData(code=-32602, message="bad cursor")), "bad cursor"),
+        (RuntimeError("session lost"), "session lost"),
+        (TimeoutError(), "TimeoutError"),
+        (
+            _EXCEPTION_GROUP_TYPES[0](
+                "unhandled errors",
+                [
+                    ValueError("first"),
+                    _EXCEPTION_GROUP_TYPES[0]("nested", [OSError("second")]),
+                ],
+            ),
+            "first; second",
+        ),
+    ],
+    ids=["protocol", "runtime", "no-message", "nested-group"],
+)
+def test_other_failures_hide_the_reason_from_the_model(
+    failure: Exception, reason: str
+) -> None:
+    @asynccontextmanager
+    async def get_session(server: MCPServer) -> AsyncIterator[Mock]:
+        yield Mock(call_tool=Mock(side_effect=failure))
+
+    with patch.object(MCPServer, "_get_session", get_session):
+        response = _lookup_tool("http://localhost/mcp").call()
+
+    assert response == ToolResponse(
+        blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
+        error_message=reason,
+    )
+
+
 def test_mcp_tool_success_returns_text_blocks() -> None:
     tool = MCPTool(
         metadata=ToolMetadata(
@@ -932,7 +1005,7 @@ def test_mcp_tool_success_returns_text_blocks() -> None:
         mcp_server=_ProtocolSuccessServer(endpoint="http://localhost/mcp"),
     )
 
-    assert tool.call(query="flink") == ToolResponse.text("result", tool_name="lookup")
+    assert tool.call(query="flink") == ToolResponse.text("result")
 
 
 @pytest.mark.parametrize(

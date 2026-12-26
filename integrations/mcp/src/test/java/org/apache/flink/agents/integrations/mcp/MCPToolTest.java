@@ -18,7 +18,9 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -37,6 +39,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
 import org.junit.jupiter.api.condition.JRE;
 
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -51,6 +56,8 @@ class MCPToolTest {
     private static final String IMAGE = "iVBORw0KGgo=";
     private static final String AUDIO = "UklGRiQAAABXQVZF";
     private static final String PDF = "JVBERi0xLjQK";
+    private static final TextBlock GENERIC_FAILURE =
+            new TextBlock("Error calling MCP tool 'lookup'.");
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
@@ -234,6 +241,99 @@ class MCPToolTest {
         return new MCPTool(metadata, server).call(new ToolParameters(Map.of("query", "flink")));
     }
 
+    /** Calls an MCP tool over HTTP on a server that answers every tool call with {@code answer}. */
+    private static ToolResponse callOverHttp(String answer) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        http.createContext(
+                "/mcp",
+                exchange -> {
+                    JsonNode request = mapper.readTree(exchange.getRequestBody().readAllBytes());
+                    if (!request.has("id")) {
+                        int status = "POST".equals(exchange.getRequestMethod()) ? 202 : 405;
+                        exchange.sendResponseHeaders(status, -1);
+                        exchange.close();
+                        return;
+                    }
+                    String outcome =
+                            "initialize".equals(request.get("method").asText())
+                                    ? "\"result\":{\"protocolVersion\":"
+                                            + request.at("/params/protocolVersion")
+                                            + ",\"capabilities\":{\"tools\":{}},"
+                                            + "\"serverInfo\":{\"name\":\"s\",\"version\":\"1\"}}"
+                                    : answer;
+                    byte[] body =
+                            ("{\"jsonrpc\":\"2.0\",\"id\":"
+                                            + request.get("id")
+                                            + ","
+                                            + outcome
+                                            + "}")
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                    exchange.close();
+                });
+        http.start();
+        try {
+            return callEndpoint("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp");
+        } finally {
+            http.stop(0);
+        }
+    }
+
+    private static ToolResponse callEndpoint(String endpoint) {
+        MCPServer server = MCPServer.builder(endpoint).maxRetries(0).build();
+        try {
+            return new MCPTool(new ToolMetadata("lookup", "", "{\"type\":\"object\"}"), server)
+                    .call(new ToolParameters(Map.of()));
+        } finally {
+            server.close();
+        }
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("an error result from a real server is shown to the model")
+    void serverErrorResultReachesTheModel() throws Exception {
+        ToolResponse response =
+                callOverHttp(
+                        "\"result\":{\"isError\":true,"
+                                + "\"content\":[{\"type\":\"text\",\"text\":\"no such item\"}]}");
+
+        assertThat(response)
+                .isEqualTo(
+                        ToolResponse.error(
+                                "Error calling MCP tool 'lookup': "
+                                        + "MCP tool 'lookup' returned an error: no such item"));
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("a JSON-RPC error is kept from the model")
+    void protocolErrorHidesTheReasonFromTheModel() throws Exception {
+        ToolResponse response =
+                callOverHttp("\"error\":{\"code\":-32603,\"message\":\"database down\"}");
+
+        assertThat(response.getBlocks()).containsExactly(GENERIC_FAILURE);
+        assertThat(response.getError()).contains("database down");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("a connection failure is kept from the model")
+    void connectionFailureHidesTheReasonFromTheModel() throws Exception {
+        String endpoint;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            endpoint = "http://127.0.0.1:" + socket.getLocalPort() + "/mcp";
+        }
+
+        ToolResponse response = callEndpoint(endpoint);
+
+        assertThat(response.getBlocks()).containsExactly(GENERIC_FAILURE);
+        assertThat(response.getError()).startsWith("Operation 'callTool:lookup' failed");
+    }
+
     private static McpSchema.EmbeddedResource blob(String uri, String mimeType, String data) {
         return new McpSchema.EmbeddedResource(
                 null, new McpSchema.BlobResourceContents(uri, mimeType, data));
@@ -270,8 +370,6 @@ class MCPToolTest {
                         DocumentBlock.fromBase64("application/pdf", PDF),
                         ImageBlock.fromBase64("image/png; name=chart", IMAGE),
                         new TextBlock("notes"));
-        assertThat(response.getToolName()).isEqualTo("lookup");
-        assertThat(response.getExecutionTimeMs()).isNotNegative();
     }
 
     @Test
@@ -305,6 +403,7 @@ class MCPToolTest {
                 .isEqualTo(
                         "Error calling MCP tool 'lookup': "
                                 + "MCP tool 'lookup' returned an error: business failure");
+        assertThat(response.getBlocks()).containsExactly(new TextBlock(response.getError()));
     }
 
     @Test
@@ -318,11 +417,9 @@ class MCPToolTest {
 
         ToolResponse response = callWithResult(result);
 
-        assertThat(response.isError()).isTrue();
+        assertThat(response.getBlocks()).containsExactly(GENERIC_FAILURE);
         assertThat(response.getError())
-                .isEqualTo(
-                        "Error calling MCP tool 'lookup': "
-                                + "An embedded MCP blob resource has no media type (mimeType).");
+                .isEqualTo("An embedded MCP blob resource has no media type (mimeType).");
     }
 
     @Test
@@ -333,7 +430,9 @@ class MCPToolTest {
                 McpSchema.CallToolResult.builder()
                         .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
                         .build();
-        ChatMessage message = ChatMessage.tool(callWithResult(result).toResultBlock("call-1"));
+        ChatMessage message =
+                ChatMessage.tool(
+                        callWithResult(result).withCall("call-1", "lookup").toResultBlock());
 
         assertThatThrownBy(
                         () ->

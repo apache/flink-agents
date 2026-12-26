@@ -245,9 +245,10 @@ on successful and failed `ChatResponseEvent` and `DecisionResponseEvent` payload
 Omitting any of these fields causes reconstruction to fail, even when the
 constructor would use the default limit of 3 or zero retries and wait time.
 
-If you pass previously serialized Java `ToolResponseEvent` payloads to
-`Event.fromJson` or `Event.from_json`, remove the legacy `timestamp` attribute.
-Both readers reject unknown attributes. The event's source timestamp is separate.
+`ToolResponseEvent.responses` is a list with one entry per requested call, in request
+order. Each entry has `call_id`, `tool_name`, `blocks`, `metadata`, and `error`, which is
+null when the call succeeded. `Event.fromJson` and `Event.from_json` reject earlier
+payloads that used maps keyed by call ID, and any unknown attribute.
 
 ### Restoring Typed Values
 

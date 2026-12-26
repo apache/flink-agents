@@ -35,6 +35,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from flink_agents.api.chat_message import TextBlock
 from flink_agents.api.tools import ToolResponse
 
 
@@ -61,6 +62,26 @@ def to_tool_response(value: Any) -> ToolResponse:
     except (TypeError, ValueError):
         text = str(value)
     return ToolResponse.text(text)
+
+
+def tool_execution_failure(
+    tool_name: str | None, failure: BaseException
+) -> ToolResponse:
+    """Describe an exception the framework caught while preparing or running a tool.
+
+    The model sees only that the call failed. The reason stays in the application
+    diagnostic.
+    """
+    subject = "Tool" if tool_name is None else f"Tool `{tool_name}`"
+    return failed_response(f"{subject} execute failed.", failure)
+
+
+def failed_response(model_text: str, failure: BaseException) -> ToolResponse:
+    """Pair model-facing text with an exception kept as the application diagnostic."""
+    return ToolResponse(
+        blocks=[TextBlock(text=model_text)],
+        error_message=str(failure) or type(failure).__name__,
+    )
 
 
 def _tool_result_json_default(value: Any) -> str:

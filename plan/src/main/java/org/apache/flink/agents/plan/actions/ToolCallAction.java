@@ -19,6 +19,7 @@ package org.apache.flink.agents.plan.actions;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.configuration.ConfigOption;
@@ -48,11 +49,13 @@ import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
+import org.apache.flink.agents.plan.utils.ToolResultUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -85,35 +88,29 @@ public class ToolCallAction {
         int toolCallParallelism =
                 ctx.getConfig().get(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM);
 
-        Map<String, Boolean> success = new HashMap<>();
-        Map<String, String> error = new HashMap<>();
-        Map<String, ToolResponse> responses = new HashMap<>();
-        List<ToolCallExecution> executions =
-                buildToolCallExecutions(toolRequest, ctx, success, error, responses);
+        // One slot per call, so request order does not depend on when a call completes or fails.
+        ToolResponse[] responses = new ToolResponse[toolRequest.getToolCalls().size()];
+        List<ToolCallExecution> executions = buildToolCallExecutions(toolRequest, ctx, responses);
 
         // executeParallel/executeSequentially let cancellation propagate rather than
         // recording it as a tool error, so a cancellation here skips sendEvent below entirely:
         // no ToolResponseEvent goes out, no further chat call gets driven off a cancelled tool
         // call, and the action is never persisted as completed on the back of it.
         if (toolCallAsync && toolCallParallelism > 1 && executions.size() > 1) {
-            executeParallel(executions, ctx, success, error, responses);
+            executeParallel(executions, ctx, responses);
         } else {
-            executeSequentially(executions, ctx, success, error, responses);
+            executeSequentially(executions, ctx, responses);
         }
 
         ctx.sendEvent(
-                new ToolResponseEvent(toolRequest.getId(), responses, success, error)
+                new ToolResponseEvent(toolRequest.getId(), Arrays.asList(responses))
                         .withUserContext(toolRequest.getUserContext())
                         .withChatRequestId(toolRequest.getChatRequestId()));
     }
 
     @SuppressWarnings("unchecked")
     private static List<ToolCallExecution> buildToolCallExecutions(
-            ToolRequestEvent toolRequest,
-            RunnerContext ctx,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses)
+            ToolRequestEvent toolRequest, RunnerContext ctx, ToolResponse[] responses)
             throws Exception {
         List<ToolCallExecution> executions = new ArrayList<>();
         Set<String> allowedToolNames = null;
@@ -125,7 +122,9 @@ public class ToolCallAction {
         } else if (toolRequest.getChatRequestId() != null) {
             throw new IllegalArgumentException("A chat tool request requires a model.");
         }
-        for (ToolCallBlock toolCall : toolRequest.getToolCalls()) {
+        List<ToolCallBlock> toolCalls = toolRequest.getToolCalls();
+        for (int index = 0; index < toolCalls.size(); index++) {
+            ToolCallBlock toolCall = toolCalls.get(index);
             String id = toolCall.getCallId();
             String name = toolCall.getName();
             Map<String, Object> arguments = toolCall.getInput();
@@ -182,22 +181,24 @@ public class ToolCallAction {
                         preparationError != null
                                 ? preparationError
                                 : new IllegalArgumentException("Tool does not exist.");
-                String diagnosticError = failure.getMessage();
-                if (diagnosticError == null && tool == null) {
-                    diagnosticError = "Tool does not exist.";
+                ToolResponse response;
+                if (!enabled) {
+                    response = ToolResponse.error(failure);
+                } else if (unresolved) {
+                    String diagnostic = failure.getMessage();
+                    TextBlock modelText =
+                            new TextBlock(String.format("Failed to resolve tool %s.", name));
+                    response =
+                            ToolResponse.error(
+                                            diagnostic == null
+                                                    ? "Tool does not exist."
+                                                    : diagnostic)
+                                    .withBlocks(List.of(modelText));
+                } else {
+                    // The model needs the reason to correct a delegation, but not a tool failure.
+                    response = ToolResultUtils.executionFailure(name, failure, subagent);
                 }
-                recordInlineResponse(
-                        id,
-                        ToolResponse.error(
-                                !enabled
-                                        ? diagnosticError
-                                        : tool == null
-                                                ? String.format("Failed to resolve tool %s.", name)
-                                                : failureMessage(name, failure)),
-                        diagnosticError,
-                        success,
-                        error,
-                        responses);
+                responses[index] = response.withCall(id, name);
                 ExecutionReporters.failed(
                         ctx,
                         traceExecutionId,
@@ -211,6 +212,7 @@ public class ToolCallAction {
 
             executions.add(
                     new ToolCallExecution(
+                            index,
                             id,
                             traceExecutionId,
                             reportEntityType,
@@ -260,11 +262,7 @@ public class ToolCallAction {
     }
 
     private static void executeParallel(
-            List<ToolCallExecution> executions,
-            RunnerContext ctx,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses)
+            List<ToolCallExecution> executions, RunnerContext ctx, ToolResponse[] responses)
             throws Exception {
         List<ToolCallExecution> prepared = new ArrayList<>();
         List<AsyncFuture<ToolResponse>> futures = new ArrayList<>();
@@ -278,7 +276,7 @@ public class ToolCallAction {
                     cancelPrepared(prepared, e);
                 }
                 rethrowFrameworkFaultOrCancellation(e);
-                recordExecutionException(execution, e, success, error, responses);
+                recordExecutionException(execution, e, responses);
                 reportExecution(execution, ctx, Outcome.failure(e), null, Instant.now());
             } catch (Error e) {
                 cancelPrepared(prepared, e);
@@ -292,7 +290,7 @@ public class ToolCallAction {
             outcomes = ctx.gather(futures).await();
             resultObservedAt = Instant.now();
             for (int i = 0; i < outcomes.size(); i++) {
-                recordOutcome(prepared.get(i), outcomes.get(i), success, error, responses);
+                recordOutcome(prepared.get(i), outcomes.get(i), responses);
             }
         } catch (Exception e) {
             cancelPrepared(prepared, e);
@@ -305,7 +303,7 @@ public class ToolCallAction {
                 throw fatalError;
             }
             for (ToolCallExecution execution : prepared) {
-                recordExecutionException(execution, e, success, error, responses);
+                recordExecutionException(execution, e, responses);
             }
         } catch (Error e) {
             cancelPrepared(prepared, e);
@@ -337,11 +335,7 @@ public class ToolCallAction {
     }
 
     private static void executeSequentially(
-            List<ToolCallExecution> executions,
-            RunnerContext ctx,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses)
+            List<ToolCallExecution> executions, RunnerContext ctx, ToolResponse[] responses)
             throws Exception {
         for (ToolCallExecution execution : executions) {
             Outcome<ToolResponse> outcome = null;
@@ -351,14 +345,14 @@ public class ToolCallAction {
                 ToolResponse response = createCallFuture(execution, ctx).await();
                 resultObservedAt = Instant.now();
                 outcome = Outcome.success(response);
-                recordToolResponse(execution.id, response, success, error, responses);
+                recordToolResponse(execution, response, responses);
             } catch (Exception e) {
                 rethrowFrameworkFaultOrCancellation(e);
                 if (resultObservedAt == null) {
                     resultObservedAt = Instant.now();
                 }
                 outcome = Outcome.failure(e);
-                recordExecutionException(execution, e, success, error, responses);
+                recordExecutionException(execution, e, responses);
             } catch (Error e) {
                 if (resultObservedAt == null) {
                     resultObservedAt = Instant.now();
@@ -382,17 +376,13 @@ public class ToolCallAction {
     }
 
     private static void recordOutcome(
-            ToolCallExecution execution,
-            Outcome<ToolResponse> outcome,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses)
+            ToolCallExecution execution, Outcome<ToolResponse> outcome, ToolResponse[] responses)
             throws Exception {
         if (outcome.isFailure()) {
             rethrowFrameworkFaultOrCancellation(outcome.getError());
-            recordExecutionException(execution, outcome.getError(), success, error, responses);
+            recordExecutionException(execution, outcome.getError(), responses);
         } else {
-            recordToolResponse(execution.id, outcome.getValue(), success, error, responses);
+            recordToolResponse(execution, outcome.getValue(), responses);
         }
     }
 
@@ -450,56 +440,39 @@ public class ToolCallAction {
 
     private static Throwable toolResponseFailure(ToolResponse response) {
         if (response == null) {
-            return new IllegalStateException("Tool returned a null response.");
+            return nullResponseFailure();
         }
         return response.isError() ? new RuntimeException(response.getError()) : null;
     }
 
-    private static void recordInlineResponse(
-            String id,
-            ToolResponse response,
-            String diagnosticError,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses) {
-        recordToolResponse(id, response, success, error, responses);
-        if (diagnosticError != null) {
-            error.put(id, diagnosticError);
-        }
+    private static IllegalStateException nullResponseFailure() {
+        return new IllegalStateException(ToolResultUtils.NULL_RESPONSE_MESSAGE);
     }
 
     private static void recordExecutionException(
-            ToolCallExecution execution,
-            Exception exception,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses) {
+            ToolCallExecution execution, Exception exception, ToolResponse[] responses) {
         UncapturableException.rethrowIfPresent(exception);
-        success.put(execution.id, false);
-        responses.put(execution.id, ToolResponse.error(failureMessage(execution.name, exception)));
-        error.put(execution.id, exception.getMessage());
+        recordToolResponse(
+                execution,
+                ToolResultUtils.executionFailure(
+                        execution.name,
+                        exception,
+                        ExecutionReporter.EntityTypes.SUBAGENT.equals(execution.reportEntityType)),
+                responses);
     }
 
-    private static String failureMessage(String name, Exception failure) {
-        String prefix = "Tool " + name + " execution failed";
-        String reason = failure.getMessage();
-        return reason == null || reason.isBlank() ? prefix + "." : prefix + ": " + reason;
-    }
-
+    /** Identify the response only here, so tools and stored durable results stay unaware of it. */
     private static void recordToolResponse(
-            String id,
-            ToolResponse response,
-            Map<String, Boolean> success,
-            Map<String, String> error,
-            Map<String, ToolResponse> responses) {
-        success.put(id, response.isSuccess());
-        responses.put(id, response);
-        if (!response.isSuccess() && response.getError() != null) {
-            error.put(id, response.getError());
+            ToolCallExecution execution, ToolResponse response, ToolResponse[] responses) {
+        if (response == null) {
+            recordExecutionException(execution, nullResponseFailure(), responses);
+            return;
         }
+        responses[execution.index] = response.withCall(execution.id, execution.name);
     }
 
     private static final class ToolCallExecution {
+        private final int index;
         private final String id;
         private final String traceExecutionId;
         private final String reportEntityType;
@@ -511,6 +484,7 @@ public class ToolCallAction {
         private final ToolCallContext callContext;
 
         private ToolCallExecution(
+                int index,
                 String id,
                 String traceExecutionId,
                 String reportEntityType,
@@ -520,6 +494,7 @@ public class ToolCallAction {
                 ToolParameters parameters,
                 Map<String, Object> entityMetadata,
                 ToolCallContext callContext) {
+            this.index = index;
             this.id = id;
             this.traceExecutionId = traceExecutionId;
             this.reportEntityType = reportEntityType;

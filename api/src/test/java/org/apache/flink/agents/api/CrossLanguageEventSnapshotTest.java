@@ -64,7 +64,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -85,9 +84,8 @@ class CrossLanguageEventSnapshotTest {
     private static final UUID FIXED_CHAT_REQUEST_ID =
             UUID.fromString("00000000-0000-0000-0000-000000000003");
     private static final String FIXED_TOOL_CALL_ID = "call_aaaa";
-    private static final String FIXED_TOOL_CALL_ID_NUMERIC = "call_bbbb";
-    private static final String FIXED_TOOL_CALL_ID_BOOL = "call_cccc";
-    private static final String FIXED_TOOL_CALL_ID_FAILED = "call_dddd";
+    private static final String FIXED_TOOL_CALL_ID_FAILED = "call_bbbb";
+    private static final String FIXED_TOOL_NAME = "get_weather";
     private static final String FIXED_TOOL_FAILURE_TEXT = "Tool `get_weather` execute failed.";
     private static final String FIXED_TOOL_ERROR = "ValueError: boom";
     private static final String MEMORY_REF_ATTACHMENT_EVENT_TYPE = "_memory_ref_attachment_event";
@@ -585,11 +583,19 @@ class CrossLanguageEventSnapshotTest {
     // ── ToolResponseEvent ──────────────────────────────────────────────────
 
     private static ToolResponseEvent buildToolResponseEvent() {
+        // The model-facing text and the diagnostic differ, so swapping them cannot go unnoticed.
+        ToolResponse failed =
+                ToolResponse.error(FIXED_TOOL_ERROR)
+                        .withBlocks(List.of(new TextBlock(FIXED_TOOL_FAILURE_TEXT)));
         Map<String, Object> attrs = new LinkedHashMap<>();
         attrs.put("request_id", FIXED_REQUEST_ID);
-        attrs.put("responses", Map.of(FIXED_TOOL_CALL_ID, ToolResponse.text("pong")));
-        attrs.put("success", Map.of(FIXED_TOOL_CALL_ID, true));
-        attrs.put("error", new HashMap<String, String>());
+        attrs.put(
+                "responses",
+                List.of(
+                        failed.withCall(FIXED_TOOL_CALL_ID_FAILED, FIXED_TOOL_NAME),
+                        ToolResponse.text("pong")
+                                .withMetadata(Map.of("station", "s-1"))
+                                .withCall(FIXED_TOOL_CALL_ID, FIXED_TOOL_NAME)));
         return new ToolResponseEvent(FIXED_EVENT_ID, attrs);
     }
 
@@ -629,75 +635,34 @@ class CrossLanguageEventSnapshotTest {
 
         assertEquals(FIXED_CHAT_REQUEST_ID, typed.getChatRequestId());
         assertEquals(FIXED_REQUEST_ID, typed.getRequestId());
-        assertEquals("pong", typed.getResponses().get(FIXED_TOOL_CALL_ID).getText());
+        assertEquals(buildToolResponseEvent().getResponses(), typed.getResponses());
     }
 
     @Test
-    void pythonToolResponseEventRoundTripsScalarResponses() throws Exception {
+    void pythonToolResponseEventKeepsOrderAndSeparatesDiagnostics() throws Exception {
         Event base = readPythonSnapshot("tool_response_event.json");
         ToolResponseEvent typed = ToolResponseEvent.fromEvent(base);
 
         assertNull(typed.getChatRequestId());
         assertFalse(base.getAttributes().containsKey("chat_request_id"));
         assertEquals(FIXED_REQUEST_ID, typed.getRequestId());
+        assertEquals(buildToolResponseEvent().getResponses(), typed.getResponses());
 
-        ToolResponse stringResp = typed.getResponses().get(FIXED_TOOL_CALL_ID);
-        assertNotNull(stringResp, "String response should be represented by text blocks.");
-        assertEquals("pong", stringResp.getText());
-        assertTrue(stringResp.isSuccess());
-
-        ToolResponse numericResp = typed.getResponses().get(FIXED_TOOL_CALL_ID_NUMERIC);
-        assertNotNull(numericResp, "Number response should be represented by text blocks.");
-        assertEquals("42", numericResp.getText());
-        assertTrue(numericResp.isSuccess());
-
-        ToolResponse boolResp = typed.getResponses().get(FIXED_TOOL_CALL_ID_BOOL);
-        assertNotNull(boolResp, "Boolean response should be represented by text blocks.");
-        assertEquals("true", boolResp.getText());
-        assertTrue(boolResp.isSuccess());
-
-        Map<String, Object> attrs = typed.getAttributes();
-        assertEquals(Boolean.TRUE, typed.getSuccess().get(FIXED_TOOL_CALL_ID));
-        assertEquals(Map.of(FIXED_TOOL_CALL_ID_FAILED, FIXED_TOOL_ERROR), typed.getError());
-        assertFalse(attrs.containsKey("timestamp"));
-    }
-
-    @Test
-    void pythonToolResponseEventKeepsFailedCallsAsErrors() throws Exception {
-        Event base = readPythonSnapshot("tool_response_event.json");
-        ToolResponseEvent typed = ToolResponseEvent.fromEvent(base);
-
-        ToolResponse failed = typed.getResponses().get(FIXED_TOOL_CALL_ID_FAILED);
-        assertNotNull(failed);
+        ToolResponse failed = typed.getResponses().get(0);
+        assertEquals(FIXED_TOOL_CALL_ID_FAILED, failed.getCallId());
+        assertEquals(FIXED_TOOL_NAME, failed.getToolName());
         assertTrue(failed.isError(), "A call Python marked as failed must not read as a success.");
-        // The response keeps the text Python shows the model; the diagnostic stays in getError().
-        assertEquals(FIXED_TOOL_FAILURE_TEXT, failed.getError());
-        assertEquals(FIXED_TOOL_ERROR, typed.getError().get(FIXED_TOOL_CALL_ID_FAILED));
-        assertEquals(Boolean.FALSE, typed.getSuccess().get(FIXED_TOOL_CALL_ID_FAILED));
-
-        String printed = assertDoesNotThrow(typed::toString);
-        assertTrue(printed.contains(FIXED_TOOL_CALL_ID_FAILED + "=false"), printed);
+        assertEquals(FIXED_TOOL_FAILURE_TEXT, failed.getText());
+        assertEquals(FIXED_TOOL_ERROR, failed.getError());
     }
 
     @Test
-    void javaTransitOfPythonToolResponseEventPreservesTypedResponses() throws Exception {
-        // Both languages use the same typed blocks and execution metadata on the wire.
+    void javaTransitOfPythonToolResponseEventPreservesTheWireShape() throws Exception {
         Event transited = readPythonSnapshot("tool_response_event.json");
-        JsonNode responses =
-                MAPPER.readTree(MAPPER.writeValueAsString(transited))
-                        .path("attributes")
-                        .path("responses");
-        assertEquals("pong", responses.path(FIXED_TOOL_CALL_ID).at("/blocks/0/text").asText());
         assertEquals(
-                "42", responses.path(FIXED_TOOL_CALL_ID_NUMERIC).at("/blocks/0/text").asText());
-        assertEquals("true", responses.path(FIXED_TOOL_CALL_ID_BOOL).at("/blocks/0/text").asText());
-        assertFalse(responses.path(FIXED_TOOL_CALL_ID_FAILED).get("success").asBoolean());
-        assertEquals(
-                FIXED_TOOL_FAILURE_TEXT,
-                responses.path(FIXED_TOOL_CALL_ID_FAILED).get("error").asText());
-        ToolResponseEvent restored =
-                (ToolResponseEvent) Event.fromJson(MAPPER.writeValueAsString(transited));
-        assertEquals(((ToolResponseEvent) transited).getResponses(), restored.getResponses());
+                MAPPER.readTree(
+                        Files.readString(snapshotDir.resolve("python/tool_response_event.json"))),
+                MAPPER.readTree(MAPPER.writeValueAsString(transited)));
     }
 
     // ── ContextRetrievalRequestEvent ───────────────────────────────────────

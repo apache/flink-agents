@@ -44,7 +44,12 @@ from pydantic import (
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.chat_message import ChatMessage, DataContentBlock, MessageRole
+from flink_agents.api.chat_message import (
+    ChatMessage,
+    DataContentBlock,
+    MessageRole,
+    TextBlock,
+)
 from flink_agents.api.configuration import NumericRange
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceName, ResourceType
@@ -153,6 +158,21 @@ def _is_retryable_mcp_exception(
     return False
 
 
+class _MCPToolError(RuntimeError):
+    """An error the MCP server itself reported as the result of a tool call."""
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Return the message of an exception, or its class name when it has none.
+
+    The MCP session wraps errors in exception groups, whose own message names no cause,
+    so the reasons of the grouped exceptions are returned instead.
+    """
+    if isinstance(exc, _EXCEPTION_GROUP_TYPES):
+        return "; ".join(_failure_reason(sub) for sub in exc.exceptions)
+    return str(exc) or type(exc).__name__
+
+
 class MCPTool(Tool, ToolExecutionMetadataProvider):
     """MCP tool definition that can be called directly.
 
@@ -175,22 +195,33 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
-        """Call the MCP tool with the given arguments."""
+        """Call the MCP tool with the given arguments.
+
+        The text of an error result (``isError``) returned by the MCP server is shown
+        to the model. For any other failure, such as a lost connection or a JSON-RPC
+        error, the model sees only that the call failed, and the reason is kept in
+        ``error_message``.
+        """
         if self.mcp_server is None:
             return ToolResponse.error(
-                "MCP tool call requires a reference to the MCP server",
-                tool_name=self.metadata.name,
+                "MCP tool call requires a reference to the MCP server"
             )
 
         try:
             blocks = asyncio.run(
                 self.mcp_server.call_tool_async(self.metadata.name, *args, **kwargs)
             )
-            return ToolResponse.success(blocks, tool_name=self.metadata.name)
-        except Exception as e:
+            return ToolResponse.success(blocks)
+        except _MCPToolError as e:
             return ToolResponse.error(
-                f"Error calling MCP tool '{self.metadata.name}': {e}",
-                tool_name=self.metadata.name,
+                f"Error calling MCP tool '{self.metadata.name}': {e}"
+            )
+        except Exception as e:
+            return ToolResponse(
+                blocks=[
+                    TextBlock(text=f"Error calling MCP tool '{self.metadata.name}'.")
+                ],
+                error_message=_failure_reason(e),
             )
 
     @override
@@ -586,7 +617,7 @@ class MCPServer(Resource, ABC):
                 item.text for item in result.content if isinstance(item, TextContent)
             )
             msg = f"MCP tool '{tool_name}' returned an error: {text}"
-            raise RuntimeError(msg)
+            raise _MCPToolError(msg)
 
         return [to_content_block(item) for item in result.content]
 

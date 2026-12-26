@@ -39,7 +39,9 @@ from flink_agents.api.trace import (
 )
 from flink_agents.plan.actions.action import Action
 from flink_agents.plan.actions.tool_result_utils import (
+    failed_response,
     to_tool_response,
+    tool_execution_failure,
 )
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.function import PythonFunction
@@ -88,6 +90,7 @@ def _tool_entity_metadata(
 
 @dataclass(frozen=True)
 class _ToolCallExecution:
+    index: int
     trace_execution_id: str
     id: str
     name: str
@@ -115,35 +118,25 @@ async def process_tool_request(event: Event, ctx: RunnerContext) -> None:
         # To avoid https://github.com/alibaba/pemja/issues/88, we log a message here.
         _logger.debug("Processing tool call asynchronously.")
 
-    responses = {}
-    success = {}
-    error = {}
-    executions = _build_tool_call_executions(
-        event,
-        ctx,
-        responses,
-        success,
-        error,
-    )
+    # One slot per call, so request order does not depend on when a call completes or
+    # fails.
+    responses: list[ToolResponse | None] = [None] * len(event.tool_calls)
+    executions = _build_tool_call_executions(event, ctx, responses)
 
     if tool_call_async and tool_call_parallelism > 1 and len(executions) > 1:
-        await _execute_parallel(executions, ctx, responses, success, error)
+        await _execute_parallel(executions, ctx, responses)
     else:
         await _execute_sequentially(
             executions,
             tool_call_async=tool_call_async,
             ctx=ctx,
             responses=responses,
-            success=success,
-            error=error,
         )
 
     ctx.send_event(
         ToolResponseEvent(
             request_id=event.id,
             responses=responses,
-            success=success,
-            error=error,
             user_context=event.user_context,
             chat_request_id=event.chat_request_id,
         )
@@ -153,9 +146,7 @@ async def process_tool_request(event: Event, ctx: RunnerContext) -> None:
 def _build_tool_call_executions(
     event: ToolRequestEvent,
     ctx: RunnerContext,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> list[_ToolCallExecution]:
     executions = []
     allowed_tool_names = None
@@ -165,7 +156,7 @@ def _build_tool_call_executions(
     elif event.chat_request_id is not None:
         msg = "A chat tool request requires a model."
         raise ValueError(msg)
-    for tool_call in event.tool_calls:
+    for index, tool_call in enumerate(event.tool_calls):
         call_id = tool_call.call_id
         name = tool_call.name
         kwargs = tool_call.model_dump(mode="json")["input"]
@@ -228,15 +219,15 @@ def _build_tool_call_executions(
             failure = preparation_error or RuntimeError(
                 f"Tool `{name}` does not exist."
             )
-            responses[call_id] = (
-                _preparation_failure_message(
-                    name, failure, delegated=delegated, unresolved=unresolved
-                )
-                if enabled
-                else str(failure)
-            )
-            success[call_id] = False
-            error[call_id] = str(failure)
+            if not enabled:
+                response = ToolResponse.error(str(failure))
+            elif delegated:
+                response = _subagent_failure(name, failure)
+            elif unresolved:
+                response = failed_response(f"Tool `{name}` does not exist.", failure)
+            else:
+                response = tool_execution_failure(name, failure)
+            responses[index] = _with_call(response, call_id, name)
             ExecutionReporters.failed(
                 ctx,
                 trace_execution_id,
@@ -251,6 +242,7 @@ def _build_tool_call_executions(
         occurrence = ToolCallContext()
         executions.append(
             _ToolCallExecution(
+                index=index,
                 trace_execution_id=trace_execution_id,
                 id=call_id,
                 name=name,
@@ -270,9 +262,7 @@ def _build_tool_call_executions(
 async def _execute_parallel(
     executions: list[_ToolCallExecution],
     ctx: RunnerContext,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> None:
     prepared = []
     futures = []
@@ -284,9 +274,7 @@ async def _execute_parallel(
                 prepared.append(execution)
             except Exception as failure:  # noqa: PERF203
                 raise_if_framework_fault_or_cancellation(failure)
-                _record_execution_exception(
-                    execution, failure, responses, success, error
-                )
+                _record_execution_exception(execution, failure, responses)
                 _report_execution(
                     execution, ctx, Outcome.failure(failure), datetime.now(timezone.utc)
                 )
@@ -296,14 +284,12 @@ async def _execute_parallel(
             raise_if_framework_fault_or_cancellation(failure)
             observed_at = datetime.now(timezone.utc)
             for execution in prepared:
-                _record_execution_exception(
-                    execution, failure, responses, success, error
-                )
+                _record_execution_exception(execution, failure, responses)
                 _report_execution(execution, ctx, None, observed_at)
             return
         observed_at = datetime.now(timezone.utc)
         for execution, outcome in zip(prepared, outcomes, strict=True):
-            outcome = _record_outcome(execution, outcome, responses, success, error)
+            outcome = _record_outcome(execution, outcome, responses)
             _report_execution(execution, ctx, outcome, observed_at)
     finally:
         for execution in prepared:
@@ -329,9 +315,7 @@ async def _execute_sequentially(
     *,
     tool_call_async: bool,
     ctx: RunnerContext,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> None:
     for execution in executions:
         outcome = None
@@ -348,13 +332,13 @@ async def _execute_sequentially(
                 )
             result_observed_at = datetime.now(timezone.utc)
             outcome = Outcome.success(response)
-            _record_tool_response(execution, response, responses, success, error)
+            _record_tool_response(execution, response, responses)
         except Exception as e:
             raise_if_framework_fault_or_cancellation(e)
             if result_observed_at is None:
                 result_observed_at = datetime.now(timezone.utc)
             outcome = Outcome.failure(e)
-            _record_execution_exception(execution, e, responses, success, error)
+            _record_execution_exception(execution, e, responses)
         finally:
             _report_execution(execution, ctx, outcome, result_observed_at)
 
@@ -362,19 +346,15 @@ async def _execute_sequentially(
 def _record_outcome(
     execution: _ToolCallExecution,
     outcome: Outcome,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> Outcome:
     if outcome.is_failure():
-        _record_execution_exception(execution, outcome.error, responses, success, error)
+        _record_execution_exception(execution, outcome.error, responses)
     else:
         try:
-            _record_tool_response(execution, outcome.value, responses, success, error)
+            _record_tool_response(execution, outcome.value, responses)
         except Exception as conversion_error:
-            _record_execution_exception(
-                execution, conversion_error, responses, success, error
-            )
+            _record_execution_exception(execution, conversion_error, responses)
             return Outcome.failure(conversion_error)
     return outcome
 
@@ -382,37 +362,30 @@ def _record_outcome(
 def _record_tool_response(
     execution: _ToolCallExecution,
     value: Any,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> None:
-    response = to_tool_response(value)
-    if response.is_error():
-        message = response.error_message
-        responses[execution.id] = response
-        success[execution.id] = False
-        error[execution.id] = message
-        return
+    responses[execution.index] = _with_call(
+        to_tool_response(value), execution.id, execution.name
+    )
 
-    responses[execution.id] = response
-    success[execution.id] = True
+
+def _with_call(response: ToolResponse, call_id: str, name: str) -> ToolResponse:
+    """Identify the response outside the tool and its stored durable result."""
+    return response.model_copy(update={"call_id": call_id, "tool_name": name})
 
 
 def _record_execution_exception(
     execution: _ToolCallExecution,
     exception: BaseException,
-    responses: dict,
-    success: dict,
-    error: dict,
+    responses: list[ToolResponse | None],
 ) -> None:
     raise_if_framework_fault_or_cancellation(exception)
-    responses[execution.id] = (
-        _with_reason(f"Sub-agent `{execution.name}` execute failed", str(exception))
+    response = (
+        _subagent_failure(execution.name, exception)
         if execution.entity_type == ExecutionEntityTypes.SUBAGENT
-        else f"Tool `{execution.name}` execute failed."
+        else tool_execution_failure(execution.name, exception)
     )
-    success[execution.id] = False
-    error[execution.id] = str(exception)
+    responses[execution.index] = _with_call(response, execution.id, execution.name)
 
 
 def _report_execution(
@@ -469,26 +442,11 @@ def _tool_response_failure(value: Any) -> BaseException | None:
     return None
 
 
-def _preparation_failure_message(
-    name: str, failure: BaseException, *, delegated: bool, unresolved: bool
-) -> str:
-    """The message the model sees when a call could not even be prepared.
-
-    A rejected sub-agent call carries the reason, so the model can correct the
-    call instead of repeating it blindly. ``delegated`` is the namespace the
-    caller decided on, matched once there rather than again here.
-    """
-    if delegated:
-        return _with_reason(f"Sub-agent `{name}` execute failed", str(failure))
-    return (
-        f"Tool `{name}` does not exist."
-        if unresolved
-        else f"Tool `{name}` execute failed."
-    )
-
-
-def _with_reason(message: str, reason: str | None) -> str:
-    return f"{message}: {reason}" if reason else f"{message}."
+def _subagent_failure(name: str, failure: BaseException) -> ToolResponse:
+    """Keep the reason, so the model can correct the delegation."""
+    reason = str(failure)
+    message = f"Sub-agent `{name}` execute failed"
+    return failed_response(f"{message}: {reason}" if reason else f"{message}.", failure)
 
 
 def _resolve_injected_arguments(tool: object, ctx: RunnerContext) -> dict:

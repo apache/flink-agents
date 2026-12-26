@@ -137,10 +137,10 @@ def test_model_handled_failure_allows_action_finalization(
 
     response = ctx.sent_events[0]
     for i in range(2):
-        assert response.success[f"call-{i}"] is False
+        assert response.responses[i].is_error()
         assert (
             "remote unavailable" if raises else "remote declined"
-        ) in response.error[f"call-{i}"]
+        ) in response.responses[i].error_message
     # This is the lifecycle check that used to fail after dispatch returned.
     executor.on_action_finishing(task)
 

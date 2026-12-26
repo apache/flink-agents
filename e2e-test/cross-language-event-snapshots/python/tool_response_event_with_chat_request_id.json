@@ -3,25 +3,34 @@
   "type": "_tool_response_event",
   "attributes": {
     "request_id": "00000000-0000-0000-0000-000000000002",
-    "responses": {
-      "call_aaaa": {
+    "responses": [
+      {
+        "call_id": "call_bbbb",
+        "tool_name": "get_weather",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "Tool `get_weather` execute failed."
+          }
+        ],
         "metadata": {},
-        "success": true,
-        "error": null,
-        "execution_time_ms": 0,
-        "tool_name": null,
+        "error": "ValueError: boom"
+      },
+      {
+        "call_id": "call_aaaa",
+        "tool_name": "get_weather",
         "blocks": [
           {
             "type": "text",
             "text": "pong"
           }
-        ]
+        ],
+        "metadata": {
+          "station": "s-1"
+        },
+        "error": null
       }
-    },
-    "success": {
-      "call_aaaa": true
-    },
-    "error": {},
+    ],
     "chat_request_id": "00000000-0000-0000-0000-000000000003"
   },
   "attachments": {}
