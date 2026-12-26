@@ -214,9 +214,13 @@ public class InternalSubagentFrameworkFaultTest {
                         "model",
                         List.of(
                                 new ToolCallBlock(
-                                        "call-1", "_subagent_child", Map.of("fail", failChild)),
+                                        "call-1",
+                                        "_subagent_child",
+                                        new HashMap<>(Map.of("fail", failChild))),
                                 new ToolCallBlock(
-                                        "call-2", "_subagent_child", Map.of("fail", failChild)))));
+                                        "call-2",
+                                        "_subagent_child",
+                                        new HashMap<>(Map.of("fail", failChild))))));
     }
 
     public static void receive(Event event, RunnerContext ctx) {

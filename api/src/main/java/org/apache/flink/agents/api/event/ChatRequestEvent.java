@@ -39,6 +39,7 @@ import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -130,7 +131,10 @@ public class ChatRequestEvent extends Event {
 
     /** Sets prompt arguments. {@code null} resets them to an empty map. Returns this event. */
     public ChatRequestEvent withPromptArgs(@Nullable Map<String, Object> promptArgs) {
-        setAttr("prompt_args", promptArgs != null ? promptArgs : Collections.emptyMap());
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        setAttr(
+                "prompt_args",
+                promptArgs != null ? new LinkedHashMap<>(promptArgs) : Collections.emptyMap());
         return this;
     }
 

@@ -17,9 +17,13 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.actions.Action;
@@ -37,8 +41,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntPredicate;
 import java.util.function.LongPredicate;
@@ -51,6 +58,7 @@ public final class ActionStateUtil {
             JacksonMapperFactory.builder()
                     .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
                     .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
+                    .addModule(new SimpleModule().addSerializer(Set.class, new SetSerializer()))
                     .build();
     private static final String KEY_SEPARATOR = "_";
 
@@ -367,6 +375,38 @@ public final class ActionStateUtil {
                     .encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
+    /**
+     * Writes set elements in a fixed order. Equal sets can iterate differently, for example after
+     * one of them was restored from the store, and must still produce the same key.
+     */
+    @SuppressWarnings("rawtypes")
+    private static class SetSerializer extends JsonSerializer<Set> {
+        @Override
+        public void serialize(Set value, JsonGenerator gen, SerializerProvider provider)
+                throws IOException {
+            List<String> elements = new ArrayList<>(value.size());
+            for (Object element : value) {
+                elements.add(MAPPER.writeValueAsString(element));
+            }
+            Collections.sort(elements);
+            gen.writeStartArray();
+            for (String element : elements) {
+                gen.writeRawValue(element);
+            }
+            gen.writeEndArray();
+        }
+
+        @Override
+        public void serializeWithType(
+                Set value,
+                JsonGenerator gen,
+                SerializerProvider provider,
+                com.fasterxml.jackson.databind.jsontype.TypeSerializer typer)
+                throws IOException {
+            serialize(value, gen, provider);
         }
     }
 

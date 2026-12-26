@@ -17,13 +17,12 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -33,13 +32,8 @@ import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.module.SimpleModule;
-import com.fasterxml.jackson.databind.util.StdConverter;
 import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.context.MemoryUpdate;
-import org.apache.flink.agents.api.event.ChatRequestEvent;
-import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -52,9 +46,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * Backend-agnostic serializer/deserializer for {@link ActionState}.
@@ -67,8 +59,7 @@ public final class ActionStateSerde {
 
     /**
      * Recovery-compat contract for the envelope around {@link MemoryUpdate#getValue()
-     * MemoryUpdate.value}, {@link OutputEvent#getOutput() OutputEvent.output} and {@link
-     * ChatResponseEvent#getStructuredOutput() ChatResponseEvent.structured_output}.
+     * MemoryUpdate.value} and the values of {@link Event#getAttributes() Event.attributes}.
      *
      * <p>A non-null value is written on disk as {@code
      * {"serde":"kryo","version":1,"payload":<b64>}} where {@code payload} is the base64 of the
@@ -84,8 +75,6 @@ public final class ActionStateSerde {
     private static final String ENVELOPE_SERDE_FIELD = "serde";
     private static final String ENVELOPE_VERSION_FIELD = "version";
     private static final String ENVELOPE_PAYLOAD_FIELD = "payload";
-
-    private static final String STRUCTURED_OUTPUT = "structured_output";
 
     // The Flink-native serializer for an untyped Object resolves to Kryo
     // (GenericTypeInfo<Object> -> KryoSerializer).
@@ -125,9 +114,15 @@ public final class ActionStateSerde {
     private static ObjectMapper createObjectMapper() {
         ObjectMapper mapper = JacksonMapperFactory.builder().build();
 
-        // Add type information for polymorphic Event deserialization
+        // The mapper only reads what it wrote itself. Jackson's limit for untrusted input would
+        // reject a large payload, which base64 makes a third longer, and block the recovery.
+        mapper.getFactory()
+                .setStreamReadConstraints(
+                        StreamReadConstraints.builder().maxStringLength(Integer.MAX_VALUE).build());
+
+        // Replayed events must carry the values the action emitted: downstream actions and the
+        // output read them, and the durable key of a downstream action is derived from them.
         mapper.addMixIn(Event.class, EventTypeInfoMixin.class);
-        mapper.addMixIn(ChatRequestEvent.class, ChatRequestMixin.class);
 
         // Custom serializer for ActionTask - always serialize as null
         SimpleModule module = new SimpleModule();
@@ -137,12 +132,6 @@ public final class ActionStateSerde {
         // Preserve the concrete runtime type of the untyped MemoryUpdate.value across durable
         // recovery by wrapping it in a versioned Kryo envelope.
         mapper.addMixIn(MemoryUpdate.class, MemoryUpdateValueMixin.class);
-
-        // An output payload leaves the operator without passing through user code again, so replay
-        // must hand back the type the action emitted. The built-in ReAct agent forwards structured
-        // chat output straight into an OutputEvent, so it needs the same treatment.
-        mapper.addMixIn(OutputEvent.class, OutputEventMixin.class);
-        mapper.addMixIn(ChatResponseEvent.class, ChatResponseEventMixin.class);
 
         return mapper;
     }
@@ -160,62 +149,19 @@ public final class ActionStateSerde {
     }
 
     /**
-     * A completed action can replay a chat request without rerunning the code that set its schema.
-     * Tag the schema only in the journal, where the untyped attributes would otherwise turn a Class
-     * into a string and an OutputSchema into a map.
+     * Adds type information for the Event hierarchy and binds the Kryo envelope to each attribute
+     * value.
      */
-    abstract static class ChatRequestMixin {
-        private static final String SCHEMA = "output_schema";
-        private static final String KIND = "@outputSchemaKind";
-
-        @JsonSerialize(converter = WriteAttributes.class)
-        @JsonDeserialize(converter = ReadAttributes.class)
-        abstract Map<String, Object> getAttributes();
-
-        static class WriteAttributes
-                extends StdConverter<Map<String, Object>, Map<String, Object>> {
-            @Override
-            public Map<String, Object> convert(Map<String, Object> attributes) {
-                // Keep the discriminator outside the value. A raw map can have any shape.
-                if (attributes.containsKey(KIND)) {
-                    throw new IllegalArgumentException("Reserved chat journal attribute: " + KIND);
-                }
-                Object schema = attributes.get(SCHEMA);
-                if (!(schema instanceof Class<?>) && !(schema instanceof OutputSchema)) {
-                    return attributes;
-                }
-                Map<String, Object> copy = new LinkedHashMap<>(attributes);
-                copy.put(KIND, schema instanceof Class<?> ? "class" : "row");
-                return copy;
-            }
-        }
-
-        static class ReadAttributes extends StdConverter<Map<String, Object>, Map<String, Object>> {
-            @Override
-            public Map<String, Object> convert(Map<String, Object> attributes) {
-                Object kind = attributes.remove(KIND);
-                if (kind == null) {
-                    return attributes;
-                }
-                Object schema = attributes.get(SCHEMA);
-                if ("class".equals(kind) && schema instanceof String) {
-                    attributes.put(SCHEMA, OBJECT_MAPPER.convertValue(schema, Class.class));
-                } else if ("row".equals(kind) && schema instanceof Map) {
-                    attributes.put(SCHEMA, OBJECT_MAPPER.convertValue(schema, OutputSchema.class));
-                } else {
-                    throw new IllegalArgumentException("Invalid tagged chat output schema");
-                }
-                return attributes;
-            }
-        }
-    }
-
-    /** Mixin to add type information for Event hierarchy. */
     @JsonTypeInfo(
             use = JsonTypeInfo.Id.CLASS,
             include = JsonTypeInfo.As.PROPERTY,
             property = "@class")
     abstract static class EventTypeInfoMixin {
+        // On the field, so that it also applies to the creators of Event subclasses.
+        @JsonSerialize(contentUsing = KryoValueSerializer.class)
+        @JsonDeserialize(contentUsing = KryoValueDeserializer.class)
+        Map<String, Object> attributes;
+
         @JsonIgnore(false)
         @JsonProperty("occurrenceId")
         abstract String getOccurrenceId();
@@ -255,67 +201,6 @@ public final class ActionStateSerde {
                     ENVELOPE_PAYLOAD_FIELD,
                     Base64.getEncoder().encodeToString(kryoSerialize(value)));
             gen.writeEndObject();
-        }
-    }
-
-    /** Binds the output payload envelope to the attribute values of {@link OutputEvent}. */
-    abstract static class OutputEventMixin {
-        @JsonCreator
-        OutputEventMixin(
-                @JsonProperty("id") UUID id,
-                @JsonProperty("attributes")
-                        @JsonDeserialize(contentUsing = KryoValueDeserializer.class)
-                        Map<String, Object> attributes) {}
-
-        @JsonSerialize(contentUsing = KryoValueSerializer.class)
-        abstract Map<String, Object> getAttributes();
-    }
-
-    /** Binds the envelope to the structured output, leaving the other attributes as JSON. */
-    abstract static class ChatResponseEventMixin {
-        @JsonCreator
-        ChatResponseEventMixin(
-                @JsonProperty("id") UUID id,
-                @JsonProperty("attributes")
-                        @JsonDeserialize(converter = StructuredOutputReader.class)
-                        Map<String, Object> attributes) {}
-
-        @JsonSerialize(converter = StructuredOutputWriter.class)
-        abstract Map<String, Object> getAttributes();
-    }
-
-    /** Marks the structured output for the envelope in a copy of the attributes. */
-    static class StructuredOutputWriter
-            extends StdConverter<Map<String, Object>, Map<String, Object>> {
-        @Override
-        public Map<String, Object> convert(Map<String, Object> attributes) {
-            Map<String, Object> copy = new LinkedHashMap<>(attributes);
-            copy.computeIfPresent(STRUCTURED_OUTPUT, (name, value) -> new KryoValue(value));
-            return copy;
-        }
-    }
-
-    /** Restores the structured output from its envelope. */
-    static class StructuredOutputReader
-            extends StdConverter<Map<String, Object>, Map<String, Object>> {
-        @Override
-        public Map<String, Object> convert(Map<String, Object> attributes) {
-            attributes.computeIfPresent(
-                    STRUCTURED_OUTPUT,
-                    (name, value) -> OBJECT_MAPPER.convertValue(value, KryoValue.class).value);
-            return attributes;
-        }
-    }
-
-    /** A single attribute value written as the envelope. */
-    static class KryoValue {
-        @JsonValue
-        @JsonSerialize(using = KryoValueSerializer.class)
-        final Object value;
-
-        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-        KryoValue(@JsonDeserialize(using = KryoValueDeserializer.class) Object value) {
-            this.value = value;
         }
     }
 

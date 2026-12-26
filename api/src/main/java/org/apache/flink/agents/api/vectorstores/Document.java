@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.annotation.Stable;
 import javax.annotation.Nullable;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -73,7 +74,8 @@ public class Document {
             @JsonProperty("embedding") @Nullable float[] embedding,
             @JsonProperty("score") @Nullable Float score) {
         this.content = content;
-        this.metadata = metadata;
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        this.metadata = metadata == null ? null : new LinkedHashMap<>(metadata);
         this.id = id;
         this.embedding = embedding;
         this.score = SearchScoreConversions.finiteScore(score);

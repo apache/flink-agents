@@ -27,8 +27,10 @@ import com.anthropic.models.messages.Message;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.Model;
 import com.anthropic.models.messages.OutputConfig;
+import com.anthropic.models.messages.RedactedThinkingBlock;
 import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.TextBlock;
+import com.anthropic.models.messages.ThinkingBlock;
 import com.anthropic.models.messages.Usage;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -44,6 +46,7 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
@@ -566,6 +569,28 @@ class AnthropicChatModelConnectionTest {
                 AnthropicChatUtils.convertResponse(textResponse("complete"), CAPABLE_MODEL);
         assertThat(response.getText()).isEqualTo("complete");
         assertThat(response.getFinishReason()).isNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("Reasoning metadata can be restored on Flink 1.20, which adds entries to the map")
+    void testReasoningMetadataIsMutable() {
+        Message response =
+                textResponse("answer").toBuilder()
+                        .addContent(
+                                ThinkingBlock.builder().thinking("why").signature("sig").build())
+                        .addContent(RedactedThinkingBlock.builder().data("opaque").build())
+                        .build();
+
+        List<ContentBlock> blocks =
+                AnthropicChatUtils.convertResponse(response, CAPABLE_MODEL).getBlocks();
+
+        assertThat(blocks).hasSize(3);
+        for (ContentBlock block : blocks.subList(1, 3)) {
+            Map<String, Object> metadata = ((ReasoningBlock) block).getMetadata();
+            metadata.values().forEach(nested -> ((Map<String, Object>) nested).put("added", 1));
+            metadata.put("added", 1);
+        }
     }
 
     @Test
