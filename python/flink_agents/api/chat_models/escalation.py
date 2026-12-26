@@ -77,7 +77,7 @@ class QualityVerdict:
 @experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class QualityContext:
-    """What a quality signal sees: the request, one candidate's answer and the tiers."""
+    """The request before chat pre-hooks, the answer after post-hooks and the tiers."""
 
     request_id: UUID
     router: str

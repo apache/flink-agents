@@ -103,7 +103,7 @@
         },
         "chat_model_setups": {
           "items": {
-            "$ref": "#/$defs/DescriptorSpec"
+            "$ref": "#/$defs/ChatModelSetupSpec"
           },
           "title": "Chat Model Setups",
           "type": "array",
@@ -422,6 +422,70 @@
       "x-since": "1.0.0",
       "x-stability": "experimental"
     },
+    "ChatModelSetupSpec": {
+      "additionalProperties": true,
+      "description": "A model setup with agent-scoped hook bindings.",
+      "properties": {
+        "clazz": {
+          "title": "Clazz",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "post_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Post Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "pre_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Pre Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "java"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "required": [
+        "name",
+        "clazz"
+      ],
+      "title": "ChatModelSetupSpec",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
     "DescriptorSpec": {
       "additionalProperties": true,
       "description": "Schema for any ResourceDescriptor-backed resource.\n\nRequired: ``name`` and ``clazz``. ``type`` selects the implementation\nlanguage (``\"python\"`` or ``\"java\"``; ``None`` means Python). All\nremaining fields are passed verbatim through the ``arguments`` mapping of\n``ResourceDescriptor`` (or of the Java wrapper when ``type: java``), so they\nmay match its constructor parameters; the forwarding and language-aware\nwrapping is done by ``loader._build_descriptor``.",
@@ -562,12 +626,14 @@
     },
     "HookBindingSpec": {
       "additionalProperties": false,
-      "description": "Agent-scoped hooks for a tool selection.",
+      "description": "Agent-scoped hooks for a resource selection.",
       "properties": {
         "hook_point": {
           "enum": [
             "pre_call",
-            "post_call"
+            "post_call",
+            "pre_chat",
+            "post_chat"
           ],
           "title": "Hook Point",
           "type": "string",
@@ -696,6 +762,12 @@
         },
         {
           "$ref": "#/$defs/_McpTools"
+        },
+        {
+          "$ref": "#/$defs/_ChatModels"
+        },
+        {
+          "$ref": "#/$defs/_MatchingChatModels"
         }
       ],
       "description": "A single YAML selector for a hook binding.",
@@ -1418,6 +1490,56 @@
       "x-since": "1.0.0",
       "x-stability": "experimental"
     },
+    "_ChatModels": {
+      "additionalProperties": false,
+      "properties": {
+        "chat_models": {
+          "anyOf": [
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          ],
+          "title": "Chat Models",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "chat_models"
+      ],
+      "title": "_ChatModels",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_MatchingChatModels": {
+      "additionalProperties": false,
+      "properties": {
+        "chat_models_matching": {
+          "pattern": "\\S",
+          "title": "Chat Models Matching",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "chat_models_matching"
+      ],
+      "title": "_MatchingChatModels",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
     "_MatchingTools": {
       "additionalProperties": false,
       "properties": {
@@ -1572,7 +1694,15 @@
     },
     "chat_model_setups": {
       "items": {
-        "$ref": "#/$defs/DescriptorSpec"
+        "$ref": "#/$defs/ChatModelSetupSpec",
+        "properties": {
+          "post_hooks": {
+            "maxItems": 0
+          },
+          "pre_hooks": {
+            "maxItems": 0
+          }
+        }
       },
       "title": "Chat Model Setups",
       "type": "array",

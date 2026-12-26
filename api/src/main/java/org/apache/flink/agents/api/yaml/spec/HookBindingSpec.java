@@ -21,8 +21,10 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.ResourceType;
 
 import java.util.List;
 
@@ -37,7 +39,13 @@ public final class HookBindingSpec {
             @JsonProperty(value = "hook_point", required = true) String hookPoint,
             @JsonProperty(value = "hooks", required = true) List<String> hooks) {
         binding = new HookBinding(target == null ? null : target.toHookTarget(), hookPoint, hooks);
-        if (!ToolHookPoint.PRE_CALL.equals(hookPoint)
+        if (binding.getTarget().targetType() == ResourceType.CHAT_MODEL) {
+            if (!ChatHookPoint.PRE_CHAT.equals(hookPoint)
+                    && !ChatHookPoint.POST_CHAT.equals(hookPoint)) {
+                throw new IllegalArgumentException(
+                        "Expected hook_point to be pre_chat or post_chat");
+            }
+        } else if (!ToolHookPoint.PRE_CALL.equals(hookPoint)
                 && !ToolHookPoint.POST_CALL.equals(hookPoint)) {
             throw new IllegalArgumentException("Expected hook_point to be pre_call or post_call");
         }

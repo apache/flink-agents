@@ -18,6 +18,7 @@
 """Quality-triggered escalation through the chat model action."""
 
 import asyncio
+from dataclasses import replace
 from typing import ClassVar
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -45,6 +46,7 @@ from flink_agents.api.decision_models import (
 from flink_agents.api.events.chat_event import ChatResponseEvent
 from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
+from flink_agents.api.hooks import ChatHookContext
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
@@ -52,6 +54,7 @@ from flink_agents.plan.actions.chat_model_action import (
     chat,
     process_chat_request_or_tool_response,
 )
+from flink_agents.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agents.plan.routing.model_router import ModelRouter as RouterResource
 from flink_agents.plan.tests.actions.test_chat_model_action_retry import (
     _create_mock_runner_context,
@@ -360,6 +363,38 @@ def test_native_schema_finalizes_a_gated_answer():
     assert "chat:router:small:final" in durable_ids(ctx)
 
 
+@pytest.mark.parametrize("reject", [True, False])
+def test_finalization_hook_failure_fails_request_without_escalating(reject):
+    hook_calls = 0
+
+    def check(ctx: ChatHookContext) -> ChatHookContext:
+        nonlocal hook_calls
+        hook_calls += 1
+        if hook_calls == 1:
+            return ctx
+        if reject:
+            return ctx.reject_chat_call("denied")
+        msg = "broken hook"
+        raise RuntimeError(msg)
+
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    small = models["small"]
+    small.will_apply_native_structured_output.return_value = True
+    small._get_tools.return_value = []
+    models["small"] = HookedChatModelSetup(small, (check,), ())
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+
+    assert hook_calls == 2
+    assert events[-1].is_failed
+    assert events[-1].error == (
+        "CallRejectedError: denied"
+        if reject
+        else f"HookExecutionError: Hook failed for model {small.model}"
+    )
+    small.chat.assert_called_once()
+    models["big"].chat.assert_not_called()
+
+
 def test_native_schema_failure_escalates_and_discards_the_finalizing_call():
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
     models["small"].will_apply_native_structured_output.return_value = True
@@ -468,6 +503,35 @@ class SeesMessages(QualitySignal):
     def evaluate(self, context: QualityContext) -> QualityVerdict:
         SeesMessages.seen.append([m.text for m in context.messages])
         return QualityVerdict.accept()
+
+
+def test_verifier_sees_request_before_pre_hooks_and_answer_after_post_hooks():
+    def rewrite(ctx: ChatHookContext) -> ChatHookContext:
+        return ctx.replace_arguments(
+            replace(ctx.request.arguments, messages=[ChatMessage.user("rewritten")])
+        )
+
+    def finalize(ctx: ChatHookContext) -> ChatHookContext:
+        return ctx.set_result(result("final"))
+
+    decision = MagicMock()
+    decision.decide.return_value = DecisionResult(
+        answers={"quality": PredicateAnswer(probability_true=0.99)}
+    )
+    ctx, _, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        decision=decision,
+    )
+    small = models["small"]
+    small._get_tools.return_value = []
+    small.chat.return_value = result("draft")
+    models["small"] = HookedChatModelSetup(small, (rewrite,), (finalize,))
+
+    run(ctx)
+
+    assert small.chat.call_args.args[0] == [ChatMessage.user("rewritten")]
+    request = decision.decide.call_args.args[0]
+    assert request.input == "REQUEST:\nUSER: question\n\nANSWER:\nfinal"
 
 
 def test_signal_sees_the_prompt_the_candidate_received():

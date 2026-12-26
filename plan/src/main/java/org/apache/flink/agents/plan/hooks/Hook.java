@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -99,35 +100,52 @@ public final class Hook extends SerializableResource {
         this.adapter = adapter;
     }
 
-    /** Resolve the bound function in its own runtime without invoking it. */
     public void validateForTool() {
-        checkToolBinding();
+        validateBinding(ToolHookContext.class, "tool");
         if (function instanceof PythonFunction) {
             PythonFunction fn = (PythonFunction) function;
             adapter.validatePythonToolHook(fn.getModule(), fn.getQualName());
         }
     }
 
+    public void validateForChat() {
+        validateBinding(ChatHookContext.class, "chat");
+        if (function instanceof PythonFunction) {
+            PythonFunction fn = (PythonFunction) function;
+            adapter.validatePythonChatHook(fn.getModule(), fn.getQualName());
+        }
+    }
+
     public UnaryOperator<ToolHookContext> forTool() {
-        checkToolBinding();
+        validateBinding(ToolHookContext.class, "tool");
         return this::call;
     }
 
-    private void checkToolBinding() {
+    public UnaryOperator<ChatHookContext> forChat() {
+        validateBinding(ChatHookContext.class, "chat");
+        return this::call;
+    }
+
+    private void validateBinding(Class<? extends HookContext> context, String kind) {
         if (function instanceof PythonFunction) {
-            requirePythonResourceAdapter();
+            requirePythonResourceAdapter(kind);
             return;
         }
         JavaFunction fn = (JavaFunction) function;
-        if (!fn.getParameterTypes()[0].isAssignableFrom(ToolHookContext.class)) {
+        if (!fn.getParameterTypes()[0].isAssignableFrom(context)) {
             throw new IllegalArgumentException(
-                    "Incompatible tool hook: " + fn.getQualName() + "." + fn.getMethodName());
+                    "Incompatible "
+                            + kind
+                            + " hook: "
+                            + fn.getQualName()
+                            + "."
+                            + fn.getMethodName());
         }
     }
 
-    private PythonResourceAdapter requirePythonResourceAdapter() {
+    private PythonResourceAdapter requirePythonResourceAdapter(String kind) {
         if (adapter == null) {
-            throw new IllegalStateException("Python tool hook needs a Python runtime");
+            throw new IllegalStateException("Python " + kind + " hook needs a Python runtime");
         }
         return adapter;
     }
@@ -135,11 +153,24 @@ public final class Hook extends SerializableResource {
     public ToolHookContext call(ToolHookContext ctx) {
         if (function instanceof PythonFunction) {
             PythonFunction fn = (PythonFunction) function;
-            return requirePythonResourceAdapter()
+            return requirePythonResourceAdapter("tool")
                     .invokePythonToolHook(fn.getModule(), fn.getQualName(), ctx);
         }
+        return (ToolHookContext) invokeJava(ctx);
+    }
+
+    private ChatHookContext call(ChatHookContext ctx) {
+        if (function instanceof PythonFunction) {
+            PythonFunction fn = (PythonFunction) function;
+            return requirePythonResourceAdapter("chat")
+                    .invokePythonChatHook(fn.getModule(), fn.getQualName(), ctx);
+        }
+        return (ChatHookContext) invokeJava(ctx);
+    }
+
+    private HookContext invokeJava(HookContext ctx) {
         try {
-            return (ToolHookContext) function.call(ctx);
+            return (HookContext) function.call(ctx);
         } catch (RuntimeException ex) {
             throw ex;
         } catch (Exception ex) {

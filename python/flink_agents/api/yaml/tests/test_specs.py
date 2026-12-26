@@ -628,6 +628,15 @@ def test_invalid_hook_target(
 @pytest.mark.parametrize(
     ("selector", "fields"),
     [
+        ({"chat_models": "*"}, {"resource_type": "chat_model"}),
+        (
+            {"chat_models": ["a", "b"]},
+            {"resource_type": "chat_model", "names": ["a", "b"]},
+        ),
+        (
+            {"chat_models_matching": "a.*"},
+            {"resource_type": "chat_model", "pattern": "a.*"},
+        ),
         ({"tools": "*"}, {}),
         ({"tools": ["a", "b"]}, {"names": ["a", "b"]}),
         ({"tools_matching": "a.*"}, {"pattern": "a.*"}),
@@ -647,6 +656,8 @@ def test_yaml_target_to_plan_fields(selector: dict, fields: dict) -> None:
     "binding",
     [
         {"hook_point": "pre_call", "hooks": ["audit"]},
+        {"target": {"chat_models": "*"}, "hook_point": "pre_call", "hooks": ["audit"]},
+        {"target": {"tools": "*"}, "hook_point": "post_chat", "hooks": ["audit"]},
         {"target": {"tools": "*"}, "hook_point": "other", "hooks": ["audit"]},
         {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": []},
         {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": [3]},

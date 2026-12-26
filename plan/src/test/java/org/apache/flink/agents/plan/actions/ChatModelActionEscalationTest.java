@@ -32,6 +32,7 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
+import org.apache.flink.agents.api.hooks.ChatCallArguments;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.tools.Tool;
@@ -43,6 +44,7 @@ import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeChatModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeDecisionModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.routing.EscalationEvaluator;
 import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
@@ -1422,6 +1424,41 @@ class ChatModelActionEscalationTest {
         // Not a failed response: the runtime must see the storage fault and recover the job.
         assertThatThrownBy(() -> send(ctx, "find it")).isSameAs(storageError);
         assertThat(ctx.hasChatResponse()).isFalse();
+    }
+
+    @Test
+    void verifierSeesTheRequestBeforePreHooksAndTheAnswerAfterPostHooks() throws Exception {
+        FakeDecisionModel dm = new FakeDecisionModel(verdict(0.99));
+        FakeChatModel small =
+                new FakeChatModel() {
+                    @Override
+                    public ChatResult chat(
+                            List<ChatMessage> messages,
+                            Map<String, Object> promptArgs,
+                            Map<String, Object> modelParams) {
+                        assertThat(messages.get(0).getText()).isEqualTo("rewritten");
+                        return ChatFixtures.response("draft");
+                    }
+                };
+        ChatCallArguments rewritten =
+                ChatCallArguments.builder(List.of(ChatMessage.user("rewritten"))).build();
+        HookedChatModelSetup hooked =
+                new HookedChatModelSetup(
+                        small,
+                        List.of(hook -> hook.replaceArguments(rewritten)),
+                        List.of(hook -> hook.setResult(ChatFixtures.response("final"))));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(decisionTiers())
+                        .registerDecision("dm", dm)
+                        .register("small", hooked)
+                        .register("big", new FakeChatModel(ChatFixtures.response("unused")));
+
+        send(ctx, "question");
+
+        assertThat(String.valueOf(dm.requests.get(0).getInput()))
+                .contains("REQUEST:\nUSER: question")
+                .contains("ANSWER:\nfinal")
+                .doesNotContain("rewritten", "draft");
     }
 
     @Test

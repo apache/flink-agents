@@ -42,6 +42,7 @@ import org.apache.flink.util.TemporaryClassLoaderContext;
 import javax.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -71,7 +72,7 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
-    private final ToolHookResolver toolHookResolver;
+    private final Map<ResourceType, HookResolver> hookResolvers = new EnumMap<>(ResourceType.class);
     private final ClassLoader userClassLoader;
 
     /**
@@ -182,7 +183,8 @@ public class ResourceCache implements AutoCloseable {
             this.resourceProviders.put(entry.getKey(), new HashMap<>(entry.getValue()));
         }
 
-        this.toolHookResolver = new ToolHookResolver(this, hookBindings);
+        hookResolvers.put(ResourceType.CHAT_MODEL, new ChatHookResolver(this, hookBindings));
+        hookResolvers.put(ResourceType.TOOL, new ToolHookResolver(this, hookBindings));
         this.resourceContext =
                 new ResourceContextImpl(
                         (name, type) -> {
@@ -243,9 +245,9 @@ public class ResourceCache implements AutoCloseable {
         return scope;
     }
 
-    /** Validate tool hook bindings after dynamic tools are visible, without opening tools. */
-    public void validateToolHookBindings() {
-        toolHookResolver.validateBindings();
+    /** Validate bindings after MCP discovery without opening the target resources. */
+    public void validateHookBindings() {
+        hookResolvers.values().forEach(HookResolver::validateBindings);
     }
 
     public ResourceContextImpl getResourceContext() {
@@ -332,10 +334,8 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
-        if (type != ResourceType.TOOL) {
-            return resolveResource(name, type);
-        }
-        return toolHookResolver.resolve(name);
+        HookResolver resolver = hookResolvers.get(type);
+        return resolver == null ? resolveResource(name, type) : resolver.resolve(name);
     }
 
     Resource resolveResource(String name, ResourceType type) throws Exception {
@@ -420,8 +420,9 @@ public class ResourceCache implements AutoCloseable {
     public void put(String name, ResourceType type, Resource resource) {
         initializeHook(resource);
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
-        if (type == ResourceType.TOOL) {
-            toolHookResolver.invalidate(name);
+        HookResolver resolver = hookResolvers.get(type);
+        if (resolver != null) {
+            resolver.invalidate(name);
         }
     }
 
@@ -527,7 +528,7 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
-        toolHookResolver.clear();
+        hookResolvers.values().forEach(HookResolver::clear);
         cache.clear();
         subagentExecutors.clear();
         try {

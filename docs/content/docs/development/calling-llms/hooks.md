@@ -24,18 +24,17 @@ under the License.
 
 A hook is a named function bound to a resource and a hook point. Its single
 parameter and return value must have the same declared context type.
+Return the context you receive. Its update methods modify it in place and
+return the same context for chaining.
 
-Flink Agents currently supports hooks before and after tool calls.
+Flink Agents supports hooks before and after tool calls and calls to a chat
+model setup. For YAML registration and binding, see
+[Hook declarations]({{< ref "docs/development/create-agent/yaml#hook-declarations" >}}).
 
 ## Tool Call Hooks
 
 Use `ToolHookContext` to access the tool request and result. Tools support
 two hook points, `ToolHookPoint.PRE_CALL` and `ToolHookPoint.POST_CALL`.
-Return the context you receive. Its update methods modify it in place and
-return the same context for chaining.
-
-For YAML registration and binding, see
-[Hook declarations]({{< ref "docs/development/create-agent/yaml#hook-declarations" >}}).
 
 ### Declaration API
 
@@ -260,3 +259,141 @@ agent.addHooks(
   tool call is reused. Otherwise, hooks may run again. See
   [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})
   for handling external side effects.
+
+## Chat Model Hooks
+
+Use `ChatHookContext` to access the arguments and result of a chat model
+setup's `chat()` call. Bind hooks to the setup at `ChatHookPoint.PRE_CHAT`
+or `ChatHookPoint.POST_CHAT`.
+
+### Declaration API
+
+This example uses the same `ollama_server` connection as the tool example.
+The pre-hook sets the temperature to `0.5` and preserves the other arguments.
+
+{{< tabs "Declare chat hooks" >}}
+{{< tab "Python" >}}
+```python
+from dataclasses import replace
+
+from flink_agents.api.decorators import chat_model_setup, hook
+from flink_agents.api.hooks import ChatHookContext
+
+
+class ChatAgent(Agent):
+    @hook
+    @staticmethod
+    def set_temperature(ctx: ChatHookContext) -> ChatHookContext:
+        args = ctx.request.arguments
+        params = {**args.model_params, "temperature": 0.5}
+        return ctx.replace_arguments(replace(args, model_params=params))
+
+    @chat_model_setup(pre_hooks=["set_temperature"])
+    @staticmethod
+    def model() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+            connection="ollama_server",
+            model="qwen3:8b",
+        )
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.annotation.ChatModelSetup;
+import org.apache.flink.agents.api.annotation.Hook;
+import org.apache.flink.agents.api.hooks.ChatCallArguments;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
+
+public class ChatAgent extends Agent {
+    @Hook
+    public static ChatHookContext setTemperature(ChatHookContext ctx) {
+        ChatCallArguments args = ctx.getRequest().getArguments();
+        return ctx.replaceArguments(args.toBuilder().setModelParam("temperature", 0.5).build());
+    }
+
+    @ChatModelSetup(preHooks = "setTemperature")
+    public static ResourceDescriptor model() {
+        return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                .addInitialArgument("connection", "ollama_server")
+                .addInitialArgument("model", "qwen3:8b")
+                .build();
+    }
+}
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+### Programmatic API
+
+To reuse the hook with an existing setup named `main_model`, register and
+bind it on the agent that uses the setup.
+
+{{< tabs "Register chat hooks" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.hooks import ChatHookPoint, Hook, HookTarget
+
+agent.add_resource(
+    "set_temperature", ResourceType.HOOK, Hook.from_callable(ChatAgent.set_temperature)
+)
+agent.add_hooks(
+    HookTarget.chat_models(["main_model"]),
+    hook_point=ChatHookPoint.PRE_CHAT,
+    hooks=["set_temperature"],
+)
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.hooks.ChatHookContext;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
+
+var method = ChatAgent.class.getMethod("setTemperature", ChatHookContext.class);
+agent.addResource("setTemperature", ResourceType.HOOK, Hook.fromMethod(method));
+agent.addHooks(
+        HookTarget.chatModels(List.of("main_model")),
+        ChatHookPoint.PRE_CHAT,
+        List.of("setTemperature"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Use `HookTarget.all_chat_models()` (Java: `HookTarget.allChatModels()`) for all
+visible setups or `HookTarget.chat_models_matching("support_.*")` (Java:
+`HookTarget.chatModelsMatching("support_.*")`) to match full setup names.
+
+### Hook Execution
+
+- Hooks run in binding order within each stage, with inherited hooks first.
+  Pre-hooks can replace arguments, supply a `ChatResult` to skip to post-hooks,
+  or reject the call. The setup's model name stays fixed.
+- Hooks see the messages, prompt arguments and model parameters passed to
+  `setup.chat()`. They cannot access or replace the tool list or output schema.
+  Messages may already include a rendered prompt. Pre-hooks cannot add
+  prompt arguments to a request prepared with an explicit tool list, even
+  an empty one.
+- With hooks enabled, prompt arguments and per-call model parameters must
+  be JSON-compatible. Model parameters cannot contain the reserved keys
+  `messages`, `prompt_args`, `tools` or `output_schema`.
+- Pre-hooks share a deep copy of the messages, prompt arguments and model
+  parameters. `replaceArguments()` (Java) and `replace_arguments()` (Python)
+  replace all three. Changes reach later pre-hooks and the model without
+  modifying the caller's input.
+- Each post-hook receives an independent snapshot of the effective request
+  and can only replace the result. When changing only the response content,
+  preserve the original `ChatResult`'s usage and finish reason for token
+  accounting and response completeness checks.
+- For routed requests, [quality checks]({{< ref "docs/development/calling-llms/model_routing#quality-triggered-escalation" >}})
+  use the request prepared before pre-hooks run and the result returned
+  after post-hooks run.
+- Each setup call runs the hooks, including framework retries, tool follow-ups
+  and structured output calls. Direct connection calls and SDK retries bypass
+  them. Replaying a completed durable call skips the chain. Make external
+  side effects idempotent.
+- A rejection or hook failure stops retries on the current model. A configured
+  fallback may select another model. Connection timeouts do not cover hooks.

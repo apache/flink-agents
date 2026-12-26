@@ -39,6 +39,7 @@ from flink_agents.api.core_options import (
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
+from flink_agents.api.hooks import CallRejectedError, HookExecutionError
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
@@ -54,8 +55,9 @@ from flink_agents.plan.actions._json_to_row import json_to_row
 from flink_agents.plan.actions.action import Action
 from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
+from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.function import PythonFunction
-from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
+from flink_agents.plan.resource.java.java_chat_model import is_java_chat_model
 from flink_agents.plan.routing import escalation_evaluator
 from flink_agents.plan.routing import executor as routing_executor
 from flink_agents.plan.routing.escalation_evaluator import EscalationDecision
@@ -91,6 +93,7 @@ _FINALIZE_DIRECTIVE = (
     " Preserve its meaning and do not add or infer any new information.\n\n"
     "Response:\n"
 )
+
 
 _logger = logging.getLogger(__name__)
 
@@ -145,10 +148,27 @@ def _report_successful_response(
         )
 
 
+_InvocationError = str | dict[str, str]
+
+
+def _encode_invocation_error(error: Exception) -> _InvocationError:
+    if isinstance(error, CallRejectedError | HookExecutionError):
+        return {
+            "kind": "rejected" if isinstance(error, CallRejectedError) else "hook",
+            "message": str(error),
+        }
+    return _error_text(error)
+
+
 def _require_invocation_response(
-    response: ChatResult | None, error: str | None
+    response: ChatResult | None, error: _InvocationError | None
 ) -> ChatResult:
     if error is not None:
+        if isinstance(error, dict):
+            failure_type = (
+                CallRejectedError if error["kind"] == "rejected" else HookExecutionError
+            )
+            raise failure_type(error["message"])
         raise _InvocationFailure(error)
     return _require_model_response(response)
 
@@ -167,7 +187,7 @@ def _invoke_chat(
     prompt_args: Dict | None,
     *,
     prepared: bool = False,
-) -> tuple[ChatResult | None, str | None]:
+) -> tuple[ChatResult | None, _InvocationError | None]:
     try:
         if prepared:
             # The prompt is already rendered, so the bound tools go in explicitly.
@@ -176,23 +196,25 @@ def _invoke_chat(
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
+        raise_if_framework_fault_or_cancellation(error)
         _logger.debug("Chat provider failed", exc_info=True)
-        return None, _error_text(error)
+        return None, _encode_invocation_error(error)
 
 
 def _invoke_finalization(
     chat_model: "BaseChatModelSetup",
     messages: List[ChatMessage],
     output_schema: OutputSchema | None,
-) -> tuple[ChatResult | None, str | None]:
+) -> tuple[ChatResult | None, _InvocationError | None]:
     # Both soft finalization and native conversion use prepared messages without tools.
     try:
         return chat_model.chat(messages, tools=[], output_schema=output_schema), None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
+        raise_if_framework_fault_or_cancellation(error)
         _logger.debug("Finalization provider failed", exc_info=True)
-        return None, _error_text(error)
+        return None, _encode_invocation_error(error)
 
 
 async def _durable_invoke(
@@ -524,7 +546,7 @@ def _accept_model_response(
     model: str,
     llm_metadata: Dict,
     response: ChatResult | None,
-    error: str | None,
+    error: _InvocationError | None,
     request_metric_group: "MetricGroup | None",
 ) -> ChatResult:
     """Close the LLM span of one model call and vet its response.
@@ -562,7 +584,7 @@ def _accept_model_response(
 
 
 def _chat_async(ctx: RunnerContext, chat_model: "BaseChatModelSetup") -> bool:
-    if isinstance(chat_model, JavaChatModelSetup) and not support_async():
+    if is_java_chat_model(chat_model) and not support_async():
         return False
     return ctx.config.get(AgentExecutionOptions.CHAT_ASYNC)
 
@@ -574,8 +596,7 @@ class _ChatAttemptResult:
     structured_output: Any
     # Whether the schema travels through the provider's native structured output.
     apply_native_schema: bool = False
-    # The messages the candidate was sent, its bound prompt rendered; the escalation
-    # gate judges against these instead of rendering the prompt a second time.
+    # Messages prepared for the quality gate before chat pre-hooks run.
     sent_messages: List[ChatMessage] | None = None
 
 
@@ -642,39 +663,37 @@ async def _chat_with_retries(
     final_error = None
     sent_messages = messages
     # A gated Python candidate renders its prompt inside its durable call and
-    # journals the rendered messages, so the gate sees the request the candidate
-    # answered and recovery replays it without rendering again. A Java candidate
-    # renders on the Java side.
-    render_in_call = (
-        gated and not final_turn and not isinstance(chat_model, JavaChatModelSetup)
-    )
+    # journals the messages for the gate so recovery skips rendering. A Java
+    # candidate renders its prompt on the Java side.
+    render_in_call = gated and not final_turn and not is_java_chat_model(chat_model)
 
     @wraps(chat_model.chat)
     def invoke(
         messages: List[ChatMessage], prompt_args: Dict | None
-    ) -> tuple[ChatResult | None, str | None]:
+    ) -> tuple[ChatResult | None, _InvocationError | None]:
         return _invoke_chat(chat_model, messages, prompt_args)
 
     def invoke_rendered(
         messages: List[ChatMessage], prompt_args: Dict | None
-    ) -> tuple[ChatResult | None, str | None, List[ChatMessage] | None]:
+    ) -> tuple[ChatResult | None, _InvocationError | None, List[ChatMessage] | None]:
         try:
             prepared = chat_model.prepare_request_messages(messages, prompt_args)
         except (CancelledError, InterruptedError):
             raise
         except Exception as error:
+            raise_if_framework_fault_or_cancellation(error)
             _logger.debug("Chat prompt rendering failed", exc_info=True)
-            return None, _error_text(error), None
+            return None, _encode_invocation_error(error), None
         return (*_invoke_chat(chat_model, prepared, None, prepared=True), prepared)
 
     def invoke_final(
         prepared_messages: List[ChatMessage], schema: OutputSchema | None
-    ) -> tuple[ChatResult | None, str | None]:
+    ) -> tuple[ChatResult | None, _InvocationError | None]:
         return _invoke_finalization(chat_model, prepared_messages, schema)
 
     async def finalize_response(
         prepared_messages: List[ChatMessage], schema: OutputSchema | None
-    ) -> tuple[ChatResult | None, str | None, str]:
+    ) -> tuple[ChatResult | None, _InvocationError | None, str]:
         execution_id = ExecutionReporters.started(
             ctx, ExecutionEntityTypes.LLM, model, llm_metadata
         )
@@ -694,7 +713,9 @@ async def _chat_with_retries(
     def retry_after(attempt: int, error: Exception) -> bool:
         """Account for a failed attempt; False once the retry budget is spent."""
         nonlocal actual_retry_count, total_wait_time_ms, final_error
-        if attempt == num_retries:
+        if attempt == num_retries or isinstance(
+            error, CallRejectedError | HookExecutionError
+        ):
             _logger.debug(
                 "Chat request %s failed (%d input messages).",
                 initial_request_id,
@@ -904,6 +925,9 @@ async def _apply_output_schema(
             )
         except (CancelledError, InterruptedError):
             raise
+        except (CallRejectedError, HookExecutionError) as error:
+            # A hook failure says nothing about the quality of the candidate's answer.
+            raise ModelRoutingExecutionException([model], [error]) from error
         except Exception as error:
             raise _OutputSchemaRejected(error, finalized) from error
         response = finalized

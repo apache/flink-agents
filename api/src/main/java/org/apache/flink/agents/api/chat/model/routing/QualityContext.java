@@ -32,9 +32,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * What a {@link QualitySignal} sees for one model round: the conversation the candidate received
- * (the original request plus every completed round, tool results included), the candidate's
- * response, the tools the candidate had, and where the request stands in the escalation tiers.
+ * What a {@link QualitySignal} sees for one model round: the request before chat pre-hooks, the
+ * response after chat post-hooks, the candidate's tools and the current escalation tier.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class QualityContext {
@@ -100,9 +99,9 @@ public final class QualityContext {
     }
 
     /**
-     * The messages the candidate received for this round: its bound prompt, rendered with the
-     * prompt arguments, followed by the conversation. For a candidate declared in Python the prompt
-     * is rendered on the Python side, so this is the conversation as sent.
+     * The conversation prepared for quality checks, including completed rounds and tool results.
+     * For a Java candidate this includes its rendered prompt. A Python candidate renders its prompt
+     * on the Python side, so the checks see only the conversation sent to Python.
      */
     public List<ChatMessage> getMessages() {
         return Collections.unmodifiableList(messages);

@@ -24,7 +24,7 @@ from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.hooks import HookBinding, HookTarget, ToolHookPoint
+from flink_agents.api.hooks import ChatHookPoint, HookBinding, HookTarget, ToolHookPoint
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceName,
@@ -432,23 +432,26 @@ def _get_resource_providers(
             raise TypeError(msg)
 
         func = member.__func__
-        if resource_type == ResourceType.TOOL:
-            _check_tool_name_not_reserved(name)
-            pre, post = getattr(member, "_tool_hooks", None) or getattr(
-                func, "_tool_hooks", ((), ())
-            )
-            for point, hooks in (
-                (ToolHookPoint.PRE_CALL, pre),
-                (ToolHookPoint.POST_CALL, post),
-            ):
+        if resource_type in (ResourceType.TOOL, ResourceType.CHAT_MODEL):
+            if resource_type == ResourceType.TOOL:
+                marker = "_tool_hooks"
+                points = (ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL)
+                select = HookTarget.tools
+            else:
+                marker = "_chat_hooks"
+                points = (ChatHookPoint.PRE_CHAT, ChatHookPoint.POST_CHAT)
+                select = HookTarget.chat_models
+            declared = getattr(member, marker, None) or getattr(func, marker, ((), ()))
+            for point, hooks in zip(points, declared, strict=True):
                 if hooks:
                     hook_bindings.append(
                         HookBinding(
-                            target=HookTarget.tools([name]),
-                            hook_point=point,
-                            hooks=hooks,
+                            target=select([name]), hook_point=point, hooks=hooks
                         )
                     )
+
+        if resource_type == ResourceType.TOOL:
+            _check_tool_name_not_reserved(name)
             injected_args = getattr(member, "_injected_args", None) or getattr(
                 func, "_injected_args", None
             )

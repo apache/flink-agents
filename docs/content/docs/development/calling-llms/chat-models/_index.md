@@ -244,6 +244,9 @@ public class MyChatModelSetup extends BaseChatModelSetup {
 {{< /tab >}}
 {{< /tabs >}}
 
+To change a request or process a result around `setup.chat()`, see
+[Chat model hooks]({{< ref "docs/development/calling-llms/hooks#chat-model-hooks" >}}).
+
 <span id="calling-chat-from-an-action"></span>
 
 ## Next Steps

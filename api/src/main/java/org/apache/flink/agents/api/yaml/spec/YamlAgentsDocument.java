@@ -37,7 +37,7 @@ public final class YamlAgentsDocument {
     private final List<SkillsSpec> skills;
     private final List<ActionSpec> actions;
     private final List<DescriptorSpec> chatModelConnections;
-    private final List<DescriptorSpec> chatModelSetups;
+    private final List<ChatModelSetupSpec> chatModelSetups;
     private final List<DescriptorSpec> decisionModelConnections;
     private final List<DescriptorSpec> decisionModelSetups;
     private final List<DescriptorSpec> embeddingModelConnections;
@@ -60,7 +60,7 @@ public final class YamlAgentsDocument {
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<ActionSpec> actions,
             @JsonProperty("chat_model_connections") List<DescriptorSpec> chatModelConnections,
-            @JsonProperty("chat_model_setups") List<DescriptorSpec> chatModelSetups,
+            @JsonProperty("chat_model_setups") List<ChatModelSetupSpec> chatModelSetups,
             @JsonProperty("decision_model_connections")
                     List<DescriptorSpec> decisionModelConnections,
             @JsonProperty("decision_model_setups") List<DescriptorSpec> decisionModelSetups,
@@ -91,6 +91,14 @@ public final class YamlAgentsDocument {
         this.actions = orEmpty(actions);
         this.chatModelConnections = orEmpty(chatModelConnections);
         this.chatModelSetups = orEmpty(chatModelSetups);
+        for (ChatModelSetupSpec setup : this.chatModelSetups) {
+            if (!setup.getPreHooks().isEmpty() || !setup.getPostHooks().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level model '"
+                                + setup.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.decisionModelConnections = orEmpty(decisionModelConnections);
         this.decisionModelSetups = orEmpty(decisionModelSetups);
         this.embeddingModelConnections = orEmpty(embeddingModelConnections);
@@ -137,7 +145,7 @@ public final class YamlAgentsDocument {
         return chatModelConnections;
     }
 
-    public List<DescriptorSpec> getChatModelSetups() {
+    public List<ChatModelSetupSpec> getChatModelSetups() {
         return chatModelSetups;
     }
 

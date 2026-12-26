@@ -20,13 +20,17 @@ package org.apache.flink.agents.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ChatModelSetup;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
+import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.PatternSyntaxException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 public class HookBindingsTest {
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public static class SearchAgent extends Agent {
@@ -60,6 +66,48 @@ public class HookBindingsTest {
 
     public static HookContext mismatchedReturnType(ToolHookContext ctx) {
         return ctx;
+    }
+
+    public static class ModelAgent extends Agent {
+        @org.apache.flink.agents.api.annotation.Hook
+        public static ChatHookContext audit(ChatHookContext context) {
+            return context;
+        }
+
+        @ChatModelSetup(
+                preHooks = {"audit"},
+                postHooks = {"audit"})
+        public static ResourceDescriptor model() {
+            return new ResourceDescriptor("fixture", Map.of());
+        }
+    }
+
+    @Test
+    void modelDeclarationsAndYamlBindingsSurviveTransport(@TempDir Path dir) throws Exception {
+        AgentPlan declared = restore(new ModelAgent());
+        assertThat(declared.getHookBindings())
+                .extracting(HookBinding::getHookPoint)
+                .containsExactly("pre_chat", "post_chat");
+        Path path = dir.resolve("model.yaml");
+        Files.writeString(
+                path,
+                "agents:\n"
+                        + "  - name: agent\n"
+                        + "    hooks:\n"
+                        + "      - {name: audit, function: 'example:audit'}\n"
+                        + "    chat_model_setups:\n"
+                        + "      - {name: model, clazz: ollama, pre_hooks: [audit], post_hooks:"
+                        + " [audit]}\n"
+                        + "      - {name: plain, clazz: ollama, pre_hooks: []}\n");
+        AgentPlan yaml = restore(YamlLoader.buildAgents(path).getAgents().get("agent"));
+        assertThat(yaml.getHookBindings())
+                .extracting(HookBinding::getHookPoint)
+                .containsExactly("pre_chat", "post_chat");
+        PythonResourceProvider provider =
+                (PythonResourceProvider)
+                        yaml.getResourceProviders().get(ResourceType.CHAT_MODEL).get("model");
+        assertThat(provider.getDescriptor().getInitialArguments())
+                .doesNotContainKeys("pre_hooks", "post_hooks");
     }
 
     private static AgentPlan restore(Agent agent) throws Exception {

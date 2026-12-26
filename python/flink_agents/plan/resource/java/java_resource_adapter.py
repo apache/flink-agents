@@ -34,6 +34,10 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def unwrapChatModel(self, model: Any) -> Any:
+        """Return the Java setup before Python applies its scoped hooks."""
+        ...
+
     def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
         """Return the already bound Java or Python model, or None."""
         ...

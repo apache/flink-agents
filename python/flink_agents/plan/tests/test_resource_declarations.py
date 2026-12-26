@@ -145,15 +145,17 @@ def test_provider_creates_plan_wrapper_and_passes_metric_binding():
     descriptor = JavaResourceDescriptor(clazz="custom.vendor.Chat", model="demo")
     provider = JavaResourceProvider.get("chat", descriptor, ResourceType.CHAT_MODEL)
     adapter = Mock()
-    adapter.getResource.return_value.getModel.return_value = "demo"
-    adapter.getResource.return_value.getConnectionName.return_value = "server"
+    setup = adapter.unwrapChatModel.return_value
+    setup.getModel.return_value = "demo"
+    setup.getConnectionName.return_value = "server"
     provider.set_java_resource_adapter(adapter)
     resource = provider.provide(None, None)
     assert isinstance(resource, JavaChatModelSetup)
+    assert resource.model == "demo"
+    assert resource.connection == "server"
     adapter.getResource.assert_called_once_with("chat", "chat_model")
+    adapter.unwrapChatModel.assert_called_once_with(adapter.getResource.return_value)
     metrics = Mock()
     resource.set_metric_group(metrics)
-    adapter.set_metric_group.assert_called_once_with(
-        adapter.getResource.return_value, metrics
-    )
+    adapter.set_metric_group.assert_called_once_with(setup, metrics)
     assert descriptor.arguments == {"model": "demo"}

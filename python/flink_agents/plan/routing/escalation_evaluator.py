@@ -66,7 +66,7 @@ from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.plan.actions import chat_retry_stats
 from flink_agents.plan.actions.decision_model_action import decide_with_retries
-from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
+from flink_agents.plan.resource.java.java_chat_model import is_java_chat_model
 
 if TYPE_CHECKING:
     from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
@@ -156,8 +156,8 @@ async def evaluate(
 ) -> EscalationDecision | None:
     """Decide whether the round produced by ``candidate`` should escalate.
 
-    ``messages`` are the messages the candidate was sent, its bound prompt already
-    rendered, so the checks see the same request the candidate answered.
+    ``messages`` are prepared before chat pre-hooks run. They include the rendered
+    prompt for a Python candidate. A Java candidate renders its prompt in Java.
 
     Returns None to accept the round. Raises ``SignalFailure`` when a signal cannot
     judge it (resource lookup, provider error after retries, a custom signal
@@ -168,9 +168,7 @@ async def evaluate(
     next_tier = policy.next_tier(candidate)
     # A Java-declared candidate binds its tools on the Java side; the Python setup
     # never opens them, so the tool checks cannot be applied to it.
-    tools_known = chat_model is not None and not isinstance(
-        chat_model, JavaChatModelSetup
-    )
+    tools_known = chat_model is not None and not is_java_chat_model(chat_model)
     tools = _safe_tools(chat_model) if tools_known else []
     context = QualityContext(
         request_id=request_id,

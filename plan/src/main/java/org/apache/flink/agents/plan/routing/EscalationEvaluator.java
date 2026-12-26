@@ -48,7 +48,6 @@ import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.plan.actions.ChatModelInvoker;
 import org.apache.flink.agents.plan.actions.ChatRetryStats;
 import org.apache.flink.agents.plan.actions.DecisionModelInvoker;
-import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +64,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+
+import static org.apache.flink.agents.plan.resource.python.PythonChatModelSetup.isPythonChatModel;
 
 /**
  * Runs an {@link Escalation} policy after one model round: the structural checks first, then the
@@ -134,8 +135,7 @@ public final class EscalationEvaluator {
         ChatResult response = Objects.requireNonNull(result.response, "response");
         // A Python-declared candidate binds its tools on the Python side; the Java setup never
         // opens them, so the tool checks cannot be applied to it.
-        boolean toolsKnown =
-                result.chatModel != null && !(result.chatModel instanceof PythonChatModelSetup);
+        boolean toolsKnown = result.chatModel != null && !isPythonChatModel(result.chatModel);
         List<Tool> tools = toolsKnown ? safeTools(result.chatModel) : List.of();
         QualityContext context =
                 new QualityContext(
@@ -336,7 +336,7 @@ public final class EscalationEvaluator {
             List<ChatMessage> messages,
             Map<String, Object> promptArgs)
             throws Exception {
-        if (setup == null || setup instanceof PythonChatModelSetup) {
+        if (setup == null || isPythonChatModel(setup)) {
             return messages;
         }
         try {
@@ -495,7 +495,7 @@ public final class EscalationEvaluator {
     }
 
     /**
-     * The verifier's input: the conversation as the candidate received it, as text, then the answer
+     * The verifier's input: the conversation prepared for quality checks, as text, then the answer
      * under judgment. When no user message carries text (a request made of prompt arguments that a
      * Python candidate renders on its side, or a media-only request), the prompt arguments are
      * listed so the verifier still sees the task. Media in the answer is named, not forwarded:

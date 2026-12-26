@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
@@ -40,6 +41,7 @@ import org.apache.flink.agents.api.tools.FunctionTool;
 import org.apache.flink.agents.api.yaml.spec.ActionSpec;
 import org.apache.flink.agents.api.yaml.spec.AgentActionRef;
 import org.apache.flink.agents.api.yaml.spec.AgentSpec;
+import org.apache.flink.agents.api.yaml.spec.ChatModelSetupSpec;
 import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
 import org.apache.flink.agents.api.yaml.spec.HookBindingSpec;
 import org.apache.flink.agents.api.yaml.spec.HookSpec;
@@ -521,7 +523,7 @@ public final class YamlLoader {
     private static void addSharedDescriptors(
             Map<ResourceType, Map<String, Object>> sharedResources,
             ResourceType type,
-            List<DescriptorSpec> specs,
+            List<? extends DescriptorSpec> specs,
             Path path) {
         Map<String, Object> bucket = sharedResources.get(type);
         for (DescriptorSpec s : specs) {
@@ -537,6 +539,11 @@ public final class YamlLoader {
         addAgentDescriptors(
                 agent, ResourceType.CHAT_MODEL_CONNECTION, spec.getChatModelConnections());
         addAgentDescriptors(agent, ResourceType.CHAT_MODEL, spec.getChatModelSetups());
+        for (ChatModelSetupSpec setup : spec.getChatModelSetups()) {
+            HookTarget target = HookTarget.chatModels(List.of(setup.getName()));
+            agent.addHooks(target, ChatHookPoint.PRE_CHAT, setup.getPreHooks());
+            agent.addHooks(target, ChatHookPoint.POST_CHAT, setup.getPostHooks());
+        }
         for (HookSpec hook : spec.getHooks()) {
             agent.addResource(hook.getName(), ResourceType.HOOK, buildHook(hook));
         }
@@ -583,7 +590,7 @@ public final class YamlLoader {
     }
 
     private static void addAgentDescriptors(
-            Agent agent, ResourceType type, List<DescriptorSpec> specs) {
+            Agent agent, ResourceType type, List<? extends DescriptorSpec> specs) {
         for (DescriptorSpec s : specs) {
             agent.addResource(s.getName(), type, buildDescriptor(s, type));
         }
