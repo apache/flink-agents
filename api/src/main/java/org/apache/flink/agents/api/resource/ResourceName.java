@@ -312,6 +312,7 @@ public final class ResourceName {
     public static final class VectorStore {
 
         // Elasticsearch
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String ELASTICSEARCH_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore";
 

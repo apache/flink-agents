@@ -42,13 +42,13 @@ import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.rest_client.RestClientTransport;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.http.Header;
-import org.apache.http.HttpHost;
 import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.impl.client.BasicCredentialsProvider;
@@ -63,6 +63,8 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
+import static org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStoreConfiguration.*;
+
 /**
  * Elasticsearch-backed implementation of a vector store.
  *
@@ -72,25 +74,8 @@ import java.util.*;
  * BaseVectorStore}) to convert query text into embeddings and then performs vector search using
  * Elasticsearch's KNN capabilities.
  *
- * <p>Configuration is provided through {@link
- * org.apache.flink.agents.api.resource.ResourceDescriptor} arguments. The most relevant ones are:
- *
- * <ul>
- *   <li>{@code index} (required): Target index name.
- *   <li>{@code vector_field} (required): Name of the dense vector field used for KNN.
- *   <li>{@code dims} (optional): Vector dimensionality; defaults to {@link #DEFAULT_DIMENSION}.
- *   <li>{@code k} (optional): Number of nearest neighbors to return; can be overridden per query.
- *   <li>{@code num_candidates} (optional): Candidate set size for ANN search; can be overridden per
- *       query.
- *   <li>{@code filter_query} (optional): A raw JSON Elasticsearch filter query (DSL) restricting
- *       which documents a KNN query can match; can be overridden per query.
- *   <li>{@code host} or {@code hosts} (optional): Elasticsearch endpoint(s). If omitted, defaults
- *       to {@code localhost:9200}.
- *   <li>Authentication (optional): Either basic auth via {@code username}/{@code password}, or API
- *       key via {@code api_key_base64} or {@code api_key_id}/{@code api_key_secret}.
- * </ul>
- *
- * <p>Example usage (aligned with ElasticsearchRagExample):
+ * <p>See {@link ElasticsearchVectorStoreConfiguration} for initialization options. Supply an index
+ * at initialization or a collection for each operation.
  *
  * <pre>{@code
  * ResourceDescriptor desc = ResourceDescriptor.Builder
@@ -123,7 +108,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     private final ElasticsearchClient client;
 
     /** Default index name. */
-    private final String index;
+    @Nullable private final String index;
     /** Name of the content field to store the document content. */
     private final String contentField;
     /** Name of the metadata field to store additional metadatas. */
@@ -152,64 +137,35 @@ public class ElasticsearchVectorStore extends BaseVectorStore
      * and prepares an {@link ElasticsearchClient} instance. It also validates required arguments.
      *
      * @param descriptor Resource descriptor containing configuration arguments
-     * @param getResource Function to resolve other resources by name and type
+     * @param resourceContext Resolves other resources by name and type
      * @throws IllegalArgumentException if required arguments are missing or invalid
      */
     public ElasticsearchVectorStore(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                new ElasticsearchVectorStoreConfiguration(descriptor.getInitialArguments()),
+                resourceContext);
+    }
 
-        this.storeInContentField =
-                Objects.requireNonNullElse(descriptor.getArgument("store_in_content_field"), true);
+    private ElasticsearchVectorStore(
+            ElasticsearchVectorStoreConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
+        this.storeInContentField = config.get(STORE_IN_CONTENT_FIELD);
+        this.index = config.get(INDEX);
+        this.vectorField = config.get(VECTOR_FIELD);
+        this.contentField = config.get(CONTENT_FIELD);
+        this.metadataField = config.get(METADATA_FIELD);
+        this.dims = config.get(DIMS);
+        this.filterQuery = config.get(FILTER_QUERY);
+        this.k = config.get(K);
+        this.numCandidates = config.get(NUM_CANDIDATES);
 
-        // Required query-related arguments
-        this.index = descriptor.getArgument("index");
-        this.vectorField =
-                Objects.requireNonNullElse(
-                        descriptor.getArgument("vector_field"), DEFAULT_VECTOR_FIELD);
-        this.contentField =
-                Objects.requireNonNullElse(
-                        descriptor.getArgument("content_field"), DEFAULT_CONTENT_FIELD);
-        this.metadataField =
-                Objects.requireNonNullElse(
-                        descriptor.getArgument("metadata_field"), DEFAULT_METADATA_FIELD);
-        final Integer dimsArg = descriptor.getArgument("dims");
-        this.dims = (dimsArg != null) ? dimsArg : DEFAULT_DIMENSION;
-        this.filterQuery = descriptor.getArgument("filter_query");
-
-        this.k = descriptor.getArgument("k");
-        this.numCandidates = descriptor.getArgument("num_candidates");
-
-        if (this.k != null && this.numCandidates != null) {
-            if (this.numCandidates < this.k) {
-                throw new IllegalArgumentException(
-                        "'num_candidates' should be greater than or equal to 'k'");
-            }
-        }
-
-        // Resolve Elasticsearch HTTP hosts. Precedence: host -> hosts -> default localhost
-        final String hostUrl = descriptor.getArgument("host");
-        final String hostsCsv = descriptor.getArgument("hosts");
-        final List<HttpHost> httpHosts = new ArrayList<>();
-
-        if (hostUrl != null) {
-            httpHosts.add(httpHost(hostUrl, "host"));
-        } else if (hostsCsv != null) {
-            for (String host : hostsCsv.split(",")) {
-                httpHosts.add(httpHost(host.trim(), "hosts"));
-            }
-        } else {
-            httpHosts.add(HttpHost.create("localhost:9200"));
-        }
-
-        final RestClientBuilder builder = RestClient.builder(httpHosts.toArray(new HttpHost[0]));
-
-        // Authentication configuration: API key (preferred) or basic auth
-        final String username = descriptor.getArgument("username");
-        final String password = descriptor.getArgument("password");
-        final String apiKeyBase64 = descriptor.getArgument("api_key_base64");
-        final String apiKeyId = descriptor.getArgument("api_key_id");
-        final String apiKeySecret = descriptor.getArgument("api_key_secret");
+        RestClientBuilder builder = RestClient.builder(config.httpHosts());
+        String username = config.get(USERNAME);
+        String password = config.get(PASSWORD);
+        String apiKeyBase64 = config.get(API_KEY_BASE64);
+        String apiKeyId = config.get(API_KEY_ID);
+        String apiKeySecret = config.get(API_KEY_SECRET);
 
         if (apiKeyBase64 != null || (apiKeyId != null && apiKeySecret != null)) {
             // Construct base64 token if only id/secret is provided
@@ -224,7 +180,6 @@ public class ElasticsearchVectorStore extends BaseVectorStore
                     new Header[] {new BasicHeader("Authorization", "ApiKey " + token)};
             builder.setDefaultHeaders(defaultHeaders);
         } else if (username != null && password != null) {
-            // Fall back to HTTP basic authentication
             final BasicCredentialsProvider creds = new BasicCredentialsProvider();
             creds.setCredentials(
                     AuthScope.ANY, new UsernamePasswordCredentials(username, password));
@@ -238,13 +193,10 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         this.client = new ElasticsearchClient(transport);
     }
 
-    private static HttpHost httpHost(String value, String key) {
-        try {
-            return HttpHost.create(value);
-        } catch (IllegalArgumentException e) {
-            // Do not chain the SDK error: its message can contain the host value.
-            throw new IllegalArgumentException(key + ": expected a valid host:port");
-        }
+    private String resolveIndex(@Nullable String collection) {
+        String target = collection == null ? index : collection;
+        validateIndex(target);
+        return target;
     }
 
     @Override
@@ -262,6 +214,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     @Override
     public void createCollectionIfNotExists(String name, Map<String, Object> kwargs)
             throws Exception {
+        validateIndex(name);
         ExistsRequest existsRequest = ExistsRequest.of(e -> e.index(name));
         boolean exists = this.client.indices().exists(existsRequest).value();
         if (!exists) {
@@ -307,6 +260,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
 
     @Override
     public void deleteCollection(String name) throws Exception {
+        validateIndex(name);
         DeleteIndexRequest deleteIndexRequest = DeleteIndexRequest.of(d -> d.index(name));
         this.client.indices().delete(deleteIndexRequest);
     }
@@ -328,22 +282,18 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     @Override
     public Map<String, Object> getStoreKwargs() {
         final Map<String, Object> m = new HashMap<>();
-        m.put("index", this.index);
-        m.put("vector_field", this.vectorField);
-        m.put("dims", this.dims);
+        m.put(INDEX.getKey(), this.index);
+        m.put(VECTOR_FIELD.getKey(), this.vectorField);
+        m.put(DIMS.getKey(), this.dims);
         if (this.k != null) {
-            // queryEmbedding() reads this under "k"; expose it under the same key
-            m.put("k", this.k);
+            m.put(K.getKey(), this.k);
         }
         if (this.numCandidates != null) {
-            m.put("num_candidates", this.numCandidates);
+            m.put(NUM_CANDIDATES.getKey(), this.numCandidates);
         }
         if (this.filterQuery != null) {
-            m.put("filter_query", this.filterQuery);
+            m.put(FILTER_QUERY.getKey(), this.filterQuery);
         }
-        // Accept but not actively used at query time; included for consistency
-        // with agreed parameter naming.
-        // Users may pass: text_field, similarity, source_includes
         return m;
     }
 
@@ -389,7 +339,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         if (ids != null && ids.isEmpty()) {
             return List.of();
         }
-        String index = collection == null ? this.index : collection;
+        String index = resolveIndex(collection);
 
         if (ids != null) {
             // Get specific documents by IDs
@@ -434,7 +384,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         if (ids != null && ids.isEmpty()) {
             return;
         }
-        String index = collection == null ? this.index : collection;
+        String index = resolveIndex(collection);
 
         if (ids != null) {
             // Delete specific documents by IDs
@@ -611,7 +561,8 @@ public class ElasticsearchVectorStore extends BaseVectorStore
      * args}. When both filter forms are present, they are combined with AND semantics. The combined
      * filter restricts the documents the KNN search may match, so the nearest neighbours are
      * selected from among the matching documents rather than filtered out afterwards. Up to {@code
-     * k} matching documents are returned even when the closest vectors overall do not match.
+     * min(k, limit)} matching documents are returned even when the closest vectors overall do not
+     * match.
      *
      * @param embedding The embedding vector to search with.
      * @param limit Maximum number of items requested; used as a fallback for {@code k}.
@@ -631,13 +582,27 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
         try {
-            String index = collection == null ? this.index : collection;
-            int k = (int) args.getOrDefault("k", Math.max(1, limit));
-
-            int numCandidates = (int) args.getOrDefault("num_candidates", Math.max(100, k * 2));
-            String combined =
-                    combineQueryJson(
-                            (String) args.get("filter_query"), filtersToBoolMustJson(filters));
+            String index = resolveIndex(collection);
+            if (limit <= 0) {
+                throw new IllegalArgumentException("limit must be positive");
+            }
+            // The Python bridge calls queryEmbedding directly, bypassing BaseVectorStore.query.
+            Integer requestedK =
+                    ResourceConfiguration.parse(K, args.getOrDefault(K.getKey(), this.k));
+            int k = requestedK == null ? ResourceConfiguration.parse(K, limit) : requestedK;
+            Integer candidates =
+                    ResourceConfiguration.parse(
+                            NUM_CANDIDATES,
+                            args.getOrDefault(NUM_CANDIDATES.getKey(), this.numCandidates));
+            validateCandidates(k, candidates);
+            int numCandidates =
+                    candidates == null
+                            ? Math.min(MAX_CANDIDATES, Math.max(100, 2 * k))
+                            : candidates;
+            String rawFilter =
+                    ResourceConfiguration.parse(
+                            FILTER_QUERY, args.getOrDefault(FILTER_QUERY.getKey(), filterQuery));
+            String combined = combineQueryJson(rawFilter, filtersToBoolMustJson(filters));
 
             List<Float> queryVector = new ArrayList<>(embedding.length);
             for (float v : embedding) queryVector.add(v);
@@ -692,11 +657,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     public List<String> addEmbedding(
             List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
             throws IOException {
-        String index = collection == null ? this.index : collection;
         if (documents == null || documents.isEmpty()) {
             return Collections.emptyList();
         }
 
+        String index = resolveIndex(collection);
         // Prepare bulk operations
         List<BulkOperation> bulkOperations = new ArrayList<>();
         List<String> documentIds = new ArrayList<>();
