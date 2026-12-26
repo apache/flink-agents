@@ -54,6 +54,19 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
     protected final PythonResourceAdapter adapter;
     private boolean closed;
 
+    /** Preserve the Python store's collection management capability across the bridge. */
+    public static PythonVectorStore create(
+            PythonResourceAdapter adapter,
+            PyObject store,
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext) {
+        if ((boolean) adapter.invoke("python_java_utils.supports_collection_management", store)) {
+            return new PythonCollectionManageableVectorStore(
+                    adapter, store, descriptor, resourceContext);
+        }
+        return new PythonVectorStore(adapter, store, descriptor, resourceContext);
+    }
+
     /**
      * Creates a new PythonVectorStore.
      *

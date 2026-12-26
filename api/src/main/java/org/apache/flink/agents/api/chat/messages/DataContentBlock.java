@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import java.util.Map;
+
 /**
  * Text or media data within a {@link ChatMessage} or a tool result.
  *
@@ -41,5 +43,7 @@ import org.apache.flink.agents.api.annotation.Stable;
 public abstract class DataContentBlock extends ContentBlock {
 
     // Package-private: block types are the closed set registered in @JsonSubTypes.
-    DataContentBlock() {}
+    DataContentBlock(Map<String, Object> metadata) {
+        super(metadata);
+    }
 }

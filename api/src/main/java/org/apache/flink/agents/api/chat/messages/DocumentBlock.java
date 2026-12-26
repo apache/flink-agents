@@ -50,7 +50,9 @@ public final class DocumentBlock extends MediaBlock {
                     @JsonDeserialize(using = MediaFieldDeserializers.StringValue.class)
                     @Nullable
                     String sha256,
-            @JsonProperty("metadata") @Nullable Map<String, Object> metadata) {
+            @JsonProperty("metadata")
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
         super(mediaType, source, name, sizeBytes, sha256, metadata);
     }
 
@@ -61,7 +63,7 @@ public final class DocumentBlock extends MediaBlock {
             @Nullable String name,
             @Nullable Long sizeBytes,
             @Nullable String sha256) {
-        this(mediaType, source, name, sizeBytes, sha256, null);
+        this(mediaType, source, name, sizeBytes, sha256, Map.of());
     }
 
     /**

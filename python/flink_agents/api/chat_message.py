@@ -16,10 +16,12 @@
 # limitations under the License.
 #################################################################################
 import base64
+import copy
 from enum import Enum
 from typing import Any, Dict, List, Literal, Sequence
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -36,6 +38,48 @@ from flink_agents.api.stability import (
     internal,
     stable,
 )
+
+
+class _ReadOnlyDict(dict):
+    """The read-only dict that holds a content block's metadata.
+
+    A block can be shared by several messages and requests, so its metadata
+    must not change in place. The dict itself rejects changes; values nested in
+    it are not copied. Copies, pickling and serialization work as for a dict.
+    """
+
+    __slots__ = ()
+
+    def _read_only(self, *args: Any, **kwargs: Any) -> None:
+        msg = "Content block metadata is read-only; create a new block to change it."
+        raise TypeError(msg)
+
+    __setitem__ = __delitem__ = __ior__ = _read_only
+    clear = pop = popitem = setdefault = update = _read_only
+
+    def __reduce__(self) -> tuple:
+        return (type(self), (dict(self),))
+
+    def __copy__(self) -> "_ReadOnlyDict":
+        return self
+
+    def __deepcopy__(self, memo: dict) -> "_ReadOnlyDict":
+        return type(self)(copy.deepcopy(dict(self), memo))
+
+    def __hash__(self) -> int:  # type: ignore[override]
+        # Keeps blocks without metadata hashable, as frozen models are.
+        return hash(frozenset(self.items()))
+
+
+_BlockMetadata = Annotated[Dict[str, Any], AfterValidator(_ReadOnlyDict)]
+"""Provider- or application-specific data of a content block, read-only."""
+
+
+def _block_metadata() -> Any:
+    # Serialized blocks leave out empty metadata, as Java does.
+    return Field(
+        default_factory=_ReadOnlyDict, repr=False, exclude_if=lambda value: not value
+    )
 
 
 @stable(since=V1_0_0)
@@ -63,12 +107,17 @@ class MessageRole(str, Enum):
 
 @stable(since=V1_0_0)
 class TextBlock(BaseModel):
-    """A plain-text, immutable part of a ChatMessage."""
+    """A plain-text, immutable part of a ChatMessage.
+
+    Its optional read-only ``metadata`` holds provider- or application-specific
+    data that belongs to this block, as for the other block types.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: Literal["text"] = "text"
     text: str = ""
+    metadata: _BlockMetadata = _block_metadata()
 
     def __str__(self) -> str:
         return self.text
@@ -132,9 +181,9 @@ class MediaBlock(BaseModel):
 
     Media blocks are immutable. The optional ``name``/``size_bytes``/``sha256``
     fields describe the media. The Trace Log records them instead of payload
-    bytes. The optional ``metadata`` holds provider-specific data that belongs to
-    this block, such as a signature the provider needs back with it, as in
-    ToolCallBlock and ReasoningBlock.
+    bytes. The optional read-only ``metadata`` holds provider-specific data that
+    belongs to this block, such as a signature the provider needs back with it,
+    as for the other block types.
     """
 
     # Frozen keeps sharing a block (e.g. across a routing context copy) safe,
@@ -151,7 +200,7 @@ class MediaBlock(BaseModel):
     name: StrictStr | None = None
     size_bytes: Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)] | None = None
     sha256: StrictStr | None = None
-    metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
+    metadata: _BlockMetadata = _block_metadata()
 
     @classmethod
     def from_base64(cls, media_type: str, data: str, **kwargs: Any) -> Self:
@@ -238,7 +287,7 @@ class ReasoningBlock(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
     type: Literal["reasoning"] = "reasoning"
     text: str | None = None
-    metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
+    metadata: _BlockMetadata = _block_metadata()
 
 
 @stable(since=V1_0_0)
@@ -250,7 +299,7 @@ class ToolCallBlock(BaseModel):
     call_id: StrictStr = Field(min_length=1)
     name: StrictStr = Field(min_length=1)
     input: Dict[str, Any] = Field(default_factory=dict)
-    metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
+    metadata: _BlockMetadata = _block_metadata()
 
 
 @stable(since=V1_0_0)
@@ -266,7 +315,7 @@ class ToolResultBlock(BaseModel):
     call_id: StrictStr = Field(min_length=1)
     blocks: tuple[DataContentBlock, ...] = ()
     is_error: bool = False
-    metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
+    metadata: _BlockMetadata = _block_metadata()
 
     @property
     def text(self) -> str:

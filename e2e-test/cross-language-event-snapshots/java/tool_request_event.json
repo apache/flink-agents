@@ -6,7 +6,6 @@
       "type" : "tool_call",
       "name" : "echo",
       "call_id" : "call_aaaa",
-      "metadata" : { },
       "input" : {
         "value" : "ping"
       }

@@ -47,6 +47,15 @@ A `ChatMessage` is one message in a conversation. Its `role` identifies who is
 speaking, and its `blocks` hold the message content in order. Optional `metadata`
 carries additional message attributes.
 
+Every block also has an optional `metadata` map for provider- or application-specific data
+that belongs to the block, such as a signature that a chat model needs back with the text or
+media it generated. The integration that returns a block sets it, so keep the blocks of a
+response when you send it back in the conversation history. Block metadata is read-only,
+because a block can be shared by several messages and requests: create a new block to change
+it. In Python, construct the block rather than calling `model_copy(update=...)`, which skips
+validation. Omit `metadata` when a block has none; an explicit `null` is rejected in Java and
+Python. Serialized blocks leave out empty metadata.
+
 | Role | Purpose | Construction |
 |---|---|---|
 | `system` | Instructions or context for the model; accepts text only. | `ChatMessage.system(...)` |
@@ -382,9 +391,6 @@ ImageBlock encodedImage = ImageBlock.fromBase64("image/png", base64FromService);
 Choose a concrete block such as `ImageBlock`, rather than constructing the shared
 `MediaBlock` base class. Media blocks also accept optional fields: `name` for a
 file name, `size_bytes` for the media size in bytes, and `sha256` for a content checksum.
-Their optional `metadata` map holds provider-specific data, such as a signature that a chat
-model needs back with the media it generated. The integration that returns the media sets it,
-so keep it when you send a response back in the conversation history.
 
 ### Serialization
 

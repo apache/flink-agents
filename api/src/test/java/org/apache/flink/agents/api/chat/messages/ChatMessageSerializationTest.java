@@ -17,9 +17,14 @@
  */
 package org.apache.flink.agents.api.chat.messages;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.api.common.ExecutionConfig;
+import org.apache.flink.api.java.typeutils.runtime.kryo.KryoSerializer;
+import org.apache.flink.core.memory.DataInputDeserializer;
+import org.apache.flink.core.memory.DataOutputSerializer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -263,25 +268,114 @@ class ChatMessageSerializationTest {
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
+    private static List<ContentBlock> blocksWithMetadata(Map<String, Object> metadata) {
+        MediaSource source = new Base64Source("aGk=");
+        return List.of(
+                new TextBlock("hi", metadata),
+                new ImageBlock("image/png", source, null, null, null, metadata),
+                new AudioBlock("audio/wav", source, null, null, null, metadata),
+                new VideoBlock("video/mp4", source, null, null, null, metadata),
+                new DocumentBlock("application/pdf", source, null, null, null, metadata),
+                new ReasoningBlock("why", metadata),
+                new ToolCallBlock("call", "tool", Map.of(), metadata),
+                new ToolResultBlock("call", List.of(), false, metadata));
+    }
+
     @Test
-    @DisplayName("Media block metadata is stored in a map Flink 1.20's Kryo can rebuild")
-    void testStoredMediaMetadataIsKryoRebuildable() throws Exception {
-        // As for the block list below: Kryo rebuilds a map from state by calling put() per entry.
-        ImageBlock image =
-                new ImageBlock(
-                        "image/png",
-                        new Base64Source("aGk="),
-                        null,
-                        null,
-                        null,
-                        Map.of("thought_signature", "c2ln"));
+    @DisplayName("Every block's metadata is read-only and independent of the caller's map")
+    void testBlockMetadataIsReadOnly() throws Exception {
+        Map<String, Object> metadata = new HashMap<>(Map.of("sig", "c2ln"));
+        List<ContentBlock> blocks = blocksWithMetadata(metadata);
+        metadata.put("added", true);
+        for (ContentBlock block : blocks) {
+            assertThat(block.getMetadata()).as(block.getType()).containsOnlyKeys("sig");
+            assertThatThrownBy(() -> block.getMetadata().put("k", 1))
+                    .as(block.getType())
+                    .isInstanceOf(UnsupportedOperationException.class);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> sanitized = (Map<String, Object>) block.sanitize().get("metadata");
+            assertThatThrownBy(() -> sanitized.put("k", 1))
+                    .as(block.getType())
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThat(MAPPER.readValue(MAPPER.writeValueAsString(block), ContentBlock.class))
+                    .as(block.getType())
+                    .isEqualTo(block);
+        }
+    }
 
-        Field stored = MediaBlock.class.getDeclaredField("metadata");
-        stored.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> backing = (Map<String, Object>) stored.get(image);
+    @Test
+    @DisplayName("Metadata may be omitted, but an explicit null is rejected, as in Python")
+    void testExplicitNullMetadataIsRejected() throws Exception {
+        for (ContentBlock block : blocksWithMetadata(Map.of("sig", "c2ln"))) {
+            Map<String, Object> wire = MAPPER.convertValue(block, MAP_TYPE);
+            wire.remove("metadata");
+            assertThat(MAPPER.convertValue(wire, ContentBlock.class).getMetadata())
+                    .as(block.getType())
+                    .isEmpty();
+            wire.put("metadata", null);
+            assertThatThrownBy(() -> MAPPER.convertValue(wire, ContentBlock.class))
+                    .as(block.getType())
+                    .hasMessageContaining("metadata");
+        }
+        assertThatThrownBy(() -> new TextBlock("hi", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ToolCallBlock("id", "tool", Map.of(), null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
-        assertThatCode(() -> backing.put("probe", true)).doesNotThrowAnyException();
+    @Test
+    @DisplayName("Every block's metadata survives a Kryo round trip")
+    void testBlockMetadataSurvivesKryo() throws Exception {
+        KryoSerializer<ContentBlock> serializer =
+                new KryoSerializer<>(
+                        ContentBlock.class, new ExecutionConfig().getSerializerConfig());
+        for (ContentBlock block : blocksWithMetadata(Map.of("sig", "c2ln"))) {
+            DataOutputSerializer output = new DataOutputSerializer(128);
+            serializer.serialize(block, output);
+            ContentBlock restored =
+                    serializer.deserialize(new DataInputDeserializer(output.getCopyOfBuffer()));
+            assertThat(restored).as(block.getType()).isEqualTo(block);
+
+            // Flink 1.20's Kryo rebuilds a map from state by calling put() per entry.
+            Field stored = ContentBlock.class.getDeclaredField("metadata");
+            stored.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> backing = (Map<String, Object>) stored.get(block);
+
+            assertThatCode(() -> backing.put("probe", true))
+                    .as(block.getType())
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("Text block metadata round-trips; without metadata the wire shape is unchanged")
+    void testTextBlockMetadata() throws Exception {
+        TextBlock signed = new TextBlock("hi", Map.of("thought_signature", "c2ln"));
+        TextBlock plain = TextBlock.of("hi");
+
+        assertThat(MAPPER.<JsonNode>valueToTree(plain))
+                .isEqualTo(MAPPER.readTree("{\"type\":\"text\",\"text\":\"hi\"}"));
+        // Every block type leaves out empty metadata.
+        for (ContentBlock block : blocksWithMetadata(Map.of())) {
+            assertThat(MAPPER.<JsonNode>valueToTree(block).has("metadata"))
+                    .as(block.getType())
+                    .isFalse();
+            assertThat(MAPPER.readValue(MAPPER.writeValueAsString(block), ContentBlock.class))
+                    .as(block.getType())
+                    .isEqualTo(block);
+        }
+        assertThat(MAPPER.valueToTree(signed).get("metadata"))
+                .isEqualTo(MAPPER.valueToTree(Map.of("thought_signature", "c2ln")));
+        assertThat(MAPPER.readValue(MAPPER.writeValueAsString(signed), ContentBlock.class))
+                .isEqualTo(signed);
+        assertThat(signed).isNotEqualTo(plain);
+        assertThat(signed.toString()).isEqualTo("hi");
+        assertThat(plain.sanitize()).doesNotContainKey("metadata");
+        assertThat(signed.sanitize())
+                .containsEntry("metadata", Map.of("thought_signature", "c2ln"));
     }
 
     @Test
@@ -384,6 +478,8 @@ class ChatMessageSerializationTest {
             // Metadata that is not an object.
             "{\"type\":\"image\",\"media_type\":\"image/png\","
                     + "\"source\":{\"type\":\"base64\",\"data\":\"aGk=\"},\"metadata\":\"x\"}",
+            // Text metadata that is not an object.
+            "{\"type\":\"text\",\"text\":\"hi\",\"metadata\":\"x\"}",
             // Unknown field on a text block.
             "{\"type\":\"text\",\"text\":\"hi\",\"caption\":\"x\"}",
             // Explicit null text.
