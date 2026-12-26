@@ -548,7 +548,9 @@ ToolResponse.error("Database connection timed out after 30 seconds.")
 When a function tool raises an exception instead, the model receives only a generic
 message that the tool failed, and the exception message is kept in `error`. Return a
 `ToolResponse` as shown above when the model needs the reason to correct its call.
-MCP tools and sub-agents do include the reason in the text sent to the model.
+An MCP tool behaves the same way, except that when the MCP server returns an error result
+(`isError`), its text is also shown to the model. Sub-agent failures always include the
+reason in the text sent to the model.
 
 A failed response requires at least one block. Say in the text that the call failed,
 because not every model integration forwards the failure status separately, and prefer

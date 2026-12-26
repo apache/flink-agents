@@ -18,6 +18,7 @@
 package org.apache.flink.agents.plan.resource.python;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.api.tools.Tool;
@@ -33,6 +34,7 @@ import javax.annotation.Nullable;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class PythonMCPTool extends Tool
@@ -90,7 +92,9 @@ public class PythonMCPTool extends Tool
             Object result = adapter.invoke(INVOKE_PYTHON_TOOL, tool, kwargs);
             return PythonToolResultConverter.fromBridgeResult(result);
         } catch (Exception e) {
-            return ToolResponse.error(e);
+            return ToolResponse.error(e)
+                    .withBlocks(
+                            List.of(new TextBlock("Error calling MCP tool '" + getName() + "'.")));
         }
     }
 

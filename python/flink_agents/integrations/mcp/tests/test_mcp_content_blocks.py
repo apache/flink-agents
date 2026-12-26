@@ -252,14 +252,15 @@ def test_tool_error_reports_text_and_leaves_out_media() -> None:
         "Error calling MCP tool 'lookup': "
         "MCP tool 'lookup' returned an error: business failure\ntry again later"
     )
+    assert response.blocks == (TextBlock(text=response.error_message),)
 
 
 def test_blob_without_media_type_fails_the_call() -> None:
     response = _call_tool(CallToolResult(content=[_blob("file:///report.bin", None)]))
 
     assert response.is_error()
+    assert response.blocks == (TextBlock(text="Error calling MCP tool 'lookup'."),)
     assert response.error_message == (
-        "Error calling MCP tool 'lookup': "
         "An embedded MCP blob resource has no media type (mimeType)."
     )
 

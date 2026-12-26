@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.plan.resource.python;
 
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
@@ -33,16 +34,35 @@ import static org.mockito.Mockito.when;
 
 class PythonMCPToolTest {
 
-    @Test
-    void preservesExplicitPythonMcpToolFailure() {
-        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
-        PyObject pythonTool = mock(PyObject.class);
+    private final PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+    private final PyObject pythonTool = mock(PyObject.class);
+
+    private void stubMetadata() {
         when(adapter.invoke("python_java_utils.get_java_tool_metadata_from_tool", pythonTool))
                 .thenReturn(
                         Map.of(
                                 "name", "lookup",
                                 "description", "Lookup a value.",
                                 "inputSchema", "{\"type\":\"object\"}"));
+    }
+
+    @Test
+    void bridgeExceptionHidesTheReasonFromTheModel() {
+        stubMetadata();
+        when(adapter.invoke("python_java_utils.invoke_python_tool_instance", pythonTool, Map.of()))
+                .thenThrow(new IllegalStateException("interpreter closed"));
+
+        ToolResponse response =
+                new PythonMCPTool(adapter, pythonTool).call(new ToolParameters(Map.of()));
+
+        assertThat(response.getBlocks())
+                .containsExactly(new TextBlock("Error calling MCP tool 'lookup'."));
+        assertThat(response.getError()).isEqualTo("interpreter closed");
+    }
+
+    @Test
+    void preservesExplicitPythonMcpToolFailure() {
+        stubMetadata();
         when(adapter.invoke(
                         "python_java_utils.invoke_python_tool_instance",
                         pythonTool,
@@ -65,6 +85,7 @@ class PythonMCPToolTest {
         assertThat(tool.getMcpServerName()).isEqualTo("search-server");
         assertThat(response.isError()).isTrue();
         assertThat(response.getError()).isEqualTo("retry with a narrower query");
+        assertThat(response.getText()).isEqualTo("retry with a narrower query");
         verify(adapter)
                 .invoke(
                         "python_java_utils.invoke_python_tool_instance",

@@ -423,6 +423,13 @@ public class MCPServer extends Resource {
         return extractToolContent(toolName, result);
     }
 
+    /** An error the MCP server itself reported as the result of a tool call. */
+    static final class ToolErrorException extends IllegalStateException {
+        private ToolErrorException(String message) {
+            super(message);
+        }
+    }
+
     static List<DataContentBlock> extractToolContent(
             String toolName, McpSchema.CallToolResult callToolResult) {
         if (Boolean.TRUE.equals(callToolResult.isError())) {
@@ -432,8 +439,7 @@ public class MCPServer extends Resource {
                             .filter(McpSchema.TextContent.class::isInstance)
                             .map(item -> ((McpSchema.TextContent) item).text())
                             .collect(Collectors.joining("\n"));
-            throw new IllegalStateException(
-                    "MCP tool '" + toolName + "' returned an error: " + text);
+            throw new ToolErrorException("MCP tool '" + toolName + "' returned an error: " + text);
         }
         List<DataContentBlock> blocks = new ArrayList<>();
         for (McpSchema.Content item : callToolResult.content()) {

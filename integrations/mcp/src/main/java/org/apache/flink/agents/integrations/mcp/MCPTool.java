@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolExecutionMetadataProvider;
@@ -90,6 +91,10 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
     /**
      * Call the MCP tool with the given parameters.
      *
+     * <p>The text of an error result ({@code isError}) returned by the MCP server is shown to the
+     * model. For any other failure, such as a lost connection or a JSON-RPC error, the model sees
+     * only that the call failed, and the reason is kept in {@link ToolResponse#getError()}.
+     *
      * @param parameters The tool parameters
      * @return The tool response
      */
@@ -104,10 +109,17 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
             List<DataContentBlock> blocks = mcpServer.callTool(metadata.getName(), arguments);
 
             return ToolResponse.success(blocks);
+        } catch (MCPServer.ToolErrorException e) {
+            return ToolResponse.error(
+                    "Error calling MCP tool '" + metadata.getName() + "': " + e.getMessage());
         } catch (Exception e) {
-            String errorMessage =
-                    "Error calling MCP tool '" + metadata.getName() + "': " + e.getMessage();
-            return ToolResponse.error(errorMessage);
+            return ToolResponse.error(e)
+                    .withBlocks(
+                            List.of(
+                                    new TextBlock(
+                                            "Error calling MCP tool '"
+                                                    + metadata.getName()
+                                                    + "'.")));
         }
     }
 
