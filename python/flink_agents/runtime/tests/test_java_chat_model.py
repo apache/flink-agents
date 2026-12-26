@@ -139,18 +139,21 @@ def test_plan_message_conversion_preserves_media_through_runtime_adapter() -> No
 )
 def test_java_message_conversion_preserves_media_in_plan_and_runtime(convert) -> None:
     message = Mock()
+    blocks = _multimodal_blocks()
+    blocks[1]["metadata"] = {"thought_signature": "c2ln"}
     message.toMap.return_value = {
         "role": "user",
-        "blocks": _multimodal_blocks(),
+        "blocks": blocks,
         "metadata": {"provider": "test"},
     }
 
     result = convert(message)
 
-    assert (
-        result.model_dump(mode="json", exclude_none=True)["blocks"]
-        == _multimodal_blocks()
-    )
+    text, image = _multimodal_blocks()
+    assert result.model_dump(mode="json", exclude_none=True)["blocks"] == [
+        text,
+        {**image, "metadata": {"thought_signature": "c2ln"}},
+    ]
     assert result.metadata == {"provider": "test"}
     message.getContent.assert_not_called()
 

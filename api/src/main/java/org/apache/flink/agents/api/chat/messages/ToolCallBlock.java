@@ -41,7 +41,6 @@ public final class ToolCallBlock extends ContentBlock {
     private final String callId;
     private final String name;
     private final Map<String, Object> input;
-    private final Map<String, Object> metadata;
 
     @JsonCreator
     public ToolCallBlock(
@@ -52,7 +51,10 @@ public final class ToolCallBlock extends ContentBlock {
                     @JsonDeserialize(using = MediaFieldDeserializers.StringValue.class)
                     String name,
             @JsonProperty(INPUT_FIELD) Map<String, Object> input,
-            @JsonProperty(METADATA_FIELD) Map<String, Object> metadata) {
+            @JsonProperty(METADATA_FIELD)
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
+        super(metadata);
         if (callId == null || callId.isEmpty()) {
             throw new IllegalArgumentException("call_id must not be empty");
         }
@@ -62,11 +64,10 @@ public final class ToolCallBlock extends ContentBlock {
         this.callId = callId;
         this.name = name;
         this.input = input == null ? new HashMap<>() : input;
-        this.metadata = metadata == null ? new HashMap<>() : metadata;
     }
 
     public ToolCallBlock(String callId, String name, Map<String, Object> input) {
-        this(callId, name, input, null);
+        this(callId, name, input, Map.of());
     }
 
     @JsonProperty(CALL_ID_FIELD)
@@ -82,10 +83,6 @@ public final class ToolCallBlock extends ContentBlock {
         return input;
     }
 
-    public Map<String, Object> getMetadata() {
-        return metadata;
-    }
-
     @Override
     public String getType() {
         return "tool_call";
@@ -99,7 +96,7 @@ public final class ToolCallBlock extends ContentBlock {
                 CALL_ID_FIELD, callId,
                 NAME_FIELD, name,
                 INPUT_FIELD, input,
-                METADATA_FIELD, metadata);
+                METADATA_FIELD, getMetadata());
     }
 
     @Override
@@ -111,11 +108,11 @@ public final class ToolCallBlock extends ContentBlock {
         return callId.equals(b.callId)
                 && name.equals(b.name)
                 && input.equals(b.input)
-                && metadata.equals(b.metadata);
+                && getMetadata().equals(b.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(callId, name, input, metadata);
+        return Objects.hash(callId, name, input, getMetadata());
     }
 }

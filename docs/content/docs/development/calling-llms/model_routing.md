@@ -281,7 +281,8 @@ ModelRouter.of("small", "big")
 ```
 
 The judge receives the conversation's text and media, including tool calls and
-results, but excluding reasoning blocks. If the default candidate has a prompt,
+results, but excluding reasoning blocks and the metadata of blocks, such as a provider's
+signatures. If the default candidate has a prompt,
 its rendered messages are included in the judge's input. When no usable text or
 media is present, prompt arguments provide the input instead. Choose a judge
 provider and model that support the request's media types.

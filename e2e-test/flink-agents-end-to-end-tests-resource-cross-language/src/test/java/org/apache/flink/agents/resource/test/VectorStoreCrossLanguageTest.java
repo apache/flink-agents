@@ -20,8 +20,13 @@ package org.apache.flink.agents.resource.test;
 
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
+import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
+import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -34,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 import pemja.core.object.PyObject;
@@ -46,23 +52,59 @@ import java.util.Map;
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 import static org.apache.flink.agents.resource.test.VectorStoreCrossLanguageAgent.OLLAMA_MODEL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 public class VectorStoreCrossLanguageTest {
 
-    @Test
-    @SuppressWarnings("unchecked")
-    void preservesQueryScoresAcrossTheDocumentBridge() throws Exception {
+    private static PythonInterpreterConfig interpreterConfig() {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
             root = root.getParent();
         }
         assertThat(root).isNotNull();
-        PythonInterpreterConfig config =
-                PythonInterpreterConfig.newBuilder()
-                        .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
-                        .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
-                        .addPythonPaths(root.resolve("python").toString())
-                        .build();
+        return PythonInterpreterConfig.newBuilder()
+                .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
+                .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
+                .addPythonPaths(root.resolve("python").toString())
+                .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesCollectionManagementAcrossTheBridge(boolean manageable) throws Exception {
+        var settings = withSettings();
+        if (manageable) {
+            settings.extraInterfaces(CollectionManageableVectorStore.class);
+        }
+        var store = mock(BaseVectorStore.class, settings);
+        var context = TestResourceContexts.fromGetResource((name, type) -> store);
+        var config = interpreterConfig();
+        try (var manager =
+                        new PythonInterpreterManager(
+                                new PythonInterpreter(config),
+                                () -> new PythonInterpreter(config));
+                var adapter =
+                        new PythonResourceAdapterImpl(
+                                context,
+                                manager,
+                                new JavaResourceAdapter(context, getClass().getClassLoader()))) {
+            adapter.open();
+            try (var wrapped =
+                    (PyObject) adapter.getResource("docs", ResourceType.VECTOR_STORE.getValue())) {
+                assertThat(
+                                adapter.invoke(
+                                        "python_java_utils.supports_collection_management",
+                                        wrapped))
+                        .isEqualTo(manageable);
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesQueryScoresAcrossTheDocumentBridge() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(

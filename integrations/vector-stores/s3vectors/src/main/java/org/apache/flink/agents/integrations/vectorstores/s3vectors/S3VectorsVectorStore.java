@@ -98,6 +98,8 @@ import static org.apache.flink.agents.integrations.vectorstores.s3vectors.S3Vect
 public class S3VectorsVectorStore extends BaseVectorStore {
 
     private static final int MAX_PUT_VECTORS_BATCH = 500;
+    private static final int MAX_GET_VECTORS_BATCH = 100;
+    private static final int MAX_DELETE_VECTORS_BATCH = 500;
 
     private final S3VectorsClient client;
     private final String vectorBucket;
@@ -179,23 +181,26 @@ public class S3VectorsVectorStore extends BaseVectorStore {
         }
         String idx = collection != null ? collection : vectorIndex;
 
-        GetVectorsResponse response =
-                client.getVectors(
-                        GetVectorsRequest.builder()
-                                .vectorBucketName(vectorBucket)
-                                .indexName(idx)
-                                .keys(ids)
-                                .returnMetadata(true)
-                                .build());
-
         List<Document> docs = new ArrayList<>();
-        for (GetOutputVector v : response.vectors()) {
-            // GetVectors has no relevance score; leave Document.score null.
-            docs.add(toDocument(v.key(), v.metadata(), null));
+        for (int i = 0; i < ids.size(); i += MAX_GET_VECTORS_BATCH) {
+            List<String> batch = ids.subList(i, Math.min(i + MAX_GET_VECTORS_BATCH, ids.size()));
+            GetVectorsResponse response =
+                    client.getVectors(
+                            GetVectorsRequest.builder()
+                                    .vectorBucketName(vectorBucket)
+                                    .indexName(idx)
+                                    .keys(batch)
+                                    .returnMetadata(true)
+                                    .build());
+            for (GetOutputVector v : response.vectors()) {
+                // GetVectors has no relevance score; leave Document.score null.
+                docs.add(toDocument(v.key(), v.metadata(), null));
+            }
         }
         return docs;
     }
 
+    /** Deletes in batches. A failed request does not roll back earlier successful batches. */
     @Override
     public void delete(
             @Nullable List<String> ids,
@@ -211,12 +216,15 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             return;
         }
         String idx = collection != null ? collection : vectorIndex;
-        client.deleteVectors(
-                DeleteVectorsRequest.builder()
-                        .vectorBucketName(vectorBucket)
-                        .indexName(idx)
-                        .keys(ids)
-                        .build());
+        for (int i = 0; i < ids.size(); i += MAX_DELETE_VECTORS_BATCH) {
+            List<String> batch = ids.subList(i, Math.min(i + MAX_DELETE_VECTORS_BATCH, ids.size()));
+            client.deleteVectors(
+                    DeleteVectorsRequest.builder()
+                            .vectorBucketName(vectorBucket)
+                            .indexName(idx)
+                            .keys(batch)
+                            .build());
+        }
     }
 
     @Override

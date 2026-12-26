@@ -30,6 +30,7 @@ import javax.annotation.Nullable;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /** Initialization parameters for {@link OpenSearchVectorStore}. */
@@ -135,8 +136,9 @@ public final class OpenSearchVectorStoreConfiguration extends BaseVectorStoreCon
         return endpoint;
     }
 
-    private static void validateIndex(String index) {
-        if (INVALID_INDEX.matcher(index).find()) {
+    static String validateIndex(String index) {
+        Objects.requireNonNull(index, "name");
+        if (index.isBlank() || INVALID_INDEX.matcher(index).find()) {
             throw new IllegalArgumentException("index: expected an OpenSearch index or alias name");
         }
         try {
@@ -145,6 +147,7 @@ public final class OpenSearchVectorStoreConfiguration extends BaseVectorStoreCon
             throw new IllegalArgumentException(
                     "index: contains a character that is not allowed in a URI path", e);
         }
+        return index;
     }
 
     private void validateAuth() {

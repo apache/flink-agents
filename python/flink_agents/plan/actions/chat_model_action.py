@@ -72,10 +72,8 @@ if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
 
 _TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT"
-# The identity of each chat model attempt, the same as the Java chat action's call id
-# for a plain chat model. Without it the identity is a digest of the pickled messages,
-# which can change between Python processes (#1190); attempts are told apart by their
-# position in the action's durable call sequence.
+# Plain chat calls use the same ID in Java and Python. Each retry occupies
+# its own position in the Action's durable call sequence.
 _CHAT_DURABLE_ID = "chat"
 _PROMPT_ARGS = "prompt_args"
 # Sensory-memory key. Matches the event attribute name.

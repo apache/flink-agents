@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.RetryExecutor;
+import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -55,9 +56,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.AUTH;
@@ -70,6 +69,7 @@ import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenS
 import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.SERVICE_TYPE;
 import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.USERNAME;
 import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.VECTOR_FIELD;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.validateIndex;
 
 /**
  * OpenSearch vector store supporting both OpenSearch Serverless (AOSS) and OpenSearch Service
@@ -108,7 +108,8 @@ public class OpenSearchVectorStore extends BaseVectorStore
 
     private static final ResourceOption<Integer> K =
             ResourceOption.builder("k", Integer.class)
-                    .description("Number of neighbors to return. Defaults to the query limit.")
+                    .constraint(NumericRange.atLeast(1))
+                    .description("Number of nearest neighbors. Defaults to the query limit.")
                     .build();
     private static final ResourceOption<Integer> EF_SEARCH =
             ResourceOption.builder("ef_search", Integer.class)
@@ -116,7 +117,6 @@ public class OpenSearchVectorStore extends BaseVectorStore
                     .build();
 
     private final OpenSearchVectorStoreConfiguration config;
-    private final String index;
     private final String vectorField;
     private final String contentField;
     private final Region region;
@@ -141,7 +141,6 @@ public class OpenSearchVectorStore extends BaseVectorStore
             OpenSearchVectorStoreConfiguration config, ResourceContext resourceContext) {
         super(config, resourceContext);
         this.config = config;
-        this.index = config.get(INDEX);
         this.vectorField = config.get(VECTOR_FIELD);
         this.contentField = config.get(CONTENT_FIELD);
         this.region = Region.of(config.get(REGION));
@@ -185,7 +184,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
     @Override
     public void createCollectionIfNotExists(String name, Map<String, Object> kwargs)
             throws Exception {
-        String idx = resolveIndex(Objects.requireNonNull(name, "name"));
+        String idx = validateIndex(name);
         if (!indexExists(idx)) {
             createKnnIndex(idx);
         }
@@ -193,8 +192,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
 
     @Override
     public void deleteCollection(String name) throws Exception {
-        String idx = resolveIndex(Objects.requireNonNull(name, "name"));
-        executeRequest("DELETE", "/" + idx, null);
+        executeRequest("DELETE", "/" + validateIndex(name), null);
     }
 
     private boolean indexExists(String idx) {
@@ -240,25 +238,15 @@ public class OpenSearchVectorStore extends BaseVectorStore
         }
     }
 
-    /** Uses the configured index unchanged when the collection is omitted or equals its name. */
     private String resolveIndex(@Nullable String collection) {
-        return collection == null || collection.equals(index)
-                ? index
-                : sanitizeIndexName(collection);
-    }
-
-    /** Sanitize collection name to valid OpenSearch index name (lowercase, no special chars). */
-    private String sanitizeIndexName(String name) {
-        return name.toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9\\-_]", "-")
-                .replaceAll("^[^a-z]+", "a-");
+        return collection == null ? getDefaultCollection() : validateIndex(collection);
     }
 
     // ---- BaseVectorStore ----
 
     @Override
     public String getDefaultCollection() {
-        return index;
+        return config.get(INDEX);
     }
 
     /** No initialization parameter serves as a default for individual requests. */
@@ -336,14 +324,16 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable String collection,
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
+        String idx = resolveIndex(collection);
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive.");
+        }
         Integer requestedK = ResourceConfiguration.parse(K, args.get(K.getKey()));
-        int k = requestedK == null ? Math.max(1, limit) : requestedK;
+        int k = requestedK == null ? limit : requestedK;
         Integer efSearch = ResourceConfiguration.parse(EF_SEARCH, args.get(EF_SEARCH.getKey()));
         try {
-            String idx = resolveIndex(collection);
-
             ObjectNode body = MAPPER.createObjectNode();
-            body.put("size", k);
+            body.put("size", Math.min(limit, k));
             ObjectNode knnQuery = body.putObject("query").putObject("knn");
             ObjectNode fieldQuery = knnQuery.putObject(vectorField);
             ArrayNode vectorArray = fieldQuery.putArray("vector");
