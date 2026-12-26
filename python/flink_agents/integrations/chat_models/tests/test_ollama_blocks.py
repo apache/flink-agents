@@ -24,6 +24,9 @@ from flink_agents.api.chat_message import (
     ChatMessage,
     ImageBlock,
     ReasoningBlock,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultBlock,
     UnsupportedContentBlockError,
 )
 from flink_agents.api.tools.tool_response import ToolResponse
@@ -74,8 +77,99 @@ def test_tool_roundtrip_does_not_replay_reasoning_or_execution_data():
     wire = conn.client.chat.call_args.kwargs["messages"]
     assert wire[0].content == "calling"
     assert wire[0].thinking is None
+    assert wire[0].tool_name is None
     assert wire[0].tool_calls[0].function.arguments == {"x": 1}
     assert wire[1].content == '{"answer": 2}'
+    assert wire[1].tool_name == "add"
+
+
+def test_parallel_tool_results_resolve_tool_name_by_call_id():
+    conn = connection({"message": {"role": "assistant", "content": "done"}})
+    messages = [
+        ChatMessage.user("What is the weather and time in Tokyo?"),
+        ChatMessage.assistant(
+            [
+                ToolCallBlock(
+                    call_id="call_1", name="get_weather", input={"city": "Tokyo"}
+                ),
+                ToolCallBlock(
+                    call_id="call_2", name="get_time", input={"city": "Tokyo"}
+                ),
+            ]
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(call_id="call_2", blocks=[TextBlock(text="15:00")])
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(call_id="call_1", blocks=[TextBlock(text="22C")])
+        ),
+    ]
+    conn.chat(messages, model="local")
+    wire = conn.client.chat.call_args.kwargs["messages"]
+    assert "tool_name" not in wire[0].model_dump(exclude_none=True)
+    assert "tool_name" not in wire[1].model_dump(exclude_none=True)
+    assert wire[2].model_dump(exclude_none=True) == {
+        "role": "tool",
+        "content": "15:00",
+        "tool_name": "get_time",
+    }
+    assert wire[3].model_dump(exclude_none=True) == {
+        "role": "tool",
+        "content": "22C",
+        "tool_name": "get_weather",
+    }
+
+
+def test_multi_turn_reused_call_id_resolves_prior_turn_tool_name():
+    conn = connection({"message": {"role": "assistant", "content": "summary"}})
+    messages = [
+        ChatMessage.user("Search and summarize"),
+        ChatMessage.assistant(
+            [ToolCallBlock(call_id="1", name="search", input={"q": "flink"})]
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(call_id="1", blocks=[TextBlock(text="raw results")])
+        ),
+        ChatMessage.assistant(
+            [ToolCallBlock(call_id="1", name="summarize", input={"text": "raw"})]
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(call_id="1", blocks=[TextBlock(text="short summary")])
+        ),
+    ]
+    conn.chat(messages, model="local")
+    wire = conn.client.chat.call_args.kwargs["messages"]
+    assert wire[2].tool_name == "search"
+    assert wire[4].tool_name == "summarize"
+
+
+def test_unmatched_and_error_tool_results_handle_tool_name():
+    conn = connection({"message": {"role": "assistant", "content": "ok"}})
+    messages = [
+        ChatMessage.tool(
+            ToolResultBlock(call_id="call_1", blocks=[TextBlock(text="orphan")])
+        ),
+        ChatMessage.assistant(
+            [ToolCallBlock(call_id="call_1", name="lookup", input={"id": 1})]
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(
+                call_id="call_1",
+                blocks=[TextBlock(text="not found")],
+                is_error=True,
+            )
+        ),
+        ChatMessage.tool(
+            ToolResultBlock(call_id="missing", blocks=[TextBlock(text="unknown")])
+        ),
+    ]
+    conn.chat(messages, model="local")
+    wire = conn.client.chat.call_args.kwargs["messages"]
+    assert wire[0].tool_name is None
+    assert "tool_name" not in wire[0].model_dump(exclude_none=True)
+    assert wire[2].tool_name == "lookup"
+    assert wire[3].tool_name is None
+    assert "tool_name" not in wire[3].model_dump(exclude_none=True)
 
 
 @pytest.mark.parametrize(
