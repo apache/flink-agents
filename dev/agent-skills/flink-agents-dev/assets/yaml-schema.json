@@ -2079,6 +2079,10 @@
         }
       },
       "python": {
+        "chroma": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
         "mem0": {
           "x-since": "1.0.0",
           "x-stability": "experimental"

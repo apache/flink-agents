@@ -749,6 +749,34 @@ def test_to_datastream_unsupported_bridge_types_keep_decode_map(output_type):
     assert func(cloudpickle.dumps([1, 2])) == [1, 2]
 
 
+@pytest.mark.parametrize(
+    ("output_type", "unsafe_field"),
+    [
+        (Types.ROW([Types.SQL_DATE(), Types.LIST(Types.BIG_INT())]), "BIG_INT"),
+        (Types.MAP(Types.CHAR(), Types.SQL_DATE()), "CHAR"),
+    ],
+)
+def test_unsafe_mixed_types_fail_before_creating_python_output_map(
+    output_type, unsafe_field
+):
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        with pytest.raises(ValueError, match=unsafe_field):
+            builder.to_datastream(output_type)
+        # No output operator was bound. The untyped view is still available.
+        assert invoke.call_count == 1
+        raw_mock.map.assert_not_called()
+        builder.to_datastream()
+
+
+def test_python_row_fallback_keeps_native_row_type_for_decimal():
+    schema = Types.ROW_NAMED(["price", "day"], [Types.BIG_DEC(), Types.SQL_DATE()])
+    with _applied_builder() as (builder, raw_mock, _, _):
+        builder.to_datastream(schema)
+    _, declared = _last_map(raw_mock)
+    assert declared == schema
+    assert declared.get_java_type_info() == schema.get_java_type_info()
+
+
 def test_to_datastream_structured_model_yields_instances():
     with _applied_builder() as (builder, raw_mock, _, _):
         builder.to_datastream(ModelOutput)

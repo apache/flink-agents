@@ -152,7 +152,18 @@ jobs:
         java-version: ["11", "17", "21"]
     steps:
       - uses: actions/checkout@v7
-      - name: Install java
+      - &use-macos-jdk
+        name: Use preinstalled JDK on macOS
+        if: runner.os == 'macOS'
+        run: |
+          jdk_var="JAVA_HOME_${{ matrix.java-version }}_arm64"
+          jdk_home="${!jdk_var:?Missing $jdk_var}"
+          "$jdk_home/bin/java" -version
+          echo "JAVA_HOME=$jdk_home" >> "$GITHUB_ENV"
+          echo "$jdk_home/bin" >> "$GITHUB_PATH"
+      - &setup-linux-jdk
+        name: Install java
+        if: runner.os == 'Linux'
         uses: actions/setup-java@v6
         with:
           java-version: ${{ matrix.java-version }}
@@ -186,20 +197,18 @@ jobs:
           tools/ut.sh -j
 
   python_tests:
-    name: ut-python [${{ matrix.os }}] [java-17] [python-${{ matrix.python-version}}]
+    name: ut-python [${{ matrix.os }}] [java-${{ matrix.java-version }}] [python-${{ matrix.python-version}}]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ 'macos-latest', 'ubuntu-latest' ]
+        java-version: [ '17' ]
         python-version: [ '3.10', '3.11', '3.12' ]
     steps:
       - uses: actions/checkout@v7
-      - name: Install java
-        uses: actions/setup-java@v6
-        with:
-          java-version: '17'
-          distribution: 'temurin'
+      - *use-macos-jdk
+      - *setup-linux-jdk
       - name: Install python
         id: python
         uses: actions/setup-python@v7

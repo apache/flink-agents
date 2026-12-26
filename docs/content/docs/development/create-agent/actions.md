@@ -651,6 +651,14 @@ Java's `getResultClass()` provides the type needed to deserialize a saved result
 
 #### Recovery Behavior
 
+With an Action State Store enabled, the runtime persists both successful results and
+ordinary exceptions raised by the durable function. On recovery, if it finds a matching
+saved outcome, it replays the result or exception without executing the function again.
+
+The runtime propagates framework errors, such as failures to serialize or persist a
+result, without recording them as failures of the function. If no outcome was saved,
+the function may run again on recovery.
+
 See [Recovery flow]({{< ref "docs/operations/consistency#recovery-flow" >}}) for how recovery
 handles saved outcomes and in-flight calls, and
 [Known limitations]({{< ref "docs/operations/consistency#known-limitations" >}})
@@ -738,13 +746,15 @@ a final outcome, the reconciler must implement the appropriate waiting or retry 
 - Recovery must reach the same logical calls in the same order, with the same inputs.
   Keep explicit durable IDs stable and distinguish operations or inputs that must not
   reuse each other's result. An explicit ID does not make a reordered workflow safe.
-- Python derives an identity from the function and arguments when `durable_id` is omitted.
-  Supply a stable ID when your application owns one, as in the examples above.
+- Python derives the call ID from the function and argument values. Automatic IDs
+  support `None`, `bool`, `int`, `float`, `str`, `bytes` and nested `list`, `tuple`, `dict`,
+  `set` and `frozenset` values. Pass a stable `durable_id` for other types (including
+  subclasses), cycles or nesting beyond Python's recursion limit.
 - The Action's control flow must be reproducible; the external function does not have to
   produce the same result every time. Replaying the persisted result is what allows a
   model call or external query to be reused.
-- Results must support the runtime's serialization: Java uses JSON and the declared result
-  class; Python uses pickle-compatible results. Keep inputs serializable and stable.
+- Java results must round-trip through JSON using the declared result class.
+  Python results must be pickle-compatible.
 - Read and write Sensory/Short-term Memory and send Events in the Action body, outside
   the durable function and reconciler. Obtain Resources and Long-term Memory sets there
   too; operations on an already obtained `MemorySet` may be performed in a durable call.
@@ -1101,6 +1111,10 @@ while approval is pending.
 - **Supported contexts.** Use timers in streaming jobs. Registration and cancellation
   are not supported inside functions submitted to `execute_async` / `executeAsync`,
   internal sub-agents, or `ctx.chat(...)` invocations.
+  Registering a timer fails the job in `BATCH` execution mode with Flink's batch
+  state backend (`execution.batch-state-backend.enabled`, the default).
+- **Bounded inputs.** Pending `TRIGGER_AFTER_CURRENT_RUN` processing-time timers may
+  never fire before a bounded job finishes.
 
 ## Appendix
 

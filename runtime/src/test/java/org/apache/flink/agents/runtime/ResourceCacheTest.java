@@ -440,7 +440,8 @@ public class ResourceCacheTest {
                         "job-1",
                         org.apache.flink.api.common.typeinfo.TypeInformation.of(
                                         org.apache.flink.agents.api.Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         assertThat(runner.getActiveScopeName()).isNull();
         runner.setResourceScope(first.childScope(runner));
         assertThat(runner.getActiveScopeName()).isEqualTo(firstCache.getScope());

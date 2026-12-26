@@ -412,9 +412,8 @@ class RunnerContext(ABC):
         """Synchronously execute the provided function with durable execution support.
         Access to memory is prohibited within the function.
 
-        The result of the function will be stored and returned when the same
-        durable_execute call is made again during job recovery. The arguments and the
-        result must be serializable.
+        Recovery can reuse a saved result for the same call. Results must be
+        pickle-compatible.
 
         The function is executed synchronously in the current thread, blocking
         the operator until completion.
@@ -450,11 +449,12 @@ class RunnerContext(ABC):
             This is a reserved keyword-only parameter and is not forwarded to
             `func`.
         durable_id : str | None
-            Optional stable identity keying this call's persisted state. Supply
-            it when the caller owns an identity that survives failover;
-            otherwise the identity is derived from the callable and its
-            arguments. Reserved keyword-only parameter, not forwarded to
-            `func`.
+            Optional stable call ID. The runtime derives the default from the
+            callable and its arguments. It accepts None, bool, int, float, str,
+            bytes and nested list, tuple, dict, set and frozenset values.
+            Other types, subclasses, cycles and nesting beyond Python's recursion
+            limit require an explicit ID or the call raises `TypeError`.
+            The runtime never forwards `durable_id` to `func`.
         **kwargs : Any
             Keyword arguments to pass to the function.
 
@@ -478,9 +478,8 @@ class RunnerContext(ABC):
         """Asynchronously execute the provided function with durable execution support.
         Access to memory is prohibited within the function.
 
-        The result of the function will be stored and returned when the same
-        durable_execute_async call is made again during job recovery. The arguments
-        and the result must be serializable.
+        Recovery can reuse a saved result for the same call. Results must be
+        pickle-compatible.
 
         The action that calls this API should be deterministic, meaning that it
         will always make the durable_execute_async call with the same arguments and in
@@ -518,11 +517,8 @@ class RunnerContext(ABC):
             This is a reserved keyword-only parameter and is not forwarded to
             `func`.
         durable_id : str | None
-            Optional stable identity keying this call's persisted state. Supply
-            it when the caller owns an identity that survives failover;
-            otherwise the identity is derived from the callable and its
-            arguments. Reserved keyword-only parameter, not forwarded to
-            `func`.
+            Same rules as `durable_execute`. A missing required ID raises
+            `TypeError` when the future is created.
         **kwargs : Any
             Keyword arguments to pass to the function.
 

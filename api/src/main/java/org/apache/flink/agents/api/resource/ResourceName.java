@@ -339,6 +339,7 @@ public final class ResourceName {
         public static final class Python {
 
             // Chroma
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String CHROMA_VECTOR_STORE =
                     "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore";
 
