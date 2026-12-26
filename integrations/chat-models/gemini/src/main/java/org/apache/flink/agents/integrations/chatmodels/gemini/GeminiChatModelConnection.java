@@ -31,6 +31,7 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
@@ -271,15 +272,15 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             throw new IllegalArgumentException("model is required for Gemini generateContent");
         }
 
-        // Gemini requires the function name in tool results. Recover it from the matching
-        // assistant tool call using the shared call ID.
-        Map<String, String> toolCallIdToName = GeminiChatUtils.buildToolCallIdToNameMap(messages);
+        // Gemini requires the function name in tool results, and matches a result to its call by
+        // ID. Recover both from the matching assistant tool call, found by the shared call ID.
+        Map<String, ToolCallBlock> toolCalls = GeminiChatUtils.buildToolCallIdToCallMap(messages);
 
         try {
             List<Content> contents =
                     messages.stream()
                             .filter(m -> m.getRole() != MessageRole.SYSTEM)
-                            .map(m -> GeminiChatUtils.convertToContent(m, toolCallIdToName))
+                            .map(m -> GeminiChatUtils.convertToContent(m, toolCalls))
                             .collect(Collectors.toList());
 
             GenerateContentConfig config = buildConfig(messages, tools, arguments, outputSchema);
