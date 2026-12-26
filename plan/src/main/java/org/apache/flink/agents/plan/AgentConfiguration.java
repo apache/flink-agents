@@ -30,6 +30,7 @@ import javax.annotation.Nullable;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -76,6 +77,19 @@ public class AgentConfiguration implements Configuration {
         if (value == null && option.getDefaultValue() != null) {
             return;
         }
+        if (Map.class.isAssignableFrom(ConfigurationValueConverter.boxedType(option.getType()))) {
+            String prefix = option.getKey() + ".";
+            confData.keySet().removeIf(key -> key != null && key.startsWith(prefix));
+            if (value == null) {
+                confData.put(option.getKey(), null);
+            } else if (!(value instanceof Map)) {
+                throw new IllegalArgumentException(
+                        option.getKey() + ": expected " + Map.class.getTypeName());
+            } else {
+                confData.put(option.getKey(), stringMap(option.getKey(), (Map<?, ?>) value));
+            }
+            return;
+        }
         if (Duration.class.equals(option.getType())) {
             final Duration parsed;
             try {
@@ -109,12 +123,15 @@ public class AgentConfiguration implements Configuration {
                     TraceLogTarget.parseTargets(
                             confData.getOrDefault(option.getKey(), option.getDefaultValue()));
         }
+        Class<T> type = ConfigurationValueConverter.boxedType(option.getType());
+        if (Map.class.isAssignableFrom(type)) {
+            return (T) readMapValue(option);
+        }
         Object rawValue = confData.get(option.getKey());
         if (rawValue == null) {
             return option.getDefaultValue();
         }
 
-        Class<T> type = ConfigurationValueConverter.boxedType(option.getType());
         try {
             return type.cast(
                     ConfigurationValueConverter.convert(
@@ -125,6 +142,52 @@ public class AgentConfiguration implements Configuration {
             }
             throw e;
         }
+    }
+
+    /**
+     * Reads a Map-valued option from an explicit map value or from flattened entries stored under
+     * {@code <option-key>.}. Entry values are exposed as strings.
+     */
+    @SuppressWarnings("unchecked")
+    @Nullable
+    private <T> T readMapValue(ConfigOption<T> option) {
+        Object exactValue = confData.get(option.getKey());
+        if (exactValue != null) {
+            if (!(exactValue instanceof Map)) {
+                throw new IllegalArgumentException(
+                        option.getKey() + ": expected " + Map.class.getTypeName());
+            }
+            return (T) stringMap(option.getKey(), (Map<?, ?>) exactValue);
+        }
+        String prefix = option.getKey() + ".";
+        Map<String, String> collected = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : confData.entrySet()) {
+            String key = entry.getKey();
+            if (key != null && key.startsWith(prefix)) {
+                collected.put(key.substring(prefix.length()), stringValue(entry.getValue()));
+            }
+        }
+        if (collected.isEmpty()) {
+            return option.getDefaultValue();
+        }
+        return (T) collected;
+    }
+
+    private static Map<String, String> stringMap(String optionKey, Map<?, ?> source) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
+            Object key = entry.getKey();
+            if (key == null) {
+                throw new IllegalArgumentException(optionKey + ": map keys must not be null");
+            }
+            result.put(key.toString(), stringValue(entry.getValue()));
+        }
+        return result;
+    }
+
+    @Nullable
+    private static String stringValue(@Nullable Object value) {
+        return value == null ? null : value.toString();
     }
 
     private static Object convertOtherValue(Object rawValue, Class<?> type) {

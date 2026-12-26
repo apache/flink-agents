@@ -334,7 +334,10 @@ java -cp "$FLINK_HOME/lib/*:<FLINK_AGENTS_DIST_JAR>:<FLINK_STATE_PROCESSOR_API_J
 
 To choose the replication factor when creating the control topic, add
 `--replication-factor N` to `apply`. The default is `1`; valid values are `1`
-through `32767`.
+through `32767`. Repeat `--property NAME=VALUE` to pass Kafka client properties
+such as SASL/SSL settings to the cleanup clients; see the
+[configuration guide]({{< ref "docs/operations/configuration#kafka-based-action-state-store" >}})
+for the property precedence rules.
 
 A successful apply prints `Cleanup plan <id> is APPLIED`.
 

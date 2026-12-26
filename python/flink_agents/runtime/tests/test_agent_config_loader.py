@@ -648,6 +648,38 @@ def test_nested_budget_defaults_loaded_from_yaml(tmp_path):
     assert conf.get(ReActLoopBudgetOptions.LOOP_BUDGET_MODE) == BudgetMode.HARD
 
 
+def test_nested_kafka_properties_loaded_as_map_option(
+    tmp_path: Path, flink_2: None
+) -> None:
+    _write_config_yaml(
+        tmp_path,
+        "agent:",
+        "  action-state-store:",
+        "    backend: kafka",
+        "    kafka:",
+        "      properties:",
+        "        security.protocol: SASL_SSL",
+        "        max.request.size: 1048576",
+    )
+    config = load_agent_configuration(str(tmp_path))
+    assert config.get(ActionStateStoreOptions.KAFKA_PROPERTIES) == {
+        "security.protocol": "SASL_SSL",
+        "max.request.size": "1048576",
+    }
+
+
+def test_empty_kafka_properties_loaded_from_yaml(tmp_path: Path, flink_2: None) -> None:
+    _write_config_yaml(
+        tmp_path,
+        "agent:",
+        "  action-state-store:",
+        "    kafka:",
+        "      properties: {}",
+    )
+    config = load_agent_configuration(str(tmp_path))
+    assert config.get(ActionStateStoreOptions.KAFKA_PROPERTIES) == {}
+
+
 @pytest.mark.parametrize("buckets", [0, 1])
 def test_nested_action_state_options(
     tmp_path: Path, flink_2: None, buckets: int

@@ -127,6 +127,17 @@ class ActionStateStoreOptions:
         ),
     )
 
+    KAFKA_PROPERTIES = ConfigOption(
+        key="action-state-store.kafka.properties",
+        config_type=dict,
+        default={},
+        description=(
+            "Kafka client properties passed to the Kafka Action State Store and "
+            "cleanup clients. Use for SASL/SSL settings. Store-managed settings "
+            "take precedence."
+        ),
+    )
+
     KAFKA_CLEANUP_CONTROL_TOPIC = ConfigOption(
         key="action-state-store.kafka.cleanup-control-topic",
         config_type=str,

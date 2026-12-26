@@ -73,6 +73,7 @@ import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.K
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.generateKey;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
+import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -570,6 +571,74 @@ public class KafkaActionStateStoreTest {
         assertThat(consumerProperties)
                 .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
                 .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    }
+
+    @Test
+    void testPassesConfiguredKafkaClientPropertiesToClients() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(
+                ActionStateStoreOptions.KAFKA_PROPERTIES,
+                Map.of(
+                        "security.protocol", "SASL_SSL",
+                        "sasl.mechanism", "PLAIN",
+                        "sasl.jaas.config", "login-module",
+                        "bootstrap.servers", "ignored:9092"));
+        KafkaActionStateStore configuredStore =
+                new KafkaActionStateStore(
+                        actionStates,
+                        config,
+                        mockProducer,
+                        mockConsumer,
+                        TEST_TOPIC,
+                        createKeyEncoder(MAX_PARALLELISM));
+
+        for (Properties properties :
+                List.of(
+                        configuredStore.createCommonKafkaConfig(),
+                        configuredStore.createProducerProp(),
+                        configuredStore.createConsumerProp())) {
+            assertThat(properties)
+                    .containsEntry("security.protocol", "SASL_SSL")
+                    .containsEntry("sasl.mechanism", "PLAIN")
+                    .containsEntry("sasl.jaas.config", "login-module")
+                    .containsEntry(BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+        }
+        assertThat(configuredStore.createProducerProp()).containsEntry("acks", "all");
+        assertThat(configuredStore.createConsumerProp())
+                .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
+                .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    }
+
+    @Test
+    void testCollectsFlattenedKafkaClientProperties() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.setString("action-state-store.kafka.properties.security.protocol", "SASL_SSL");
+        config.setString("action-state-store.kafka.properties.sasl.jaas.config", "login-module");
+
+        assertThat(KafkaClientProperties.from(config))
+                .containsEntry("security.protocol", "SASL_SSL")
+                .containsEntry("sasl.jaas.config", "login-module");
+    }
+
+    @Test
+    void testRejectsBlankKafkaClientPropertyName() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(ActionStateStoreOptions.KAFKA_PROPERTIES, Map.of(" ", "value"));
+
+        assertThatThrownBy(() -> KafkaClientProperties.from(config))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be blank");
+    }
+
+    @Test
+    void testRejectsNullKafkaClientPropertyValue() {
+        Map<String, Object> data = new HashMap<>();
+        data.put("action-state-store.kafka.properties.security.protocol", null);
+        AgentConfiguration config = new AgentConfiguration(data);
+
+        assertThatThrownBy(() -> KafkaClientProperties.from(config))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be null");
     }
 
     @Test
