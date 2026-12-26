@@ -841,6 +841,17 @@ def test_post_hooks_can_observe_or_replace_function_tool_failure() -> None:
     assert observed == [failed, failed]
 
 
+def test_post_hook_observes_failure_of_a_function_tool_without_metadata() -> None:
+    func = JavaFunction(qualname="Tools", method_name="search", parameter_types=[])
+    tool = FunctionTool(func=func)
+    assert tool.metadata is None
+
+    failed = HookedTool(tool, (), (lambda ctx: ctx,)).call(query="flink")
+
+    assert failed.get_text() == "Tool execute failed."
+    assert "requires the JVM resource adapter" in failed.error_message
+
+
 @pytest.mark.parametrize(
     ("tool_class", "error"),
     [
@@ -902,14 +913,14 @@ def test_action_injects_parameters_before_hooks_and_reuses_durable_result(
 
     ctx.durable_execute = execute
     asyncio.run(process_tool_request(event, ctx))
-    assert ctx.sent_events[-1].responses["call"].get_text() == "tenant-1:ABC:tag"
+    assert ctx.sent_events[-1].responses[0].get_text() == "tenant-1:ABC:tag"
     monkeypatch.setattr(
         type(tool),
         "call",
         lambda *args, **kwargs: pytest.fail("replay re-entered tool wrapper"),
     )
     asyncio.run(process_tool_request(event, ctx))
-    assert ctx.sent_events[-1].responses["call"].get_text() == "tenant-1:ABC:tag"
+    assert ctx.sent_events[-1].responses[0].get_text() == "tenant-1:ABC:tag"
 
 
 def test_yaml_declares_hooks(tmp_path) -> None:

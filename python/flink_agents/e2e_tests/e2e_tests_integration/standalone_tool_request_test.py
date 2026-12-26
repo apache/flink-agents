@@ -106,6 +106,19 @@ class StandaloneToolAgent(Agent):
         """
         return f"echo:{value}"
 
+    @tool
+    @staticmethod
+    def boom(value: str) -> str:
+        """Always fail.
+
+        Parameters
+        ----------
+        value : str
+            Ignored.
+        """
+        msg = "boom failed"
+        raise RuntimeError(msg)
+
     @action(InputEvent.EVENT_TYPE)
     @staticmethod
     def start(event: Event, ctx: RunnerContext) -> None:
@@ -115,6 +128,24 @@ class StandaloneToolAgent(Agent):
             chat = ChatRequestEvent(model="model", messages=[ChatMessage.user("go")])
             ctx.short_term_memory.set("chat_request_id", str(chat.id))
             ctx.send_event(chat)
+        if mode == "batch":
+            ctx.send_event(
+                ToolRequestEvent(
+                    tool_calls=[
+                        ToolCallBlock(call_id=f"b{i}", name=name, input={"value": v})
+                        for i, (name, v) in enumerate(
+                            [
+                                ("echo", "one"),
+                                ("missing", "two"),
+                                ("boom", "three"),
+                                ("echo", "four"),
+                            ],
+                            start=1,
+                        )
+                    ]
+                )
+            )
+            return
         tool_name = "missing" if mode == "failing" else "echo"
         ctx.send_event(
             ToolRequestEvent(
@@ -134,11 +165,18 @@ class StandaloneToolAgent(Agent):
     def direct_response(event: Event, ctx: RunnerContext) -> None:
         """Receive only the responses to requests that no chat issued."""
         response = ToolResponseEvent.from_event(event)
+        if len(response.responses) > 1:
+            summary = ";".join(
+                f"{r.call_id}/{r.tool_name}/{r.is_success()}/{r.get_text()}"
+                for r in response.responses
+            )
+            ctx.send_event(OutputEvent(output=f"BATCH:{summary}"))
+            return
         ctx.send_event(
             OutputEvent(
                 output=(
-                    f"DIRECT:{response.responses['direct-call'].get_text()}:"
-                    f"{response.user_context}:{response.success}"
+                    f"DIRECT:{response.responses[0].get_text()}:"
+                    f"{response.user_context}:{response.responses[0].is_success()}"
                 )
             )
         )
@@ -211,9 +249,7 @@ def _run(mode: str, tmp_path: Path) -> list[str]:
 
 
 def test_direct_tool_call_without_a_registered_model(tmp_path: Path) -> None:
-    assert _run("direct", tmp_path) == [
-        "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}"
-    ]
+    assert _run("direct", tmp_path) == ["DIRECT:echo:direct:{'origin': 'app'}:True"]
 
 
 def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> None:
@@ -222,15 +258,27 @@ def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> N
 
     assert len(outputs) == 1
     assert outputs[0].startswith("DIRECT:")
-    assert outputs[0].endswith(":{'origin': 'app'}:{'direct-call': False}")
+    assert outputs[0].endswith(":{'origin': 'app'}:False")
 
 
 def test_standalone_request_and_chat_in_one_job_both_finish(tmp_path: Path) -> None:
     """The chat sees only its own tool result: 3 messages, none from the direct call."""
     assert _run("mixed", tmp_path) == sorted(
         [
-            "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}",
+            "DIRECT:echo:direct:{'origin': 'app'}:True",
             "CHATTOOL:True",
             "CHAT:answer:3:echo:chat",
         ]
     )
+
+
+def test_mixed_batch_is_answered_in_request_order_with_each_calls_own_failure(
+    tmp_path: Path,
+) -> None:
+    """Order, identity and the generic failure text survive the operator and bridge."""
+    assert _run("batch", tmp_path) == [
+        "BATCH:b1/echo/True/echo:one;"
+        "b2/missing/False/Tool `missing` does not exist.;"
+        "b3/boom/False/Tool `boom` execute failed.;"
+        "b4/echo/True/echo:four"
+    ]

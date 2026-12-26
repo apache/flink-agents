@@ -31,8 +31,10 @@ from flink_agents.api.hooks import (
 )
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
-from flink_agents.api.tools.tool_response import ToolResponse
-from flink_agents.plan.actions.tool_result_utils import to_tool_response
+from flink_agents.plan.actions.tool_result_utils import (
+    to_tool_response,
+    tool_execution_failure,
+)
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.hooks import _ToolHookContext, _validate_hook_output
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -156,5 +158,5 @@ class HookedTool(Tool):
                 if not self._post or not isinstance(self._delegate, FunctionTool):
                     raise
                 raise_if_framework_fault_or_cancellation(error)
-                result = ToolResponse.error(str(error) or type(error).__name__)
+                result = tool_execution_failure(context.request.tool_name, error)
         return self._after(snapshot, result)

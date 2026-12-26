@@ -408,7 +408,7 @@ def _valid_attributes_by_type() -> dict:
             "total_retry_wait_ms": 0,
         },
         ToolRequestEvent.EVENT_TYPE: {"model": "test-model", "tool_calls": []},
-        ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": {}},
+        ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": []},
         ContextRetrievalRequestEvent.EVENT_TYPE: {
             "query": "what is flink",
             "vector_store": "test-store",
@@ -461,6 +461,20 @@ def test_tool_response_rejects_timestamp_on_restore() -> None:
     attributes = _valid_attributes_by_type()[ToolResponseEvent.EVENT_TYPE]
     attributes["timestamp"] = 123
     with pytest.raises(ValueError, match="Unknown attribute"):
+        ToolResponseEvent.from_event(
+            Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
+        )
+
+
+def test_tool_response_rejects_the_old_per_call_maps_on_restore() -> None:
+    """The three keyed maps are gone; the event holds one ordered list."""
+    attributes = {
+        "request_id": _REQUEST_ID,
+        "responses": {},
+        "success": {},
+        "error": {},
+    }
+    with pytest.raises(ValueError, match="Unknown attribute|list"):
         ToolResponseEvent.from_event(
             Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
         )
@@ -589,7 +603,7 @@ def _tool_event_json(type_name: str, chat_request_id: object) -> str:
     attributes: dict[str, object] = (
         {"model": "m", "tool_calls": []}
         if type_name == EventType.ToolRequestEvent
-        else {"request_id": str(uuid4()), "responses": {}}
+        else {"request_id": str(uuid4()), "responses": []}
     )
     attributes["chat_request_id"] = chat_request_id
     return json.dumps({"type": type_name, "attributes": attributes})
@@ -624,7 +638,7 @@ def test_from_json_treats_a_null_chat_request_id_as_absent(type_name: str) -> No
 def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
     chat_request_id = uuid4()
     request = ToolRequestEvent(model="m", tool_calls=[])
-    response = ToolResponseEvent(request_id=request.id, responses={})
+    response = ToolResponseEvent(request_id=request.id, responses=[])
     for event in (request, response):
         assert event.chat_request_id is None
         assert "chat_request_id" not in event.attributes
@@ -636,7 +650,7 @@ def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
         model="m", tool_calls=[], chat_request_id=chat_request_id
     )
     response = ToolResponseEvent(
-        request_id=request.id, responses={}, chat_request_id=chat_request_id
+        request_id=request.id, responses=[], chat_request_id=chat_request_id
     )
     for event in (request, response):
         restored = Event.from_json(event.model_dump_json())

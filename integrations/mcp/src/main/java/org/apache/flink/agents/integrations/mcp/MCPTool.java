@@ -95,8 +95,6 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
      */
     @Override
     public ToolResponse call(ToolParameters parameters) {
-        long startTime = System.currentTimeMillis();
-
         try {
             Map<String, Object> arguments = new HashMap<>();
             for (String paramName : parameters.getParameterNames()) {
@@ -105,15 +103,11 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
 
             List<DataContentBlock> blocks = mcpServer.callTool(metadata.getName(), arguments);
 
-            long executionTime = System.currentTimeMillis() - startTime;
-
-            return ToolResponse.success(blocks, executionTime, metadata.getName());
-
+            return ToolResponse.success(blocks);
         } catch (Exception e) {
-            long executionTime = System.currentTimeMillis() - startTime;
             String errorMessage =
                     "Error calling MCP tool '" + metadata.getName() + "': " + e.getMessage();
-            return ToolResponse.error(errorMessage, executionTime, metadata.getName());
+            return ToolResponse.error(errorMessage);
         }
     }
 

@@ -608,7 +608,7 @@ class BuiltInEventsTest {
                 ToolRequestEvent.EVENT_TYPE, attrs("model", "test-model", "tool_calls", List.of()));
         byType.put(
                 ToolResponseEvent.EVENT_TYPE,
-                attrs("request_id", REQUEST_ID, "responses", Map.of()));
+                attrs("request_id", REQUEST_ID, "responses", List.of()));
         byType.put(
                 ContextRetrievalRequestEvent.EVENT_TYPE,
                 attrs("query", "what is flink", "vector_store", "test-store", "max_results", 5));
@@ -652,13 +652,23 @@ class BuiltInEventsTest {
 
     @Test
     void toolResponseOmitsTimestampAndRejectsItOnRestore() {
-        ToolResponseEvent response =
-                new ToolResponseEvent(REQUEST_ID, Map.of(), Map.of(), Map.of());
+        ToolResponseEvent response = new ToolResponseEvent(REQUEST_ID, List.of());
         assertThat(response.getAttributes()).doesNotContainKey("timestamp");
         response.setAttr("timestamp", 123L);
         assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unknown attribute 'timestamp'");
+    }
+
+    @Test
+    void toolResponseRejectsTheOldPerCallMapsOnRestore() {
+        Event old = new Event(ToolResponseEvent.EVENT_TYPE, new LinkedHashMap<>());
+        old.setAttr("request_id", REQUEST_ID);
+        old.setAttr("responses", new LinkedHashMap<>());
+        old.setAttr("success", new LinkedHashMap<>());
+        old.setAttr("error", new LinkedHashMap<>());
+        assertThatThrownBy(() -> ToolResponseEvent.fromEvent(old))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     static Stream<String> builtInEventTypes() {
@@ -872,7 +882,7 @@ class BuiltInEventsTest {
                             "_tool_response_event",
                             "\"request_id\":\""
                                     + UUID.randomUUID()
-                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + "\",\"responses\":[],\"chat_request_id\":"
                                     + value));
         }
         return cases.build();
@@ -892,7 +902,7 @@ class BuiltInEventsTest {
                                 "{\"type\":\"_tool_response_event\",\"attributes\":"
                                         + "{\"request_id\":\""
                                         + UUID.randomUUID()
-                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+                                        + "\",\"responses\":[],\"chat_request_id\":null}}");
         assertThat(request.getChatRequestId()).isNull();
         assertThat(response.getChatRequestId()).isNull();
         assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");

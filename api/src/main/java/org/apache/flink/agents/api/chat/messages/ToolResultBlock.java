@@ -37,7 +37,8 @@ import java.util.stream.Collectors;
  * Model-facing tool output containing ordered text and media blocks.
  *
  * <p>The call ID associates this result with a {@link ToolCallBlock}. Its content cannot contain
- * reasoning, tool calls, or nested tool results. Execution metrics remain in ToolResponse.
+ * reasoning, tool calls, or nested tool results. Diagnostics and application metadata remain in
+ * ToolResponse.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class ToolResultBlock extends ContentBlock {

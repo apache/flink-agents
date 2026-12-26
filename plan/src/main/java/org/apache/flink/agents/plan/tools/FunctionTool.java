@@ -172,7 +172,7 @@ public class FunctionTool extends Tool {
                 throw cancelled;
             }
             UncapturableException.rethrowIfPresent(error);
-            return ToolResponse.error(error);
+            return ToolResultUtils.executionFailure(getName(), error, false);
         }
     }
 

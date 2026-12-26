@@ -99,7 +99,10 @@ class ToolHookRecoveryTest {
             RunnerContextImpl ctx = createContext(state, hooked);
             ToolCallAction.processToolRequest(state.getTaskEvent(), ctx);
             ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.getPendingEvents().get(0));
-            assertThat(response.getResponses().get("call").getText()).isEqualTo("raw-post");
+            ToolResponse replayed = response.getResponses().get(0);
+            assertThat(replayed.getText()).isEqualTo("raw-post");
+            assertThat(replayed.getCallId()).isEqualTo("call");
+            assertThat(replayed.getToolName()).isEqualTo("search");
             state = ActionStateSerde.deserialize(persisted);
             assertThat(state.getCallResultCount()).isOne();
         }

@@ -932,7 +932,7 @@ def test_mcp_tool_success_returns_text_blocks() -> None:
         mcp_server=_ProtocolSuccessServer(endpoint="http://localhost/mcp"),
     )
 
-    assert tool.call(query="flink") == ToolResponse.text("result", tool_name="lookup")
+    assert tool.call(query="flink") == ToolResponse.text("result")
 
 
 @pytest.mark.parametrize(

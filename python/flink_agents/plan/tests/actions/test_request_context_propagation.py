@@ -28,7 +28,7 @@ import pytest
 from pydantic import BaseModel
 from pyflink.common import Row
 
-from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
@@ -206,9 +206,7 @@ def test_tool_rounds_keep_each_request_context() -> None:
     def _tool_response(tool_request: ToolRequestEvent) -> ToolResponseEvent:
         return ToolResponseEvent(
             request_id=tool_request.id,
-            responses={"call-1": ToolResponse.text("ok")},
-            success={"call-1": True},
-            error={},
+            responses=[ToolResponse(call_id="call-1", blocks=[TextBlock(text="ok")])],
             chat_request_id=tool_request.chat_request_id,
         )
 
@@ -278,9 +276,9 @@ def test_tool_round_restores_event_serializable_user_context() -> None:
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=tool_request.id,
-                responses={"call-1": ToolResponse.text("ok")},
-                success={"call-1": True},
-                error={},
+                responses=[
+                    ToolResponse(call_id="call-1", blocks=[TextBlock(text="ok")])
+                ],
                 chat_request_id=tool_request.chat_request_id,
             ),
             ctx,

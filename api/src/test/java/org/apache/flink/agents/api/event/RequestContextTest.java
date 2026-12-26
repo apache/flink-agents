@@ -124,9 +124,9 @@ class RequestContextTest {
                                 .withUserContext(context),
                         new ToolResponseEvent(
                                         requestId,
-                                        Map.of("call-1", ToolResponse.text("ok")),
-                                        Map.of("call-1", true),
-                                        Map.of())
+                                        List.of(
+                                                ToolResponse.text("ok")
+                                                        .withCall("call-1", "lookup")))
                                 .withUserContext(context),
                         new ContextRetrievalRequestEvent("what is flink", "store")
                                 .withMaxResults(2)

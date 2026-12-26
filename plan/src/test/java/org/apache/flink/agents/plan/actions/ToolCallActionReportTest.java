@@ -62,6 +62,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -97,9 +98,11 @@ class ToolCallActionReportTest {
         ToolCallAction.processToolRequest(request, ctx);
         ArgumentCaptor<Event> response = ArgumentCaptor.forClass(Event.class);
         verify(ctx).sendEvent(response.capture());
-        assertThat(((ToolResponseEvent) response.getValue()).getError())
-                .containsEntry(
-                        "call-1", "Tool '" + name + "' is not enabled for model 'selected-model'.");
+        assertThat(
+                        ChatFixtures.responseFor(
+                                        ((ToolResponseEvent) response.getValue()), "call-1")
+                                .getError())
+                .isEqualTo("Tool '" + name + "' is not enabled for model 'selected-model'.");
         verify(ctx, never()).getResource(name, ResourceType.TOOL);
         verify(ctx, never()).getResource("reviewer", ResourceType.AGENT);
         verify(ctx, never()).durableExecute(any());
@@ -221,8 +224,9 @@ class ToolCallActionReportTest {
                         anyString(), anyString(), anyString(), anyMap(), anyString());
 
         ToolResponseEvent responseEvent = (ToolResponseEvent) sentEvents.get(0);
-        assertThat(responseEvent.getSuccess()).containsEntry("call-1", false);
-        assertThat(responseEvent.getError()).containsEntry("call-1", "tool rejected request");
+        assertThat(ChatFixtures.responseFor(responseEvent, "call-1").isSuccess()).isFalse();
+        assertThat(ChatFixtures.responseFor(responseEvent, "call-1").getError())
+                .isEqualTo("tool rejected request");
     }
 
     @Test
@@ -414,13 +418,14 @@ class ToolCallActionReportTest {
                         anyString());
 
         ToolResponseEvent response = (ToolResponseEvent) sentEvents.get(0);
-        assertThat(response.getSuccess())
-                .containsEntry("call-1", true)
-                .containsEntry("call-2", false)
-                .containsEntry("call-3", false);
-        assertThat(response.getError())
-                .containsEntry("call-2", "call-2 failed")
-                .containsEntry("call-3", "call-3 rejected");
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("call-1", true), tuple("call-2", false), tuple("call-3", false));
+        assertThat(ChatFixtures.responseFor(response, "call-2").getError())
+                .isEqualTo("call-2 failed");
+        assertThat(ChatFixtures.responseFor(response, "call-3").getError())
+                .isEqualTo("call-3 rejected");
     }
 
     @Test
@@ -506,7 +511,14 @@ class ToolCallActionReportTest {
                 List.of("call-1", "call-2", "call-3"),
                 List.of("call-1", "call-3"),
                 List.of("call-2"));
-        assertBusinessResponsesFailed(ctx);
+        ArgumentCaptor<Event> event = ArgumentCaptor.forClass(Event.class);
+        verify(ctx).sendEvent(event.capture());
+        List<ToolResponse> responses = ((ToolResponseEvent) event.getValue()).getResponses();
+        assertThat(responses)
+                .extracting(ToolResponse::isSuccess)
+                .containsExactly(true, false, true);
+        assertThat(responses.get(1).getError()).isEqualTo("Tool returned a null response.");
+        assertThat(responses.get(1).getText()).isEqualTo("Tool search execution failed.");
     }
 
     @ParameterizedTest
@@ -582,10 +594,10 @@ class ToolCallActionReportTest {
                         anyString());
         ArgumentCaptor<Event> event = ArgumentCaptor.forClass(Event.class);
         verify(ctx).sendEvent(event.capture());
-        assertThat(((ToolResponseEvent) event.getValue()).getSuccess())
-                .containsEntry("call-1", true)
-                .containsEntry("call-2", false)
-                .containsEntry("call-3", true);
+        assertThat(((ToolResponseEvent) event.getValue()).getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("call-1", true), tuple("call-2", false), tuple("call-3", true));
     }
 
     @Test
@@ -701,11 +713,11 @@ class ToolCallActionReportTest {
         List<Future<ToolResponse>> pending = new ArrayList<>();
         AtomicReference<Instant> responseProcessingStartedAt = new AtomicReference<>();
         ToolResponse firstResponse = mock(ToolResponse.class);
-        when(firstResponse.isSuccess())
+        when(firstResponse.withCall(anyString(), anyString()))
                 .thenAnswer(
                         invocation -> {
                             responseProcessingStartedAt.compareAndSet(null, Instant.now());
-                            return true;
+                            return ToolResponse.text("ok");
                         });
         Tool tool = mock(Tool.class, CALLS_REAL_METHODS);
         when(tool.call(any()))
@@ -841,9 +853,10 @@ class ToolCallActionReportTest {
                 .containsExactly(observedAt.toString(), observedAt.toString());
         ArgumentCaptor<Event> response = ArgumentCaptor.forClass(Event.class);
         verify(ctx).sendEvent(response.capture());
-        assertThat(((ToolResponseEvent) response.getValue()).getSuccess())
-                .containsExactlyInAnyOrderEntriesOf(
-                        Map.of("call-1", true, "call-2", false, "call-3", false));
+        assertThat(((ToolResponseEvent) response.getValue()).getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("call-1", true), tuple("call-2", false), tuple("call-3", false));
     }
 
     private static void stubParallelExecution(RunnerContext ctx, BatchExecution execution)
@@ -973,7 +986,8 @@ class ToolCallActionReportTest {
     private static void assertBusinessResponsesFailed(RunnerContext ctx) {
         ArgumentCaptor<Event> event = ArgumentCaptor.forClass(Event.class);
         verify(ctx).sendEvent(event.capture());
-        assertThat(((ToolResponseEvent) event.getValue()).getSuccess().values())
+        assertThat(((ToolResponseEvent) event.getValue()).getResponses())
+                .extracting(ToolResponse::isSuccess)
                 .isNotEmpty()
                 .containsOnly(false);
     }
@@ -1172,7 +1186,7 @@ class ToolCallActionReportTest {
                 ChatFixtures.request("test-model", List.of(toolCall)), ctx);
 
         ToolResponseEvent responseEvent = (ToolResponseEvent) sentEvents.get(0);
-        assertThat(responseEvent.getResponses().get("call-1").getText()).isEqualTo("flink");
+        assertThat(ChatFixtures.responseFor(responseEvent, "call-1").getText()).isEqualTo("flink");
     }
 
     private static ReadableConfiguration toolCallConfig() {

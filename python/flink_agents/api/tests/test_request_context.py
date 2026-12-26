@@ -111,7 +111,7 @@ def test_each_request_and_response_round_trips_its_own_context() -> None:
         ),
         ToolResponseEvent(
             request_id=request_id,
-            responses={"call-1": ToolResponse.text("ok")},
+            responses=[ToolResponse.text("ok")],
             user_context=_CONTEXT,
         ),
         ContextRetrievalRequestEvent(

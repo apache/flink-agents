@@ -78,11 +78,23 @@ public final class ChatFixtures {
             ToolRequestEvent request, Map<String, ToolResponse> responses) {
         return new ToolResponseEvent(
                         request.getId(),
-                        responses,
-                        responses.keySet().stream()
-                                .collect(Collectors.toMap(callId -> callId, callId -> true)),
-                        Map.of())
+                        request.getToolCalls().stream()
+                                .filter(call -> responses.containsKey(call.getCallId()))
+                                .map(
+                                        call ->
+                                                responses
+                                                        .get(call.getCallId())
+                                                        .withCall(call.getCallId(), call.getName()))
+                                .collect(Collectors.toList()))
                 .withChatRequestId(request.getChatRequestId());
+    }
+
+    /** Returns the response to a call. */
+    public static ToolResponse responseFor(ToolResponseEvent event, String callId) {
+        return event.getResponses().stream()
+                .filter(response -> callId.equals(response.getCallId()))
+                .findFirst()
+                .orElseThrow();
     }
 
     public static ChatResult response(String text) {

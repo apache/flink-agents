@@ -364,7 +364,7 @@ class ChatModelActionContextManagementTest {
 
     /** A tool message that answers the call with {@link #RESULT}. */
     private static ChatMessage resultOf(String callId) {
-        return ChatMessage.tool(ToolResponse.text(RESULT).toResultBlock(callId));
+        return ChatMessage.tool(ToolResponse.text(RESULT).withCall(callId, "tool").toResultBlock());
     }
 
     /**

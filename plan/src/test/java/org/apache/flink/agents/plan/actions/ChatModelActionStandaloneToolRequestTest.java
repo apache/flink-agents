@@ -163,9 +163,7 @@ class ChatModelActionStandaloneToolRequestTest {
         ToolResponseEvent standalone =
                 new ToolResponseEvent(
                                 UUID.randomUUID(),
-                                Map.of("c", ToolResponse.text("direct")),
-                                Map.of("c", true),
-                                Map.of())
+                                List.of(ToolResponse.text("direct").withCall("c", "tool")))
                         .withUserContext(Map.of("order", "1"));
 
         ChatModelAction.processChatRequestOrToolResponse(standalone, ctx);
@@ -188,9 +186,7 @@ class ChatModelActionStandaloneToolRequestTest {
         ChatModelAction.processChatRequestOrToolResponse(
                 new ToolResponseEvent(
                         UUID.randomUUID(),
-                        Map.of("zz", ToolResponse.text("STANDALONE")),
-                        Map.of("zz", true),
-                        Map.of()),
+                        List.of(ToolResponse.text("STANDALONE").withCall("zz", "tool"))),
                 ctx);
 
         assertThat(memoryState(ctx)).isEqualTo(before);
@@ -222,9 +218,7 @@ class ChatModelActionStandaloneToolRequestTest {
         ToolResponseEvent lost =
                 new ToolResponseEvent(
                                 toolRequestId,
-                                Map.of("c", ToolResponse.text("x")),
-                                Map.of("c", true),
-                                Map.of())
+                                List.of(ToolResponse.text("x").withCall("c", "tool")))
                         .withChatRequestId(chatRequestId);
 
         assertThatThrownBy(() -> ChatModelAction.processChatRequestOrToolResponse(lost, ctx))
@@ -251,9 +245,7 @@ class ChatModelActionStandaloneToolRequestTest {
         ToolResponseEvent other =
                 new ToolResponseEvent(
                                 unknownToolRequest,
-                                Map.of("c", ToolResponse.text("x")),
-                                Map.of("c", true),
-                                Map.of())
+                                List.of(ToolResponse.text("x").withCall("c", "tool")))
                         .withChatRequestId(request.getId());
 
         assertThatThrownBy(() -> ChatModelAction.processChatRequestOrToolResponse(other, ctx))

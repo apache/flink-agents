@@ -270,8 +270,6 @@ class MCPToolTest {
                         DocumentBlock.fromBase64("application/pdf", PDF),
                         ImageBlock.fromBase64("image/png; name=chart", IMAGE),
                         new TextBlock("notes"));
-        assertThat(response.getToolName()).isEqualTo("lookup");
-        assertThat(response.getExecutionTimeMs()).isNotNegative();
     }
 
     @Test
@@ -333,7 +331,9 @@ class MCPToolTest {
                 McpSchema.CallToolResult.builder()
                         .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
                         .build();
-        ChatMessage message = ChatMessage.tool(callWithResult(result).toResultBlock("call-1"));
+        ChatMessage message =
+                ChatMessage.tool(
+                        callWithResult(result).withCall("call-1", "lookup").toResultBlock());
 
         assertThatThrownBy(
                         () ->

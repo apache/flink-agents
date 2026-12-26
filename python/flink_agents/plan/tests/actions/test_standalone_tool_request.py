@@ -30,7 +30,12 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agents.api.chat_message import (
+    ChatMessage,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultBlock,
+)
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event
@@ -75,9 +80,10 @@ def _answer(request: ToolRequestEvent, text: str = "ok") -> ToolResponseEvent:
     """What the tool Action sends for a request: the same IDs, copied."""
     return ToolResponseEvent(
         request_id=request.id,
-        responses={
-            call.call_id: ToolResponse.text(text) for call in request.tool_calls
-        },
+        responses=[
+            ToolResponse(call_id=call.call_id, blocks=[TextBlock(text=text)])
+            for call in request.tool_calls
+        ],
         chat_request_id=request.chat_request_id,
     )
 
@@ -121,18 +127,23 @@ def test_chat_tool_requests_carry_the_chat_request_id_in_every_round() -> None:
     assert model.chat.call_count == 3
 
 
-def test_follow_up_uses_assistant_tool_call_order_after_event_restore() -> None:
+def test_follow_up_keeps_response_order_and_hides_diagnostics_after_restore() -> None:
     assistant = ChatMessage.assistant(
         [ToolCallBlock(call_id=k, name="lookup", input={}) for k in ("b", "a")]
     )
     ctx, events, model, _ = _setup(ChatResult(message=assistant), _text_result("done"))
     _run(ChatRequestEvent("m", [ChatMessage.user("hi")]), ctx)
     request = events[-1]
-    first = ToolResponse.text("found")
-    second = ToolResponse.error("missing")
+    found = [TextBlock(text="found")]
+    failed = [TextBlock(text="Lookup failed.")]
     reply = ToolResponseEvent(
         request_id=request.id,
-        responses={"a": second, "b": first},
+        responses=[
+            ToolResponse(call_id="b", blocks=found),
+            ToolResponse(
+                call_id="a", blocks=failed, error_message="connection refused by db-7"
+            ),
+        ],
         chat_request_id=request.chat_request_id,
     )
 
@@ -140,8 +151,8 @@ def test_follow_up_uses_assistant_tool_call_order_after_event_restore() -> None:
 
     assert model.chat.call_args.args[0][-3:] == [
         assistant,
-        ChatMessage.tool(first.to_result_block("b")),
-        ChatMessage.tool(second.to_result_block("a")),
+        ChatMessage.tool(ToolResultBlock(call_id="b", blocks=found)),
+        ChatMessage.tool(ToolResultBlock(call_id="a", blocks=failed, is_error=True)),
     ]
 
 
@@ -151,7 +162,7 @@ def test_a_standalone_response_is_skipped_without_touching_memory() -> None:
     ctx.sensory_memory = MagicMock()
     standalone = ToolResponseEvent(
         request_id=uuid4(),
-        responses={"c": ToolResponse.text("direct")},
+        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="direct")])],
         user_context={"order": "1"},
     )
 
@@ -174,7 +185,10 @@ def test_a_standalone_response_leaves_a_pending_chat_undisturbed() -> None:
 
     _run(
         ToolResponseEvent(
-            request_id=uuid4(), responses={"zz": ToolResponse.text("STANDALONE")}
+            request_id=uuid4(),
+            responses=[
+                ToolResponse(call_id="zz", blocks=[TextBlock(text="STANDALONE")])
+            ],
         ),
         ctx,
     )
@@ -208,7 +222,7 @@ def test_missing_chat_state_raises_naming_both_ids(missing: str) -> None:
     before = _memory_state(memory)
     lost = ToolResponseEvent(
         request_id=tool_request_id,
-        responses={"c": ToolResponse.text("x")},
+        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="x")])],
         chat_request_id=chat_request_id,
     )
 
@@ -238,7 +252,7 @@ def test_a_chat_response_for_another_request_raises_and_keeps_the_pending_chat()
         _run(
             ToolResponseEvent(
                 request_id=unknown_tool_request,
-                responses={"c": ToolResponse.text("x")},
+                responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="x")])],
                 chat_request_id=request.id,
             ),
             ctx,

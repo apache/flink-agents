@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
+import org.apache.flink.agents.plan.utils.ToolResultUtils;
 
 import java.util.List;
 import java.util.Objects;
@@ -104,7 +105,7 @@ public class HookedTool extends Tool {
     }
 
     protected ToolResponse after(ToolCallRequest snapshot, ToolResponse result) {
-        Objects.requireNonNull(result);
+        Objects.requireNonNull(result, ToolResultUtils.NULL_RESPONSE_MESSAGE);
         for (UnaryOperator<ToolHookContext> hook : post) {
             ToolHookContext ctx = new Context(copyRequest(snapshot), result);
             apply(hook, ctx);

@@ -178,19 +178,17 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
         """Call the MCP tool with the given arguments."""
         if self.mcp_server is None:
             return ToolResponse.error(
-                "MCP tool call requires a reference to the MCP server",
-                tool_name=self.metadata.name,
+                "MCP tool call requires a reference to the MCP server"
             )
 
         try:
             blocks = asyncio.run(
                 self.mcp_server.call_tool_async(self.metadata.name, *args, **kwargs)
             )
-            return ToolResponse.success(blocks, tool_name=self.metadata.name)
+            return ToolResponse.success(blocks)
         except Exception as e:
             return ToolResponse.error(
-                f"Error calling MCP tool '{self.metadata.name}': {e}",
-                tool_name=self.metadata.name,
+                f"Error calling MCP tool '{self.metadata.name}': {e}"
             )
 
     @override

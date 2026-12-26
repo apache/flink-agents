@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 import pemja.core.object.PyObject;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,10 +50,14 @@ class PythonMCPToolTest {
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__", "response",
-                                "success", false,
-                                "error", "retry with a narrower query",
-                                "execution_time_ms", 7L,
-                                "tool_name", "lookup"));
+                                "blocks",
+                                        List.of(
+                                                Map.of(
+                                                        "type",
+                                                        "text",
+                                                        "text",
+                                                        "retry with a narrower query")),
+                                "error", "retry with a narrower query"));
         PythonMCPTool tool = new PythonMCPTool(adapter, pythonTool, "search-server");
 
         ToolResponse response = tool.call(new ToolParameters(Map.of("query", "flink")));
@@ -60,8 +65,6 @@ class PythonMCPToolTest {
         assertThat(tool.getMcpServerName()).isEqualTo("search-server");
         assertThat(response.isError()).isTrue();
         assertThat(response.getError()).isEqualTo("retry with a narrower query");
-        assertThat(response.getExecutionTimeMs()).isEqualTo(7L);
-        assertThat(response.getToolName()).isEqualTo("lookup");
         verify(adapter)
                 .invoke(
                         "python_java_utils.invoke_python_tool_instance",

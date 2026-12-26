@@ -42,7 +42,6 @@ from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEve
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
-from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.trace import (
     ExecutionEntityTypes,
     ExecutionProblemCategories,
@@ -335,7 +334,7 @@ def _get_tool_request_event_context(
     sensory_memory: MemoryObject,
     request_id: UUID,
     initial_request_id: UUID,
-    responses: dict[str, ToolResponse],
+    results: List[ChatMessage],
 ) -> Dict | None:
     """Consume only the pending round of the responding chat."""
     contexts = dict(sensory_memory.get(_TOOL_CALL_CONTEXT) or {})
@@ -347,22 +346,10 @@ def _get_tool_request_event_context(
         or context.get("messages") is None
     ):
         return None
-    history = _deserialize_messages(context["messages"])
-    # Preparation failures can enter the response map before earlier calls finish.
-    remaining = dict(responses)
-    results = []
-    if history:
-        for call in history[-1].tool_calls:
-            response = remaining.pop(call.call_id, None)
-            if response is not None:
-                results.append(ChatMessage.tool(response.to_result_block(call.call_id)))
-    results.extend(
-        ChatMessage.tool(response.to_result_block(call_id))
-        for call_id, response in remaining.items()
-    )
-    contexts[key] = {"messages": [*context["messages"], *_serialize_messages(results)]}
+    history = [*context["messages"], *_serialize_messages(results)]
+    contexts[key] = {"messages": history}
     sensory_memory.set(_TOOL_CALL_CONTEXT, contexts)
-    restored = {**context, "messages": [*history, *results]}
+    restored = {**context, "messages": _deserialize_messages(history)}
     output_schema = restored["output_schema"]
     restored["output_schema"] = (
         OutputSchema.model_validate(output_schema)
@@ -1173,7 +1160,7 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         sensory_memory,
         event.request_id,
         initial_request_id,
-        event.responses,
+        [ChatMessage.tool(r.to_result_block()) for r in event.responses],
     )
     if tool_request_event_context is None:
         msg = (

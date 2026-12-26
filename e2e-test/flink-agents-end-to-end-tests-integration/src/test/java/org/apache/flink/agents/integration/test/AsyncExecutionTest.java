@@ -473,7 +473,7 @@ public class AsyncExecutionTest {
                 fastToolPattern.matcher(output).find(),
                 "Fast tool should complete before the batch deadline: " + output);
         Assertions.assertTrue(
-                output.contains("execute failed") || output.toLowerCase().contains("timed out"),
+                output.contains("execution failed"),
                 "Slow tool should fail when the batch deadline elapses: " + output);
         Assertions.assertFalse(
                 Pattern.compile("call=2.*sleep_ms=150.*start=\\d+,end=\\d+", Pattern.DOTALL)
@@ -528,7 +528,7 @@ public class AsyncExecutionTest {
         String output = outputList.get(0);
 
         Assertions.assertTrue(
-                output.contains("execute failed") || output.toLowerCase().contains("timed out"),
+                output.contains("execution failed"),
                 "Both the running and the queued slow tool should fail at the batch deadline: "
                         + output);
         Assertions.assertFalse(

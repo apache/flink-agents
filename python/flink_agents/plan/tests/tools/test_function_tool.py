@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from flink_agents.api.chat_message import TextBlock
 from flink_agents.api.tools import InjectedArg, ToolResponse
 from flink_agents.plan.function import JavaFunction, PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -222,16 +223,13 @@ def test_java_function_tool_call_dispatches_through_adapter() -> None:
     adapter.invokeJavaTool.return_value = {
         "__flink_agents_tool_result__": "response",
         "blocks": [{"type": "text", "text": "1065"}],
-        "success": True,
         "error": None,
-        "execution_time_ms": 7,
-        "tool_name": "add",
     }
     tool.set_java_resource_adapter(adapter)
 
     result = tool.call(a=377, b=688)
 
-    assert result == ToolResponse.text("1065", execution_time_ms=7, tool_name="add")
+    assert result == ToolResponse.text("1065")
     adapter.invokeJavaTool.assert_called_once_with(
         "com.example.Tools",
         "add",
@@ -245,18 +243,16 @@ def test_java_function_tool_preserves_error_response() -> None:
     adapter = _fake_adapter()
     adapter.invokeJavaTool.return_value = {
         "__flink_agents_tool_result__": "response",
-        "blocks": [],
-        "success": False,
+        "blocks": [{"type": "text", "text": "Tool add execution failed."}],
         "error": "calculation rejected",
-        "execution_time_ms": 9,
-        "tool_name": "add",
     }
     tool.set_java_resource_adapter(adapter)
 
     result = tool.call(a=377, b=688)
 
-    assert result == ToolResponse.error(
-        "calculation rejected", execution_time_ms=9, tool_name="add"
+    assert result == ToolResponse(
+        blocks=[TextBlock(text="Tool add execution failed.")],
+        error_message="calculation rejected",
     )
 
 

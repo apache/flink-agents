@@ -36,6 +36,7 @@ from flink_agents.api.subagent import (
     SubagentResult,
     SubagentSetup,
 )
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.trace import ExecutionEntityTypes
 from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.function import PythonFunction
@@ -51,6 +52,10 @@ from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     close_runtime_contexts,
 )
 from flink_agents.runtime.tests.test_flink_runner_context_reconcilable import _run_async
+
+
+def _by_id(event: ToolResponseEvent) -> dict[str, ToolResponse]:
+    return {response.call_id: response for response in event.responses}
 
 
 def query_order(order_id: str) -> str:
@@ -390,12 +395,12 @@ def test_delegates_to_the_subagent_and_reports_its_normalized_result() -> None:
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is True
+    assert _by_id(response)["call-1"].is_success() is True
     assert (
-        response.responses["call-1"].to_result_block("call").text
+        _by_id(response)["call-1"].get_text()
         == '{"verdict":"approved","findings":["style"]}'
     )
-    assert "call-1" not in response.error
+    assert _by_id(response)["call-1"].error_message is None
 
 
 def test_hands_the_model_arguments_to_the_subagent_as_the_prompt() -> None:
@@ -437,7 +442,10 @@ def test_subagent_input_preserves_framework_parameter_names(
 
     assert agent.prompts == inputs
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success == {"call-0": True, "call-1": True}
+    assert {r.call_id: r.is_success() for r in response.responses} == {
+        "call-0": True,
+        "call-1": True,
+    }
 
 
 def test_reports_a_failed_subagent_result_with_the_detail_exposed() -> None:
@@ -447,11 +455,11 @@ def test_reports_a_failed_subagent_result_with_the_detail_exposed() -> None:
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is False
-    assert response.responses["call-1"].to_result_block("call").text == (
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-1"].get_text() == (
         "Sub-agent `_subagent_reviewer` execute failed: upstream refused"
     )
-    assert response.error["call-1"] == "upstream refused"
+    assert _by_id(response)["call-1"].error_message == "upstream refused"
 
 
 def test_reports_a_failure_raised_while_submitting() -> None:
@@ -463,11 +471,11 @@ def test_reports_a_failure_raised_while_submitting() -> None:
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is False
-    assert response.responses["call-1"].to_result_block("call").text == (
+    assert _by_id(response)["call-1"].is_success() is False
+    assert _by_id(response)["call-1"].get_text() == (
         "Sub-agent `_subagent_reviewer` execute failed: mailbox is full"
     )
-    assert response.error["call-1"] == "mailbox is full"
+    assert _by_id(response)["call-1"].error_message == "mailbox is full"
 
 
 def test_rejects_a_result_json_cannot_express() -> None:
@@ -477,14 +485,14 @@ def test_rejects_a_result_json_cannot_express() -> None:
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is False
+    assert _by_id(response)["call-1"].is_success() is False
     assert (
-        response.responses["call-1"]
-        .to_result_block("call")
+        _by_id(response)["call-1"]
+        .to_result_block()
         .text.startswith("Sub-agent `_subagent_reviewer` execute failed")
     )
-    assert "result.handle" in response.responses["call-1"].to_result_block("call").text
-    assert "result.handle" in response.error["call-1"]
+    assert "result.handle" in _by_id(response)["call-1"].get_text()
+    assert "result.handle" in _by_id(response)["call-1"].error_message
 
 
 def test_reads_a_result_through_the_type_the_subagent_declares() -> None:
@@ -499,11 +507,8 @@ def test_reads_a_result_through_the_type_the_subagent_declares() -> None:
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is True
-    assert (
-        response.responses["call-1"].to_result_block("call").text
-        == '{"approved":true,"note":"clean"}'
-    )
+    assert _by_id(response)["call-1"].is_success() is True
+    assert _by_id(response)["call-1"].get_text() == '{"approved":true,"note":"clean"}'
 
 
 def test_routes_a_tool_and_a_subagent_sharing_a_name_to_their_own_namespace() -> None:
@@ -518,8 +523,8 @@ def test_routes_a_tool_and_a_subagent_sharing_a_name_to_their_own_namespace() ->
 
     asyncio.run(process_tool_request(tool_request("_subagent_reviewer"), ctx))
     delegated = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert delegated.success["call-1"] is True
-    assert delegated.responses["call-1"].to_result_block("call").text == "done"
+    assert _by_id(delegated)["call-1"].is_success() is True
+    assert _by_id(delegated)["call-1"].get_text() == "done"
     # A sub-agent call resolves through the setup, which owns its own durable
     # execution.
     assert ctx.durable_executions == 0
@@ -536,8 +541,8 @@ def test_routes_a_tool_and_a_subagent_sharing_a_name_to_their_own_namespace() ->
     )
     asyncio.run(process_tool_request(tool_event, ctx))
     direct = ToolResponseEvent.from_event(ctx.sent_events[1])
-    assert direct.success["call-1"] is True
-    assert direct.responses["call-1"].to_result_block("call").text == "queried order-1"
+    assert _by_id(direct)["call-1"].is_success() is True
+    assert _by_id(direct)["call-1"].get_text() == "queried order-1"
     assert ctx.durable_executions == 1
 
 
@@ -560,10 +565,10 @@ def test_submits_every_subagent_call_before_awaiting_any_in_parallel() -> None:
     assert ops[:2] == ["submit:a", "submit:b"]
     assert sorted(ops[2:]) == ["await:a", "await:b"]
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.success["call-1"] is True
-    assert response.success["call-2"] is True
-    assert response.responses["call-1"].to_result_block("call").text == "a done"
-    assert response.responses["call-2"].to_result_block("call").text == "b done"
+    assert _by_id(response)["call-1"].is_success() is True
+    assert _by_id(response)["call-2"].is_success() is True
+    assert _by_id(response)["call-1"].get_text() == "a done"
+    assert _by_id(response)["call-2"].get_text() == "b done"
 
 
 def test_reports_a_resolved_subagent_delegation_under_the_subagent_scope() -> None:

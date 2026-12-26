@@ -252,9 +252,7 @@ class ChatModelActionContextRecoveryTest {
         ChatModelAction.processChatRequestOrToolResponse(
                 new ToolResponseEvent(
                                 restoredTool.getId(),
-                                Map.of("call-1", ToolResponse.text(RESULT)),
-                                Map.of("call-1", true),
-                                Map.of())
+                                List.of(ToolResponse.text(RESULT).withCall("call-1", "tool")))
                         .withChatRequestId(restoredTool.getChatRequestId()),
                 ctx);
 

@@ -204,10 +204,7 @@ class BuiltInEventOptionsTest {
                 new ToolRequestEvent("model", List.of(new ToolCallBlock("c", "echo", Map.of())));
         ToolResponseEvent response =
                 new ToolResponseEvent(
-                        request.getId(),
-                        Map.of("c", ToolResponse.text("ok")),
-                        Map.of("c", true),
-                        Map.of());
+                        request.getId(), List.of(ToolResponse.text("ok").withCall("c", "echo")));
         assertThat(request.withChatRequestId(chatRequestId)).isSameAs(request);
         assertThat(response.withChatRequestId(chatRequestId)).isSameAs(response);
         assertThat(ToolRequestEvent.fromEvent(roundTrip(request)).getChatRequestId())

@@ -356,10 +356,7 @@ public class JavaResourceAdapter {
         Map<String, Object> result = new HashMap<>();
         result.put(PythonToolResultConverter.RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
-        result.put("success", response.isSuccess());
         result.put("error", response.getError());
-        result.put("execution_time_ms", response.getExecutionTimeMs());
-        result.put("tool_name", response.getToolName());
         result.put("blocks", DATA_BLOCK_MAPPER.convertValue(response.getBlocks(), List.class));
         return result;
     }

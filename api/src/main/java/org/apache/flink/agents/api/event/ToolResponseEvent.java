@@ -32,12 +32,18 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Event representing a result from tool call */
+/**
+ * Event carrying the results of a {@link ToolRequestEvent}.
+ *
+ * <p>{@code responses} has exactly one entry per requested call, in request order, including calls
+ * that failed before the tool ran. Each entry carries its call ID and tool name.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
 
@@ -46,24 +52,18 @@ public class ToolResponseEvent extends Event {
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
                     BuiltInAttribute.requiredUuid("request_id"),
-                    BuiltInAttribute.required("responses", Map.class),
-                    BuiltInAttribute.optional("success", Map.class),
-                    BuiltInAttribute.optional("error", Map.class),
+                    BuiltInAttribute.requiredList(
+                            "responses", "a tool response", Map.class, ToolResponse.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
                     BuiltInAttribute.optionalUuid(ChatRequestId.ATTRIBUTE));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public ToolResponseEvent(
-            UUID requestId,
-            Map<String, ToolResponse> responses,
-            Map<String, Boolean> success,
-            Map<String, String> error) {
+    public ToolResponseEvent(UUID requestId, List<ToolResponse> responses) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
-        setAttr("responses", responses);
-        setAttr("success", success);
-        setAttr("error", error);
+        // A mutable copy, because Kryo restores collections by adding entries.
+        setAttr("responses", new ArrayList<>(List.copyOf(responses)));
     }
 
     @JsonCreator
@@ -87,7 +87,6 @@ public class ToolResponseEvent extends Event {
 
     /**
      * Attaches application-defined data from the originating tool request. {@code null} omits it.
-     * Per-call success and error maps are independent of this value.
      */
     @Experimental(since = ApiVersions.V1_0_0)
     public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
@@ -111,22 +110,11 @@ public class ToolResponseEvent extends Event {
         return (UUID) val;
     }
 
+    /** Returns one response per requested call, in request order. */
     @JsonIgnore
     @SuppressWarnings("unchecked")
-    public Map<String, ToolResponse> getResponses() {
-        return (Map<String, ToolResponse>) getAttr("responses");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, Boolean> getSuccess() {
-        return (Map<String, Boolean>) getAttr("success");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, String> getError() {
-        return (Map<String, String>) getAttr("error");
+    public List<ToolResponse> getResponses() {
+        return Collections.unmodifiableList((List<ToolResponse>) getAttr("responses"));
     }
 
     /**
@@ -156,47 +144,25 @@ public class ToolResponseEvent extends Event {
         return "ToolResponseEvent{"
                 + "requestId="
                 + getRequestId()
-                + ", response="
+                + ", responses="
                 + getResponses()
-                + ", success="
-                + getAttr("success")
                 + '}';
     }
 
     /** Converts nested attributes back to their typed forms. */
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
         Object rawId = attributes.get("request_id");
         if (rawId instanceof String) {
             attributes.put("request_id", UUID.fromString((String) rawId));
         }
-        Map<String, ?> rawResponses = (Map<String, ?>) attributes.get("responses");
-        if (rawResponses != null) {
-            Object rawSuccess = attributes.get("success");
-            Map<?, ?> success = rawSuccess instanceof Map ? (Map<?, ?>) rawSuccess : Map.of();
-            Map<String, ToolResponse> responses = new HashMap<>();
-            for (Map.Entry<String, ?> entry : rawResponses.entrySet()) {
-                Object v = entry.getValue();
-                if (v instanceof ToolResponse) {
-                    responses.put(entry.getKey(), (ToolResponse) v);
-                } else if (v instanceof Map) {
-                    responses.put(entry.getKey(), MAPPER.convertValue(v, ToolResponse.class));
-                } else if (Boolean.FALSE.equals(success.get(entry.getKey()))) {
-                    // The Python runtime records a failed call as the text it shows the model in
-                    // `responses`, with `success` false and the diagnostic in `error`. Keep that
-                    // text as the error so Java consumers show the model the same thing.
-                    responses.put(entry.getKey(), ToolResponse.error(String.valueOf(v)));
-                } else {
-                    responses.put(
-                            entry.getKey(),
-                            ToolResponse.text(
-                                    v instanceof String
-                                            ? (String) v
-                                            : MAPPER.valueToTree(v).toString()));
-                }
-            }
-            attributes.put("responses", responses);
+        List<ToolResponse> responses = new ArrayList<>();
+        for (Object value : (List<?>) attributes.get("responses")) {
+            responses.add(
+                    value instanceof ToolResponse
+                            ? (ToolResponse) value
+                            : MAPPER.convertValue(value, ToolResponse.class));
         }
+        attributes.put("responses", responses);
         return attributes;
     }
 }
