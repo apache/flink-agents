@@ -76,7 +76,8 @@ class TestMemoryObservationFlush {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         if (ltm != null) {
             MemoryEventSettings settings = MemoryEventSettings.from(plan.getConfigData());

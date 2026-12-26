@@ -15,25 +15,39 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 ################################################################################
+from __future__ import annotations
+
+import copy
 import uuid
-from collections.abc import Callable
 from threading import Lock
-from typing import Any, Dict, Generator, List
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Generator, List
 
 import chromadb
-from chromadb import ClientAPI as ChromaClient
+
+# ``ClientAPI`` annotates the pydantic ``__client`` private attribute, so it
+# must be imported at runtime (TC002 would move it into type-checking).
+from chromadb import ClientAPI as ChromaClient  # noqa: TC002
 from chromadb import CloudClient
 from chromadb.config import Settings
 from pydantic import Field
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NonBlank, NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStoreConfiguration,
     CollectionManageableVectorStore,
     Document,
     _no_score,
     _one_minus,
     _reciprocal_of_one_plus,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
 
 DEFAULT_COLLECTION = "flink_agents_chroma_collection"
 
@@ -47,132 +61,159 @@ _MAX_CHUNK_SIZE = 41665
 _CHROMA_CLIENT_CREATION_LOCK = Lock()
 
 
+@experimental(since=V1_0_0)
+class ChromaVectorStoreConfiguration(BaseVectorStoreConfiguration):
+    """Options for the ChromaDB vector store."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.VectorStore.CHROMA_VECTOR_STORE
+
+    PERSIST_DIRECTORY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "persist_directory",
+        str,
+        constraint=NonBlank(),
+        description=(
+            "Directory for persistent storage. Mutually exclusive with host "
+            "and api_key."
+        ),
+    )
+    HOST: ClassVar[ResourceOption[str]] = ResourceOption(
+        "host",
+        str,
+        constraint=NonBlank(),
+        description=(
+            "Host for ChromaDB server connection. Mutually exclusive with "
+            "persist_directory and api_key."
+        ),
+    )
+    PORT: ClassVar[ResourceOption[int]] = ResourceOption(
+        "port",
+        int,
+        default=8000,
+        constraint=NumericRange.closed(1, 65535),
+        description="Port for ChromaDB server connection. Requires host to be set.",
+    )
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        constraint=NonBlank(),
+        description=(
+            "API key for Chroma Cloud connection. Mutually exclusive with "
+            "persist_directory and host."
+        ),
+    )
+    CLIENT_SETTINGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "client_settings",
+        dict,
+        description=(
+            "ChromaDB client settings as a dict of chromadb.config.Settings fields."
+        ),
+    )
+    TENANT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "tenant",
+        str,
+        default="default_tenant",
+        constraint=NonBlank(),
+        description="ChromaDB tenant for multi-tenancy support.",
+    )
+    DATABASE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "database",
+        str,
+        default="default_database",
+        constraint=NonBlank(),
+        description="ChromaDB database name.",
+    )
+    COLLECTION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "collection",
+        str,
+        default=DEFAULT_COLLECTION,
+        constraint=NonBlank(),
+        description="Default collection used when a caller does not specify one.",
+    )
+    COLLECTION_METADATA: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "collection_metadata",
+        dict,
+        default={},
+        description="Metadata attached when auto-creating a collection.",
+    )
+    AUTO_CREATE_COLLECTION: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "auto_create_collection",
+        bool,
+        default=True,
+        description="Whether add() and query() create a missing collection.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Convert and validate ChromaDB initialization arguments."""
+        super().__init__(arguments)
+        client_settings = self.get(self.CLIENT_SETTINGS)
+        if client_settings is not None:
+            copied = copy.deepcopy(client_settings)
+            try:
+                Settings(**copied)
+            except (TypeError, ValueError):
+                err_msg = (
+                    f"{self.CLIENT_SETTINGS.get_key()}: invalid ChromaDB Settings "
+                    "options."
+                )
+                raise ValueError(err_msg) from None
+            self._values[self.CLIENT_SETTINGS] = copied
+        modes = [
+            option.get_key()
+            for option in (self.API_KEY, self.HOST, self.PERSIST_DIRECTORY)
+            if self.get(option) is not None
+        ]
+        if len(modes) > 1:
+            joined = ", ".join(modes)
+            err_msg = (
+                f"Conflicting Chroma client modes ({joined}): "
+                "specify at most one of api_key, host, or persist_directory."
+            )
+            raise ValueError(err_msg)
+        if self.PORT.get_key() in arguments and self.get(self.HOST) is None:
+            err_msg = "port requires host to be set."
+            raise ValueError(err_msg)
+
+
 class ChromaVectorStore(CollectionManageableVectorStore):
     """ChromaDB vector store that handles connection and semantic search.
 
     Visit https://docs.trychroma.com/ for ChromaDB documentation.
 
-    Supports multiple client modes:
-    - In-memory: No configuration needed (default)
-    - Persistent: Provide persist_directory
-    - Server: Provide host and port
-    - Cloud: Provide api_key for Chroma Cloud
-
-    Attributes:
-    ----------
-    persist_directory : Optional[str]
-        Directory for persistent storage. If None, uses in-memory client.
-    host : Optional[str]
-        Host for ChromaDB server connection.
-    port : Optional[int]
-        Port for ChromaDB server connection.
-    api_key : Optional[str]
-        API key for Chroma Cloud connection.
-    client_settings : Optional[Settings]
-        ChromaDB client settings for advanced configuration.
-    tenant : str
-        ChromaDB tenant for multi-tenancy support (default: "default_tenant").
-    database : str
-        ChromaDB database name (default: "default_database").
-    collection : str
-        Name of the ChromaDB collection to use (default: flink_agents_collection).
-    collection_metadata : Dict[str, Any]
-        Metadata for the collection (optional).
-    auto_create_collection : bool
-        Whether read / write paths auto-create the collection when it's
-        missing (default: True).
+    Supports four mutually exclusive client modes:
+    - In-memory: No mode option set (default)
+    - Persistent: Provide ``persist_directory``
+    - Server: Provide ``host`` (and optionally ``port``)
+    - Cloud: Provide ``api_key`` for Chroma Cloud
     """
 
+    _store_configuration = ChromaVectorStoreConfiguration
+
     # Connection configuration
-    persist_directory: str | None = Field(
-        default=None,
-        description="Directory for persistent storage. If None, uses in-memory client.",
-    )
-    host: str | None = Field(
-        default=None,
-        description="Host for ChromaDB server connection.",
-    )
-    port: int | None = Field(
-        default=8000,
-        description="Port for ChromaDB server connection.",
-    )
-    api_key: str | None = Field(
-        default=None,
-        description="API key for Chroma Cloud connection.",
-    )
-    client_settings: Settings | None = Field(
-        default=None,
-        description="ChromaDB client settings for advanced configuration.",
-    )
-    tenant: str = Field(
-        default="default_tenant",
-        description="ChromaDB tenant for multi-tenancy support.",
-    )
-    database: str = Field(
-        default="default_database",
-        description="ChromaDB database name.",
-    )
+    persist_directory: str | None = None
+    host: str | None = None
+    port: int = _store_configuration.PORT.get_default_value()
+    api_key: str | None = None
+    client_settings: Dict[str, Any] | None = None
+    tenant: str = _store_configuration.TENANT.get_default_value()
+    database: str = _store_configuration.DATABASE.get_default_value()
 
     # Collection configuration
-    collection: str = Field(
-        default=DEFAULT_COLLECTION,
-        description="Name of the ChromaDB collection to use.",
-    )
+    collection: str = _store_configuration.COLLECTION.get_default_value()
     collection_metadata: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Metadata for the collection.",
+        default_factory=_store_configuration.COLLECTION_METADATA.get_default_value,
     )
-    auto_create_collection: bool = Field(
-        default=True,
-        description=(
-            "Whether read / write paths auto-create the collection when it's missing."
-        ),
+    auto_create_collection: bool = (
+        _store_configuration.AUTO_CREATE_COLLECTION.get_default_value()
     )
 
     __client: ChromaClient | None = None
-
-    def __init__(
-        self,
-        *,
-        embedding_model: str,
-        persist_directory: str | None = None,
-        host: str | None = None,
-        port: int | None = 8000,
-        api_key: str | None = None,
-        client_settings: Settings | None = None,
-        tenant: str = "default_tenant",
-        database: str = "default_database",
-        collection: str = DEFAULT_COLLECTION,
-        collection_metadata: Dict[str, Any] | None = None,
-        auto_create_collection: bool = True,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize the ChromaDB vector store."""
-        super().__init__(
-            embedding_model=embedding_model,
-            persist_directory=persist_directory,
-            host=host,
-            port=port,
-            api_key=api_key,
-            client_settings=client_settings,
-            tenant=tenant,
-            database=database,
-            collection=collection,
-            collection_metadata=collection_metadata or {},
-            auto_create_collection=auto_create_collection,
-            **kwargs,
-        )
 
     # -------------------------------------------------------------------------
     # Client / setup kwargs
     # -------------------------------------------------------------------------
     @property
     def client(self) -> ChromaClient:
-        """Return the ChromaDB client, creating it lazily.
-
-        The client mode is picked in priority order: cloud → server →
-        persistent → in-memory.
-        """
+        """Return the ChromaDB client, creating it lazily."""
         if self.__client is not None:
             return self.__client
 
@@ -180,30 +221,36 @@ class ChromaVectorStore(CollectionManageableVectorStore):
             if self.__client is not None:
                 return self.__client
 
+            settings = (
+                Settings(**self.client_settings)
+                if self.client_settings is not None
+                else None
+            )
             if self.api_key is not None:
                 self.__client = CloudClient(
                     tenant=self.tenant,
                     database=self.database,
                     api_key=self.api_key,
+                    settings=settings,
                 )
             elif self.host is not None:
                 self.__client = chromadb.HttpClient(
                     host=self.host,
                     port=self.port,
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
             elif self.persist_directory is not None:
                 self.__client = chromadb.PersistentClient(
                     path=self.persist_directory,
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
             else:
                 self.__client = chromadb.EphemeralClient(
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
@@ -218,7 +265,6 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {
-            "collection": self.collection,
             "collection_metadata": self.collection_metadata,
             "auto_create_collection": self.auto_create_collection,
         }
@@ -377,13 +423,17 @@ class ChromaVectorStore(CollectionManageableVectorStore):
         overridden via kwargs) and attaches ``collection_metadata`` only when
         creating.
         """
+        # Java calls the embedding hooks directly, without merging the store defaults.
+        options = self._store_configuration._parse_partial_arguments(
+            {key: kwargs.get(key, value) for key, value in self.store_kwargs.items()}
+        )
         name = collection_name or self.collection
-        create = kwargs.get("auto_create_collection", self.auto_create_collection)
-        if not create:
+        if not options["auto_create_collection"]:
             return self.client.get_collection(name=name)
         # ChromaDB rejects empty metadata dicts — pass None instead.
-        metadata = kwargs.get("collection_metadata", self.collection_metadata) or None
-        return self.client.get_or_create_collection(name=name, metadata=metadata)
+        return self.client.get_or_create_collection(
+            name=name, metadata=options["collection_metadata"] or None
+        )
 
 
 # =============================================================================

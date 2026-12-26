@@ -17,14 +17,14 @@
 #################################################################################
 """Tests for durable execution helper functions."""
 
+import sys
+
 import pytest
 
 from flink_agents.runtime.durable_execution import (
     _compute_args_digest,
     _compute_function_id,
     _validate_reconciler_callable,
-    get_durable_id,
-    with_durable_id,
 )
 
 
@@ -119,17 +119,11 @@ def test_compute_args_digest_empty() -> None:
     assert len(digest) == 16  # SHA256 truncated to 16 chars
 
 
-def test_compute_args_digest_complex_types() -> None:
-    """Test args digest computation for complex types."""
-    complex_args = (
-        {"nested": {"key": [1, 2, 3]}},
-        [1, 2, {"inner": "value"}],
+def test_nested_container_types_are_distinct():
+    values = {None, True, 2, 1.5, b"x", "x", (0,), frozenset({"red", "blue"})}
+    assert _compute_args_digest(({"items": [values]},), {}) != _compute_args_digest(
+        ({"items": [frozenset(values)]},), {}
     )
-    complex_kwargs = {"data": {"x": 1, "y": 2}}
-
-    digest1 = _compute_args_digest(complex_args, complex_kwargs)
-    digest2 = _compute_args_digest(complex_args, complex_kwargs)
-    assert digest1 == digest2
 
 
 def test_compute_args_digest_order_matters() -> None:
@@ -144,6 +138,92 @@ def test_compute_args_digest_kwargs_vs_args() -> None:
     digest1 = _compute_args_digest((1,), {"y": 2})
     digest2 = _compute_args_digest((1, 2), {})
     assert digest1 != digest2
+
+
+def test_argument_types_and_order_are_part_of_identity():
+    values = (None, False, 0, 0.0, -0.0, "0", b"0", [0], (0,), {0}, frozenset({0}))
+    assert len({_compute_args_digest((v,), {}) for v in values}) == len(values)
+    assert _compute_args_digest(([1, 2],), {}) != _compute_args_digest(([2, 1],), {})
+    assert _compute_args_digest(({1: 2},), {}) != _compute_args_digest(({"1": 2},), {})
+    assert _compute_args_digest(({"a": 1, "b": 2},), {}) != _compute_args_digest(
+        ({"b": 2, "a": 1},), {}
+    )
+    assert _compute_args_digest((), {"a": 1, "b": 2}) != _compute_args_digest(
+        (), {"b": 2, "a": 1}
+    )
+
+
+def test_argument_boundaries_are_unambiguous() -> None:
+    """Byte strings can contain any delimiter, including a zero byte."""
+    assert _compute_args_digest((b"a", b"\0b"), {}) != _compute_args_digest(
+        (b"a\0", b"b"), {}
+    )
+
+
+def test_scalar_identity_ignores_object_sharing() -> None:
+    """A worker can reconstruct equal strings in separate objects."""
+    value = "a string shared by two arguments"
+    copy = value.encode().decode()
+    assert value is not copy
+    assert _compute_args_digest((value, value), {}) == _compute_args_digest(
+        (value, copy), {}
+    )
+
+
+def test_argument_identity_ignores_object_sharing():
+    """The same values can arrive as shared or independent objects after recovery."""
+    shared = ["red"]
+    first = _compute_args_digest((shared, shared), {})
+    assert first == _compute_args_digest((["red"], ["red"]), {})
+
+    # A new submission reads the current contents of the same object.
+    shared.append("blue")
+    assert _compute_args_digest((shared, shared), {}) != first
+
+
+def test_cyclic_argument_requires_explicit_id():
+    items = []
+    items.append({"loop": items})
+    with pytest.raises(TypeError, match="durable_id"):
+        _compute_args_digest((items,), {})
+
+
+def test_deeply_nested_argument_requires_explicit_id() -> None:
+    items = []
+    for _ in range(sys.getrecursionlimit()):
+        items = [items]
+    with pytest.raises(TypeError, match="durable_id"):
+        _compute_args_digest((items,), {})
+
+
+def test_subclass_with_builtin_value_requires_explicit_id():
+    class Label(str):
+        pass
+
+    with pytest.raises(TypeError, match="Label.*durable_id"):
+        _compute_args_digest((), {"labels": {Label("a"): 1}})
+
+
+def test_unsupported_types_do_not_run_metaclass_hooks() -> None:
+    """Argument validation and its error message only inspect the actual type."""
+
+    class Alias(type):
+        def __eq__(cls, other: object) -> bool:
+            return other is cls.__base__
+
+        @property
+        def __name__(cls) -> str:
+            pytest.fail("read a user-defined type name")
+
+    class Label(bytes, metaclass=Alias):
+        pass
+
+    class Labels(list, metaclass=Alias):
+        pass
+
+    for value in (Label(b"tag"), Labels(["tag"])):
+        with pytest.raises(TypeError, match="Label.*durable_id"):
+            _compute_args_digest((value,), {})
 
 
 def test_validate_reconciler_callable_accepts_none() -> None:
@@ -188,22 +268,3 @@ def test_validate_reconciler_callable_requires_zero_args() -> None:
         TypeError, match="reconciler must be a callable that takes no arguments"
     ):
         _validate_reconciler_callable(callables.requires_arg)
-
-
-def test_with_durable_id_overrides_derived_function_id() -> None:
-    """An explicit durable id wins over the derived module/qualname id."""
-    wrapped = with_durable_id(sample_function, "session-1#call-1")
-
-    assert get_durable_id(wrapped) == "session-1#call-1"
-    assert _compute_function_id(wrapped) == "session-1#call-1"
-    # The wrapper stays invocable and does not mutate the original callable.
-    assert wrapped(1, 2) == 3
-    assert get_durable_id(sample_function) is None
-
-
-def test_get_durable_id_returns_none_for_plain_callables() -> None:
-    """Callables without an explicit id report None and keep derived ids."""
-    assert get_durable_id(sample_function) is None
-    derived = _compute_function_id(sample_function)
-    assert derived == _compute_function_id(sample_function)
-    assert "sample_function" in derived

@@ -69,7 +69,8 @@ class BuiltInExecutionMetricsTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         TraceContext action =
                 TraceContext.forAction(
                         TraceContext.forInputRun("key", "agent"), ACTION_NAME, "trigger-event");

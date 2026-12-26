@@ -110,7 +110,8 @@ class ActionTaskTest {
                         null,
                         "test-job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         PythonActionExecutor executor = mock(PythonActionExecutor.class);
         task.setRunnerContext(context);

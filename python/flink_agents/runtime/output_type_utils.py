@@ -66,6 +66,7 @@ __all__ = [
     "row_type_info_to_schema",
     "schema_to_row_type_info",
     "is_java_convertible_type",
+    "validate_python_fallback_type",
     "to_row",
 ]
 
@@ -139,12 +140,7 @@ def infer_row_type_info(cls: Any) -> RowTypeInfo:
 
 
 def _unwrap_type_info(decl: Any) -> Any:
-    """Unwrap an ``ExternalTypeInfo`` to its inner ``TypeInformation``.
-
-    A Table terminal accepts an ``ExternalTypeInfo``-wrapped ``RowTypeInfo`` (the
-    form its Row serializer needs); resolution and canonicalization compare the
-    inner row type, so the wrapper is transparent to declaration equality.
-    """
+    """Accept caller-supplied ``ExternalTypeInfo`` by resolving its inner type."""
     if isinstance(decl, ExternalTypeInfo):
         return decl._type_info
     return decl
@@ -190,6 +186,10 @@ def is_java_convertible_type(type_info: Any) -> bool:
             Types.FLOAT(),
             Types.DOUBLE(),
             Types.STRING(),
+            Types.BIG_INT(),
+            Types.CHAR(),
+            Types.BIG_DEC(),
+            Types.INSTANT(),
         )
     if isinstance(declared, PrimitiveArrayTypeInfo):
         return declared._element_type == Types.BYTE()
@@ -207,6 +207,34 @@ def is_java_convertible_type(type_info: Any) -> bool:
             and supports(declared._value_type_info)
         )
     return False
+
+
+def validate_python_fallback_type(type_info: Any) -> None:
+    """Reject fields whose PyFlink map encoding can corrupt subsequent fields."""
+    declared = _unwrap_type_info(type_info)
+    if isinstance(declared, BasicTypeInfo) and declared in (
+        Types.BIG_INT(),
+        Types.CHAR(),
+    ):
+        name = declared._basic_type.name
+        msg = (
+            f"Cannot emit {name} through the Python output map. PyFlink encodes "
+            "this type differently from Java. Use a fully Java-convertible output "
+            "type or to_datastream() without an output type."
+        )
+        raise ValueError(msg)
+    if isinstance(declared, RowTypeInfo | TupleTypeInfo):
+        for field in declared.get_field_types():
+            validate_python_fallback_type(field)
+    elif isinstance(declared, ListTypeInfo):
+        validate_python_fallback_type(declared.elem_type)
+    elif isinstance(
+        declared, PrimitiveArrayTypeInfo | BasicArrayTypeInfo | ObjectArrayTypeInfo
+    ):
+        validate_python_fallback_type(declared._element_type)
+    elif isinstance(declared, MapTypeInfo):
+        validate_python_fallback_type(declared._key_type_info)
+        validate_python_fallback_type(declared._value_type_info)
 
 
 def resolve_row_type_info(decl: Any) -> RowTypeInfo:

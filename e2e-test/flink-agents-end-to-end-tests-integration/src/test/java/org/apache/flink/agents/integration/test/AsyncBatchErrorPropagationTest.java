@@ -91,7 +91,8 @@ class AsyncBatchErrorPropagationTest {
                         "batch-error-test",
                         executor,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setContinuationContext(continuation);
         Configuration config = (Configuration) context.getConfig();
         config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 2);

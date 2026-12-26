@@ -26,6 +26,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
+from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
 from flink_agents.api.agents.react_agent import OutputSchema
@@ -602,14 +603,21 @@ class TestChatModelActionRetry:
         assert model_resource_group.get_counter("retryWaitMs").get_count() == 0
 
     @pytest.mark.parametrize("asynchronous", [False, True])
+    @pytest.mark.parametrize(
+        ("schema", "invalid"),
+        [
+            (_StructuredResult, "not-json"),
+            (RowTypeInfo([Types.INT()], ["result"]), '{"result": "42"}'),
+        ],
+    )
     def test_structured_output_parse_error_retries_without_failing_llm(
-        self, asynchronous: bool
+        self, asynchronous: bool, schema, invalid: str
     ) -> None:
         chat_model = MagicMock()
         chat_model.chat = MagicMock(
             side_effect=[
                 _response_fixture(
-                    MessageRole.ASSISTANT, "not-json", extra_args={"promptTokens": 11}
+                    MessageRole.ASSISTANT, invalid, extra_args={"promptTokens": 11}
                 ),
                 _response_fixture(
                     MessageRole.ASSISTANT,
@@ -643,7 +651,7 @@ class TestChatModelActionRetry:
                 "test-model",
                 [ChatMessage.of(MessageRole.USER, "hi")],
                 {},
-                OutputSchema(output_schema=_StructuredResult),
+                OutputSchema(output_schema=schema),
                 ctx,
             )
         )

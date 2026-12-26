@@ -65,6 +65,7 @@ entire workflow, including asynchronous Actions, before accepting the next input
 Different subtasks can still run concurrently, and short-term memory is preserved
 across inputs of the same key. Flink discards that key's state when it advances to
 the next key.
+Timers are not supported with this backend; registering one fails the job.
 
 For workloads that spend time waiting for LLMs or remote tools, allowing workflows
 for different keys to overlap within a subtask can improve throughput. To retain
