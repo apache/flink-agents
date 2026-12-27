@@ -415,6 +415,9 @@ def _api_modules() -> Iterator[Tuple[str, Path, bool]]:
             continue
         is_package = parts[-1] == "__init__"
         module = ".".join(parts[:-1] if is_package else parts)
+        # The markers themselves are internal, as Java's marker annotations are.
+        if module == _STABILITY_MODULE:
+            continue
         yield module, path, is_package
 
 
@@ -430,6 +433,9 @@ def _scan_api() -> _ModuleScan:
 
 
 def _self_test() -> None:
+    modules = [module for module, _, _ in _api_modules()]
+    assert "flink_agents.api.chat_message" in modules
+    assert _STABILITY_MODULE not in modules
     source = """
 from typing import Annotated
 from flink_agents.api.stability import Experimental, Stable, deprecated, stable
