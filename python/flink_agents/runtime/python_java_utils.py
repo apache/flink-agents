@@ -54,12 +54,20 @@ from flink_agents.api.rerank_models.rerank_model import (
     RerankDocument,
     RerankQuery,
 )
-from flink_agents.api.resource import Resource, ResourceType, get_resource_class
-from flink_agents.api.tools.tool import Tool, ToolMetadata
+from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStore,
+    CollectionManageableVectorStore,
     Document,
     VectorStoreQuery,
     VectorStoreQueryMode,
+)
+from flink_agents.plan.function import _encode_python_tool_result
+from flink_agents.plan.hook import (
+    Hook,
+    decode_tool_hook_context,
+    encode_tool_hook_context,
 )
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message as from_java_chat_message,
@@ -71,12 +79,13 @@ from flink_agents.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agents.plan.resource.java.java_resource_wrapper import (
+    CallableJavaMCPTool,
     CallableJavaTool,
     JavaPrompt,
     JavaResourceContextWrapper,
     JavaTool,
 )
-from flink_agents.plan.resource_provider import JAVA_RESOURCE_MAPPING
+from flink_agents.plan.resource_provider import get_java_resource_wrapper
 from flink_agents.runtime.memory.event_attachment_utils import load_event_attachments
 
 if TYPE_CHECKING:
@@ -180,6 +189,16 @@ def get_model_name(model_setup: Any) -> str:
     return model_setup.model
 
 
+def supports_collection_management(store: BaseVectorStore) -> bool:
+    """Return whether the Python store supports creating and deleting collections."""
+    return isinstance(store, CollectionManageableVectorStore)
+
+
+def get_default_collection(store: CollectionManageableVectorStore) -> str | None:
+    """Return the Python store's default collection to the Java bridge."""
+    return store.default_collection
+
+
 def get_tool_names(model_setup: Any) -> list[str]:
     """Return initialized tool names as a flat list for the Java bridge."""
     return model_setup.get_tool_names()
@@ -200,7 +219,9 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any, adapter: Any = None) -> JavaTool:
+def from_java_tool(
+    j_tool: Any, adapter: Any = None, mcp_metadata: dict[str, Any] | None = None
+) -> JavaTool:
     """Expose Java tool metadata and forward calls when a sync adapter is available."""
     name = j_tool.getName()
     metadata = ToolMetadata(
@@ -208,9 +229,16 @@ def from_java_tool(j_tool: Any, adapter: Any = None) -> JavaTool:
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
-    if adapter is not None:
-        return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
-    return JavaTool(metadata=metadata)
+    if adapter is None:
+        return JavaTool(metadata=metadata)
+    if mcp_metadata is not None:
+        return CallableJavaMCPTool(
+            metadata=metadata,
+            j_tool=j_tool,
+            adapter=adapter,
+            execution_metadata=mcp_metadata,
+        )
+    return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
 
 
 def get_python_tool_metadata(
@@ -292,23 +320,11 @@ def invoke_python_tool(
 
 def invoke_python_tool_instance(tool: Tool, kwargs: Dict[str, Any]) -> Any:
     """Invoke a Python Tool instance and encode its result for the Java bridge."""
-    return _encode_python_tool_result(tool.call(**kwargs))
-
-
-def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
-    """Encode content blocks separately from application metadata."""
-    from flink_agents.plan.actions.tool_result_utils import to_tool_response
-
-    response = to_tool_response(result)
-    return {
-        "__flink_agents_tool_result__": "response",
-        "success": response.is_success(),
-        "error": response.error_message,
-        "execution_time_ms": response.execution_time_ms,
-        "tool_name": response.tool_name,
-        "blocks": [block.model_dump(mode="json") for block in response.blocks],
-        "metadata": response.metadata,
-    }
+    # MCP arguments may include names such as "self" or "tool_name".
+    result = (
+        tool.call(kwargs) if tool.tool_type() == ToolType.MCP else tool.call(**kwargs)
+    )
+    return _encode_python_tool_result(result)
 
 
 def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
@@ -345,19 +361,14 @@ def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
     Returns:
         Resource: Python wrapper for the Java resource
     """
-    class_path = JAVA_RESOURCE_MAPPING.get(ResourceType(type_name))
-    if not class_path:
-        err_msg = f"No Java resource mapping found for {type_name}"
-        raise ValueError(err_msg)
-
-    module_path, class_name = class_path.rsplit(".", 1)
-    cls = get_resource_class(module_path, class_name)
-
     from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
     kwargs = dict(kwargs)
     kwargs["j_resource_adapter"] = JavaResourceAdapterImpl(kwargs["j_resource_adapter"])
-    return cls(**kwargs)
+    wrapper = get_java_resource_wrapper(
+        ResourceType(type_name), kwargs["j_resource"], kwargs["j_resource_adapter"]
+    )
+    return wrapper(**kwargs)
 
 
 def embedding_result_to_java(result: Any) -> Dict[str, Any]:
@@ -734,4 +745,40 @@ def call_rerank_model(
         model_parameters=params,
         timeout=timeout,
         **({"model": model} if model is not None else {}),
+    )
+
+
+@lru_cache(maxsize=256)
+def _compiled_python_hook(module: str, qualname: str) -> Hook:
+    from flink_agents.plan.function import PythonFunction
+
+    return Hook(function=PythonFunction(module=module, qualname=qualname))
+
+
+def clear_compiled_tool_caches() -> None:
+    """Release tools and hooks bound to the previous dependency generation."""
+    _compiled_function_tool.cache_clear()
+    _compiled_python_hook.cache_clear()
+
+
+def validate_python_tool_hook(module: str, qualname: str) -> None:
+    """Resolve a Python hook for the Java runtime without executing it."""
+    _compiled_python_hook(module, qualname).validate_for_tool()
+
+
+def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
+    """Apply one Python hook to a Java tool call on the interpreter thread."""
+    from copy import deepcopy
+
+    post = "result" in data
+    kwargs = deepcopy(data["kwargs"]) if post else data["kwargs"]
+    updated = _compiled_python_hook(module, qualname).call(
+        decode_tool_hook_context(data, kwargs=kwargs)
+    )
+    if updated.request.args:
+        msg = "Java tool calls require named arguments"
+        raise ValueError(msg)
+    return encode_tool_hook_context(
+        updated,
+        data["kwargs"] if post else updated.request.kwargs,
     )

@@ -1,0 +1,50 @@
+agents:
+  - name: "123"
+    description: null
+    hooks:
+      - name: audit
+        type: java
+        function: pkg.Hooks:audit
+        parameter_types: null
+    hook_bindings: []
+    prompts:
+      - name: p
+        text: "true"
+        messages: null
+      - name: media
+        messages:
+          - content:
+              - type: image
+                media_type: image/png
+                source: {type: url, url: "https://example.org/file"}
+                name: null
+                size_bytes: null
+                sha256: null
+              - type: audio
+                media_type: audio/wav
+                source: {type: base64, data: YQ==}
+                name: null
+                size_bytes: null
+                sha256: null
+              - type: video
+                media_type: video/mp4
+                source: {type: url, url: "https://example.org/file"}
+                name: null
+                size_bytes: null
+                sha256: null
+              - type: document
+                media_type: application/pdf
+                source: {type: base64, data: YQ==}
+                name: null
+                size_bytes: null
+                sha256: null
+    tools:
+      - name: t
+        function: pkg:fn
+        parameter_types: null
+        pre_hooks: []
+        injected_args:
+          tenant_id: {key: null}
+          account: {source: config}
+          request: {source: sensory_memory}
+          history: {source: short_term_memory}

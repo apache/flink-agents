@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.resource import Resource
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -51,18 +51,11 @@ MAX_RETRIES_OPTION = ResourceOption(
 REGION_OPTION = ResourceOption("region", str, description="DashScope gateway region.")
 WORKSPACE_OPTION = ResourceOption("workspace", str, description="Bailian workspace ID.")
 BASE_URL_OPTION = ResourceOption(
-    "base_url", str, description="Custom HTTP API root overriding the gateway URL."
+    "base_url",
+    str,
+    constraint=NonBlank(),
+    description="Custom HTTP API root overriding the gateway URL.",
 )
-
-
-def validate_connection_strings(arguments: Mapping[str, Any]) -> None:
-    """Reject non-string credentials and gateway settings before option conversion."""
-    for option in (API_KEY_OPTION, REGION_OPTION, WORKSPACE_OPTION, BASE_URL_OPTION):
-        key = option.get_key()
-        value = arguments.get(key)
-        if value is not None and not isinstance(value, str):
-            msg = f"{key}: expected a string"
-            raise ValueError(msg)
 
 
 @experimental(since=V1_0_0)
@@ -75,15 +68,6 @@ class DashScopeClientConfiguration(ResourceConfiguration):
     REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
     WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Require a non-blank API root when the caller supplies one."""
-        validate_connection_strings(arguments)
-        super().__init__(arguments)
-        base_url = self.get(self.BASE_URL)
-        if base_url is not None and not base_url.strip():
-            msg = "base_url must be a non-blank string."
-            raise ValueError(msg)
 
 
 def merge_model_options(
@@ -104,16 +88,6 @@ def merge_model_options(
             if key in extras:
                 merged[key] = extras.pop(key)
         merged["additional_kwargs"] = extras
-    for option in options:
-        key = option.get_key()
-        value = merged.get(key)
-        if (
-            option.get_type() is str
-            and value is not None
-            and not isinstance(value, str)
-        ):
-            msg = f"{key}: expected a string"
-            raise ValueError(msg)
     return merged
 
 

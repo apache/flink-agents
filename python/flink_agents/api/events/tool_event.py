@@ -27,7 +27,8 @@ from uuid import UUID
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ToolCallBlock
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
-from flink_agents.api.stability import Experimental, experimental, stable
+from flink_agents.api.events.event_type import EventType
+from flink_agents.api.stability import Experimental, Internal, experimental, stable
 from flink_agents.api.tools.tool_response import ToolResponse
 
 
@@ -37,44 +38,51 @@ class ToolRequestEvent(Event):
 
     Attributes:
     ----------
-    model: str
-        name of the model that generated the tool request.
     tool_calls : List[ToolCallBlock]
-        tool calls that should be executed in batch.
+        Tool calls to execute in a batch.
+    model: str | None
+        Restrict calls to this model's tools. Omit for direct tool invocation.
     user_context : dict[str, Any] | None
         Application-defined data propagated to the matching response. Not added
         to tool-call arguments. Omitted when unset.
+    chat_request_id : UUID | None
+        ID of the ChatRequestEvent whose tool loop issued this request. Set by the
+        framework. Omitted when an application sent the request directly.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_tool_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ToolRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
-        BuiltInAttribute.required("model", str),
+        BuiltInAttribute.optional("model", str),
         BuiltInAttribute.required_list(
             "tool_calls", "a tool call", (dict, ToolCallBlock)
         ),
         BuiltInAttribute.optional("user_context", dict),
+        BuiltInAttribute.optional_uuid("chat_request_id"),
     )
 
     def __init__(
         self,
-        model: str,
         tool_calls: List[ToolCallBlock],
+        model: str | None = None,
         user_context: Annotated[
             dict[str, Any] | None, Experimental(since=V1_0_0)
         ] = None,
+        chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolRequestEvent."""
         tool_calls = [ToolCallBlock.model_validate(c) for c in tool_calls]
         if len({c.call_id for c in tool_calls}) != len(tool_calls):
             msg = "Duplicate tool call ID in one request"
             raise ValueError(msg)
-        attributes: Dict[str, Any] = {
-            "model": model,
-            "tool_calls": tool_calls,
-        }
+        attributes: Dict[str, Any] = {}
+        if model is not None:
+            attributes["model"] = model
+        attributes["tool_calls"] = tool_calls
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
+        if chat_request_id is not None:
+            attributes["chat_request_id"] = chat_request_id
         super().__init__(
             type=ToolRequestEvent.EVENT_TYPE,
             attributes=attributes,
@@ -87,14 +95,15 @@ class ToolRequestEvent(Event):
             cls.EVENT_TYPE, event.attributes, cls._ATTRIBUTE_SCHEMA
         )
         result = ToolRequestEvent(
-            model=event.attributes["model"],
             tool_calls=event.attributes["tool_calls"],
+            model=event.attributes.get("model"),
             user_context=event.attributes.get("user_context"),
+            chat_request_id=event.attributes.get("chat_request_id"),
         )
         return result.reconstruct_from(event)
 
     @property
-    def model(self) -> str:
+    def model(self) -> str | None:
         """Return the model name."""
         return self.get_attr("model")
 
@@ -109,6 +118,16 @@ class ToolRequestEvent(Event):
         """Return application-defined data to propagate to the response, if set."""
         return self.get_attr("user_context")
 
+    @property
+    @experimental(since=V1_0_0)
+    def chat_request_id(self) -> UUID | None:
+        """Return the ID of the chat request whose tool loop issued this request.
+
+        None when an application sent the request directly.
+        """
+        val = self.get_attr("chat_request_id")
+        return UUID(val) if isinstance(val, str) else val
+
 
 @stable(since=V1_0_0)
 class ToolResponseEvent(Event):
@@ -122,20 +141,20 @@ class ToolResponseEvent(Event):
         The dict maps tool call id to result.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
+    chat_request_id : UUID | None
+        ID of the ChatRequestEvent whose tool loop issued the originating request.
+        Set by the framework. Omitted when an application sent the request directly.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_tool_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ToolResponseEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_uuid("request_id"),
         BuiltInAttribute.required("responses", dict),
         BuiltInAttribute.optional("success", dict),
         BuiltInAttribute.optional("error", dict),
-        # ``timestamp`` is written only by the Java runtime; accept it so
-        # Java-produced events restore, then drop it (Python does not carry it)
-        # to stay consistent with the Python snapshot shape.
-        BuiltInAttribute.optional("timestamp", int),
         BuiltInAttribute.optional("user_context", dict),
+        BuiltInAttribute.optional_uuid("chat_request_id"),
     )
 
     def __init__(
@@ -147,6 +166,7 @@ class ToolResponseEvent(Event):
         user_context: Annotated[
             dict[str, Any] | None, Experimental(since=V1_0_0)
         ] = None,
+        chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolResponseEvent."""
         responses = {
@@ -173,6 +193,8 @@ class ToolResponseEvent(Event):
         }
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
+        if chat_request_id is not None:
+            attributes["chat_request_id"] = chat_request_id
         super().__init__(
             type=ToolResponseEvent.EVENT_TYPE,
             attributes=attributes,
@@ -191,6 +213,7 @@ class ToolResponseEvent(Event):
             success=event.attributes.get("success", dict.fromkeys(responses, True)),
             error=event.attributes.get("error", {}),
             user_context=event.attributes.get("user_context"),
+            chat_request_id=event.attributes.get("chat_request_id"),
         )
         return result.reconstruct_from(event)
 
@@ -220,3 +243,13 @@ class ToolResponseEvent(Event):
     def user_context(self) -> dict[str, Any] | None:
         """Return the originating request's application-defined data, if set."""
         return self.get_attr("user_context")
+
+    @property
+    @experimental(since=V1_0_0)
+    def chat_request_id(self) -> UUID | None:
+        """Return the ID of the chat request whose tool loop issued the request.
+
+        None when an application sent the originating request directly.
+        """
+        val = self.get_attr("chat_request_id")
+        return UUID(val) if isinstance(val, str) else val

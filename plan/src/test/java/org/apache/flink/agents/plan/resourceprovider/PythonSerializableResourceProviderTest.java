@@ -16,42 +16,42 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.plan.resource.python;
+package org.apache.flink.agents.plan.resourceprovider;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
+import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
-/** Test class for {@link PythonPrompt}. */
-public class PythonPromptTest {
+class PythonSerializableResourceProviderTest {
 
     @Test
-    public void testFromSerializedMapWithStringTemplate() {
-        Map<String, Object> serialized = new HashMap<>();
-        serialized.put("template", "Hello, {name}!");
+    void restoresTextTemplateAsLocalPrompt() throws Exception {
+        PythonSerializableResourceProvider provider =
+                promptProvider(Map.of("template", "Hello, {name}!"));
+        ResourceContext context = mock(ResourceContext.class);
 
-        PythonPrompt prompt = PythonPrompt.fromSerializedMap(serialized);
+        Prompt prompt = (Prompt) provider.provide(context);
 
-        assertThat(prompt).isNotNull();
-        // Test that the prompt works correctly
-        Map<String, String> kwargs = new HashMap<>();
-        kwargs.put("name", "Bob");
-        String formatted = prompt.formatString(kwargs);
-        assertThat(formatted).isEqualTo("Hello, Bob!");
+        assertThat(prompt).isExactlyInstanceOf(Prompt.LocalPrompt.class);
+        assertThat(prompt.getResourceContext()).isSameAs(context);
+        assertThat(prompt.formatString(Map.of("name", "Bob"))).isEqualTo("Hello, Bob!");
     }
 
     @Test
-    public void testFromSerializedMapWithMessageListTemplate() {
+    void restoresMessageTemplateAsLocalPrompt() throws Exception {
         // The exact shape the Python side produces: LocalPrompt.model_dump() serializes each
         // template ChatMessage with a `blocks` list (no `content` field) and keeps absent
         // optional media fields as explicit nulls.
@@ -64,21 +64,11 @@ public class PythonPromptTest {
                                 textBlockDump("Hello! What's in {subject}?"),
                                 imageBlockDump("image/png", "https://example.org/cat.png")));
 
-        List<Map<String, Object>> messageList = new ArrayList<>();
-        messageList.add(systemMessage);
-        messageList.add(userMessage);
+        Prompt prompt = restorePrompt(Map.of("template", List.of(systemMessage, userMessage)));
 
-        Map<String, Object> serialized = new HashMap<>();
-        serialized.put("template", messageList);
-
-        PythonPrompt prompt = PythonPrompt.fromSerializedMap(serialized);
-
-        assertThat(prompt).isNotNull();
-
-        // The restored prompt formats text blocks and passes media blocks through untouched.
-        Map<String, String> kwargs = new HashMap<>();
-        kwargs.put("subject", "this picture");
-        List<ChatMessage> formattedMessages = prompt.formatMessages(MessageRole.SYSTEM, kwargs);
+        assertThat(prompt).isExactlyInstanceOf(Prompt.LocalPrompt.class);
+        List<ChatMessage> formattedMessages =
+                prompt.formatMessages(MessageRole.SYSTEM, Map.of("subject", "this picture"));
         assertThat(formattedMessages).hasSize(2);
         assertThat(formattedMessages.get(0).getRole()).isEqualTo(MessageRole.SYSTEM);
         assertThat(formattedMessages.get(0).getText()).isEqualTo("You are a helpful assistant.");
@@ -97,20 +87,65 @@ public class PythonPromptTest {
     }
 
     @Test
-    public void testOmittedBlocksDefaultToEmptyButExplicitNullIsRejected() {
+    void omittedBlocksDefaultToEmptyButExplicitNullIsRejected() throws Exception {
         Map<String, Object> message = messageDump("user", null);
         Map<String, Object> serialized = Map.of("template", List.of(message));
-        assertThatThrownBy(() -> PythonPrompt.fromSerializedMap(serialized))
+        assertThatThrownBy(() -> restorePrompt(serialized))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("blocks");
 
         message.remove("blocks");
         assertThat(
-                        PythonPrompt.fromSerializedMap(serialized)
+                        restorePrompt(serialized)
                                 .formatMessages(MessageRole.USER, Map.of())
                                 .get(0)
                                 .getBlocks())
                 .isEmpty();
+    }
+
+    @Test
+    void doesNotTreatCustomPythonPromptsAsLocalTemplates() {
+        PythonSerializableResourceProvider provider =
+                new PythonSerializableResourceProvider(
+                        "greeting",
+                        ResourceType.PROMPT,
+                        "custom",
+                        "DynamicPrompt",
+                        Map.of("template", "Hello"));
+
+        assertThatThrownBy(() -> provider.provide(mock(ResourceContext.class)))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("custom.DynamicPrompt");
+    }
+
+    @Test
+    void rejectsMissingOrInvalidTemplates() {
+        assertThatThrownBy(() -> restorePrompt(Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("template");
+        assertThatThrownBy(() -> restorePrompt(Map.of("template", List.of())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Messages cannot be empty");
+        assertThatThrownBy(() -> restorePrompt(Map.of("template", 123)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("template");
+        assertThatThrownBy(() -> restorePrompt(Map.of("template", List.of("invalid"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("template");
+    }
+
+    private static Prompt restorePrompt(Map<String, Object> serialized) throws Exception {
+        return (Prompt) promptProvider(serialized).provide(mock(ResourceContext.class));
+    }
+
+    private static PythonSerializableResourceProvider promptProvider(
+            Map<String, Object> serialized) {
+        return new PythonSerializableResourceProvider(
+                "greeting",
+                ResourceType.PROMPT,
+                "flink_agents.api.prompts.prompt",
+                "LocalPrompt",
+                serialized);
     }
 
     private static Map<String, Object> messageDump(String role, List<Map<String, Object>> blocks) {
@@ -140,35 +175,5 @@ public class PythonPromptTest {
         block.put("size_bytes", null);
         block.put("sha256", null);
         return block;
-    }
-
-    @Test
-    public void testFromSerializedMapWithMissingTemplateKey() {
-        Map<String, Object> serialized = new HashMap<>();
-        // Missing template key
-
-        assertThatThrownBy(() -> PythonPrompt.fromSerializedMap(serialized))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Map must contain 'template' key");
-    }
-
-    @Test
-    public void testFromSerializedMapWithEmptyList() {
-        Map<String, Object> serialized = new HashMap<>();
-        serialized.put("template", new ArrayList<>());
-
-        assertThatThrownBy(() -> PythonPrompt.fromSerializedMap(serialized))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Template list cannot be empty");
-    }
-
-    @Test
-    public void testFromSerializedMapWithInvalidTemplateType() {
-        Map<String, Object> serialized = new HashMap<>();
-        serialized.put("template", 123); // Invalid type
-
-        assertThatThrownBy(() -> PythonPrompt.fromSerializedMap(serialized))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Python prompt parsing failed. Template is not a string or list.");
     }
 }

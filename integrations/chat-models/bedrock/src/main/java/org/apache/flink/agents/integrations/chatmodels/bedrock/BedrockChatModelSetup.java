@@ -22,12 +22,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
-import java.util.Map;
-
-import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.MAX_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.MODEL;
-import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.TEMPERATURE;
 
 /**
  * Chat model setup for AWS Bedrock Converse API.
@@ -52,17 +47,11 @@ import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSet
  */
 public class BedrockChatModelSetup extends BaseChatModelSetup {
 
-    private final Double temperature;
-    private final Integer maxTokens;
-
     public BedrockChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(
                 descriptor,
                 resourceContext,
-                BedrockSetupConfiguration.fromArguments(
-                        descriptor.getInitialArguments() == null
-                                ? Map.of()
-                                : configurationArguments(descriptor)));
+                BedrockSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
     private BedrockChatModelSetup(
@@ -70,21 +59,6 @@ public class BedrockChatModelSetup extends BaseChatModelSetup {
             ResourceContext resourceContext,
             BedrockSetupConfiguration configuration) {
         super(descriptor, resourceContext, configuration);
-        this.temperature = configuration.get(TEMPERATURE);
-        this.maxTokens = configuration.get(MAX_TOKENS);
         this.model = configuration.get(MODEL);
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> params = new HashMap<>();
-        params.put(MODEL.getKey(), model);
-        if (temperature != null) {
-            params.put(TEMPERATURE.getKey(), temperature);
-        }
-        if (maxTokens != null) {
-            params.put(MAX_TOKENS.getKey(), maxTokens);
-        }
-        return params;
     }
 }

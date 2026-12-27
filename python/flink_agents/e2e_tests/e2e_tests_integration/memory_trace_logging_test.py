@@ -26,7 +26,7 @@ from pyflink.common import Configuration
 from pyflink.datastream import StreamExecutionEnvironment
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.core_options import AgentConfigOptions, AgentExecutionOptions
+from flink_agents.api.core_options import AgentExecutionOptions, TraceLogOptions
 from flink_agents.api.decorators import action
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
@@ -82,7 +82,7 @@ def test_memory_trace_logging(tmp_path: Path) -> None:
     agents_env.get_config().set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, True)
     # VERBOSE keeps the full event payload.
     agents_env.get_config().set(
-        AgentConfigOptions.TRACE_LOG_TARGETS,
+        TraceLogOptions.TARGETS,
         [TraceLogTarget.events(TraceLogLevel.VERBOSE)],
     )
 

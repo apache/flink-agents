@@ -22,9 +22,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.MemoryEventOptions;
 import org.apache.flink.agents.api.logger.LoggerType;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -139,9 +139,9 @@ class EventLineageReconstructionTest {
 
     private static AgentConfiguration fileLoggerConfig(Path logDir) {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, logDir.toString());
-        config.set(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH, 3);
+        config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
+        config.set(TraceLogOptions.BASE_DIR, logDir.toString());
+        config.set(TraceLogOptions.MAX_STRING_LENGTH, 3);
         config.set(MemoryEventOptions.MEMORY_GENERATE_EVENT, false);
         return config;
     }

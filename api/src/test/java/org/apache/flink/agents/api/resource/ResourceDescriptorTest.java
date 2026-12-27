@@ -24,8 +24,11 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +36,52 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class ResourceDescriptorTest {
+    @Test
+    void nullArgumentsAreTreatedAsEmpty() {
+        ResourceDescriptor descriptor = new ResourceDescriptor("example.Model", null);
+
+        assertThat(descriptor.getInitialArguments()).isEmpty();
+        assertThat(descriptor.<Object>getArgument("model")).isNull();
+        assertThat(descriptor.getArgument("model", "default")).isEqualTo("default");
+    }
+
+    @Test
+    void pythonDescriptorRestoresNullArgumentsAsAnEmptyObject() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ResourceDescriptor descriptor =
+                mapper.readValue(
+                        "{\"language\":\"python\",\"target_module\":\"custom\","
+                                + "\"target_clazz\":\"Chat\",\"arguments\":null}",
+                        ResourceDescriptor.class);
+
+        assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
+        assertThat(mapper.valueToTree(descriptor).get("arguments"))
+                .isEqualTo(mapper.createObjectNode());
+    }
+
+    @Test
+    void constructorCopiesInitialArguments() {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("model", "first");
+        arguments.put("optional", null);
+        ResourceDescriptor descriptor = new ResourceDescriptor("example.Model", arguments);
+        arguments.clear();
+
+        assertThat(descriptor.getInitialArguments())
+                .containsEntry("model", "first")
+                .containsEntry("optional", null);
+    }
+
+    @Test
+    void reusingBuilderPreservesPreviouslyBuiltArguments() {
+        ResourceDescriptor.Builder builder = ResourceDescriptor.Builder.newBuilder("example.Model");
+        ResourceDescriptor first = builder.addInitialArgument("model", "first").build();
+        ResourceDescriptor second = builder.addInitialArgument("model", "second").build();
+
+        assertThat(first.getInitialArguments()).containsEntry("model", "first");
+        assertThat(second.getInitialArguments()).containsEntry("model", "second");
+    }
+
     @Test
     void preservesDescriptorAndUsesDefaultForMissingOrNullValues() {
         Duration value = Duration.ofNanos(1_000);
@@ -48,15 +97,16 @@ public class ResourceDescriptorTest {
     }
 
     @Test
-    void parseErrorsIdentifyArgumentAndRetainCause() {
+    void parseErrorsIdentifyArgumentWithoutEchoingValue() {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder("example.Connection")
-                        .addInitialArgument("request_timeout", "invalid")
+                        .addInitialArgument("request_timeout", "invalid-secret")
                         .build();
         assertThatThrownBy(() -> descriptor.getDurationArgument("request_timeout", Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("request_timeout")
-                .hasCauseInstanceOf(IllegalArgumentException.class);
+                .hasMessageNotContaining("invalid-secret")
+                .hasNoCause();
     }
 
     @Test
@@ -115,14 +165,30 @@ public class ResourceDescriptorTest {
     }
 
     @Test
+    void nullJavaModuleSerializesAsAnEmptyString() throws Exception {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(null, "custom.models.Chat", Map.of());
+        ObjectMapper mapper = new ObjectMapper();
+        String json = mapper.writeValueAsString(descriptor);
+
+        assertThat(descriptor)
+                .isEqualTo(ResourceDescriptor.Builder.newBuilder("custom.models.Chat").build());
+        assertThat(mapper.readTree(json).get("target_module").textValue()).isEmpty();
+        assertThat(mapper.readValue(json, ResourceDescriptor.class)).isEqualTo(descriptor);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    void missingPythonModuleIsRejected(String module) {
+        assertThatThrownBy(() -> new PythonResourceDescriptor(module, "Chat", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void invalidPythonClassNamesAreRejected() {
-        Assertions.assertThrows(
-                IllegalArgumentException.class,
-                () -> new PythonResourceDescriptor("", "Chat", Map.of()));
         for (String clazz : List.of("", "Chat", "module.", ".Chat")) {
-            Assertions.assertThrows(
-                    IllegalArgumentException.class,
-                    () -> PythonResourceDescriptor.Builder.newBuilder(clazz));
+            assertThatThrownBy(() -> PythonResourceDescriptor.Builder.newBuilder(clazz))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 

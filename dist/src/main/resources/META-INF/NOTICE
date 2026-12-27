@@ -23,9 +23,11 @@ This project bundles the following dependencies under the Apache Software Licens
 - org.apache.kafka:kafka-clients:4.0.0
 - org.lz4:lz4-java:1.8.0
 - org.xerial.snappy:snappy-java:1.1.10.5
-- com.openai:openai-java:4.8.0
-- com.openai:openai-java-core:4.8.0
-- com.openai:openai-java-client-okhttp:4.8.0
+- com.openai:openai-java:5.7.0
+- com.openai:openai-java-core:5.7.0
+- com.openai:openai-java-client-okhttp:5.7.0
+- com.openai:openai-java-http-okhttp:5.7.0
+- com.openai:openai-java-runtime:5.7.0
 - co.elastic.clients:elasticsearch-java:8.19.0
 - com.google.guava:guava:33.5.0-jre
 - com.google.guava:failureaccess:1.0.1
@@ -33,23 +35,19 @@ This project bundles the following dependencies under the Apache Software Licens
 - com.google.errorprone:error_prone_annotations:2.38.0
 - com.google.j2objc:j2objc-annotations:2.8
 - org.jspecify:jspecify:1.0.0
-- io.swagger.core.v3:swagger-annotations:2.2.31
-- org.apache.httpcomponents.core5:httpcore5:5.2.4
-- org.apache.httpcomponents.core5:httpcore5-h2:5.2.4
-- org.apache.httpcomponents.client5:httpclient5:5.3.1
+- io.swagger.core.v3:swagger-annotations:2.2.50
 - com.github.victools:jsonschema-generator:4.38.0
 - com.github.victools:jsonschema-module-jackson:4.38.0
 - com.github.victools:jsonschema-module-swagger-2:4.38.0
 - com.squareup.okhttp3:okhttp:4.12.0
-- com.squareup.okhttp3:logging-interceptor:4.12.0
 - com.squareup.okio:okio:3.6.0
 - com.squareup.okio:okio-jvm:3.6.0
 - org.jetbrains:annotations:17.0.0
-- org.jetbrains.kotlin:kotlin-stdlib:1.9.10
-- org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.0
+- org.jetbrains.kotlin:kotlin-stdlib:2.4.21
+- org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.0
 - org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10
 - org.jetbrains.kotlin:kotlin-stdlib-common:1.9.10
-- org.jetbrains.kotlin:kotlin-reflect:1.8.10
+- org.jetbrains.kotlin:kotlin-reflect:2.4.21
 - org.yaml:snakeyaml:2.3
 - io.netty:netty-handler:4.1.130.Final
 - io.netty:netty-resolver:4.1.130.Final
@@ -117,6 +115,9 @@ This project bundles the following dependencies under the Apache Software Licens
 - software.amazon.awssdk:json-utils:2.41.22
 - software.amazon.awssdk:third-party-jackson-core:2.41.22
 - software.amazon.eventstream:eventstream:1.0.1
+- com.anthropic:anthropic-java:3.24.0
+- com.anthropic:anthropic-java-client-okhttp:3.24.0
+- com.anthropic:anthropic-java-core:3.24.0
 - com.google.genai:google-genai:1.56.0
 - com.google.auto.value:auto-value-annotations:1.11.0
 - com.google.http-client:google-http-client:1.46.2
@@ -126,14 +127,87 @@ This project bundles the following dependencies under the Apache Software Licens
 - io.opencensus:opencensus-api:0.31.1
 - io.opencensus:opencensus-contrib-http-util:0.31.1
 
+The following additional Apache License 2.0 dependencies are bundled inside
+org.apache.fluss:fluss-client:0.9.0-incubating:
+
+- at.yawk.lz4:lz4-java:1.10.2
+- org.apache.commons:commons-math3:3.6.1
+- com.google.guava:guava:32.1.3-jre
+- com.fasterxml.jackson.core:jackson-annotations:2.15.3
+- com.fasterxml.jackson.core:jackson-core:2.15.3
+- com.fasterxml.jackson.core:jackson-databind:2.15.3
+- com.fasterxml.jackson.dataformat:jackson-dataformat-csv:2.15.3
+- com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.15.3
+- com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.15.3
+- com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.15.3
+- org.yaml:snakeyaml:2.1
+- io.netty:netty-buffer:4.1.104.Final
+- io.netty:netty-codec-dns:4.1.104.Final
+- io.netty:netty-codec-haproxy:4.1.104.Final
+- io.netty:netty-codec-http2:4.1.104.Final
+- io.netty:netty-codec-http:4.1.104.Final
+- io.netty:netty-codec-memcache:4.1.104.Final
+- io.netty:netty-codec-mqtt:4.1.104.Final
+- io.netty:netty-codec-redis:4.1.104.Final
+- io.netty:netty-codec-smtp:4.1.104.Final
+- io.netty:netty-codec-socks:4.1.104.Final
+- io.netty:netty-codec-stomp:4.1.104.Final
+- io.netty:netty-codec-xml:4.1.104.Final
+- io.netty:netty-codec:4.1.104.Final
+- io.netty:netty-common:4.1.104.Final
+- io.netty:netty-handler-proxy:4.1.104.Final
+- io.netty:netty-handler-ssl-ocsp:4.1.104.Final
+- io.netty:netty-handler:4.1.104.Final
+- io.netty:netty-resolver-dns-classes-macos:4.1.104.Final
+- io.netty:netty-resolver-dns-native-macos:osx-aarch_64:4.1.104.Final
+- io.netty:netty-resolver-dns-native-macos:osx-x86_64:4.1.104.Final
+- io.netty:netty-resolver-dns:4.1.104.Final
+- io.netty:netty-resolver:4.1.104.Final
+- io.netty:netty-transport-classes-epoll:4.1.104.Final
+- io.netty:netty-transport-classes-kqueue:4.1.104.Final
+- io.netty:netty-transport-native-epoll:linux-aarch_64:4.1.104.Final
+- io.netty:netty-transport-native-epoll:linux-x86_64:4.1.104.Final
+- io.netty:netty-transport-native-epoll:linux-riscv64:4.1.104.Final
+- io.netty:netty-transport-native-kqueue:osx-aarch_64:4.1.104.Final
+- io.netty:netty-transport-native-kqueue:osx-x86_64:4.1.104.Final
+- io.netty:netty-transport-native-unix-common:4.1.104.Final
+- io.netty:netty-transport-rxtx:4.1.104.Final
+- io.netty:netty-transport-sctp:4.1.104.Final
+- io.netty:netty-transport-udt:4.1.104.Final
+- io.netty:netty-transport:4.1.104.Final
+- org.apache.arrow:arrow-vector:15.0.0
+- org.apache.arrow:arrow-format:15.0.0
+- org.apache.arrow:arrow-memory-core:15.0.0
+- org.apache.arrow:arrow-memory-netty:15.0.0
+- com.google.flatbuffers:flatbuffers-java:23.5.26
+
+Apache Commons Math
+Copyright 2001-2016 The Apache Software Foundation
+
+This product includes software developed for Orekit by
+CS Systèmes d'Information (http://www.c-s.fr/)
+Copyright 2010-2012 CS Systèmes d'Information
+
+Jackson JSON processor
+Copyright 2007-, Tatu Saloranta (tatu.saloranta@iki.fi)
+
+Jackson Core 2.15.3 in Fluss bundles FastDoubleParser 0.9.0 under the MIT license.
+Copyright © 2023 Werner Randelshofer, Switzerland.
+See licenses/LICENSE.fluss-fastdoubleparser and
+licenses/NOTICE.fluss-fastdoubleparser.
+
+Apache Arrow Vectors, Format, Memory - Core and Memory - Netty
+Copyright 2024 The Apache Software Foundation
+
+Third-party contributions to the Anthropic Java SDK before version 3.0.0
+remain under the MIT license. See licenses/LICENSE.anthropic.
+
 This project bundles the following dependencies under the MIT license.
 See bundled license files for details.
 
 - io.github.ollama4j:ollama4j:1.1.5
 - org.jsoup:jsoup:1.21.2
-- com.anthropic:anthropic-java:2.12.0
-- com.anthropic:anthropic-java-client-okhttp:2.12.0
-- com.anthropic:anthropic-java-core:2.12.0
+- com.standardwebhooks:standardwebhooks:1.2.0
 - org.reactivestreams:reactive-streams:1.0.4
 - io.modelcontextprotocol.sdk:mcp:0.16.0
 - io.modelcontextprotocol.sdk:mcp-json-jackson2:0.16.0
@@ -149,6 +223,7 @@ This project bundles the following dependencies under the BSD 2-Clause license.
 See bundled license files for details.
 
 - com.github.luben:zstd-jni:1.5.6-6
+- com.github.luben:zstd-jni:1.5.7-6
 - org.postgresql:postgresql:42.7.7
 - com.ongres.scram:scram-client:3.1
 - com.ongres.scram:scram-common:3.1

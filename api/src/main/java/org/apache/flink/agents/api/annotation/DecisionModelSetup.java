@@ -31,6 +31,7 @@ import java.lang.annotation.Target;
  * <p>The annotated method must be public and static, take no arguments, and return a {@link
  * ResourceDescriptor} for a Java or Python resource.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface DecisionModelSetup {}

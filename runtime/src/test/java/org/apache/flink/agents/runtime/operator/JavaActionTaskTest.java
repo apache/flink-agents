@@ -132,7 +132,8 @@ public class JavaActionTaskTest {
                         null,
                         "test-job",
                         continuationExecutor,
-                        eventSerializer);
+                        eventSerializer,
+                        false);
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         context.setContinuationContext(new ContinuationContext());
         context.switchActionContext(

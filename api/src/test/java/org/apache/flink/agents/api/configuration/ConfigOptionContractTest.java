@@ -30,6 +30,35 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ConfigOptionContractTest {
     @Test
+    void nonBlankChecksStringsWithoutTrimming() {
+        ResourceOption<String> option =
+                ResourceOption.builder("name", String.class).constraint(new NonBlank()).build();
+        assertThat(ResourceConfiguration.parse(option, null)).isNull();
+        assertThat(ResourceConfiguration.parse(option, "42")).isEqualTo("42");
+        assertThat(ResourceConfiguration.parse(option, "  value  ")).isEqualTo("  value  ");
+        for (String blank : List.of("", " ", "\t\n", "\u3000")) {
+            assertThatThrownBy(() -> ResourceConfiguration.parse(option, blank))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("name: value must not be blank");
+        }
+    }
+
+    @Test
+    void nonBlankRejectsInvalidDeclarations() {
+        assertThatThrownBy(() -> new NonBlank().checkType("count", Integer.class))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("count: NonBlank requires a string option");
+        assertThatThrownBy(
+                        () ->
+                                ConfigOption.builder("name", String.class)
+                                        .constraint(new NonBlank())
+                                        .defaultValue(" ")
+                                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("name: value must not be blank");
+    }
+
+    @Test
     void choicesRequireOneSupportedTypeMatchingTheOption() {
         for (Object value : List.of(true, 1.0, List.of(1))) {
             assertThatThrownBy(() -> new AllowedValues<>(Set.of(value)))
@@ -119,7 +148,7 @@ class ConfigOptionContractTest {
         assertThatThrownBy(() -> builder.build().validate(null)).hasMessageContaining("required");
         assertThatThrownBy(() -> builder.defaultValue("url").build())
                 .hasMessageContaining("defaults");
-        assertThat(new ConfigOption<>("optional", String.class, null).validate(null)).isNull();
+        assertThat(ConfigOption.builder("optional", String.class).build().validate(null)).isNull();
     }
 
     @Test
@@ -135,7 +164,9 @@ class ConfigOptionContractTest {
         assertThatThrownBy(() -> builder.constraint(NumericRange.atMost(5)))
                 .hasMessageContaining("already has a constraint");
         assertThatThrownBy(() -> builder.defaultValue(2).build())
-                .hasMessageContaining("allowed values");
+                .hasMessageContaining("expected one of")
+                .hasMessageContaining("1")
+                .hasMessageContaining("3");
         assertThatThrownBy(() -> new AllowedValues<>(Set.of())).hasMessageContaining("nonempty");
     }
 

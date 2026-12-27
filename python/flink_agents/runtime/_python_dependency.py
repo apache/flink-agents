@@ -109,7 +109,7 @@ def _normalize_path(path: str | os.PathLike[str]) -> str:
 
 
 def _deactivate_generation(generation: str) -> None:
-    _clear_python_function_cache()
+    _clear_python_function_caches()
     _evict_modules_from_generation(generation)
     _remove_paths_from_generation(sys.path, generation)
     _clear_importer_cache(generation)
@@ -173,12 +173,16 @@ def _try_normalize_path(path: Any) -> str | None:
         return None
 
 
-def _clear_python_function_cache() -> None:
+def _clear_python_function_caches() -> None:
     # Same-job failover runs this during operator open after the previous
-    # attempt has closed, so no concurrent call_python_function is expected.
+    # attempt has closed. Only clear caches in modules already loaded.
     function_module = sys.modules.get("flink_agents.plan.function")
     if function_module is not None:
         function_module.clear_python_function_cache()
+
+    bridge = sys.modules.get("flink_agents.runtime.python_java_utils")
+    if bridge is not None:
+        bridge.clear_compiled_tool_caches()
 
 
 def _evict_modules_from_generation(generation: str) -> None:

@@ -480,18 +480,16 @@ class TraceLogOTelExporterTest {
     }
 
     @Test
-    @DisplayName("Builder rejects invalid values, naming the option and the value")
+    @DisplayName("Builder rejects invalid values, naming the option and constraint")
     void testBuilderRejectsInvalidValues() {
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setProtocol("carrier-pigeon"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(
-                        "protocol: value is not in allowed values [grpc, http/protobuf],"
-                                + " got 'carrier-pigeon'");
+                .hasMessage("protocol: expected one of [grpc, http/protobuf]");
         // Matching is exact: no undocumented alias or other letter case.
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setProtocol("http"))
-                .hasMessageContaining("got 'http'");
+                .hasMessage("protocol: expected one of [grpc, http/protobuf]");
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setProtocol("GRPC"))
-                .hasMessageContaining("got 'GRPC'");
+                .hasMessage("protocol: expected one of [grpc, http/protobuf]");
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setProtocol(null))
                 .hasMessage("protocol: explicit null is not allowed");
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setServiceName(null))
@@ -502,7 +500,7 @@ class TraceLogOTelExporterTest {
                 .hasMessage("service-name: expected a non-blank value");
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setMaxExportBatchSize(0))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("batch-size: value is below minimum 1, got '0'");
+                .hasMessage("batch-size: value is below minimum 1");
         assertThatThrownBy(() -> TraceLogOTelExporter.builder().setEndpoint(""))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("endpoint: expected a non-blank value");
@@ -510,8 +508,7 @@ class TraceLogOTelExporterTest {
         assertThatThrownBy(
                         () -> TraceLogOTelExporter.builder().setEndpoint("localhost:4317").build())
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageStartingWith("endpoint: ")
-                .hasMessageContaining("localhost:4317");
+                .hasMessage("endpoint: expected an http or https URL");
     }
 
     @Test
@@ -537,13 +534,13 @@ class TraceLogOTelExporterTest {
                 .hasMessage("Missing value for --service-name.");
         assertThatThrownBy(() -> parse("--batch-size", "many", "trace.log"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("batch-size: expected Integer, got 'many'");
+                .hasMessage("batch-size: expected an integer");
         assertThatThrownBy(() -> parse("--batch-size", "-1", "trace.log"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("batch-size: value is below minimum 1, got '-1'");
+                .hasMessage("batch-size: value is below minimum 1");
         assertThatThrownBy(() -> parse("--protocol", "http", "trace.log"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("got 'http'");
+                .hasMessage("protocol: expected one of [grpc, http/protobuf]");
         assertThatThrownBy(() -> parse("--service-name", "svc"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("No Trace Log file or directory given.");

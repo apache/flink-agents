@@ -23,11 +23,13 @@ import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 
 /** Either an internal Agent reference or an external sub-agent descriptor. */
 @JsonDeserialize(using = SubagentSpec.Deserializer.class)
+@Internal
 public final class SubagentSpec {
     private final InternalSubagentSpec internal;
     private final DescriptorSpec external;

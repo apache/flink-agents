@@ -20,7 +20,7 @@ package org.apache.flink.agents.resource.test;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.memory.LongTermMemoryOptions;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -35,6 +35,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 import static org.apache.flink.agents.resource.test.Mem0LongTermMemoryAgent.ES_LTM_STORE;
@@ -104,12 +105,17 @@ public class Mem0LongTermMemoryTest {
 
         AgentsExecutionEnvironment agentsEnv =
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        agentsEnv.getConfig().set(AgentConfigOptions.JOB_IDENTIFIER, "LTM_TEST_JOB");
+        agentsEnv.getConfig().set(AgentExecutionOptions.JOB_IDENTIFIER, "LTM_TEST_JOB");
         agentsEnv.getConfig().set(LongTermMemoryOptions.Mem0.CHAT_MODEL_SETUP, "openaiQwen3");
         agentsEnv
                 .getConfig()
                 .set(LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "ollamaNomicEmbedText");
         agentsEnv.getConfig().set(LongTermMemoryOptions.Mem0.VECTOR_STORE, vectorStore);
+        agentsEnv
+                .getConfig()
+                .set(
+                        LongTermMemoryOptions.Mem0.COLLECTION,
+                        "flink_agents_mem0_" + UUID.randomUUID().toString().replace("-", ""));
 
         DataStream<Object> outputStream =
                 agentsEnv

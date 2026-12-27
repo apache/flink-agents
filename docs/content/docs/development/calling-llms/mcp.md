@@ -35,9 +35,14 @@ server. This also applies to MCP servers declared in YAML.
 Discovery fails startup if a server cannot respond within its configured
 timeout (and retry policy), or if it advertises a duplicate tool/prompt
 name. Tool names beginning with `_subagent_` are reserved and are rejected.
-The operator closes discovered servers when it stops, even when a server has
-no tools or prompts. Changes to a server's advertised resources are picked up
-on the next operator start; they are not refreshed while the operator runs.
+
+Tools and prompts share their MCP server. Closing a tool or prompt leaves the
+server open. The operator closes each registered server when it stops, even
+when the server has no tools or prompts. If you create an `MCPServer` directly
+outside the operator, call `server.close()` when you finish using it.
+
+The operator picks up changes to a server's advertised resources the next
+time it starts.
 
 ## Declare MCP Server in Agent
 
@@ -340,6 +345,7 @@ public class ReviewAnalysisAgent extends Agent {
 
 **Key points:**
 - All tools and prompts from the MCP server are automatically registered.
+- [Bind hooks to MCP tools]({{< ref "docs/development/calling-llms/hooks#binding-hooks-to-mcp-tools" >}}) by server, name, or pattern.
 - Reference MCP prompts and tools by their names, like reference [local prompt]({{< ref "docs/development/calling-llms/prompts#using-prompts-in-agents" >}}) and [function tool]({{< ref "docs/development/calling-llms/tool_use#define-tool-as-static-method-in-agent-class" >}}) .
 - An MCP tool's result reaches the model as text and media blocks, in order. Images and audio become image and audio blocks; a blob resource becomes an image, audio, video or document block according to its media type, and one without a media type fails the tool call. Media requires an integration that accepts it in tool results; see [Representing media returned by tools]({{< ref "docs/development/calling-llms/tool_use#representing-media-returned-by-tools" >}}).
 

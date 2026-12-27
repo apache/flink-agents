@@ -143,7 +143,7 @@ class CustomAuth(MCPAuth):
             part.isidentifier() for part in [*module.split("."), *qualname.split(".")]
         ):
             msg = (
-                f"CustomAuth factory {value!r} must be of the form "
+                "CustomAuth factory must be of the form "
                 "'<module>:<qualname>', e.g. 'my_pkg.auth:make_oauth'."
             )
             raise ValueError(msg)

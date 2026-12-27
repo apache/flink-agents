@@ -48,6 +48,7 @@ the following type names:
 | `RERANK_MODEL_CONNECTION` | Share a rerank service client and its credentials across setups. | [Rerank Models]({{< ref "docs/development/rerank_models" >}}) |
 | `RERANK_MODEL` | Rank documents with a named setup bound to a `RERANK_MODEL_CONNECTION`. | [Rerank Models]({{< ref "docs/development/rerank_models" >}}) |
 | `PROMPT` | Provide a reusable text or message template. | [Prompts]({{< ref "docs/development/calling-llms/prompts" >}}) |
+| `HOOK` | Run a named function at a resource's hook point. | [Hooks]({{< ref "docs/development/calling-llms/hooks" >}}) |
 | `TOOL` | Expose a callable operation that a model or Action can invoke. | [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}) |
 | `MCP_SERVER` | Connect to an MCP server to access its tools and prompts. | [MCP]({{< ref "docs/development/calling-llms/mcp" >}}) |
 | `SKILLS` | Provide skill instructions and supporting assets loaded from configured sources. | [Skills]({{< ref "docs/development/calling-llms/skills" >}}) |
@@ -101,6 +102,10 @@ available. Imports, Actions, and job setup are omitted to focus on Resource regi
 Declare Resources on an Agent using Python decorators or Java annotations. The
 method name becomes the Resource name, and the setup refers to its connection by
 that name.
+
+In Python, declare resources on an Agent with `@staticmethod`. For resources
+that depend on instance parameters, call `self.add_resource()` in `__init__`
+after `super().__init__()`.
 
 In Java, `@ChatModelSetup`, `@VectorStore`, and `@Prompt` apply only to public
 static, zero-argument methods. Chat model setups and vector stores return a
@@ -288,7 +293,7 @@ for these workflows.
 
 An Agent can use supported Resource implementations from either Java or Python.
 Chat model connections and setups, embedding model connections and setups,
-vector stores, function tools, built-in tools, and local prompts support
+vector stores, function tools, built-in tools, hooks, and local prompts support
 cross-language use in both directions. Decision, media, and rerank model
 connections and setups support cross-language use only from Java to Python:
 Java Agents can use Python implementations, but Python Agents cannot use Java
@@ -302,12 +307,15 @@ provider capabilities you need.
 
 Register the descriptor using the same name, resource type, and scope rules as
 other Resources. Configuration keys follow the **implementation's** API, not the
-language making the declaration. The Java and Python Ollama chat connections both use `host`.
+language making the declaration. If you plan to reuse the same configuration
+across Java and Python implementations, use numeric values or plain decimal
+strings (e.g., `"1000"` and `"0.5"`) to avoid differences in numeric parsing.
+The Java and Python Ollama chat connections both use `host`.
 
 In YAML, select the implementation with `type: java` or `type: python` and the
 appropriate `clazz`; see [Selecting the implementation language]({{< ref "docs/development/create-agent/yaml#selecting-the-implementation-language" >}}).
-Function Tools use language-specific function references rather than these provider
-descriptors; see [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}})
+Function Tools and Hooks use language-specific function references rather than these provider
+descriptors; see [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}), [Hooks]({{< ref "docs/development/calling-llms/hooks" >}})
 and the [YAML cross-language example]({{< ref "docs/development/create-agent/yaml#cross-language-agents" >}}).
 
 ### Example: Use a Chat Model from the Other Language

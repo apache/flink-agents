@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
-from flink_agents.api.stability import Internal, stable
+from flink_agents.api.stability import Experimental, Internal, stable
 
 
 @stable(since=V1_0_0)
@@ -31,7 +31,7 @@ class LongTermMemoryOptions:
     """Config options for Long-Term Memory."""
 
     class Mem0:
-        """Configure all three options to enable Mem0-based long-term memory."""
+        """Configure the three model and store references to enable Mem0."""
 
         CHAT_MODEL_SETUP: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.chat-model-setup",
@@ -49,6 +49,15 @@ class LongTermMemoryOptions:
             key="long-term-memory.mem0.vector-store",
             config_type=str,
             description="Name of the vector store used by Mem0 long-term memory.",
+        )
+
+        COLLECTION: Annotated[ConfigOption[str], Experimental(since=V1_0_0)] = (
+            ConfigOption(
+                key="long-term-memory.mem0.collection",
+                config_type=str,
+                default="flink_agents_mem0_ltm",
+                description="Name of the collection managed by Mem0 long-term memory.",
+            )
         )
 
 

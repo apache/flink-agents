@@ -18,9 +18,11 @@
 
 package org.apache.flink.agents.api.chat.contextmanagement;
 
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 /** Options that declare the default {@link ContextManagementPolicy} of an agent. */
+@Experimental(inProgress = true)
 public final class ContextManagementOptions {
     private ContextManagementOptions() {}
 
@@ -29,5 +31,6 @@ public final class ContextManagementOptions {
      * longer result is cut in the middle. At least 100. Unset by default: results are sent in full.
      */
     public static final ConfigOption<Integer> TOOL_RESULTS_MAX_CHARS =
-            new ConfigOption<>("context-management.tool-results.max-chars", Integer.class, null);
+            ConfigOption.builder("context-management.tool-results.max-chars", Integer.class)
+                    .build();
 }

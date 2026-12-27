@@ -28,6 +28,8 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -111,22 +113,10 @@ class AgentPlanRouterDescriptorValidationTest {
         assertThatCode(() -> new AgentPlan(Map.of(), providers(args))).doesNotThrowAnyException();
     }
 
-    @Test
-    void aDescriptorWithoutArgumentsFailsAtPlanConstruction() {
-        // The router resource reads its arguments without checks of its own, so the plan has to
-        // reject a descriptor that has none instead of letting it fail per routed request.
-        ResourceDescriptor router =
-                new ResourceDescriptor(
-                        ResourceName.ModelRouter.MODEL_ROUTER, (Map<String, Object>) null);
-        Map<ResourceType, Map<String, ResourceProvider>> providers = providers(Map.of());
-        providers.put(
-                ResourceType.MODEL_ROUTER,
-                new HashMap<>(
-                        Map.of(
-                                "router",
-                                new JavaResourceProvider(
-                                        "router", ResourceType.MODEL_ROUTER, router))));
-        assertThatThrownBy(() -> new AgentPlan(Map.of(), providers))
+    @ParameterizedTest
+    @NullAndEmptySource
+    void aDescriptorWithoutArgumentsFailsAtPlanConstruction(Map<String, Object> args) {
+        assertThatThrownBy(() -> new AgentPlan(Map.of(), providers(args)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Model router 'router' declares no arguments");
     }

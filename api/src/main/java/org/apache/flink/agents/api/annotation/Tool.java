@@ -30,13 +30,21 @@ import java.lang.annotation.Target;
  * becomes the resource name. Annotated methods must be static and are wrapped as FunctionTool
  * resources.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target({ElementType.FIELD, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Tool {
     /**
-     * The description of the tool. If not provided, the field/method name will be used.
+     * Describes a tool declared on a method. The description defaults to an empty string. For
+     * fields, the plan uses the tool's own metadata and ignores this attribute.
      *
      * @return the description of the tool
      */
     String description() default "";
+    /** Hooks run before each call, in declaration order. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    String[] preHooks() default {};
+    /** Hooks run after a result is available, in declaration order. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    String[] postHooks() default {};
 }

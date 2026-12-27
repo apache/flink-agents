@@ -52,7 +52,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.*;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -169,13 +169,13 @@ public class ActionStateDivergenceIntegrationTest {
                 kafka.start();
             }
             config.set(KAFKA_BOOTSTRAP_SERVERS, kafka.getBootstrapServers());
-            config.set(KAFKA_ACTION_STATE_TOPIC, name);
-            config.set(KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS, 2);
+            config.set(KAFKA_TOPIC, name);
+            config.set(KAFKA_NUM_PARTITIONS, 2);
         } else {
             config.set(FLUSS_BOOTSTRAP_SERVERS, FLUSS.getBootstrapServers());
-            config.set(FLUSS_ACTION_STATE_DATABASE, "divergence");
-            config.set(FLUSS_ACTION_STATE_TABLE, name);
-            config.set(FLUSS_ACTION_STATE_TABLE_BUCKETS, 2);
+            config.set(FLUSS_DATABASE, "divergence");
+            config.set(FLUSS_TABLE, name);
+            config.set(FLUSS_NUM_BUCKETS, 2);
         }
         return config;
     }
@@ -187,10 +187,7 @@ public class ActionStateDivergenceIntegrationTest {
         FlussActionStateStore store = new FlussActionStateStore(config, encoder);
         try (Connection connection = ConnectionFactory.createConnection(FLUSS.getClientConfig());
                 Admin admin = connection.getAdmin()) {
-            TablePath path =
-                    TablePath.of(
-                            config.get(FLUSS_ACTION_STATE_DATABASE),
-                            config.get(FLUSS_ACTION_STATE_TABLE));
+            TablePath path = TablePath.of(config.get(FLUSS_DATABASE), config.get(FLUSS_TABLE));
             FLUSS.waitUntilTableReady(admin.getTableInfo(path).get().getTableId());
         }
         return store;

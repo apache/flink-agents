@@ -21,7 +21,7 @@ from collections.abc import Collection, Mapping
 from datetime import timedelta
 from enum import Enum
 from functools import cache, partial
-from typing import Annotated, Any, ClassVar, TypeVar, cast
+from typing import Annotated, Any, ClassVar, TypeVar, cast, final
 
 from pydantic import (
     AfterValidator,
@@ -29,27 +29,18 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictStr,
     create_model,
 )
 from typing_extensions import Self
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import _parse_integer
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 
 T = TypeVar("T")
-
-
-def _parse_integer(value: Any) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return int(value)
-    msg = "Expected an integer or a decimal integer string"
-    raise ValueError(msg)
-
-
-def _parse_string(value: Any) -> str | None:
-    return None if value is None else str(value)
 
 
 def _parse_boolean(value: Any) -> bool:
@@ -69,7 +60,20 @@ def _parse_enum(enum_type: type[Enum], value: Any) -> Enum:
                 str(member.value).casefold(),
             }:
                 return member
-    return enum_type(value)
+    try:
+        return enum_type(value)
+    except (TypeError, ValueError):
+        names = ", ".join(member.name for member in enum_type)
+        msg = f"expected one of [{names}]"
+        raise ValueError(msg) from None
+
+
+def _parse_resource_duration(value: Any) -> timedelta:
+    try:
+        return parse_duration(value)
+    except ValueError:
+        msg = "expected a duration such as '30 s', '1000' (milliseconds), or 'PT30S'"
+        raise ValueError(msg) from None
 
 
 def _reject_boolean_number(value: Any) -> Any:
@@ -79,9 +83,18 @@ def _reject_boolean_number(value: Any) -> Any:
     return value
 
 
+def _reject_none(value: Any) -> Any:
+    if value is None:
+        msg = "Explicit None is not allowed"
+        raise ValueError(msg)
+    return value
+
+
 @cache
 def _argument_model(
     cls: type,
+    *,
+    allow_partial: bool = False,
 ) -> tuple[type[BaseModel], dict[ResourceOption, str]]:
     fields = {}
     names = {}
@@ -105,37 +118,47 @@ def _argument_model(
             elif value_type is bool:
                 value_type = Annotated[bool, BeforeValidator(_parse_boolean)]
             elif value_type is str:
-                value_type = Annotated[str, BeforeValidator(_parse_string)]
+                value_type = StrictStr
             elif value_type is timedelta:
-                value_type = Annotated[timedelta, BeforeValidator(parse_duration)]
+                value_type = Annotated[
+                    timedelta, BeforeValidator(_parse_resource_duration)
+                ]
             elif isinstance(value_type, type) and issubclass(value_type, Enum):
                 value_type = Annotated[
                     value_type, BeforeValidator(partial(_parse_enum, value_type))
                 ]
             default = option.get_default_value()
-            if default is None and not option.is_required():
+            if default is not None:
+                value_type = Annotated[value_type, BeforeValidator(_reject_none)]
+            elif not option.is_required():
                 value_type = value_type | None
             # Aliases allow descriptor keys that aren't valid Python field names.
             name = f"option_{len(fields)}"
             names[option] = name
+            field_default = ... if option.is_required() else default
             fields[name] = (
                 Annotated[value_type, AfterValidator(option.validate)],
-                Field(default=... if option.is_required() else default, alias=key),
+                Field(default=None if allow_partial else field_default, alias=key),
             )
     model = create_model(
         cls.__name__,
-        __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+        __config__=ConfigDict(
+            extra="forbid",
+            arbitrary_types_allowed=True,
+            hide_input_in_errors=True,
+        ),
         **fields,
     )
     return model, names
 
 
+@stable(since=V1_0_0)
 class ResourceConfiguration:
     """Parsed values for the Resource identified by the subclass's RESOURCE_NAME.
 
     Declare ResourceOption class attributes on the configuration. Missing arguments
     use their defaults. Explicit None is accepted only for an optional option with
-    no non-null default.
+    no non-null default. String options require string inputs.
     """
 
     RESOURCE_NAME: ClassVar[str]
@@ -150,6 +173,17 @@ class ResourceConfiguration:
     def from_arguments(cls, arguments: Mapping[str, Any]) -> Self:
         """Build the concrete configuration from Resource initialization arguments."""
         return cls(arguments)
+
+    @classmethod
+    def _parse_partial_arguments(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate only supplied options, without filling in any missing fields."""
+        model, names = _argument_model(cls, allow_partial=True)
+        parsed = model.model_validate(dict(arguments))
+        return {
+            option.get_key(): getattr(parsed, name)
+            for option, name in names.items()
+            if name in parsed.model_fields_set
+        }
 
     @classmethod
     def _parse_resource_arguments(
@@ -170,8 +204,16 @@ class ResourceConfiguration:
         """Return parsed values, including defaults, keyed by resource option name."""
         return {option.get_key(): value for option, value in self._values.items()}
 
+    @final
     def get(self, option: ResourceOption[T]) -> T | None:
-        """Return the parsed value for an option declared on this configuration."""
+        """Return the parsed value of a declared or inherited option.
+
+        Pass the exact option instance declared on this class or a base class.
+
+        Raises:
+            ValueError: If the instance is undeclared, even if its key matches a
+                declared option.
+        """
         if option not in self._values:
             msg = f"Undeclared resource option: {option.get_key()}"
             raise ValueError(msg)

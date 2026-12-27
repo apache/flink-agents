@@ -22,11 +22,11 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +38,7 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Name of the Ollama model to use.")
                     .build();
 
@@ -51,14 +52,6 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
             ResourceOption.builder("num_ctx", Integer.class)
                     .constraint(NumericRange.greaterThan(0))
                     .description("The maximum number of context tokens for the model.")
-                    .build();
-
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional Ollama parameters overriding named setup parameters.")
                     .build();
 
     public static final ResourceOption<Object> KEEP_ALIVE =
@@ -83,17 +76,23 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
             List.of(MODEL, TEMPERATURE, NUM_CTX, KEEP_ALIVE, THINK, EXTRACT_REASONING);
 
     private OllamaSetupConfiguration(Map<String, Object> arguments) {
-        super(validateModelType(mergeModelParameters(arguments)));
-        if (get(MODEL).isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
-        }
-        Object think = get(THINK);
+        super(arguments, MODEL_OPTIONS);
+        validateOptions(get(THINK), get(KEEP_ALIVE));
+    }
+
+    @Override
+    protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
+        Map<String, Object> overrides = super.parseParameters(arguments);
+        validateOptions(overrides.get(THINK.getKey()), overrides.get(KEEP_ALIVE.getKey()));
+        return overrides;
+    }
+
+    private static void validateOptions(Object think, Object keepAlive) {
         if (think != null
                 && !(think instanceof Boolean)
                 && !List.of("low", "medium", "high").contains(think)) {
             throw new IllegalArgumentException("think: expected a boolean or low, medium, high");
         }
-        Object keepAlive = get(KEEP_ALIVE);
         if (keepAlive != null
                 && !(keepAlive instanceof String)
                 && (!(keepAlive instanceof Number)
@@ -101,49 +100,6 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
             throw new IllegalArgumentException(
                     "keep_alive: expected a duration string or number of seconds");
         }
-        for (Object key : get(ADDITIONAL_KWARGS).keySet()) {
-            if (!(key instanceof String)) {
-                throw new IllegalArgumentException("additional_kwargs: expected string keys");
-            }
-        }
-    }
-
-    private static Map<String, Object> validateModelType(Map<String, Object> arguments) {
-        Object model = arguments.get(MODEL.getKey());
-        if (model != null && !(model instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        return arguments;
-    }
-
-    private static Map<String, Object> mergeModelParameters(Map<String, Object> arguments) {
-        Object raw = arguments.get(ADDITIONAL_KWARGS.getKey());
-        if (!(raw instanceof Map)) {
-            return arguments;
-        }
-        Map<?, ?> extras = new HashMap<>((Map<?, ?>) raw);
-        Map<String, Object> merged = new HashMap<>(arguments);
-        for (ResourceOption<?> option : MODEL_OPTIONS) {
-            String key = option.getKey();
-            if (extras.containsKey(key)) {
-                merged.put(key, extras.remove(key));
-            }
-        }
-        merged.put(ADDITIONAL_KWARGS.getKey(), extras);
-        return merged;
-    }
-
-    Map<String, Object> modelParameters() {
-        Map<String, Object> parameters = new HashMap<>(get(ADDITIONAL_KWARGS));
-        for (ResourceOption<?> option : MODEL_OPTIONS) {
-            Object value = get(option);
-            if (value != null) {
-                parameters.put(option.getKey(), value);
-            } else {
-                parameters.remove(option.getKey());
-            }
-        }
-        return parameters;
     }
 
     static OllamaSetupConfiguration fromArguments(Map<String, Object> arguments) {

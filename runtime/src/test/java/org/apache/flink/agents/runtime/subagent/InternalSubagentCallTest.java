@@ -402,11 +402,6 @@ public class InternalSubagentCallTest {
                 InternalSubagentCallTest.class.getMethod(
                         "receiveChildTool", Event.class, RunnerContext.class));
         AgentPlan compiled = new AgentPlan(root);
-        // The test supplies the model's tool request and consumes its response itself.
-        Map<String, org.apache.flink.agents.plan.actions.Action> actions =
-                new java.util.LinkedHashMap<>(compiled.getActions());
-        actions.remove("chat_model_action");
-        compiled = new AgentPlan(actions, compiled.getResourceProviders(), compiled.getConfig());
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan transferred =
                 mapper.readValue(mapper.writeValueAsString(compiled), AgentPlan.class);

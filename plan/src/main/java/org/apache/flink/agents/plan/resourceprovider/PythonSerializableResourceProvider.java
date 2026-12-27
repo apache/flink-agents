@@ -19,12 +19,13 @@
 package org.apache.flink.agents.plan.resourceprovider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.Skills;
-import org.apache.flink.agents.plan.resource.python.PythonPrompt;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 
@@ -39,6 +40,8 @@ import java.util.Objects;
  */
 public class PythonSerializableResourceProvider extends SerializableResourceProvider {
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String PYTHON_LOCAL_PROMPT_CLASS =
+            "flink_agents.api.prompts.prompt.LocalPrompt";
     private static final String PYTHON_FUNCTION_TOOL_CLASS =
             "flink_agents.plan.tools.function_tool.FunctionTool";
     private static final String PYTHON_SKILLS_CLASS = "flink_agents.api.skills.Skills";
@@ -79,13 +82,15 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
     public Resource provide(ResourceContext resourceContext) throws Exception {
         if (resource == null) {
             String pythonClass = getModule() + "." + getClazz();
-            if (getType() == ResourceType.PROMPT) {
-                resource = PythonPrompt.fromSerializedMap(serialized);
+            if (getType() == ResourceType.PROMPT && PYTHON_LOCAL_PROMPT_CLASS.equals(pythonClass)) {
+                resource = MAPPER.convertValue(serialized, Prompt.LocalPrompt.class);
             } else if (getType() == ResourceType.TOOL) {
                 resource =
                         PYTHON_FUNCTION_TOOL_CLASS.equals(pythonClass)
                                 ? MAPPER.convertValue(serialized, FunctionTool.class)
                                 : new PythonTool(MAPPER.valueToTree(serialized.get("metadata")));
+            } else if (getType() == ResourceType.HOOK) {
+                resource = MAPPER.convertValue(serialized, Hook.class);
             } else if (getType() == ResourceType.SKILLS
                     && PYTHON_SKILLS_CLASS.equals(pythonClass)) {
                 resource = MAPPER.convertValue(serialized, Skills.class);

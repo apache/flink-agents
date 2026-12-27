@@ -46,6 +46,7 @@ from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
 from flink_agents.plan.tools.function_tool import FunctionTool
+from flink_agents.plan.tools.hooked_tool import HookedTool
 
 _logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ def _tool_entity_metadata(
         metadata[ToolExecutionMetadataKeys.TOOL_TYPE] = getattr(
             tool_type, "value", str(tool_type)
         )
+    if isinstance(tool, HookedTool):
+        tool = tool.delegate
     if isinstance(tool, ToolExecutionMetadataProvider):
         try:
             supplemental = tool.get_tool_execution_metadata(dict(kwargs)) or {}
@@ -142,6 +145,7 @@ async def process_tool_request(event: Event, ctx: RunnerContext) -> None:
             success=success,
             error=error,
             user_context=event.user_context,
+            chat_request_id=event.chat_request_id,
         )
     )
 
@@ -154,8 +158,13 @@ def _build_tool_call_executions(
     error: dict,
 ) -> list[_ToolCallExecution]:
     executions = []
-    model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
-    allowed_tool_names = set(model.get_tool_names())
+    allowed_tool_names = None
+    if event.model is not None:
+        model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
+        allowed_tool_names = set(model.get_tool_names())
+    elif event.chat_request_id is not None:
+        msg = "A chat tool request requires a model."
+        raise ValueError(msg)
     for tool_call in event.tool_calls:
         call_id = tool_call.call_id
         name = tool_call.name
@@ -174,14 +183,14 @@ def _build_tool_call_executions(
         # raises when the name is absent and would otherwise have to be attempted for
         # every plain tool call.
         delegated = name.startswith(TOOL_NAME_PREFIX)
-        enabled = name in allowed_tool_names
+        enabled = allowed_tool_names is None or name in allowed_tool_names
         if not enabled:
             preparation_error = ValueError(
                 f"Tool '{name}' is not enabled for model '{event.model}'."
             )
         else:
             try:
-                tool = _resolve_callable(name, ctx, model, delegated=delegated)
+                tool = ctx.get_resource(name, ResourceType.TOOL)
             except Exception as e:
                 raise_if_framework_fault_or_cancellation(e)
                 preparation_error = e
@@ -460,14 +469,6 @@ def _tool_response_failure(value: Any) -> BaseException | None:
     return None
 
 
-def _resolve_callable(
-    name: str, ctx: RunnerContext, model: Any, *, delegated: bool
-) -> Any:
-    if delegated:
-        return model.resource_context.get_subagent_tool(name[len(TOOL_NAME_PREFIX) :])
-    return ctx.get_resource(name, ResourceType.TOOL)
-
-
 def _preparation_failure_message(
     name: str, failure: BaseException, *, delegated: bool, unresolved: bool
 ) -> str:
@@ -491,6 +492,8 @@ def _with_reason(message: str, reason: str | None) -> str:
 
 
 def _resolve_injected_arguments(tool: object, ctx: RunnerContext) -> dict:
+    if isinstance(tool, HookedTool):
+        tool = tool.delegate
     if not isinstance(tool, FunctionTool):
         return {}
     return {

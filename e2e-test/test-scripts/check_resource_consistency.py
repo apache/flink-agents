@@ -16,9 +16,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""
-Check the consistency of resource class name constants between ResourceName.java and resource.py
-"""
+"""Check resource names and resource types across Java and Python."""
 
 from __future__ import annotations
 
@@ -180,16 +178,41 @@ def _extract_str_constants(class_node: ast.ClassDef) -> dict[str, str]:
     return constants
 
 
-def _parse_python_resource_name(python_path: Path) -> dict:
+def _python_class(python_path: Path, name: str) -> ast.ClassDef | None:
     tree = ast.parse(python_path.read_text(encoding="utf-8"), filename=str(python_path))
-    resource_name_node = next(
+    return next(
         (
             stmt
             for stmt in tree.body
-            if isinstance(stmt, ast.ClassDef) and stmt.name == "ResourceName"
+            if isinstance(stmt, ast.ClassDef) and stmt.name == name
         ),
         None,
     )
+
+
+def check_resource_types(java_path: Path, python_path: Path) -> list[str]:
+    java_types = dict(
+        re.findall(
+            r'^\s*([A-Z][A-Z0-9_]*)\s*\(\s*"([^"]*)"\s*\)\s*[,;]',
+            java_path.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    )
+    node = _python_class(python_path, "ResourceType")
+    python_types = _extract_str_constants(node) if node else {}
+    if not java_types or not python_types:
+        return ["Could not read ResourceType constants in both languages"]
+
+    return [
+        f"ResourceType.{name}: Java={java_types.get(name)!r}, "
+        f"Python={python_types.get(name)!r}"
+        for name in sorted(java_types.keys() | python_types.keys())
+        if java_types.get(name) != python_types.get(name)
+    ]
+
+
+def _parse_python_resource_name(python_path: Path) -> dict:
+    resource_name_node = _python_class(python_path, "ResourceName")
     if resource_name_node is None:
         return {}
 
@@ -294,12 +317,11 @@ def main() -> int:
     )
     python_path = root / "python/flink_agents/api/resource.py"
 
-    if not java_path.exists():
-        print(f"error: can`t find {java_path}", file=sys.stderr)
-        return 1
-    if not python_path.exists():
-        print(f"error: can`t find {python_path}", file=sys.stderr)
-        return 1
+    type_path = java_path.with_name("ResourceType.java")
+    for path in (java_path, type_path, python_path):
+        if not path.exists():
+            print(f"error: cannot find {path}", file=sys.stderr)
+            return 1
 
     java_map = parse_java_resource_name(java_path)
     python_map = get_python_resource_name_map(python_path)
@@ -322,9 +344,10 @@ def main() -> int:
         )
 
     errors, warnings = check_consistency(java_map, python_map)
+    errors.extend(check_resource_types(type_path, python_path))
 
     if errors:
-        print("ResourceName Cross-language consistency check failed:", file=sys.stderr)
+        print("Resource cross-language consistency check failed:", file=sys.stderr)
         for e in errors:
             print(f"  error: {e}", file=sys.stderr)
         return 1
@@ -334,7 +357,7 @@ def main() -> int:
         for w in warnings:
             print(f"  warnings: {w}", file=sys.stderr)
     else:
-        print("ResourceName Cross-language consistency check successful")
+        print("Resource cross-language consistency check successful")
 
     return 0
 

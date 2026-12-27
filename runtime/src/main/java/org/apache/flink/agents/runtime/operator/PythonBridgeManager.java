@@ -141,6 +141,8 @@ class PythonBridgeManager implements AutoCloseable {
      *     JavaResourceAdapter} so reflective Java tool resolution sees user jars added via {@code
      *     env.add_jars(...)}.
      * @param eventSerializer the job-configured serializer for delayed Events.
+     * @param usesBatchStateBackend whether the operator uses Flink's batch state backend, which
+     *     makes the runner context reject timer registration.
      */
     void open(
             AgentPlan agentPlan,
@@ -153,7 +155,8 @@ class PythonBridgeManager implements AutoCloseable {
             Runnable mailboxThreadChecker,
             String jobIdentifier,
             ClassLoader userCodeClassLoader,
-            TypeSerializer<Event> eventSerializer)
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend)
             throws Exception {
         // One Python runtime serves the whole plan tree: an internal sub-agent's child scope runs
         // its Python actions and materializes its Python-owned resources through the root's
@@ -212,7 +215,8 @@ class PythonBridgeManager implements AutoCloseable {
                             agentPlan,
                             resourceCache,
                             jobIdentifier,
-                            eventSerializer);
+                            eventSerializer,
+                            usesBatchStateBackend);
 
             javaResourceAdapter =
                     new JavaResourceAdapter(
@@ -275,7 +279,8 @@ class PythonBridgeManager implements AutoCloseable {
             return false;
         }
         JavaSerializableResourceProvider serialized = (JavaSerializableResourceProvider) provider;
-        if (!FunctionTool.class.getName().equals(serialized.getClazz())) {
+        if (provider.getType() != ResourceType.HOOK
+                && !FunctionTool.class.getName().equals(serialized.getClazz())) {
             return false;
         }
         // Java plans may reference a Python callable without a Python-owned resource.
@@ -289,7 +294,8 @@ class PythonBridgeManager implements AutoCloseable {
                                     .path("func_type")
                                     .asText());
         } catch (IOException ex) {
-            throw new IllegalArgumentException("Invalid function tool: " + provider.getName(), ex);
+            throw new IllegalArgumentException(
+                    "Invalid function resource: " + provider.getName(), ex);
         }
     }
 

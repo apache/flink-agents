@@ -59,7 +59,6 @@ def query_order(order_id: str) -> str:
 
 def _request(model, tool_calls) -> ToolRequestEvent:
     return ToolRequestEvent(
-        model,
         [
             ToolCallBlock(
                 call_id=c["id"],
@@ -68,6 +67,7 @@ def _request(model, tool_calls) -> ToolRequestEvent:
             )
             for c in tool_calls
         ],
+        model=model,
     )
 
 
@@ -211,6 +211,8 @@ class _Context(RuntimeContext):
             names = set(self.tools) | {TOOL_NAME_PREFIX + n for n in self.agents}
             names.add(TOOL_NAME_PREFIX + "missing")
             return SimpleNamespace(get_tool_names=lambda: names, resource_context=self)
+        if type == ResourceType.TOOL and name.startswith(TOOL_NAME_PREFIX):
+            return self.get_subagent_tool(name.removeprefix(TOOL_NAME_PREFIX))
         registry = self.agents if type == ResourceType.AGENT else self.tools
         if name not in registry:
             msg = f"Resource does not exist: {name}"
@@ -422,13 +424,13 @@ def test_subagent_input_preserves_framework_parameter_names(
         ctx.with_parallel_tool_calls()
     inputs = [{field: "review the diff"}, {field: "review the tests"}]
     request = ToolRequestEvent(
-        "model",
         [
             ToolCallBlock(
                 call_id=f"call-{index}", name="_subagent_reviewer", input=prompt
             )
             for index, prompt in enumerate(inputs)
         ],
+        model="model",
     )
 
     asyncio.run(process_tool_request(request, ctx))

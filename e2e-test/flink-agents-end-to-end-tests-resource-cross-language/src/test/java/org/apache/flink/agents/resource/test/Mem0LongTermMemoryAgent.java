@@ -40,12 +40,12 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.api.java.functions.KeySelector;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * E2E test agent that mirrors the Python {@code long_term_memory_test.py}: streams {@link
@@ -107,7 +107,7 @@ public class Mem0LongTermMemoryAgent extends Agent {
                         ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION)
                 .addInitialArgument("api_key", apiKey)
                 .addInitialArgument("api_base_url", baseUrl)
-                .addInitialArgument("request_timeout", 300)
+                .addInitialArgument("timeout", Duration.ofSeconds(300))
                 .build();
     }
 
@@ -117,8 +117,6 @@ public class Mem0LongTermMemoryAgent extends Agent {
                         ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP)
                 .addInitialArgument("connection", "openaiConnection")
                 .addInitialArgument("model", CHAT_MODEL)
-                .addInitialArgument("extract_reasoning", true)
-                .addInitialArgument("think", false)
                 .build();
     }
 
@@ -142,13 +140,9 @@ public class Mem0LongTermMemoryAgent extends Agent {
         ResourceDescriptor.Builder builder =
                 ResourceDescriptor.Builder.newBuilder(
                                 ResourceName.VectorStore.ELASTICSEARCH_VECTOR_STORE)
-                        .addInitialArgument("embedding_model", "ollamaNomicEmbedText")
                         .addInitialArgument(
                                 "host",
-                                System.getenv().getOrDefault("ES_HOST", "http://localhost:9200"))
-                        .addInitialArgument(
-                                "collection",
-                                UUID.randomUUID().toString().substring(0, 8) + "-context");
+                                System.getenv().getOrDefault("ES_HOST", "http://localhost:9200"));
         String username = System.getenv("ES_USERNAME");
         String password = System.getenv("ES_PASSWORD");
         if (username != null && password != null) {
@@ -161,12 +155,8 @@ public class Mem0LongTermMemoryAgent extends Agent {
     @VectorStore
     public static ResourceDescriptor milvusLtmStore() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.VectorStore.MILVUS_VECTOR_STORE)
-                .addInitialArgument("embedding_model", "ollamaNomicEmbedText")
                 .addInitialArgument(
                         "uri", System.getenv().getOrDefault("MILVUS_URI", "http://localhost:19530"))
-                .addInitialArgument(
-                        "collection",
-                        "flink_agents_mem0_" + UUID.randomUUID().toString().replace("-", ""))
                 .addInitialArgument("dims", 768)
                 // Test-only: Mem0 e2e reads immediately after writes. Production should use the
                 // default BOUNDED consistency unless immediate read-after-write visibility is

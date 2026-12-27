@@ -20,8 +20,7 @@
     "request_id": "00000000-0000-0000-0000-000000000002",
     "success": {
       "call_aaaa": true
-    },
-    "timestamp": 1700000000000
+    }
   },
   "attachments": {},
   "type": "_tool_response_event"

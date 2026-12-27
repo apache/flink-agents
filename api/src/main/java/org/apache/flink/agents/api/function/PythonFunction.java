@@ -19,6 +19,8 @@ package org.apache.flink.agents.api.function;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.Serializable;
 import java.util.Objects;
@@ -29,6 +31,7 @@ import java.util.Objects;
  * <p>Carries no execution behavior — the plan-layer {@code
  * org.apache.flink.agents.plan.PythonFunction} owns invocation via the Pemja interpreter.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class PythonFunction implements Function, Serializable {
 
     private static final String FIELD_MODULE = "module";

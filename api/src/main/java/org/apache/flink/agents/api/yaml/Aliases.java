@@ -18,16 +18,8 @@
 
 package org.apache.flink.agents.api.yaml;
 
-import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.event.ChatRequestEvent;
-import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
-import org.apache.flink.agents.api.event.ContextRetrievalResponseEvent;
-import org.apache.flink.agents.api.event.DecisionRequestEvent;
-import org.apache.flink.agents.api.event.DecisionResponseEvent;
-import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.event.ToolResponseEvent;
+import org.apache.flink.agents.api.EventType;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 
@@ -42,7 +34,7 @@ import java.util.Map;
  * <p>Two tables:
  *
  * <ul>
- *   <li>{@link #EVENT_ALIASES} maps short event names to {@code EVENT_TYPE} constants.
+ *   <li>{@link #EVENT_ALIASES} maps short event names to {@link EventType} constants.
  *   <li>{@link #CLAZZ_ALIASES} maps short provider names to fully-qualified class paths, keyed on
  *       resource type <em>and</em> implementation language so the same alias (e.g. {@code ollama})
  *       can refer to different classes across sections and languages.
@@ -53,16 +45,14 @@ import java.util.Map;
  * alias miss is rejected, which catches typos and aliases that belong only to the other language.
  * Java classes in the default package are not supported.
  *
- * <p>For Python resources, the loader resolves the alias to the Python FQN and wraps it in a Python
- * implementation descriptor.
- *
- * <p>The Java {@code router} alias is the one entry that is not a class path: a Java model router
- * declaration carries a placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER}), and the plan
- * names the class.
+ * <p>The {@code router} alias is the entry that is not a class path: its declaration carries a
+ * placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER}, in both languages), and the plan
+ * names the built-in implementation class. The {@code mcp} alias resolves directly to the built-in.
  */
+@Internal
 public final class Aliases {
 
-    /** Short event alias to fully-qualified {@code EVENT_TYPE} string. */
+    /** Short event alias to its built-in event type string. */
     public static final Map<String, String> EVENT_ALIASES;
 
     /** ResourceType to Language to alias to fully-qualified class path. */
@@ -70,16 +60,16 @@ public final class Aliases {
 
     static {
         Map<String, String> ev = new HashMap<>();
-        ev.put("input", InputEvent.EVENT_TYPE);
-        ev.put("output", OutputEvent.EVENT_TYPE);
-        ev.put("chat_request", ChatRequestEvent.EVENT_TYPE);
-        ev.put("chat_response", ChatResponseEvent.EVENT_TYPE);
-        ev.put("decision_request", DecisionRequestEvent.EVENT_TYPE);
-        ev.put("decision_response", DecisionResponseEvent.EVENT_TYPE);
-        ev.put("tool_request", ToolRequestEvent.EVENT_TYPE);
-        ev.put("tool_response", ToolResponseEvent.EVENT_TYPE);
-        ev.put("context_retrieval_request", ContextRetrievalRequestEvent.EVENT_TYPE);
-        ev.put("context_retrieval_response", ContextRetrievalResponseEvent.EVENT_TYPE);
+        ev.put("input", EventType.InputEvent);
+        ev.put("output", EventType.OutputEvent);
+        ev.put("chat_request", EventType.ChatRequestEvent);
+        ev.put("chat_response", EventType.ChatResponseEvent);
+        ev.put("decision_request", EventType.DecisionRequestEvent);
+        ev.put("decision_response", EventType.DecisionResponseEvent);
+        ev.put("tool_request", EventType.ToolRequestEvent);
+        ev.put("tool_response", EventType.ToolResponseEvent);
+        ev.put("context_retrieval_request", EventType.ContextRetrievalRequestEvent);
+        ev.put("context_retrieval_response", EventType.ContextRetrievalResponseEvent);
         EVENT_ALIASES = Collections.unmodifiableMap(ev);
 
         Map<ResourceType, Map<Language, Map<String, String>>> ca =
@@ -219,7 +209,8 @@ public final class Aliases {
         ca.put(
                 ResourceType.MCP_SERVER,
                 buildLangBuckets(
-                        Map.of(), Map.of("mcp", "flink_agents.integrations.mcp.mcp.MCPServer")));
+                        Map.of("mcp", "org.apache.flink.agents.integrations.mcp.MCPServer"),
+                        Map.of("mcp", "flink_agents.integrations.mcp.mcp.MCPServer")));
 
         // MODEL_ROUTER. Each loader accepts only its own implementation.
         ca.put(

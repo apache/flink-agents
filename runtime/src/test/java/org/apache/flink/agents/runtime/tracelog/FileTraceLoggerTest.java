@@ -33,12 +33,12 @@ import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
@@ -126,8 +126,7 @@ class FileTraceLoggerTest {
      */
     private TraceLoggerConfig buildConfig(Map<String, Object> extraAgentConfig) {
         Map<String, Object> agentConfig = new HashMap<>(extraAgentConfig);
-        agentConfig.putIfAbsent(
-                AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey(), tempDir.toString());
+        agentConfig.putIfAbsent(TraceLogOptions.BASE_DIR.getKey(), tempDir.toString());
         return TraceLoggerConfig.builder()
                 .loggerType(LoggerType.FILE)
                 .property(TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY, agentConfig)
@@ -164,7 +163,7 @@ class FileTraceLoggerTest {
 
     @Test
     void testOffLevelDoesNotWriteOrCountTruncation() throws Exception {
-        config = buildConfig(Map.of(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(), 5));
+        config = buildConfig(Map.of(TraceLogOptions.MAX_STRING_LENGTH.getKey(), 5));
         logger = new FileTraceLogger(config);
         logger.open(openParams);
         SimpleCounter truncatedRecords = new SimpleCounter();
@@ -283,6 +282,25 @@ class FileTraceLoggerTest {
         assertEquals(text, objectMapper.readTree(line).at("/attributes/customData").asText());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void testBlankBaseDirUsesDefaultDirectory(String baseLogDir) throws Exception {
+        logger =
+                new FileTraceLogger(
+                        buildConfig(Map.of(TraceLogOptions.BASE_DIR.getKey(), baseLogDir)));
+        Path logFile =
+                Path.of(System.getProperty("java.io.tmpdir"), "flink-agents")
+                        .resolve(getExpectedLogFilePath().getFileName());
+
+        try {
+            logger.open(openParams);
+            assertTrue(Files.exists(logFile));
+        } finally {
+            logger.close();
+            Files.deleteIfExists(logFile);
+        }
+    }
+
     @Test
     void testAppendInAppendMode() throws Exception {
         // Given - first session
@@ -385,7 +403,7 @@ class FileTraceLoggerTest {
     void testPrettyPrintOutputsFormattedJson() throws Exception {
         // Given - config with prettyPrint enabled
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(), true);
+        agentConfig.put(TraceLogOptions.PRETTY_PRINT.getKey(), true);
         config = buildConfig(agentConfig);
         logger = new FileTraceLogger(config);
 
@@ -415,7 +433,7 @@ class FileTraceLoggerTest {
     void testPrettyPrintAcceptsStringValue(String prettyPrint) throws Exception {
         // Legacy flink-conf.yaml values reach the logger as strings.
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(), prettyPrint);
+        agentConfig.put(TraceLogOptions.PRETTY_PRINT.getKey(), prettyPrint);
         config = buildConfig(agentConfig);
         logger = new FileTraceLogger(config);
 

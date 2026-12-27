@@ -24,17 +24,13 @@ from flink_agents.api.decision_models import (
     PredicateQuestion,
     ScoreQuestion,
 )
-from flink_agents.api.decorators import (
-    action,
-    decision_model_connection,
-    decision_model_setup,
-)
+from flink_agents.api.decorators import action
 from flink_agents.api.events.decision_event import (
     DecisionRequestEvent,
     DecisionResponseEvent,
 )
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
-from flink_agents.api.resource import ResourceDescriptor, ResourceName
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.api.runner_context import RunnerContext
 
 
@@ -45,7 +41,7 @@ class DecisionModelTestAgent(Agent):
         self, provider: str, model: str, api_key: str, base_url: str | None = None
     ) -> None:
         super().__init__()
-        self._connection_class, self._setup_class = {
+        connection_class, setup_class = {
             "typesafe": (
                 ResourceName.DecisionModel.TYPESAFE_CONNECTION,
                 ResourceName.DecisionModel.TYPESAFE_SETUP,
@@ -59,21 +55,18 @@ class DecisionModelTestAgent(Agent):
                 ResourceName.DecisionModel.OPENAI_SETUP,
             ),
         }[provider]
-        self._model = model
-        self._connection_options = {"api_key": api_key}
+        connection_options = {"api_key": api_key}
         if base_url:
-            self._connection_options["base_url"] = base_url
-
-    @decision_model_connection
-    def connection(self) -> ResourceDescriptor:
-        return ResourceDescriptor(
-            clazz=self._connection_class, **self._connection_options
+            connection_options["base_url"] = base_url
+        self.add_resource(
+            "connection",
+            ResourceType.DECISION_MODEL_CONNECTION,
+            ResourceDescriptor(clazz=connection_class, **connection_options),
         )
-
-    @decision_model_setup
-    def decision(self) -> ResourceDescriptor:
-        return ResourceDescriptor(
-            clazz=self._setup_class, connection="connection", model=self._model
+        self.add_resource(
+            "decision",
+            ResourceType.DECISION_MODEL,
+            ResourceDescriptor(clazz=setup_class, connection="connection", model=model),
         )
 
     @action(InputEvent.EVENT_TYPE)

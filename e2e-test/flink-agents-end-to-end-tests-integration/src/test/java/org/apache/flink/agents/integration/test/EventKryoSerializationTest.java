@@ -40,11 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
  * construction time so the stored collection is always a plain {@link java.util.ArrayList}, which
  * Kryo handles natively.
  *
- * <p>Scope: this test only covers {@link ChatRequestEvent} and {@link
- * ContextRetrievalResponseEvent}, which are constructed directly by user code. {@code
- * ToolRequestEvent} and {@code ToolResponseEvent} are intentionally excluded because they are
- * constructed only by built-in framework actions, not by users, so defensive copies on those events
- * would only add overhead without protecting any real caller.
+ * <p>Tool requests are exercised against real state backends in StandaloneToolRequestTest.
  *
  * <p>This test asserts the contract directly: the stored collection must be mutable, i.e. {@code
  * add()} must not throw {@link UnsupportedOperationException}, which is exactly what would happen

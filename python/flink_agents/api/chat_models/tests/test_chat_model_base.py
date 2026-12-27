@@ -39,6 +39,7 @@ from flink_agents.api.chat_models.chat_model import (
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import SkillSourceSpec
 from flink_agents.api.tools.tool import Tool, ToolType
 
@@ -83,6 +84,107 @@ def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
     assert setup.temperature == 0.7
     assert setup.structured_output_strategy == StructuredOutputStrategy.AUTO
     assert arguments["structured_output_strategy"] == "auto"
+
+
+class _ProviderConfiguration(BaseChatModelSetupConfiguration):
+    MODEL = ResourceOption("model", str, "default")
+    TEMPERATURE = ResourceOption("temperature", float, 0.5)
+    OPTIONS = ("model", "temperature")
+
+
+class _ProviderSetup(BaseChatModelSetup):
+    _setup_configuration = _ProviderConfiguration
+    temperature: float
+
+
+def test_provider_configuration_parses_only_supplied_overrides():
+    extras = {"temperature": "0.7", "seed": 7}
+    config = _ProviderConfiguration.from_arguments(
+        {"connection": "server", "temperature": "bad", "additional_kwargs": extras}
+    )
+    assert config.get(config.TEMPERATURE) == 0.7
+    assert config.get(config.ADDITIONAL_KWARGS) == {"seed": 7}
+    assert extras["temperature"] == "0.7"
+    assert config.parse_parameters({"seed": 8}) == {"seed": 8}
+    assert config.parse_parameters({"temperature": "0"}) == {"temperature": 0.0}
+    with pytest.raises(ValueError, match="temperature"):
+        config.parse_parameters({"temperature": None})
+
+
+def test_returns_fresh_parameters_for_each_call():
+    extras = {"seed": 7}
+    setup = _ProviderSetup(connection="server", additional_kwargs=extras)
+    extras.clear()
+    setup.model_kwargs.clear()
+    assert setup.model_kwargs == {"model": "default", "temperature": 0.5, "seed": 7}
+
+
+def test_validates_only_the_effective_model_after_merging_extras():
+    config = _ProviderConfiguration.from_arguments(
+        {"connection": "server", "model": 42, "additional_kwargs": {"model": "0042"}}
+    )
+    assert config.get(config.MODEL) == "0042"
+    with pytest.raises(ValueError, match="model"):
+        _ProviderConfiguration.from_arguments(
+            {
+                "connection": "server",
+                "model": "valid",
+                "additional_kwargs": {"model": 42},
+            }
+        )
+
+
+def test_rejects_numeric_model_at_setup_and_per_call():
+    with pytest.raises(ValueError, match="model"):
+        _ProviderConfiguration.from_arguments({"connection": "server", "model": 42})
+    config = _ProviderConfiguration.from_arguments(
+        {"connection": "server", "model": "42"}
+    )
+    with pytest.raises(ValueError, match="model"):
+        config.parse_parameters({"model": 7})
+
+
+@pytest.mark.parametrize(
+    "extras", [None, "bad", {1: "value"}, {"additional_kwargs": {}}]
+)
+def test_rejects_invalid_additional_kwargs(extras):
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        _ProviderConfiguration.from_arguments(
+            {"connection": "server", "additional_kwargs": extras}
+        )
+
+
+@pytest.mark.parametrize("extras", [None, {}, {"seed": 7}])
+def test_rejects_additional_kwargs_at_call_time(extras):
+    setup = _ProviderSetup(connection="server")
+    setup._resolved_connection = MagicMock(spec=BaseChatModelConnection)
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat([], tools=[], additional_kwargs=extras)
+
+
+@pytest.mark.parametrize("key", ["messages", "tools", "output_schema"])
+def test_rejects_chat_arguments_in_extras_and_overrides(key):
+    params = {key: None}
+    with pytest.raises(ValueError, match=key):
+        _ProviderConfiguration.from_arguments(
+            {"connection": "server", "additional_kwargs": params}
+        )
+    with pytest.raises(ValueError, match=key):
+        _ProviderConfiguration.parse_parameters(params)
+
+
+def test_only_the_effective_setup_model_can_select_its_default_with_none():
+    config = _ProviderConfiguration.from_arguments(
+        {
+            "connection": "server",
+            "model": "custom",
+            "additional_kwargs": {"model": None},
+        }
+    )
+    assert config.get(config.MODEL) == "default"
+    assert config.get(config.ADDITIONAL_KWARGS) == {}
+    with pytest.raises(ValueError, match="model"):
+        config.parse_parameters({"model": None})
 
 
 def test_setup_instances_do_not_share_default_tools():
@@ -173,9 +275,9 @@ def test_shared_configuration_and_setup_require_connection(arguments):
 
 @pytest.mark.parametrize("blank", ["", " ", "\t"])
 def test_shared_configuration_and_setup_reject_blank_connection(blank):
-    with pytest.raises(ValueError, match="connection must not be blank"):
+    with pytest.raises(ValueError, match="connection: value must not be blank"):
         BaseChatModelSetupConfiguration.from_arguments({"connection": blank})
-    with pytest.raises(ValueError, match="connection must not be blank"):
+    with pytest.raises(ValueError, match="connection: value must not be blank"):
         _MinimalChatModelSetup(connection=blank, model="llm")
 
 

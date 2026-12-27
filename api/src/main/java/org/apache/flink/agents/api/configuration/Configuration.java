@@ -17,8 +17,12 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /**
  * A configuration interface that provides both read and write access. Combines the capabilities of
  * {@link ReadableConfiguration} and {@link WritableConfiguration}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface Configuration extends ReadableConfiguration, WritableConfiguration {}

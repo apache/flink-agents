@@ -23,15 +23,8 @@ import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 
 /**
- * Hierarchical resource class names for pointing a resource implementation in {@link
- * ResourceDescriptor}.
- *
- * <p>Structure:
- *
- * <ul>
- *   <li>Java implementation: ResourceType.PROVIDER_RESOURCEKIND
- *   <li>Python implementation: ResourceType.Python.PROVIDER_RESOURCEKIND
- * </ul>
+ * Resource implementation names for use in {@link ResourceDescriptor}. Within a resource group,
+ * Java names are declared directly and Python names in a nested {@code Python} class.
  *
  * <p>Example usage:
  *
@@ -44,6 +37,7 @@ import org.apache.flink.agents.api.annotation.Stable;
  * ResourceName.ChatModel.Python.OLLAMA_CONNECTION
  * }</pre>
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ResourceName {
 
     private ResourceName() {}
@@ -52,8 +46,11 @@ public final class ResourceName {
     public static final class ChatModel {
 
         // Anthropic
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup";
 
@@ -85,32 +82,47 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelSetup";
 
         // OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_COMPLETIONS_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_COMPLETIONS_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetup";
 
         // OpenAI Responses API
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_RESPONSES_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_RESPONSES_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelSetup";
 
         // Azure OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String AZURE_OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String AZURE_OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup";
 
         // vLLM (OpenAI-compatible)
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String VLLM_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String VLLM_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelSetup";
 
         // IBM watsonx.ai
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String WATSONX_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String WATSONX_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup";
 
@@ -118,14 +130,20 @@ public final class ResourceName {
         public static final class Python {
 
             // Anthropic
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_CONNECTION =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_SETUP =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup";
 
             // Azure OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String AZURE_OPENAI_CONNECTION =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String AZURE_OPENAI_SETUP =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup";
 
@@ -139,8 +157,11 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup";
 
             // OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_COMPLETIONS_CONNECTION =
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_COMPLETIONS_SETUP =
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup";
 
@@ -154,14 +175,20 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
 
             // vLLM (OpenAI-compatible)
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String VLLM_CONNECTION =
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String VLLM_SETUP =
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup";
 
             // IBM watsonx.ai
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String WATSONX_CONNECTION =
                     "flink_agents.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String WATSONX_SETUP =
                     "flink_agents.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelSetup";
 
@@ -172,6 +199,7 @@ public final class ResourceName {
     }
 
     // ==================== DecisionModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class DecisionModel {
 
         /** Python implementations of DecisionModel. */
@@ -220,10 +248,14 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup";
 
         // OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup";
+
         /** Python implementations of EmbeddingModel. */
         public static final class Python {
 
@@ -237,14 +269,20 @@ public final class ResourceName {
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup";
 
             // OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_CONNECTION =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_SETUP =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup";
 
             // DashScope
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup";
 
@@ -278,18 +316,22 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore";
 
         // Amazon OpenSearch (Serverless or Service domains)
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String OPENSEARCH_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore";
 
         // Amazon S3 Vectors
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String S3_VECTORS_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore";
 
         // Milvus
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String MILVUS_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStore";
 
         // PostgreSQL pgvector
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String PGVECTOR_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore";
 
@@ -297,10 +339,12 @@ public final class ResourceName {
         public static final class Python {
 
             // Chroma
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String CHROMA_VECTOR_STORE =
                     "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore";
 
             // Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant, redis, ...)
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String MEM0_VECTOR_STORE =
                     "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore";
 
@@ -311,6 +355,7 @@ public final class ResourceName {
     }
 
     // ==================== ModelRouter ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class ModelRouter {
 
         /**
@@ -333,6 +378,7 @@ public final class ResourceName {
     }
 
     // ==================== MediaModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class MediaModel {
         /** Python implementations of MediaModel and MediaModelConnection. */
         public static final class Python {
@@ -364,6 +410,7 @@ public final class ResourceName {
     }
 
     // ==================== RerankModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class RerankModel {
         /** Python implementations of RerankModel. */
         public static final class Python {

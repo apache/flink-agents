@@ -40,6 +40,7 @@ import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetup;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.PythonFunction;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
@@ -297,7 +298,7 @@ public class ToolResponseBridgeTest {
     }
 
     @Test
-    void javaChatModelReadsCustomPythonToolMetadata() throws Exception {
+    void javaChatModelResolvesHookedPythonFunctionAndCustomTool() throws Exception {
         AgentPlan plan =
                 mapper.readValue(
                         (String)
@@ -305,15 +306,27 @@ public class ToolResponseBridgeTest {
                                         "bridge.custom_tool_plan",
                                         OpenAICompletionsSetup.class.getName()),
                         AgentPlan.class);
-        try (ResourceCache cache = new ResourceCache(plan.getResourceProviders())) {
+        try (ResourceCache cache =
+                        new ResourceCache(
+                                plan.getResourceProviders(),
+                                plan.getHookBindings(),
+                                getClass().getClassLoader(),
+                                () -> null,
+                                plan.getConfig());
+                PythonResourceAdapterImpl adapter = pythonAdapter(cache)) {
+            PythonMCPResourceDiscovery.discoverPythonMCPResources(
+                    plan.getResourceProviders(), adapter, cache);
             cache.put(
                     "connection",
                     ResourceType.CHAT_MODEL_CONNECTION,
                     new ChatModelDefaultsBridgeTest.ModelNameConnection());
             BaseChatModelSetup model =
                     (BaseChatModelSetup) cache.getResource("model", ResourceType.CHAT_MODEL);
-            assertThat(model.getTools()).extracting(Tool::getName).containsExactly("lookup");
+            assertThat(model.getTools())
+                    .extracting(Tool::getName)
+                    .containsExactly("lookup", "search");
             Tool tool = model.getTools().get(0);
+            assertThat(tool).isInstanceOf(PythonTool.class);
             assertThat(tool.getDescription()).isEqualTo("Look up an item");
             assertThat(tool.getToolType()).isEqualTo(ToolType.REMOTE_FUNCTION);
             assertThat(
@@ -323,6 +336,9 @@ public class ToolResponseBridgeTest {
                     .isEqualTo("string");
             assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("query", "flink"))))
                     .isInstanceOf(UnsupportedOperationException.class);
+            Tool search = model.getTools().get(1);
+            assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
+                    .isEqualTo("Found flink-hooked");
         }
     }
 

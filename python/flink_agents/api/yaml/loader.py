@@ -36,6 +36,7 @@ from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
 )
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -44,8 +45,10 @@ from flink_agents.api.resource import (
     check_model_name_collision,
 )
 from flink_agents.api.skills import Skills, SkillSourceSpec
+from flink_agents.api.stability import internal
 from flink_agents.api.subagent import InternalSubagentResourceDescriptorBuilder
 from flink_agents.api.tools.function_tool import FunctionTool
+from flink_agents.api.yaml import Language
 from flink_agents.api.yaml.aliases import (
     resolve_clazz,
     resolve_event_type,
@@ -54,7 +57,7 @@ from flink_agents.api.yaml.specs import (
     ActionSpec,
     AgentSpec,
     DescriptorSpec,
-    Language,
+    HookSpec,
     PromptSpec,
     SkillsSpec,
     SubagentSpec,
@@ -79,6 +82,7 @@ _DESCRIPTOR_TYPES: Dict[str, ResourceType] = {
 }
 
 
+@internal
 def resolve_function(
     *,
     name: str,
@@ -133,9 +137,32 @@ def resolve_function(
     return PythonFunction(module=left, qualname=right)
 
 
+class _DocumentLoader(yaml.SafeLoader):
+    """Read scalars the way the Java YAML loader does.
+
+    PyYAML follows YAML 1.1 and turns plain scalars such as ``2024-02-01`` into
+    dates and ``12:30`` into the base-60 integer 750. Jackson keeps both as
+    strings, so the same document gives Java and Python resources the same values.
+    """
+
+
+def _construct_plain_string(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> str:
+    return loader.construct_scalar(node)
+
+
+def _construct_int(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> int | str:
+    if ":" in node.value:
+        return loader.construct_scalar(node)
+    return loader.construct_yaml_int(node)
+
+
+_DocumentLoader.add_constructor("tag:yaml.org,2002:timestamp", _construct_plain_string)
+_DocumentLoader.add_constructor("tag:yaml.org,2002:int", _construct_int)
+
+
 def _load_document(path: Path | str) -> YamlAgentsDocument:
     text = Path(path).read_text()
-    raw = yaml.load(text, Loader=yaml.SafeLoader)
+    raw = yaml.load(text, Loader=_DocumentLoader)
     if raw is None:
         msg = f"YAML file {path} is empty"
         raise ValueError(msg)
@@ -156,6 +183,7 @@ def _build_descriptor(
             ResourceType.EMBEDDING_MODEL,
             ResourceType.EMBEDDING_MODEL_CONNECTION,
             ResourceType.VECTOR_STORE,
+            ResourceType.MCP_SERVER,
         }:
             msg = f"type='java' is not supported for {resource_type.value}"
             raise ValueError(msg)
@@ -272,6 +300,20 @@ def _build_skills(spec: SkillsSpec) -> Skills:
     return Skills(sources=sources)
 
 
+def _build_hook(hook: HookSpec) -> Hook:
+    function = resolve_function(
+        name=hook.name,
+        function=hook.function,
+        language=hook.type,
+        parameter_types=(
+            hook.parameter_types or ["org.apache.flink.agents.api.hooks.HookContext"]
+        )
+        if hook.type == "java"
+        else None,
+    )
+    return Hook(func=function)
+
+
 def _build_agent(agent_spec: AgentSpec) -> Agent:
     agent = Agent()
     for attr in _DESCRIPTOR_TYPES:
@@ -283,6 +325,21 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
             ResourceType.TOOL,
             _build_tool(tool_spec),
         )
+        target = HookTarget.tools([tool_spec.name])
+        agent.add_hooks(
+            target, hook_point=ToolHookPoint.PRE_CALL, hooks=tool_spec.pre_hooks
+        )
+        agent.add_hooks(
+            target, hook_point=ToolHookPoint.POST_CALL, hooks=tool_spec.post_hooks
+        )
+    for binding in agent_spec.hook_bindings:
+        agent.add_hooks(
+            binding.target.to_hook_target(),
+            hook_point=binding.hook_point,
+            hooks=binding.hooks,
+        )
+    for hook in agent_spec.hooks:
+        agent.add_resource(hook.name, ResourceType.HOOK, _build_hook(hook))
     for prompt_spec in agent_spec.prompts:
         agent.add_resource(
             prompt_spec.name, ResourceType.PROMPT, _build_prompt(prompt_spec)
@@ -291,10 +348,6 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
         agent.add_resource(
             skills_spec.name, ResourceType.SKILLS, _build_skills(skills_spec)
         )
-    for action in agent_spec.actions:
-        if isinstance(action, str):
-            continue  # shared-action references handled by caller
-        _add_action_to_agent(agent, action)
     return agent
 
 
@@ -365,6 +418,11 @@ def _build_in_file_state(
             shared_resources[resource_type][spec.name] = _build_descriptor(
                 spec, resource_type
             )
+    for hook in doc.hooks:
+        if hook.name in shared_resources[ResourceType.HOOK]:
+            msg = f"Duplicate shared hook name {hook.name!r} in {path}"
+            raise ValueError(msg)
+        shared_resources[ResourceType.HOOK][hook.name] = _build_hook(hook)
     for tool_spec in doc.tools:
         if tool_spec.name in shared_resources[ResourceType.TOOL]:
             msg = f"Duplicate shared tool name {tool_spec.name!r} in {path}"
@@ -395,6 +453,7 @@ def _build_in_file_state(
     return agents, shared_resources, shared_actions, agent_specs, doc
 
 
+@internal
 def build_agents(
     path: Path | str,
 ) -> Tuple[Dict[str, Agent], Dict[ResourceType, Dict[str, Any]], Dict[str, ActionSpec]]:
@@ -408,23 +467,25 @@ def build_agents(
     This function only handles in-file structure. It does NOT enforce
     cross-file duplicate detection — that's the caller's job.
     """
-    agents, shared_resources, shared_actions, _, _ = _build_in_file_state(path)
+    agents, shared_resources, shared_actions, specs, _ = _build_in_file_state(path)
+    _register_actions(agents, specs, path)
     return agents, shared_resources, shared_actions
 
 
-def _resolve_shared_action_refs(
-    agents: Dict[str, "Agent"],
+def _register_actions(
+    agents: Dict[str, Agent],
     agent_specs: Dict[str, AgentSpec],
-    shared_actions: Dict[str, ActionSpec],
-    path: "Path | str",
+    path: Path | str,
+    shared_actions: Dict[str, ActionSpec] | None = None,
 ) -> None:
-    """For each agent, replace any string action reference with a copy of
-    the shared action.
-    """
+    """Register in YAML order, skipping shared references for build_agents."""
     for agent_name, agent in agents.items():
         spec = agent_specs[agent_name]
         for item in spec.actions:
             if not isinstance(item, str):
+                _add_action_to_agent(agent, item)
+                continue
+            if shared_actions is None:
                 continue
             if item not in shared_actions:
                 msg = (
@@ -433,10 +494,10 @@ def _resolve_shared_action_refs(
                     "name is defined at the file level."
                 )
                 raise ValueError(msg)
-            shared = shared_actions[item]
-            _add_action_to_agent(agent, shared)
+            _add_action_to_agent(agent, shared_actions[item])
 
 
+@internal
 def load_yaml(
     env: "AgentsExecutionEnvironment",
     paths: Path | str | List[Path | str],
@@ -475,8 +536,7 @@ def load_yaml(
                 check_model_name_collision(name, resource_type, env.resources)
                 check_model_name_collision(name, resource_type, shared_resources)
 
-        # Resolve string action refs (raises ValueError on unknown ref).
-        _resolve_shared_action_refs(agents, agent_specs, shared_actions, path)
+        _register_actions(agents, agent_specs, path, shared_actions)
 
         # Commit: write resources then agents to env.
         for resource_type, name_to_resource in shared_resources.items():

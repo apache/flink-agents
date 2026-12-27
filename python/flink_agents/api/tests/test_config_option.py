@@ -21,7 +21,32 @@ from enum import Enum, IntEnum
 
 import pytest
 
-from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
+from flink_agents.api.configuration import (
+    AllowedValues,
+    ConfigOption,
+    NonBlank,
+    NumericRange,
+)
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+
+
+def test_non_blank_checks_strings_without_trimming() -> None:
+    class Options(ResourceConfiguration):
+        NAME = ResourceOption("name", str, constraint=NonBlank())
+
+    for raw, expected in [(None, None), ("42", "42"), ("  value  ", "  value  ")]:
+        assert Options.from_arguments({"name": raw}).get(Options.NAME) == expected
+    for blank in ("", " ", "\t\n", "\u00a0\u0085\u2007\u202f\u3000"):
+        with pytest.raises(ValueError, match="name: value must not be blank"):
+            Options.from_arguments({"name": blank})
+
+
+def test_non_blank_rejects_invalid_declarations() -> None:
+    with pytest.raises(ValueError, match="count: NonBlank requires a string option"):
+        ConfigOption("count", int, constraint=NonBlank())
+    with pytest.raises(ValueError, match="name: value must not be blank"):
+        ConfigOption("name", str, " ", constraint=NonBlank())
 
 
 def test_constructor_checks_defaults_without_dispatching_to_subclass(
@@ -96,9 +121,9 @@ def test_allowed_values_are_copied_and_checked() -> None:
     option = ConfigOption("mode", str, "safe", constraint=AllowedValues(choices))
     choices.clear()
     assert option.get_constraint().values == ("fast", "safe")
-    with pytest.raises(ValueError, match="allowed values"):
+    with pytest.raises(ValueError, match="expected one of \\[fast, safe\\]"):
         option.validate("unknown")
-    with pytest.raises(ValueError, match="allowed values"):
+    with pytest.raises(ValueError, match="expected one of \\[safe\\]"):
         ConfigOption("mode", str, "unknown", constraint=AllowedValues(["safe"]))
 
 
@@ -131,7 +156,9 @@ def test_closed_range_with_equal_bounds() -> None:
 def test_allowed_values_declarations() -> None:
     with pytest.raises(ValueError, match="nonempty"):
         AllowedValues([])
-    with pytest.raises(TypeError, match="expected AllowedValues or NumericRange"):
+    with pytest.raises(
+        TypeError, match="expected AllowedValues, NumericRange or NonBlank"
+    ):
         ConfigOption(
             "mode", int, constraint=[AllowedValues([1]), NumericRange.closed(1, 2)]
         )
@@ -161,7 +188,7 @@ def test_enum_choices_require_exact_types() -> None:
         option = ConfigOption(
             "key", type(primitive), constraint=AllowedValues([primitive])
         )
-        with pytest.raises(ValueError, match="allowed values"):
+        with pytest.raises(ValueError, match="expected one of"):
             option.validate(enum)
     with pytest.raises(ValueError, match="same type"):
         AllowedValues([Code.OK, OtherCode.OK])

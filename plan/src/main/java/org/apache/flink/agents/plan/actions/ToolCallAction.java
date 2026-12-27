@@ -45,6 +45,7 @@ import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
@@ -102,7 +103,8 @@ public class ToolCallAction {
 
         ctx.sendEvent(
                 new ToolResponseEvent(toolRequest.getId(), responses, success, error)
-                        .withUserContext(toolRequest.getUserContext()));
+                        .withUserContext(toolRequest.getUserContext())
+                        .withChatRequestId(toolRequest.getChatRequestId()));
     }
 
     @SuppressWarnings("unchecked")
@@ -114,10 +116,15 @@ public class ToolCallAction {
             Map<String, ToolResponse> responses)
             throws Exception {
         List<ToolCallExecution> executions = new ArrayList<>();
-        BaseChatModelSetup model =
-                (BaseChatModelSetup)
-                        ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
-        Set<String> allowedToolNames = new HashSet<>(model.getToolNames());
+        Set<String> allowedToolNames = null;
+        if (toolRequest.getModel() != null) {
+            BaseChatModelSetup model =
+                    (BaseChatModelSetup)
+                            ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
+            allowedToolNames = new HashSet<>(model.getToolNames());
+        } else if (toolRequest.getChatRequestId() != null) {
+            throw new IllegalArgumentException("A chat tool request requires a model.");
+        }
         for (ToolCallBlock toolCall : toolRequest.getToolCalls()) {
             String id = toolCall.getCallId();
             String name = toolCall.getName();
@@ -126,7 +133,7 @@ public class ToolCallAction {
 
             Tool tool = null;
             Exception preparationError = null;
-            boolean enabled = allowedToolNames.contains(name);
+            boolean enabled = allowedToolNames == null || allowedToolNames.contains(name);
             if (!enabled) {
                 preparationError =
                         new IllegalArgumentException(
@@ -539,6 +546,7 @@ public class ToolCallAction {
         if (toolType != null) {
             metadata.put(ToolExecutionMetadataKeys.TOOL_TYPE, toolType.getValue());
         }
+        if (tool instanceof HookedTool) tool = ((HookedTool) tool).getDelegate();
         if (tool instanceof ToolExecutionMetadataProvider) {
             Map<String, Object> extra;
             try {
@@ -567,6 +575,7 @@ public class ToolCallAction {
     private static Map<String, Object> resolveInjectedArguments(Tool tool, RunnerContext ctx)
             throws Exception {
         Map<String, Object> result = new HashMap<>();
+        if (tool instanceof HookedTool) tool = ((HookedTool) tool).getDelegate();
         if (!(tool instanceof FunctionTool)) {
             return result;
         }
@@ -584,7 +593,7 @@ public class ToolCallAction {
         ToolParameterSource source = injection.getSource();
         switch (source) {
             case CONFIG:
-                Object value = ctx.getConfig().get(new ConfigOption<>(key, Object.class, null));
+                Object value = ctx.getConfig().get(ConfigOption.builder(key, Object.class).build());
                 if (value == null) {
                     throw new IllegalArgumentException(
                             "Missing config for injected tool parameter: " + key);

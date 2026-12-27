@@ -22,6 +22,10 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 
@@ -46,34 +50,37 @@ import java.util.stream.Collectors;
  *   <li>{@link #fromPackage(String, String)} for resources in installed Python packages
  * </ul>
  *
+ * <p>{@link #combine(Skills...)} joins sources built by different factory methods into one
+ * resource.
+ *
  * <p>Cross-language sources are resolved through the runtime bridge during execution. Declaring a
  * Python package source requires an embedded Python runtime on the task.
  *
  * <p>Multiple {@code @Skills} declarations on the same agent are merged at plan-build time;
  * duplicate {@link SkillSourceSpec} entries (same {@code scheme} and {@code params}) are collapsed.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @JsonIgnoreProperties(
         ignoreUnknown = true,
-        value = {"metricGroup", "resourceType"})
+        value = {"metricGroup"})
 public class Skills extends SerializableResource {
 
     /** Reserved resource name under which AgentPlan registers the merged Skills config. */
-    public static final String SKILLS_CONFIG = "_skills_config";
+    @Internal public static final String SKILLS_CONFIG = "_skills_config";
 
     /** Reserved name of the built-in skill loader tool. */
-    public static final String LOAD_SKILL_TOOL = "load_skill";
-
-    /** Reserved name of the built-in bash tool used to execute skill scripts. */
-    public static final String BASH_TOOL = "bash";
+    @Internal public static final String LOAD_SKILL_TOOL = "load_skill";
 
     private final List<SkillSourceSpec> sources;
 
     /** Required by Jackson. */
+    @Internal
     public Skills() {
         this.sources = Collections.emptyList();
     }
 
     @JsonCreator
+    @Internal
     public Skills(@JsonProperty("sources") List<SkillSourceSpec> sources) {
         this.sources = sources == null ? Collections.emptyList() : List.copyOf(sources);
     }
@@ -179,7 +186,20 @@ public class Skills extends SerializableResource {
                                 "package", Map.of("package", packageName, "resource", resource))));
     }
 
+    /**
+     * Combine the sources of several {@link Skills} resources into one, in argument order. Use this
+     * to declare sources of different kinds, such as a local directory and a URL, as one value.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static Skills combine(Skills... skills) {
+        return new Skills(
+                Arrays.stream(skills)
+                        .flatMap(s -> s.getSources().stream())
+                        .collect(Collectors.toList()));
+    }
+
     @JsonProperty("sources")
+    @Internal
     public List<SkillSourceSpec> getSources() {
         return sources;
     }

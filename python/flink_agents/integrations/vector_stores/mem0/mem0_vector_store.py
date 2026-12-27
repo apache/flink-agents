@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import uuid
 from functools import partial
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, List
 
 # ``VectorStoreBase`` annotates the pydantic ``_stores`` PrivateAttr, so it
 # must be imported at runtime (TC002 would move it into type-checking).
@@ -27,7 +27,13 @@ from mem0.vector_stores.base import VectorStoreBase  # noqa: TC002
 from pydantic import Field, PrivateAttr
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NonBlank
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStoreConfiguration,
     CollectionManageableVectorStore,
     Document,
     _finite_score,
@@ -52,6 +58,34 @@ if TYPE_CHECKING:
         filters: dict[str, Any] | None
 
 
+@experimental(since=V1_0_0)
+class Mem0VectorStoreConfiguration(BaseVectorStoreConfiguration):
+    """Options for the Mem0 vector store and its native provider."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.VectorStore.MEM0_VECTOR_STORE
+
+    PROVIDER: ClassVar[ResourceOption[str]] = ResourceOption(
+        "provider",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Mem0 vector store provider name (e.g. 'chroma', 'qdrant', 'pgvector').",
+    )
+    PROVIDER_CONFIG: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "provider_config",
+        dict,
+        default={},
+        description="Provider-specific config dict passed to Mem0's VectorStoreFactory.",
+    )
+    COLLECTION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "collection",
+        str,
+        default="flink_agents_mem0_vs",
+        constraint=NonBlank(),
+        description="Default collection used when a caller does not specify one.",
+    )
+
+
 class Mem0VectorStore(CollectionManageableVectorStore):
     """flink-agents ``CollectionManageableVectorStore`` backed by Mem0's native stores.
 
@@ -70,19 +104,20 @@ class Mem0VectorStore(CollectionManageableVectorStore):
     which every Mem0 backend is guaranteed to honour.
     """
 
-    provider: str = Field(
-        description="Mem0 vector store provider name (e.g. 'chroma', 'qdrant', 'pgvector').",
-    )
+    _store_configuration = Mem0VectorStoreConfiguration
+
+    provider: str
     provider_config: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Provider-specific config dict passed to Mem0's VectorStoreFactory.",
+        default_factory=_store_configuration.PROVIDER_CONFIG.get_default_value,
     )
-    collection: str = Field(
-        default="flink_agents_mem0_vs",
-        description="Default collection used when a caller does not specify one.",
-    )
+    collection: str = _store_configuration.COLLECTION.get_default_value()
 
     _stores: Dict[str, VectorStoreBase] = PrivateAttr(default_factory=dict)
+
+    @property
+    @override
+    def default_collection(self) -> str:
+        return self.collection
 
     @property
     @override

@@ -125,12 +125,19 @@ def create_default_setup(provider: str, explicit_null: bool) -> BaseEmbeddingMod
     )
 
 
+def wrap_java_setup(
+    resource: Any, adapter: Any, **options: Any
+) -> JavaEmbeddingModelSetup:
+    """Wrap a real Java provider setup for calls from the Python interpreter."""
+    return JavaEmbeddingModelSetup(
+        resource, JavaResourceAdapterImpl(adapter), connection="conn", **options
+    )
+
+
 def check_java_setup_default(resource: Any, adapter: Any) -> bool:
     """Omitted and null declarations preserve the native Java setup's model."""
     for options in ({}, {"model": None}):
-        setup = JavaEmbeddingModelSetup(
-            resource, JavaResourceAdapterImpl(adapter), connection="conn", **options
-        )
+        setup = wrap_java_setup(resource, adapter, **options)
         assert setup.model == "nomic-embed-text"
         assert setup.embed("text").embeddings == [float(len("nomic-embed-text"))]
         assert setup.embed("text", model="override").embeddings == [8.0]

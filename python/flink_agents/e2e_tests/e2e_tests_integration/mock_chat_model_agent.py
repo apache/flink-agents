@@ -144,6 +144,25 @@ class MockChatModelConnection(BaseChatModelConnection):
         return ChatResult(message=ChatMessage.assistant(content))
 
 
+class RowOutputConnection(BaseChatModelConnection):
+    """Return a decimal and an instant that would lose precision in a float or datetime."""
+
+    def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        tools: List | None = None,
+        output_schema: OutputSchema | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Return a fixed JSON response for the prompt-based Row schema."""
+        self._reject_unsupported_output_schema(output_schema)
+        return ChatResult(
+            message=ChatMessage.assistant(
+                '{"price":12345678901234567890.123400,"time":"1969-12-31T23:59:59.123456789Z"}'
+            )
+        )
+
+
 class MockChatModel(BaseChatModelSetup):
     """Mock chat model setup integrating prompt and tool."""
 

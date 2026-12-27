@@ -66,45 +66,14 @@ def resolve_openai_credentials(
     3. openai module
     4. default
     """
-    # resolve from param or env
-    api_key = _get_from_param_or_env("api_key", api_key, "OPENAI_API_KEY", "")
-    api_base_url = _get_from_param_or_env(
-        "api_base_url", api_base_url, "OPENAI_API_BASE_URL", ""
-    )
-
-    # resolve from openai module or default
-    final_api_key = api_key or openai.api_key or ""
-    final_api_base_url = api_base_url or openai.base_url or DEFAULT_OPENAI_API_BASE_URL
-
-    return final_api_key, str(final_api_base_url)
-
-
-def _get_from_param_or_env(
-    param_name: str,
-    value_from_args: str | None = None,
-    env_var_name: str | None = None,
-    default_value: str | None = None,
-) -> str:
-    """Get a value from a param or an environment variable.
-
-    The order of precedence is:
-    1. param
-    2. env
-    3. default
-    """
-    if value_from_args is not None:
-        return value_from_args
-    elif env_var_name and env_var_name in os.environ and os.environ[env_var_name]:
-        return os.environ[env_var_name]
-    elif default_value is not None:
-        return default_value
-    else:
-        msg = (
-            f"Did not find {param_name}, please add an environment variable"
-            f" `{env_var_name}` which contains it, or pass"
-            f"  `{param_name}` as a named parameter."
+    if api_key is None:
+        api_key = os.getenv("OPENAI_API_KEY") or openai.api_key or ""
+    if api_base_url is None:
+        # The SDK may expose its default URL as an httpx.URL.
+        api_base_url = os.getenv("OPENAI_API_BASE_URL") or str(
+            openai.base_url or DEFAULT_OPENAI_API_BASE_URL
         )
-        raise ValueError(msg)
+    return api_key, api_base_url
 
 
 def _convert_to_openai_tool_call(

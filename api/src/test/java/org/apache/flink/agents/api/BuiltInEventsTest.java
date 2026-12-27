@@ -46,6 +46,7 @@ import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
@@ -574,7 +575,11 @@ class BuiltInEventsTest {
                         "status",
                         ChatResponseEvent.FAILED,
                         "error",
-                        "boom"));
+                        "boom",
+                        "retry_count",
+                        0,
+                        "total_retry_wait_ms",
+                        0L));
         byType.put(
                 DecisionRequestEvent.EVENT_TYPE,
                 attrs(
@@ -594,7 +599,11 @@ class BuiltInEventsTest {
                         "status",
                         DecisionResponseEvent.FAILED,
                         "error",
-                        "boom"));
+                        "boom",
+                        "retry_count",
+                        0,
+                        "total_retry_wait_ms",
+                        0L));
         byType.put(
                 ToolRequestEvent.EVENT_TYPE, attrs("model", "test-model", "tool_calls", List.of()));
         byType.put(
@@ -616,6 +625,40 @@ class BuiltInEventsTest {
         byType.put(LongTermSearchEvent.EVENT_TYPE, memoryAttrs());
         byType.put(LongTermUpdateEvent.EVENT_TYPE, memoryAttrs());
         return byType;
+    }
+
+    static Stream<Arguments> constructorDefaults() {
+        return Stream.of(
+                Arguments.of(ContextRetrievalRequestEvent.EVENT_TYPE, "max_results"),
+                Arguments.of(ChatResponseEvent.EVENT_TYPE, "retry_count"),
+                Arguments.of(ChatResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+                Arguments.of(DecisionResponseEvent.EVENT_TYPE, "retry_count"),
+                Arguments.of(DecisionResponseEvent.EVENT_TYPE, "total_retry_wait_ms"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("constructorDefaults")
+    void fromJsonRequiresConstructorDefaults(String type, String field) throws Exception {
+        Map<String, Object> attributes = validAttributesByType().get(type);
+        attributes.remove(field);
+        String json = eventJson(type, attributes);
+
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(type)
+                .cause()
+                .hasMessageContaining("Missing required attribute '" + field + "'");
+    }
+
+    @Test
+    void toolResponseOmitsTimestampAndRejectsItOnRestore() {
+        ToolResponseEvent response =
+                new ToolResponseEvent(REQUEST_ID, Map.of(), Map.of(), Map.of());
+        assertThat(response.getAttributes()).doesNotContainKey("timestamp");
+        response.setAttr("timestamp", 123L);
+        assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown attribute 'timestamp'");
     }
 
     static Stream<String> builtInEventTypes() {
@@ -773,16 +816,87 @@ class BuiltInEventsTest {
                 .hasMessageContaining("Malformed built-in event of type '_tool_request_event'");
     }
 
-    @Test
-    void fromJsonRejectsToolResponseWithNonUuidRequestId() {
+    private static Stream<String> eventsWithRequestId() {
+        return validAttributesByType().entrySet().stream()
+                .filter(entry -> entry.getValue().containsKey("request_id"))
+                .map(Map.Entry::getKey);
+    }
+
+    @ParameterizedTest
+    @MethodSource("eventsWithRequestId")
+    void fromJsonRejectsNonCanonicalRequestId(String type) throws Exception {
+        Map<String, Object> attributes = validAttributesByType().get(type);
+        attributes.put("request_id", "1-2-3-4-5");
+        String json = eventJson(type, attributes);
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(type)
+                .cause()
+                .hasMessageContaining("request_id")
+                .hasMessageContaining("canonical UUID");
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedChatRequestIds")
+    void fromJsonRejectsToolEventsWithMalformedChatRequestId(String type, String attributes) {
         assertThatThrownBy(
                         () ->
                                 Event.fromJson(
-                                        "{\"type\":\"_tool_response_event\",\"attributes\":"
-                                                + "{\"request_id\":\"not-a-uuid\","
-                                                + "\"responses\":{}}}"))
+                                        "{\"type\":\""
+                                                + type
+                                                + "\",\"attributes\":{"
+                                                + attributes
+                                                + "}}"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'");
+                .hasMessageContaining("Malformed built-in event of type '" + type + "'")
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .rootCause()
+                .hasMessageContaining("chat_request_id");
+    }
+
+    private static Stream<Arguments> malformedChatRequestIds() {
+        Stream.Builder<Arguments> cases = Stream.builder();
+        for (String value :
+                List.of(
+                        "\"bad\"",
+                        "\"\"",
+                        "5",
+                        "\"1-2-3-4-5\"",
+                        "\"0123456789abcdef0123456789abcdef\"")) {
+            cases.add(
+                    Arguments.of(
+                            "_tool_request_event",
+                            "\"model\":\"m\",\"tool_calls\":[],\"chat_request_id\":" + value));
+            cases.add(
+                    Arguments.of(
+                            "_tool_response_event",
+                            "\"request_id\":\""
+                                    + UUID.randomUUID()
+                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + value));
+        }
+        return cases.build();
+    }
+
+    @Test
+    void fromJsonOmitsNullModelAndChatRequestId() throws Exception {
+        ToolRequestEvent request =
+                (ToolRequestEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_request_event\",\"attributes\":"
+                                        + "{\"model\":null,\"tool_calls\":[],"
+                                        + "\"chat_request_id\":null}}");
+        ToolResponseEvent response =
+                (ToolResponseEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_response_event\",\"attributes\":"
+                                        + "{\"request_id\":\""
+                                        + UUID.randomUUID()
+                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");
+        assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
     }
 
     @Test

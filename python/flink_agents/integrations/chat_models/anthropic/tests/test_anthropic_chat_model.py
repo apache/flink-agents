@@ -26,13 +26,11 @@ import pytest
 from flink_agents.api.chat_message import (
     ChatMessage,
     ImageBlock,
-    MessageRole,
     TextBlock,
     ToolResultBlock,
 )
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import (
     DEFAULT_ANTHROPIC_MODEL,
     AnthropicChatModelConnection,
@@ -51,23 +49,20 @@ api_key = os.environ.get("TEST_API_KEY")
 def test_anthropic_chat_model() -> None:
     connection = AnthropicChatModelConnection(api_key=api_key)
 
-    def get_resource(name: str, type: ResourceType) -> Resource:
-        if type == ResourceType.CHAT_MODEL_CONNECTION:
-            return connection
-        else:
-            return get_resource(name, ResourceType.TOOL)
-
     mock_ctx = MagicMock(spec=ResourceContext)
-    mock_ctx.get_resource = get_resource
+    mock_ctx.get_resource.return_value = connection
 
     chat_model = AnthropicChatModelSetup(
         model=test_model,
         connection="anthropic_server",
         resource_context=mock_ctx,
     )
-    response = chat_model.chat([ChatMessage.of(MessageRole.USER, "Hello!")])
-    assert response is not None
-    assert str(response).strip() != ""
+    chat_model.open()
+    try:
+        response = chat_model.chat([ChatMessage.user("Hello!")])
+        assert response.text.strip()
+    finally:
+        connection.close()
 
 
 def add(a: int, b: int) -> int:
@@ -96,7 +91,7 @@ def test_anthropic_chat_with_tools() -> None:
         if type == ResourceType.CHAT_MODEL_CONNECTION:
             return connection
         else:
-            return Tool.from_callable(func=add)
+            return FunctionTool(func=PythonFunction.from_callable(add))
 
     mock_ctx = MagicMock(spec=ResourceContext)
     mock_ctx.get_resource = get_resource
@@ -105,9 +100,15 @@ def test_anthropic_chat_with_tools() -> None:
         model=test_model,
         connection="anthropic_server",
         tools=["add"],
+        strict_tools=True,
+        additional_kwargs={"tool_choice": {"type": "tool", "name": "add"}},
         resource_context=mock_ctx,
     )
-    response = chat_model.chat([ChatMessage.of(MessageRole.USER, "What is 1 + 1?")])
+    chat_model.open()
+    try:
+        response = chat_model.chat([ChatMessage.user("What is 1 + 1?")])
+    finally:
+        connection.close()
     tool_calls = response.tool_calls
     assert len(tool_calls) == 1
     tool_call = tool_calls[0]

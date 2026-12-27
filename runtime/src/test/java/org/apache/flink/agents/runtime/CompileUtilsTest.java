@@ -20,8 +20,8 @@ package org.apache.flink.agents.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -76,9 +76,7 @@ public class CompileUtilsTest {
 
     @BeforeAll
     static void setup() {
-        TEST_AGENT_PLAN
-                .getConfig()
-                .set(AgentConfigOptions.TRACE_LOG_TARGETS, Collections.emptyList());
+        TEST_AGENT_PLAN.getConfig().set(TraceLogOptions.TARGETS, Collections.emptyList());
         testSequence = getTestSequence();
         testSequence.sort(Long::compareTo);
     }
@@ -359,7 +357,7 @@ public class CompileUtilsTest {
         // These variants specifically exercise the serial and lock-based parallel engines.
         assumeFalse(ContinuationActionExecutor.isContinuationSupported());
         plan.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallel);
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, Collections.emptyList());
+        plan.getConfig().set(TraceLogOptions.TARGETS, Collections.emptyList());
         return plan;
     }
 

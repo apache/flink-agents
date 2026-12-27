@@ -20,6 +20,10 @@ package org.apache.flink.agents.api.utils;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -34,6 +38,31 @@ class StringValidationUtilsTest {
             assertThatThrownBy(() -> StringValidationUtils.requireNonBlank(invalid, "model"))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("'model' must be a non-blank string.");
+        }
+    }
+
+    @Test
+    void requireNonBlankStringsPreservesOrderAndCopiesTheInput() {
+        List<String> names = new ArrayList<>(List.of("b", " a ", "b"));
+        List<String> copy = StringValidationUtils.requireNonBlankStrings(names, "names");
+        names.clear();
+        assertThat(copy).containsExactly("b", " a ", "b");
+        assertThatThrownBy(() -> copy.add("c")).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(StringValidationUtils.requireNonBlankStrings(List.of(), "names")).isEmpty();
+    }
+
+    @Test
+    void requireNonBlankStringsRejectsMissingListsAndInvalidElements() {
+        assertThatThrownBy(() -> StringValidationUtils.requireNonBlankStrings(null, "names"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("names");
+        for (String invalid : new String[] {null, " "}) {
+            assertThatThrownBy(
+                            () ->
+                                    StringValidationUtils.requireNonBlankStrings(
+                                            Collections.singletonList(invalid), "names"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("names");
         }
     }
 

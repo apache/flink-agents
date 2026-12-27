@@ -21,15 +21,18 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Collections;
 import java.util.List;
 
 /** Top-level YAML document. */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class YamlAgentsDocument {
     private final List<AgentSpec> agents;
     private final List<PromptSpec> prompts;
+    private final List<HookSpec> hooks;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<ActionSpec> actions;
@@ -52,6 +55,7 @@ public final class YamlAgentsDocument {
     public YamlAgentsDocument(
             @JsonProperty("agents") List<AgentSpec> agents,
             @JsonProperty("prompts") List<PromptSpec> prompts,
+            @JsonProperty("hooks") List<HookSpec> hooks,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<ActionSpec> actions,
@@ -73,7 +77,16 @@ public final class YamlAgentsDocument {
             @JsonProperty("subagents") List<DescriptorSpec> subagents) {
         this.agents = orEmpty(agents);
         this.prompts = orEmpty(prompts);
+        this.hooks = orEmpty(hooks);
         this.tools = orEmpty(tools);
+        for (ToolSpec tool : this.tools) {
+            if (!tool.getPreHooks().isEmpty() || !tool.getPostHooks().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level tool '"
+                                + tool.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
         this.chatModelConnections = orEmpty(chatModelConnections);
@@ -102,6 +115,10 @@ public final class YamlAgentsDocument {
 
     public List<PromptSpec> getPrompts() {
         return prompts;
+    }
+
+    public List<HookSpec> getHooks() {
+        return hooks;
     }
 
     public List<ToolSpec> getTools() {

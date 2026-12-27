@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.chat.messages.MediaBlock;
 
 import javax.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,11 +48,12 @@ public final class VideoGenerationRequest {
             List<? extends MediaBlock> media,
             Map<String, Object> modelParameters) {
         this.prompt = prompt == null ? "" : prompt;
-        this.media = media == null ? List.of() : List.copyOf(media);
+        // Kryo restores collections by adding entries, so the fields must stay mutable.
+        this.media = media == null ? new ArrayList<>() : new ArrayList<>(List.copyOf(media));
         this.modelParameters =
-                modelParameters == null || modelParameters.isEmpty()
-                        ? Map.of()
-                        : Collections.unmodifiableMap(new LinkedHashMap<>(modelParameters));
+                modelParameters == null
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(modelParameters);
     }
 
     public static VideoGenerationRequest of(String prompt) {
@@ -71,11 +73,11 @@ public final class VideoGenerationRequest {
     }
 
     public List<MediaBlock> getMedia() {
-        return media;
+        return Collections.unmodifiableList(media);
     }
 
     public Map<String, Object> getModelParameters() {
-        return modelParameters;
+        return Collections.unmodifiableMap(modelParameters);
     }
 
     @Override

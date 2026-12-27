@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -36,8 +37,9 @@ import java.util.List;
  * audio}, {@code video} or {@code document}), so a prompt can carry media next to its text.
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class PromptMessage {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = YamlMapper.create();
 
     private final MessageRole role;
     private final String content;
@@ -45,14 +47,14 @@ public final class PromptMessage {
 
     @JsonCreator
     public PromptMessage(
-            @JsonProperty("role") String role,
+            @JsonProperty(value = "role", defaultValue = "user") String role,
             @JsonProperty(value = "content", required = true) JsonNode content) {
         this.role = role == null ? MessageRole.USER : MessageRole.fromValue(role);
         if (content != null && content.isArray()) {
             this.content = null;
             this.blocks = parseBlocks(content);
-        } else if (content != null && content.isValueNode() && !content.isNull()) {
-            this.content = content.asText();
+        } else if (content != null && content.isTextual()) {
+            this.content = content.textValue();
             this.blocks = null;
         } else {
             throw new IllegalArgumentException(

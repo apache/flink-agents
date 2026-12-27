@@ -23,8 +23,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.tools.ToolResponse;
 
@@ -39,7 +41,7 @@ import java.util.UUID;
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
 
-    public static final String EVENT_TYPE = "_tool_response_event";
+    public static final String EVENT_TYPE = EventType.ToolResponseEvent;
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
@@ -47,8 +49,8 @@ public class ToolResponseEvent extends Event {
                     BuiltInAttribute.required("responses", Map.class),
                     BuiltInAttribute.optional("success", Map.class),
                     BuiltInAttribute.optional("error", Map.class),
-                    BuiltInAttribute.optional("timestamp", Number.class),
-                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
+                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
+                    BuiltInAttribute.optionalUuid(ChatRequestId.ATTRIBUTE));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -62,7 +64,6 @@ public class ToolResponseEvent extends Event {
         setAttr("responses", responses);
         setAttr("success", success);
         setAttr("error", error);
-        setAttr("timestamp", System.currentTimeMillis());
     }
 
     @JsonCreator
@@ -70,6 +71,7 @@ public class ToolResponseEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
+        ChatRequestId.restore(this);
     }
 
     /**
@@ -90,6 +92,13 @@ public class ToolResponseEvent extends Event {
     @Experimental(since = ApiVersions.V1_0_0)
     public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
+        return this;
+    }
+
+    /** Attaches the originating request's chat request ID. Set by the framework. */
+    @Internal
+    public ToolResponseEvent withChatRequestId(@Nullable UUID chatRequestId) {
+        ChatRequestId.set(this, chatRequestId);
         return this;
     }
 
@@ -120,11 +129,6 @@ public class ToolResponseEvent extends Event {
         return (Map<String, String>) getAttr("error");
     }
 
-    @JsonIgnore
-    public long getTimestamp() {
-        return ((Number) getAttr("timestamp")).longValue();
-    }
-
     /**
      * Returns the originating request's application-defined data, or {@code null} when it was
      * omitted.
@@ -136,6 +140,17 @@ public class ToolResponseEvent extends Event {
         return UserDefinedContext.get(this);
     }
 
+    /**
+     * Returns the ID of the {@link ChatRequestEvent} whose tool loop issued the originating
+     * request, or {@code null} when an application sent it directly.
+     */
+    @JsonIgnore
+    @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
+    public UUID getChatRequestId() {
+        return ChatRequestId.get(this);
+    }
+
     @Override
     public String toString() {
         return "ToolResponseEvent{"
@@ -145,8 +160,6 @@ public class ToolResponseEvent extends Event {
                 + getResponses()
                 + ", success="
                 + getAttr("success")
-                + ", timestamp="
-                + getAttr("timestamp")
                 + '}';
     }
 

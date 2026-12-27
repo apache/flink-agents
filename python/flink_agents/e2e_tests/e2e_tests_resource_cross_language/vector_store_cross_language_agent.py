@@ -17,6 +17,7 @@
 #################################################################################
 import os
 import time
+import uuid
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import (
@@ -45,7 +46,6 @@ from flink_agents.api.vector_stores.vector_store import (
     VectorStoreQueryMode,
 )
 
-TEST_COLLECTION = "test_collection"
 DEFAULT_COLLECTION = "my_documents"
 EMBEDDING_MODEL_RESOURCE = "embedding_model"
 VECTOR_STORE_RESOURCE = "vector_store"
@@ -145,7 +145,7 @@ class VectorStoreCrossLanguageAgent(Agent):
                 # Production should use the default BOUNDED consistency unless immediate
                 # read-after-write visibility is required.
                 consistency_level="STRONG",
-                metadata_index_keys=["category", "source"],
+                metadata_index_cast_types={"source": "VARCHAR"},
             )
 
         msg = f"Unsupported vector store backend: {backend}"
@@ -171,13 +171,11 @@ class VectorStoreCrossLanguageAgent(Agent):
             )
             backend = _vector_store_backend_from_resource(vector_store)
             stm.set("vector_store_backend", backend)
-            test_collection = os.environ.get(
-                "VECTOR_STORE_TEST_COLLECTION", TEST_COLLECTION
-            )
 
             print(f"[TEST][{backend}] Initializing vector store...")
 
             if isinstance(vector_store, CollectionManageableVectorStore):
+                test_collection = f"test_collection_{uuid.uuid4().hex}"
                 vector_store.create_collection_if_not_exists(
                     test_collection, metadata={"key1": "value1", "key2": "value2"}
                 )
@@ -202,7 +200,8 @@ class VectorStoreCrossLanguageAgent(Agent):
                     ),
                 ]
 
-                collection = vector_store.collection or DEFAULT_COLLECTION
+                collection = vector_store.default_collection
+                assert collection is not None
                 vector_store.create_collection_if_not_exists(collection)
                 vector_store.add(documents=documents)
 

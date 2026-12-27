@@ -71,6 +71,17 @@ def test_prompt_from_text_to_messages(text_prompt: LocalPrompt) -> None:
     ]
 
 
+def test_rejects_empty_message_templates() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        Prompt.from_messages([])
+    with pytest.raises(ValueError, match="at least 1"):
+        LocalPrompt.model_validate_json('{"template":[]}')
+
+
+def test_empty_text_template_is_valid() -> None:
+    assert Prompt.from_text("").format_string() == ""
+
+
 @pytest.fixture(scope="module")
 def messages_prompt() -> Prompt:
     template = [
@@ -265,3 +276,24 @@ def test_format_messages_without_variables() -> None:
     assert Prompt.from_text("hello").format_messages() == [
         ChatMessage.of(MessageRole.SYSTEM, "hello")
     ]
+
+
+def test_format_messages_keeps_text_block_metadata() -> None:
+    metadata = {"tag": "keep"}
+    prompt = Prompt.from_messages(
+        [
+            ChatMessage.user([TextBlock(text="Hello {name}", metadata=metadata)]),
+            ChatMessage.tool(
+                ToolResultBlock(
+                    call_id="call", blocks=[TextBlock(text="plain", metadata=metadata)]
+                )
+            ),
+        ]
+    )
+
+    user, tool = prompt.format_messages(
+        role=MessageRole.USER, variables={"name": "World"}
+    )
+
+    assert user.blocks[0] == TextBlock(text="Hello World", metadata=metadata)
+    assert tool.blocks[0].blocks[0].metadata == metadata

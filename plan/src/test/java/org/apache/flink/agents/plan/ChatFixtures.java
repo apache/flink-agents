@@ -25,7 +25,9 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
+import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 
 import java.util.ArrayList;
@@ -69,6 +71,18 @@ public final class ChatFixtures {
     public static ToolRequestEvent request(String model, List<Map<String, Object>> calls) {
         return new ToolRequestEvent(
                 model, calls.stream().map(ChatFixtures::call).collect(Collectors.toList()));
+    }
+
+    /** Answers a tool request with successful results, as the tool call action does. */
+    public static ToolResponseEvent toolResponse(
+            ToolRequestEvent request, Map<String, ToolResponse> responses) {
+        return new ToolResponseEvent(
+                        request.getId(),
+                        responses,
+                        responses.keySet().stream()
+                                .collect(Collectors.toMap(callId -> callId, callId -> true)),
+                        Map.of())
+                .withChatRequestId(request.getChatRequestId());
     }
 
     public static ChatResult response(String text) {

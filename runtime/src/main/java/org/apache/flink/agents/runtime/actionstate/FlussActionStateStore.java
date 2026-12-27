@@ -54,15 +54,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_DATABASE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE_BUCKETS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_BOOTSTRAP_SERVERS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_JAAS_CONFIG;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_MECHANISM;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_PASSWORD;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_USERNAME;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SECURITY_PROTOCOL;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_DATABASE;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_NUM_BUCKETS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_JAAS_CONFIG;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_MECHANISM;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_PASSWORD;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_USERNAME;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SECURITY_PROTOCOL;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_TABLE;
 import static org.apache.fluss.config.ConfigOptions.BOOTSTRAP_SERVERS;
 import static org.apache.fluss.config.ConfigOptions.CLIENT_SASL_JAAS_CONFIG;
 import static org.apache.fluss.config.ConfigOptions.CLIENT_SASL_JAAS_PASSWORD;
@@ -141,11 +141,11 @@ public class FlussActionStateStore implements ActionStateStore {
             AgentConfiguration agentConfiguration, ActionStateKeyEncoder keyEncoder) {
         this.keyEncoder = Preconditions.checkNotNull(keyEncoder, "keyEncoder cannot be null");
         this.agentConfiguration = agentConfiguration;
-        this.databaseName = agentConfiguration.get(FLUSS_ACTION_STATE_DATABASE);
+        this.databaseName = agentConfiguration.get(FLUSS_DATABASE);
         this.tableName =
                 Preconditions.checkNotNull(
-                        agentConfiguration.get(FLUSS_ACTION_STATE_TABLE),
-                        "flussActionStateTable must be explicitly configured");
+                        agentConfiguration.get(FLUSS_TABLE),
+                        "action-state-store.fluss.table must be explicitly configured");
         this.tablePath = TablePath.of(databaseName, tableName);
         this.actionStates = new ActionStateCache();
 
@@ -568,7 +568,7 @@ public class FlussActionStateStore implements ActionStateStore {
                                 .column(COL_NAME_AGENT_KEY, DataTypes.STRING())
                                 .build();
 
-                int buckets = agentConfiguration.get(FLUSS_ACTION_STATE_TABLE_BUCKETS);
+                int buckets = agentConfiguration.get(FLUSS_NUM_BUCKETS);
                 TableDescriptor descriptor =
                         TableDescriptor.builder()
                                 .schema(schema)

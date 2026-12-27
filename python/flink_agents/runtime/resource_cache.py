@@ -17,15 +17,20 @@
 #################################################################################
 from typing import Any, Dict
 
+from flink_agents.api.hooks import HookBinding
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
+from flink_agents.api.tools.tool import MCPServerNameProvider
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
+from flink_agents.plan.hook import Hook
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
+from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.resource_context import ResourceContextImpl
 from flink_agents.runtime.subagent_executor import SubagentExecutor
+from flink_agents.runtime.tool_hook_resolver import ToolHookResolver
 
 
 class ResourceCache:
@@ -44,6 +49,7 @@ class ResourceCache:
         resource_providers: Dict[ResourceType, Dict[str, ResourceProvider]],
         config: AgentConfiguration | None = None,
         parent: "ResourceCache | None" = None,
+        hook_bindings: list[HookBinding] | None = None,
     ) -> None:
         """Create a ResourceCache from the given resource providers and config.
 
@@ -56,6 +62,8 @@ class ResourceCache:
         parent : ResourceCache | None
             Fallback cache for resources not declared in this scope. Resources
             resolved there remain owned by that cache, including their lifecycle.
+        hook_bindings : list[HookBinding] | None
+            Hook bindings declared in this scope.
         """
         self._resource_providers = resource_providers or {}
         self._config = (
@@ -70,6 +78,7 @@ class ResourceCache:
         self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
         self._resource_context = ResourceContextImpl(self)
+        self._tool_hook_resolver = ToolHookResolver(self, hook_bindings or [])
 
     def get_java_resource_adapter(self) -> Any:
         """Return this operator's Java bridge, or None in a standalone Python runner."""
@@ -91,7 +100,11 @@ class ResourceCache:
         """Set Java resource adapter for Java resource providers."""
         from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
-        self._j_resource_adapter = JavaResourceAdapterImpl(j_resource_adapter)
+        self._j_resource_adapter = (
+            JavaResourceAdapterImpl(j_resource_adapter)
+            if j_resource_adapter is not None
+            else None
+        )
 
     def get_resource_providers(self, type: ResourceType) -> Dict[str, ResourceProvider]:
         """Return the providers declared for ``type``, keyed by resource name."""
@@ -102,7 +115,15 @@ class ResourceCache:
 
         Chat models and routers share a namespace: either local declaration
         shadows both types in parent scopes. Other resource types inherit by type.
+
+        Resources discovered from MCP servers, Python-owned or Java-owned, are
+        reported here once the operator start registers them, so this method
+        answers for them without opening anything.
         """
+        if type == ResourceType.TOOL and name.startswith(TOOL_NAME_PREFIX):
+            return self.has_resource(
+                name.removeprefix(TOOL_NAME_PREFIX), ResourceType.AGENT
+            )
         return self._has_local_resource(name, type) or (
             self._parent is not None
             and self._can_inherit_resource(name, type)
@@ -123,9 +144,42 @@ class ResourceCache:
 
     def put(self, name: str, type: ResourceType, resource: Resource) -> None:
         """Cache an already built resource, so ``close()`` releases it."""
+        self._initialize_hook(resource)
         self._cache.setdefault(type, {})[name] = resource
+        if type == ResourceType.TOOL:
+            self._tool_hook_resolver.invalidate(name)
+
+    def _local_mcp_server_for_tool(self, name: str) -> str | None:
+        tool = self._cache.get(ResourceType.TOOL, {}).get(name)
+        return tool.mcp_server_name if isinstance(tool, MCPServerNameProvider) else None
+
+    def _mcp_server_for_tool(self, name: str) -> str | None:
+        if self._parent is not None and not self._has_local_resource(
+            name, ResourceType.TOOL
+        ):
+            server_name = self._parent._mcp_server_for_tool(name)
+            if server_name is not None and self._has_local_resource(
+                server_name, ResourceType.MCP_SERVER
+            ):
+                return None
+            return server_name
+        return self._local_mcp_server_for_tool(name)
+
+    def _initialize_hook(self, resource: Resource) -> None:
+        if isinstance(resource, Hook):
+            resource.set_java_resource_adapter(self._j_resource_adapter)
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
+        """Return the resource with the calling scope's hook chain."""
+        if type == ResourceType.TOOL:
+            return self._tool_hook_resolver.resolve(name)
+        return self._get_resource(name, type)
+
+    def validate_tool_hooks(self) -> None:
+        """Check tool bindings after local MCP tools have been discovered."""
+        self._tool_hook_resolver.validate_bindings()
+
+    def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.
 
         Local chat-model/router names shadow both model types in parent scopes,
@@ -138,6 +192,17 @@ class ResourceCache:
         type : ResourceType
             The type of the resource.
         """
+        if type == ResourceType.TOOL and name.startswith(TOOL_NAME_PREFIX):
+            agent_name = name.removeprefix(TOOL_NAME_PREFIX)
+            if self._parent is not None and not self._has_local_resource(
+                agent_name, ResourceType.AGENT
+            ):
+                return self._parent.get_resource(name, type)
+            from flink_agents.runtime.subagent_tool import SubagentTool
+
+            return SubagentTool.of(
+                agent_name, self.get_resource(agent_name, ResourceType.AGENT)
+            )
         cached = self._cache.get(type, {}).get(name)
         if cached is not None:
             return cached
@@ -163,6 +228,7 @@ class ResourceCache:
             resource.func, JavaFunction
         ):
             resource.set_java_resource_adapter(self._j_resource_adapter)
+        self._initialize_hook(resource)
         resource.open()
         if isinstance(resource, SubagentSetup):
             self._subagent_executors[id(resource)] = SubagentExecutor.create(
@@ -208,6 +274,7 @@ class ResourceCache:
                 first_failure = first_or_logged(
                     failure_of(resource.close), first_failure, "resource"
                 )
+        self._tool_hook_resolver.clear()
         self._cache.clear()
         self._subagent_executors.clear()
         first_failure = first_or_logged(

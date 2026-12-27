@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Tests for {@link OllamaEmbeddingModelSetup}. */
 class OllamaEmbeddingModelSetupTest {
@@ -50,11 +53,10 @@ class OllamaEmbeddingModelSetupTest {
     @Test
     @DisplayName("Setup getParameters includes the model")
     void testSetupParameters() {
-        ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("model", "nomic-embed-text").build();
+        ResourceDescriptor desc = descriptorBuilder().addInitialArgument("model", "123").build();
 
         assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
-                .containsEntry("model", "nomic-embed-text");
+                .containsEntry("model", "123");
     }
 
     @ParameterizedTest
@@ -65,7 +67,7 @@ class OllamaEmbeddingModelSetupTest {
 
         assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Embedding model setup model must not be blank.");
+                .hasMessage("model: value must not be blank");
     }
 
     @ParameterizedTest
@@ -130,7 +132,7 @@ class OllamaEmbeddingModelSetupTest {
     @DisplayName("additional_kwargs entries override the named parameters")
     void testAdditionalKwargsOverrideNamedParameters() {
         Map<String, Object> extras = new HashMap<>();
-        extras.put("model", "extra");
+        extras.put("model", "123");
         extras.put("truncate", false);
         extras.put("keep_alive", null);
         extras.put("num_ctx", 1);
@@ -141,32 +143,49 @@ class OllamaEmbeddingModelSetupTest {
                         .addInitialArgument("additional_kwargs", extras)
                         .build();
         OllamaEmbeddingModelSetup setup = new OllamaEmbeddingModelSetup(desc, NOOP);
-        assertThat(setup.getModel()).isEqualTo("extra");
+        assertThat(setup.getModel()).isEqualTo("123");
         assertThat(setup.getParameters())
                 .containsExactlyInAnyOrderEntriesOf(
-                        Map.of("model", "extra", "truncate", false, "num_ctx", 1));
+                        Map.of("model", "123", "truncate", false, "num_ctx", 1));
     }
 
     static Stream<Arguments> invalidOverrides() {
         return Stream.of(
-                Arguments.of(Map.of("model", 5), "model: expected a string"),
-                Arguments.of(
-                        Map.of("model", " "), "Embedding model setup model must not be blank."),
+                Arguments.of(Map.of("model", " "), "model: value must not be blank"),
                 Arguments.of(Map.of("truncate", "yes"), "truncate"),
+                Arguments.of(Collections.singletonMap("truncate", null), "truncate"),
                 Arguments.of(
                         Map.of("keep_alive", true),
-                        "keep_alive: expected a duration string or number of seconds"));
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(Map.of("keep_alive", Double.POSITIVE_INFINITY), "keep_alive"),
+                Arguments.of(Map.of("input", "replacement"), "input"),
+                Arguments.of(
+                        Collections.singletonMap("additional_kwargs", null), "additional_kwargs"),
+                Arguments.of(Map.of("additional_kwargs", Map.of()), "additional_kwargs"),
+                Arguments.of(
+                        Map.of("additional_kwargs", Map.of("num_ctx", 2048)), "additional_kwargs"));
     }
 
     @ParameterizedTest
     @MethodSource("invalidOverrides")
-    @DisplayName("overrides in additional_kwargs are validated like the named parameters")
-    void testInvalidAdditionalKwargsOverridesRejected(Map<String, Object> extras, String message) {
+    @DisplayName("invalid setup extras and flat overrides fail before dispatch")
+    void testInvalidOverridesRejected(Map<String, Object> extras, String message) throws Exception {
         ResourceDescriptor desc =
                 descriptorBuilder().addInitialArgument("additional_kwargs", extras).build();
         assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(message);
+
+        OllamaEmbeddingModelConnection connection = mock(OllamaEmbeddingModelConnection.class);
+        OllamaEmbeddingModelSetup setup =
+                new OllamaEmbeddingModelSetup(
+                        descriptorBuilder().build(),
+                        TestResourceContexts.fromGetResource((a, b) -> connection));
+        setup.open();
+        assertThatThrownBy(() -> setup.embed(List.of(), extras))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(message);
+        verifyNoInteractions(connection);
     }
 
     static Stream<Arguments> invalidSetupArguments() {
@@ -174,9 +193,7 @@ class OllamaEmbeddingModelSetupTest {
         nonStringKey.put(1, 2);
         return Stream.of(
                 Arguments.of("connection", 5, "connection: expected a string"),
-                Arguments.of(
-                        "connection", " ", "Embedding model setup connection must not be blank."),
-                Arguments.of("model", 5, "model: expected a string"),
+                Arguments.of("connection", " ", "connection: value must not be blank"),
                 Arguments.of("truncate", "yes", "truncate"),
                 Arguments.of("truncate", 1, "truncate"),
                 Arguments.of("truncate", null, "truncate"),
@@ -189,10 +206,7 @@ class OllamaEmbeddingModelSetupTest {
                         Double.NaN,
                         "keep_alive: expected a duration string or number of seconds"),
                 Arguments.of("additional_kwargs", List.of(1), "additional_kwargs: expected"),
-                Arguments.of(
-                        "additional_kwargs",
-                        null,
-                        "additional_kwargs: explicit null is not allowed"),
+                Arguments.of("additional_kwargs", null, "additional_kwargs: expected a map"),
                 Arguments.of(
                         "additional_kwargs",
                         nonStringKey,

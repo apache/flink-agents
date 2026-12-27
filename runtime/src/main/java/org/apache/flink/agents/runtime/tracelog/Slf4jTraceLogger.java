@@ -21,8 +21,8 @@ package org.apache.flink.agents.runtime.tracelog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
@@ -113,24 +113,22 @@ public class Slf4jTraceLogger implements TraceLogger {
                                 .getOrDefault(
                                         TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY,
                                         Collections.emptyMap());
-        prettyPrint =
-                new AgentConfiguration(agentConfig)
-                        .get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT);
+        prettyPrint = new AgentConfiguration(agentConfig).get(TraceLogOptions.PRETTY_PRINT);
         int maxStringLength =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getDefaultValue());
+                        TraceLogOptions.MAX_STRING_LENGTH.getKey(),
+                        TraceLogOptions.MAX_STRING_LENGTH.getDefaultValue());
         int maxArrayElements =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_ARRAY_ELEMENTS.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_ARRAY_ELEMENTS.getDefaultValue());
+                        TraceLogOptions.MAX_ARRAY_ELEMENTS.getKey(),
+                        TraceLogOptions.MAX_ARRAY_ELEMENTS.getDefaultValue());
         int maxDepth =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_DEPTH.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_DEPTH.getDefaultValue());
+                        TraceLogOptions.MAX_DEPTH.getKey(),
+                        TraceLogOptions.MAX_DEPTH.getDefaultValue());
         this.truncator = new JsonTruncator(maxStringLength, maxArrayElements, maxDepth);
 
         ensureLog4j2AppenderConfigured();

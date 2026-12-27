@@ -17,7 +17,7 @@
 #################################################################################
 import logging
 import re
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Annotated, Any, ClassVar, Dict, List, Mapping, NoReturn, Sequence
 
 from openai import NOT_GIVEN, AzureOpenAI
 
@@ -26,7 +26,7 @@ from openai import NOT_GIVEN, AzureOpenAI
 # has existed at this path since the structured-output support in openai 1.66.3 (the
 # pinned minimum). A future openai bump that moves it will fail loudly on import here.
 from openai.lib._pydantic import to_strict_json_schema
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, ValidationError, model_validator
 from typing_extensions import override
 
 from flink_agents.api.agents.types import (
@@ -35,33 +35,34 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NonBlank
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
+from flink_agents.integrations.chat_models.openai.openai_chat_model import (
+    MAX_OPENAI_RETRIES,
+    MAX_OPENAI_TIMEOUT_SECONDS,
+    OpenAICompatibleConnectionConfiguration,
+    OpenAICompatibleSetupConfiguration,
+)
 from flink_agents.integrations.chat_models.openai.openai_utils import (
     convert_from_openai_message,
     convert_to_openai_messages,
 )
 
 logger = logging.getLogger(__name__)
-MAX_OPENAI_TIMEOUT_SECONDS = 2_147_483.647
-MAX_OPENAI_RETRIES = 2_147_483_647
-
-_RESERVED_KWARG_KEYS = frozenset(
-    {
-        "model",
-        "model_of_azure_deployment",
-        "temperature",
-        "max_completion_tokens",
-        "logprobs",
-    }
-)
 
 # Models that both have documented json_schema strict Structured Outputs support and are
 # served on the Chat Completions API, which is the API this connection calls. The set is
@@ -132,66 +133,202 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+def _validate_http_map(key: str, values: dict | None) -> None:
+    """Keep Azure authentication and the API version under connection control."""
+    if values is None:
+        return
+
+    def invalid(reason: str) -> NoReturn:
+        # A plain ValueError here would include the connection's API key in JSON.
+        title = "Azure OpenAI"
+        raise ValidationError.from_exception_data(
+            title,
+            [{"type": "value_error", "loc": (key,), "ctx": {"error": reason}}],
+            hide_input=True,
+        )
+
+    seen: set[str] = set()
+    for name, value in values.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            invalid("expected string names and values")
+        lower = name.lower()
+        if key.endswith("query"):
+            if lower == "api-version":
+                invalid("api-version is set by the Azure connection")
+            continue
+        if lower == "api-key":
+            invalid("api-key is set by the Azure connection")
+        if lower in seen:
+            invalid("duplicate HTTP header name")
+        seen.add(lower)
+        if not re.fullmatch(r"[a-zA-Z0-9!#$%&'*+\-.^_`|~]+", name):
+            invalid("invalid HTTP header name")
+        # Transport errors can include the entire header value.
+        if value != value.strip() or not re.fullmatch(r"[\t\x20-\x7e]*", value):
+            invalid("invalid HTTP header value")
+
+
+@stable(since=V1_0_0)
+class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for an Azure OpenAI connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.AZURE_OPENAI_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure OpenAI API key.",
+    )
+    API_VERSION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_version",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure OpenAI REST API version.",
+    )
+    AZURE_ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "azure_endpoint",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure OpenAI resource or gateway URL.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = (
+        OpenAICompatibleConnectionConfiguration.TIMEOUT
+    )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = (
+        OpenAICompatibleConnectionConfiguration.MAX_RETRIES
+    )
+
+    DEFAULT_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleConnectionConfiguration.DEFAULT_HEADERS
+    )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleConnectionConfiguration.DEFAULT_QUERY
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Keep credentials out of serialized validation errors."""
+        try:
+            super().__init__(arguments)
+        except ValidationError as exc:
+            # A missing field can include the entire input, including the API key.
+            raise ValidationError.from_exception_data(
+                exc.title,
+                exc.errors(include_input=False, include_url=False),
+                hide_input=True,
+            ) from None
+        _validate_http_map("default_headers", self.get(self.DEFAULT_HEADERS))
+        _validate_http_map("default_query", self.get(self.DEFAULT_QUERY))
+
+
+@stable(since=V1_0_0)
+class AzureOpenAISetupConfiguration(BaseChatModelSetupConfiguration):
+    """Model parameters for an Azure OpenAI deployment."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.AZURE_OPENAI_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure deployment name.",
+    )
+    MODEL_OF_AZURE_DEPLOYMENT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model_of_azure_deployment",
+        str,
+        constraint=NonBlank(),
+        description="Backing model name for token metrics and native structured output detection.",
+    )
+    TEMPERATURE: ClassVar[ResourceOption[float]] = (
+        OpenAICompatibleSetupConfiguration.TEMPERATURE
+    )
+    MAX_COMPLETION_TOKENS: ClassVar[ResourceOption[int]] = (
+        OpenAICompatibleSetupConfiguration.MAX_COMPLETION_TOKENS
+    )
+
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleSetupConfiguration.EXTRA_HEADERS
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleSetupConfiguration.EXTRA_QUERY
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleSetupConfiguration.TIMEOUT
+    )
+
+    OPTIONS = (
+        "model",
+        "model_of_azure_deployment",
+        "temperature",
+        "max_completion_tokens",
+        EXTRA_HEADERS.get_key(),
+        EXTRA_QUERY.get_key(),
+        TIMEOUT.get_key(),
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP options after applying additional_kwargs."""
+        super().__init__(arguments)
+        _validate_http_map("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_http_map("extra_query", self.get(self.EXTRA_QUERY))
+
+    @classmethod
+    @override
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate the HTTP options supplied for this call."""
+        overrides = super().parse_parameters(arguments)
+        _validate_http_map("extra_headers", overrides.get("extra_headers"))
+        _validate_http_map("extra_query", overrides.get("extra_query"))
+        return overrides
+
+
 class AzureOpenAIChatModelConnection(BaseChatModelConnection):
-    """The connection to the Azure OpenAI LLM.
+    """Connect to an Azure OpenAI endpoint using its API key and REST API version."""
 
-    Attributes:
-    ----------
-    api_key : str
-        The Azure OpenAI API key.
-    api_version : str
-        Azure OpenAI REST API version to use.
-        See more: https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning
-    azure_endpoint : str
-        Supported Azure OpenAI endpoints. Example: https://{your-resource-name}.openai.azure.com
-    timeout : float
-        The number of seconds to wait for an API call before it times out.
-    max_retries : int
-        The number of times to retry the API call upon failure.
-    """
-
-    api_key: str = Field(default=None, description="The Azure OpenAI API key.")
+    api_key: str = Field(
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.API_KEY.get_description(),
+    )
     api_version: str = Field(
-        default=None,
-        description="Azure OpenAI REST API version to use.",
+        description=AzureOpenAIConnectionConfiguration.API_VERSION.get_description(),
     )
     azure_endpoint: str = Field(
-        default=None,
-        description="Supported Azure OpenAI endpoints. Example: https://{your-resource-name}.openai.azure.com",
+        description=AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT.get_description(),
     )
     timeout: float = Field(
-        default=60.0,
-        description="The number of seconds to wait for an API call before it times out. Set to 0 to disable timeouts.",
+        default=AzureOpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=AzureOpenAIConnectionConfiguration.TIMEOUT.get_description(),
         ge=0,
         le=MAX_OPENAI_TIMEOUT_SECONDS,
         allow_inf_nan=False,
     )
     max_retries: int = Field(
-        default=3,
-        description="The number of times to retry the API call upon failure.",
+        default=AzureOpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=AzureOpenAIConnectionConfiguration.MAX_RETRIES.get_description(),
         ge=0,
         le=MAX_OPENAI_RETRIES,
     )
 
-    def __init__(
-        self,
-        *,
-        api_key: str | None = None,
-        api_version: str | None = None,
-        azure_endpoint: str | None = None,
-        timeout: float = 60.0,
-        max_retries: int = 3,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        super().__init__(
-            api_key=api_key,
-            api_version=api_version,
-            azure_endpoint=azure_endpoint,
-            timeout=timeout,
-            max_retries=max_retries,
-            **kwargs,
-        )
+    default_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+    )
+    default_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.DEFAULT_QUERY.get_description(),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_connection_options(cls, values: Any) -> Any:
+        return AzureOpenAIConnectionConfiguration._parse_resource_arguments(values)
 
     _client: AzureOpenAI | None = PrivateAttr(default=None)
 
@@ -206,6 +343,8 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
                 # Match Java's Duration.ZERO: None avoids an immediate timeout in httpx.
                 timeout=None if self.timeout == 0 else self.timeout,
                 max_retries=self.max_retries,
+                default_headers=self.default_headers,
+                default_query=self.default_query,
             )
         return self._client
 
@@ -281,8 +420,6 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
         carried as a query parameter, so the ``v1`` literal is sent as
         ``?api-version=v1`` rather than selecting Azure's ``/openai/v1`` endpoint.
         """
-        if not self.api_version:
-            return False
         if not _API_VERSION_DATE_PREFIX.match(self.api_version):
             return False
         return self.api_version[:10] >= _MIN_STRUCTURED_OUTPUT_API_VERSION
@@ -360,10 +497,11 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             with an api-version that supports it, whatever model backs the deployment;
             a ``RowTypeInfo`` schema or an older api-version keeps the
             prompt-engineering fallback. Where native output applies, a caller-supplied
-            ``response_format`` conflicts with it and raises ``ValueError``.
+            non-null ``response_format`` conflicts with it and raises ``ValueError``.
         **kwargs : Any
-            Additional parameters passed to the model service (e.g., temperature,
-            max_completion_tokens, etc.)
+            Flat, provider-ready parameters including the deployment as ``model``.
+            Undeclared parameters are sent as fields of the JSON request body.
+            Use ``AzureOpenAIChatModelSetup.chat()`` for conversion and validation.
 
         Returns:
         -------
@@ -371,72 +509,57 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             Model response message. When the response carries a finish reason,
             it is available as ``ChatResult.finish_reason``.
         """
-        # Snapshotted before the pops below, so the feasibility check is asked with
-        # the parameters as they arrived rather than with a mapping this path has
-        # already stripped. No term of today's answer reads them; the shape is what
-        # keeps a term added later from answering about a request other than the one
-        # being built.
-        raw_kwargs = dict(kwargs)
+        if "additional_kwargs" in kwargs:
+            msg = "additional_kwargs is only allowed during setup initialization."
+            raise ValueError(msg)
+        # Ask about the same flat parameters the setup supplied, before removing
+        # the deployment and its backing model from the SDK arguments.
+        use_native = self._can_apply_native_structured_output(
+            output_schema, tools, kwargs.copy()
+        )
+        azure_deployment = kwargs.pop("model", None)
+        if not isinstance(azure_deployment, str) or not azure_deployment.strip():
+            msg = "model must be a non-blank Azure deployment name."
+            raise ValueError(msg)
+        model_of_azure_deployment = kwargs.pop("model_of_azure_deployment", None)
 
         tool_specs = None
         if tools is not None:
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
 
-        # Extract model (azure_deployment) and model_of_azure_deployment from kwargs.
-        # The backing model labels token metrics and is never sent to the provider.
-        azure_deployment = kwargs.pop("model", "")
-        if not azure_deployment:
-            msg = "model is required for Azure OpenAI API calls"
-            raise ValueError(msg)
-        model_of_azure_deployment = kwargs.pop("model_of_azure_deployment", None)
-        additional_kwargs = kwargs.pop("additional_kwargs", None) or {}
-
-        collisions = _RESERVED_KWARG_KEYS & additional_kwargs.keys()
-        if collisions:
-            msg = (
-                f"additional_kwargs must not contain reserved typed fields: "
-                f"{sorted(collisions)}. Set these via the corresponding "
-                f"Setup field instead."
-            )
-            raise ValueError(msg)
-
-        # Native structured output applies only for a BaseModel schema on an
-        # api-version at or above the floor; a RowTypeInfo schema carries no
-        # response_format.
-        #
-        # The feasibility check is shared with the structured-output query rather than
-        # restated, so the branch applies whenever the query answers other than
-        # INFEASIBLE. Model capability is not asked: a caller that hands this
-        # connection a schema has already chosen to send it.
-        if self._can_apply_native_structured_output(output_schema, tools, raw_kwargs):
-            native_model = native_output_model(output_schema)
-            # Tested before the schema is rendered. A caller who supplies both a schema
-            # and a response_format has a conflict to resolve whatever the schema turns
-            # out to render to, and reporting a render failure instead would describe
-            # the wrong problem. The name is read off the model class, so this needs no
-            # rendered document.
-            caller_response_format = (
-                "response_format" in kwargs or "response_format" in additional_kwargs
-            )
-            if caller_response_format:
+        # Only declared options belong in SDK arguments. Pass all remaining
+        # parameters through as literal JSON fields, including "extra_body".
+        request = AzureOpenAISetupConfiguration.parse_parameters(
+            {
+                key: kwargs.pop(key)
+                for key in AzureOpenAISetupConfiguration.OPTIONS
+                if key in kwargs
+            }
+        )
+        # Omit cleared HTTP options to inherit the connection defaults.
+        for key in ("extra_headers", "extra_query", "timeout"):
+            if request.get(key) is None:
+                request.pop(key, None)
+        if request.get("timeout") == 0:
+            request["timeout"] = None  # The SDK disables timeouts with None.
+        if use_native:
+            if kwargs.pop("response_format", None) is not None:
+                native_model = native_output_model(output_schema)
                 msg = (
                     f"The {native_model.__name__} output schema "
-                    f"is sent as response_format on deployment "
-                    f"'{azure_deployment}', so response_format must not also be "
-                    f"passed as a kwarg or in additional_kwargs. Remove that "
-                    f"value, or omit output_schema to set response_format "
-                    f"directly."
+                    "is sent as response_format, so response_format must not also be passed. "
+                    "Remove that value or omit output_schema to set response_format directly."
                 )
                 raise ValueError(msg)
-            kwargs["response_format"] = _native_response_format(output_schema)
+            request["response_format"] = _native_response_format(output_schema)
 
         response = self.client.chat.completions.create(
             # Azure OpenAI APIs use Azure deployment name as the model parameter
             model=azure_deployment,
             messages=convert_to_openai_messages(messages),
             tools=tool_specs or NOT_GIVEN,
-            **kwargs,
-            **additional_kwargs,
+            extra_body=kwargs or None,
+            **request,
         )
 
         choice = response.choices[0]
@@ -455,114 +578,52 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
 
 
 class AzureOpenAIChatModelSetup(BaseChatModelSetup):
-    """The settings for the Azure OpenAI LLM.
+    """Configure a deployment and optional model parameters for Azure OpenAI.
 
-    Attributes:
-    ----------
-    connection : str
-        Name of the referenced connection. (Inherited from BaseChatModelSetup)
-    model : str
-        Name of OpenAI model deployment on Azure. (Inherited from BaseChatModelSetup)
-    prompt : Optional[Union[Prompt, str]
-        Prompt template or string for the model. (Inherited from BaseChatModelSetup)
-    tools : Optional[List[str]]
-        List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    model_of_azure_deployment : Optional[str]
-        The underlying model name of the Azure deployment (e.g., 'gpt-4').
-        Used for token counting and cost calculation. It is also the name native
-        structured-output capability is judged on, since the deployment name carries
-        no model information. Leaving it unset means no deployment is judged capable.
-    temperature : Optional[float]
-        What sampling temperature to use, between 0 and 2. Higher values like 0.8
-        will make the output more random, while lower values like 0.2 will make it
-        more focused and deterministic.
-        Not supported by reasoning models (e.g. gpt-5, o-series).
-    max_completion_tokens : Optional[int]
-        An upper bound for the number of tokens that can be generated for a
-        completion, including visible output tokens and reasoning tokens. Sent as
-        ``max_completion_tokens``. For a deployment that only accepts
-        ``max_tokens``, leave this unset and pass ``max_tokens`` in
-        ``additional_kwargs``.
-    logprobs : Optional[bool]
-        Whether to return log probabilities of the output tokens or not. If true,
-        returns the log probabilities of each output token returned in the content
-        of message.
-    additional_kwargs : Dict[str, Any]
-        Additional kwargs for the Azure OpenAI API.
+    ``model`` selects the deployment. ``model_of_azure_deployment`` identifies the
+    backing model for token metrics and native structured output detection.
+    For older deployments that require ``max_tokens``, pass it in
+    ``additional_kwargs`` and leave ``max_completion_tokens`` unset.
     """
 
+    _setup_configuration: ClassVar[type[AzureOpenAISetupConfiguration]] = (
+        AzureOpenAISetupConfiguration
+    )
+    model: str = Field(
+        description=AzureOpenAISetupConfiguration.MODEL.get_description()
+    )
     model_of_azure_deployment: str | None = Field(
         default=None,
-        description="The underlying model name of the Azure deployment (e.g., 'gpt-4', "
-        "'gpt-35-turbo'). Used for token counting and cost calculation. "
-        "Required for token metrics tracking. Also the name native structured-output "
-        "capability is judged on; when unset, no deployment is judged capable.",
+        description=AzureOpenAISetupConfiguration.MODEL_OF_AZURE_DEPLOYMENT.get_description(),
     )
     temperature: float | None = Field(
         default=None,
-        description="What sampling temperature to use, between 0 and 2. Higher values like 0.8 will make the output "
-        "more random, while lower values like 0.2 will make it more focused and deterministic. "
-        "Not supported by reasoning models (e.g. gpt-5, o-series).",
-        ge=0.0,
-        le=2.0,
+        description=AzureOpenAISetupConfiguration.TEMPERATURE.get_description(),
     )
     max_completion_tokens: int | None = Field(
         default=None,
-        description="An upper bound for the number of tokens that can be generated for a completion, including "
-        "visible output tokens and reasoning tokens. For a deployment that only accepts max_tokens, leave this "
-        "unset and pass max_tokens in additional_kwargs.",
-        gt=0,
-    )
-    logprobs: bool | None = Field(
-        description="Whether to return log probabilities of the output tokens or not. If true, returns the log "
-        "probabilities of each output token returned in the content of message.",
-        default=False,
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict, description="Additional kwargs for the Azure OpenAI API."
+        description=AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
     )
 
-    def __init__(
-        self,
-        *,
-        model: str,
-        model_of_azure_deployment: str | None = None,
-        temperature: float | None = None,
-        max_completion_tokens: int | None = None,
-        logprobs: bool | None = False,
-        additional_kwargs: Dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        additional_kwargs = additional_kwargs or {}
-        if not model_of_azure_deployment:
+    extra_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAISetupConfiguration.EXTRA_HEADERS.get_description(),
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAISetupConfiguration.EXTRA_QUERY.get_description(),
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=AzureOpenAISetupConfiguration.TIMEOUT.get_description(),
+    )
+
+    @override
+    def model_post_init(self, context: Any) -> None:
+        """Warn when token metrics have no backing model to attribute usage to."""
+        if self.model_of_azure_deployment is None:
             logger.warning(
-                "model_of_azure_deployment is not set; token usage metrics will "
-                "not be recorded for this Azure OpenAI deployment '%s'.",
-                model,
+                "Set model_of_azure_deployment to record Azure OpenAI token usage metrics."
             )
-        super().__init__(
-            model=model,
-            model_of_azure_deployment=model_of_azure_deployment,
-            temperature=temperature,
-            max_completion_tokens=max_completion_tokens,
-            logprobs=logprobs,
-            additional_kwargs=additional_kwargs,
-            **kwargs,
-        )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return chat model settings."""
-        base_kwargs = {
-            "model": self.model,
-            "model_of_azure_deployment": self.model_of_azure_deployment,
-            "logprobs": self.logprobs,
-        }
-        if self.temperature is not None:
-            base_kwargs["temperature"] = self.temperature
-        if self.max_completion_tokens is not None:
-            base_kwargs["max_completion_tokens"] = self.max_completion_tokens
-        if self.additional_kwargs:
-            base_kwargs["additional_kwargs"] = self.additional_kwargs
-        return base_kwargs

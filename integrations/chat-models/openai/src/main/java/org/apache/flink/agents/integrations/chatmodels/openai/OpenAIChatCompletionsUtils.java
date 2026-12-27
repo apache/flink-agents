@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.victools.jsonschema.generator.Option;
 import com.openai.core.JsonValue;
+import com.openai.core.RequestOptions;
 import com.openai.core.Timeout;
 import com.openai.models.ResponseFormatJsonSchema;
 import com.openai.models.chat.completions.ChatCompletionAssistantMessageParam;
@@ -50,11 +51,9 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,13 +61,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
+
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.EXTRA_QUERY;
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.TIMEOUT;
 
 /**
  * Static helpers for converting between Flink Agents {@link ChatMessage} and OpenAI Chat
- * Completions API message types, plus shared parsing/validation of common connection arguments
- * ({@code timeout}, {@code max_retries}) and the native response format for an output schema. No
- * tool-definition conversion — that stays per-connection.
+ * Completions API message types, configuring SDK timeouts, and building the native response format
+ * for an output schema. Each connection converts its own tool definitions.
  *
  * <p>Used by both {@code OpenAICompletionsConnection} (OpenAI / OpenAI-compatible providers) and
  * {@code AzureOpenAIChatModelConnection} (Azure OpenAI). Both rely on the same openai-java SDK
@@ -87,21 +90,46 @@ final class OpenAIChatCompletionsUtils {
 
     private OpenAIChatCompletionsUtils() {}
 
-    /**
-     * Resolve a resource duration timeout argument and normalize it to the SDK's millisecond
-     * precision. Zero disables timeouts; positive durations are rounded up to avoid becoming zero.
-     */
-    static Duration parseTimeout(ResourceDescriptor descriptor) {
-        Object raw = descriptor.getArgument("timeout");
-        Duration duration =
-                descriptor.getDurationArgument(
-                        "timeout", Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS));
+    static RequestOptions requestOptions(Map<String, Object> parameters) {
+        Object raw = parameters == null ? null : parameters.get(TIMEOUT.getKey());
+        if (raw == null) {
+            return RequestOptions.none();
+        }
+        Duration timeout = ResourceConfiguration.parse(TIMEOUT, raw);
+        return RequestOptions.builder().timeout(toSdkTimeout(normalizeTimeout(timeout))).build();
+    }
+
+    static void applyHttpParameters(
+            Map<String, Object> parameters,
+            BiConsumer<String, String> addHeader,
+            BiConsumer<String, String> addQuery) {
+        parameters.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(
+                        EXTRA_HEADERS, parameters.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, parameters.remove(EXTRA_QUERY.getKey()));
+        if (headers != null) {
+            headers.forEach(addHeader);
+        }
+        if (query != null) {
+            query.forEach(addQuery);
+        }
+    }
+
+    static void validateTimeout(Duration duration) {
         if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(
-                    "timeout must be between Duration.ZERO and "
-                            + "Duration.ofMillis(Integer.MAX_VALUE), got: "
-                            + raw);
+                    "timeout: expected a duration from 0 ms to " + Integer.MAX_VALUE + " ms");
         }
+    }
+
+    /**
+     * Normalize the timeout to the SDK's millisecond precision. Zero disables timeouts. Round
+     * positive durations up so that a sub-millisecond timeout still has a deadline.
+     */
+    static Duration normalizeTimeout(Duration duration) {
+        validateTimeout(duration);
         // Preserve the transport's millisecond precision without turning a positive timeout
         // into zero (which disables timeouts). The range check makes this conversion safe.
         long millis = duration.toMillis();
@@ -112,9 +140,9 @@ final class OpenAIChatCompletionsUtils {
     }
 
     /**
-     * Configure every SDK timeout component from the connection timeout. A zero duration means no
-     * timeout in openai-java, so all components must be set explicitly; setting only the request
-     * timeout leaves the SDK's default connection timeout in effect.
+     * Configure every SDK timeout component from a connection or request timeout. A zero duration
+     * means no timeout in openai-java, so all components must be set explicitly; setting only the
+     * request timeout leaves the SDK's default connection timeout in effect.
      */
     static Timeout toSdkTimeout(Duration timeout) {
         return Timeout.builder()
@@ -123,44 +151,6 @@ final class OpenAIChatCompletionsUtils {
                 .write(timeout)
                 .request(timeout)
                 .build();
-    }
-
-    /**
-     * Resolve and validate the {@code max_retries} argument. Requires an exact non-negative integer
-     * within int range, matching Python-side validation (pydantic rejects fractional values for int
-     * fields).
-     */
-    static int parseMaxRetries(ResourceDescriptor descriptor) {
-        Number raw = descriptor.getArgument("max_retries");
-        if (raw == null) {
-            return DEFAULT_MAX_RETRIES;
-        }
-        BigDecimal value = toBigDecimal(raw, "max_retries");
-        try {
-            BigInteger retries = value.toBigIntegerExact();
-            if (retries.signum() < 0
-                    || retries.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException(
-                        "max_retries must be a non-negative integer, got: " + raw);
-            }
-            return retries.intValueExact();
-        } catch (ArithmeticException e) {
-            throw new IllegalArgumentException(
-                    "max_retries must be a non-negative integer, got: " + raw, e);
-        }
-    }
-
-    private static BigDecimal toBigDecimal(Number raw, String argumentName) {
-        if ((raw instanceof Double || raw instanceof Float)
-                && !Double.isFinite(raw.doubleValue())) {
-            throw new IllegalArgumentException(argumentName + " must be finite, got: " + raw);
-        }
-        try {
-            return new BigDecimal(raw.toString());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a finite number, got: " + raw, e);
-        }
     }
 
     // Strict mode requires additionalProperties false on every object, so the native schema
@@ -409,11 +399,13 @@ final class OpenAIChatCompletionsUtils {
                 throw new IllegalArgumentException("Unsupported OpenAI tool call type");
             }
             ChatCompletionMessageFunctionToolCall functionCall = call.asFunction();
+            ChatCompletionMessageFunctionToolCall.Function function =
+                    functionCall.functionOrThrow();
             blocks.add(
                     new ToolCallBlock(
-                            functionCall.id(),
-                            functionCall.function().name(),
-                            parseArguments(functionCall.function().arguments())));
+                            functionCall.idOrThrow(),
+                            function.nameOrThrow(),
+                            parseArguments(function.argumentsOrThrow())));
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
         message.refusal().ifPresent(refusal -> metadata.put("refusal", refusal));

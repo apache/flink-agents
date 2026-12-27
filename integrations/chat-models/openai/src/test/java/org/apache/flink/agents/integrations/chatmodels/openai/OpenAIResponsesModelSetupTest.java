@@ -33,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -69,35 +70,45 @@ class OpenAIResponsesModelSetupTest {
 
         assertThatThrownBy(() -> new OpenAIResponsesModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"none", "low", "medium", "high"})
-    @DisplayName("Each accepted reasoning_effort, none included, is sent as configured")
-    void testAcceptedReasoningEffortSent(String effort) {
+    @ValueSource(strings = {"none", "minimal", "low", "medium", "high", "xhigh", "max"})
+    @DisplayName("The setup preserves the configured reasoning effort")
+    void testAcceptedReasoningEffort(String effort) {
+        Map<String, String> reasoning = Map.of("effort", effort);
         OpenAIResponsesModelSetup setup =
                 new OpenAIResponsesModelSetup(
-                        base().addInitialArgument("reasoning_effort", effort).build(), NOOP);
+                        base().addInitialArgument("reasoning", reasoning).build(), NOOP);
 
-        assertThat(setup.getParameters()).containsEntry("reasoning_effort", effort);
+        assertThat(setup.getParameters()).containsEntry("reasoning", reasoning);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"minimal", "xhigh", "None", ""})
-    @DisplayName("Constructor rejects a reasoning_effort outside none, low, medium and high")
+    @ValueSource(strings = {"invalid", "None", ""})
+    @DisplayName("Constructor rejects an unknown reasoning effort")
     void testUnknownReasoningEffortRejected(String effort) {
-        ResourceDescriptor desc = base().addInitialArgument("reasoning_effort", effort).build();
+        ResourceDescriptor desc =
+                base().addInitialArgument("reasoning", Map.of("effort", effort)).build();
 
         assertThatThrownBy(() -> new OpenAIResponsesModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("reasoning_effort must be one of: none, low, medium, high");
+                .hasMessageContaining("reasoning.effort");
+    }
+
+    @Test
+    void rejectsTopLevelReasoningEffort() {
+        ResourceDescriptor desc = base().addInitialArgument("reasoning_effort", "high").build();
+        assertThatThrownBy(() -> new OpenAIResponsesModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown resource parameter: reasoning_effort");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"gpt-6-luna", "gpt-6-sol"})
-    @DisplayName("reasoning_effort stays unset after open(), even with a tool on a known model")
-    void testNoDefaultReasoningEffortWithTools(String model) throws Exception {
+    @DisplayName("reasoning stays unset after open(), even with a tool on a known model")
+    void testNoDefaultReasoningWithTools(String model) throws Exception {
         OpenAIResponsesModelSetup setup =
                 new OpenAIResponsesModelSetup(
                         base().addInitialArgument("model", model)
@@ -107,7 +118,7 @@ class OpenAIResponsesModelSetupTest {
         setup.open();
 
         assertThat(setup.getTools()).hasSize(1);
-        assertThat(setup.getParameters()).doesNotContainKey("reasoning_effort");
+        assertThat(setup.getParameters()).doesNotContainKey("reasoning");
     }
 
     /** Minimal tool stub; only its presence in the tools list matters. */

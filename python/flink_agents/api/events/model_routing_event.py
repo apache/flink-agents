@@ -24,6 +24,7 @@ from uuid import UUID
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import experimental
 
 
@@ -31,7 +32,7 @@ from flink_agents.api.stability import experimental
 class ModelRoutingEvent(Event):
     """Describe a selection; this event never drives model dispatch."""
 
-    EVENT_TYPE: ClassVar[str] = "_model_routing_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ModelRoutingEvent
     _ATTRIBUTE_SCHEMA: ClassVar[tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_uuid("request_id"),
         BuiltInAttribute.required("router", str),

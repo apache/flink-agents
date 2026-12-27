@@ -21,7 +21,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.core.JsonField;
 import com.openai.core.JsonValue;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
@@ -36,6 +36,7 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
@@ -49,6 +50,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetupConfiguration.MAX_COMPLETION_TOKENS;
+
 /**
  * A chat model integration for the OpenAI Chat Completions service using the official Java SDK.
  *
@@ -60,7 +63,9 @@ import java.util.Set;
  *       https://api.openai.com/v1)
  *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
  *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
- *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 2)
+ *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 3)
+ *   <li><b>default_query</b> (optional): URL query parameters for every request. {@code
+ *       extra_query} overrides matching keys.
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
  * </ul>
  *
@@ -90,34 +95,20 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
     public OpenAICompletionsConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
+        this(
+                descriptor,
+                resourceContext,
+                new OpenAICompletionsConnectionConfiguration(descriptor.getInitialArguments()));
+    }
+
+    OpenAICompletionsConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAICompatibleConnectionConfiguration configuration) {
         super(descriptor, resourceContext);
-
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder builder = new OpenAIOkHttpClient.Builder().apiKey(apiKey);
-
-        String apiBaseUrl = descriptor.getArgument("api_base_url");
-        if (apiBaseUrl != null && !apiBaseUrl.isBlank()) {
-            builder.baseUrl(apiBaseUrl);
-        }
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        builder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        builder.maxRetries(this.maxRetries);
-
-        Map<String, String> defaultHeaders = descriptor.getArgument("default_headers");
-        if (defaultHeaders != null && !defaultHeaders.isEmpty()) {
-            for (Map.Entry<String, String> header : defaultHeaders.entrySet()) {
-                builder.putHeader(header.getKey(), header.getValue());
-            }
-        }
-
-        this.client = builder.build();
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(OpenAICompatibleConnectionConfiguration.MAX_RETRIES);
+        this.client = configuration.createClient();
     }
 
     // visible for testing
@@ -199,7 +190,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
     /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object model = modelParams != null ? modelParams.get("model") : null;
+        Object model = modelParams == null ? null : modelParams.get("model");
         return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
@@ -260,21 +251,25 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             Object outputSchema) {
         ChatCompletionCreateParams params =
                 buildRequest(messages, tools, modelParams, outputSchema);
-        ChatCompletion completion = client.chat().completions().create(params);
-        ChatCompletion.Choice choice = completion.choices().get(0);
+        ChatCompletion completion =
+                client.chat()
+                        .completions()
+                        .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams));
+        ChatCompletion.Choice choice = completion.choicesOrThrow().get(0);
         ChatMessage response =
-                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.message());
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.messageOrThrow());
 
         return new ChatResult(
                 response,
                 effectiveModelFor(modelParams),
-                completion.id(),
+                completion.idOrThrow(),
                 completion
                         .usage()
                         .map(
                                 usage ->
                                         new TokenUsage(
-                                                usage.promptTokens(), usage.completionTokens()))
+                                                usage.promptTokensOrThrow(),
+                                                usage.completionTokensOrThrow()))
                         .orElse(null),
                 choice._finishReason().asKnown().map(reason -> reason.asString()).orElse(null),
                 null);
@@ -288,19 +283,29 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             Map<String, Object> rawModelParams,
             Object outputSchema) {
         Map<String, Object> modelParams =
-                rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
+                rawModelParams == null ? new HashMap<>() : new HashMap<>(rawModelParams);
 
         boolean strictMode = Boolean.TRUE.equals(modelParams.remove("strict"));
-        String modelName = StringValidationUtils.requireNonBlank(modelParams.get("model"), "model");
-        modelParams.remove("model");
+        String modelName =
+                StringValidationUtils.requireNonBlank(modelParams.remove("model"), "model");
+        modelParams.remove("messages");
 
         ChatCompletionCreateParams.Builder builder =
                 ChatCompletionCreateParams.builder()
                         .model(ChatModel.of(modelName))
                         .messages(OpenAIChatCompletionsUtils.convertToOpenAIMessages(messages));
+        OpenAIChatCompletionsUtils.applyHttpParameters(
+                modelParams, builder::putAdditionalHeader, builder::putAdditionalQueryParam);
 
         if (tools != null && !tools.isEmpty()) {
+            modelParams.remove("tools");
             builder.tools(convertTools(tools, strictMode));
+            if (modelParams.containsKey("parallel_tool_calls")) {
+                builder.parallelToolCalls(
+                        JsonField.ofNullable((Boolean) modelParams.remove("parallel_tool_calls")));
+            }
+        } else {
+            modelParams.remove("parallel_tool_calls");
         }
 
         // Native structured output applies only for a POJO Class schema; a RowTypeInfo (wrapped in
@@ -310,45 +315,40 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
         // the branch applies whenever the query answers other than INFEASIBLE. Model capability is
         // not asked: a caller that hands this connection a schema has already chosen to send it.
         if (canApplyNativeStructuredOutput(outputSchema, tools, rawModelParams)) {
+            modelParams.remove("response_format");
             builder.responseFormat(
                     OpenAIChatCompletionsUtils.toNativeResponseFormat((Class<?>) outputSchema));
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.remove("additional_kwargs");
-        Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number
-                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
-            builder.temperature(((Number) temperature).doubleValue());
+        if (modelParams.containsKey("temperature")) {
+            Number temperature = (Number) modelParams.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        Object maxCompletionTokens = modelParams.remove("max_completion_tokens");
-        if (maxCompletionTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
+        String limitKey = MAX_COMPLETION_TOKENS.getKey();
+        if (modelParams.containsKey(limitKey)) {
+            Integer limit =
+                    ResourceConfiguration.parse(
+                            MAX_COMPLETION_TOKENS, modelParams.remove(limitKey));
+            builder.maxCompletionTokens(limit == null ? null : limit.longValue());
         }
 
-        Object logprobs = modelParams.remove("logprobs");
-        boolean logprobsEnabled = Boolean.TRUE.equals(logprobs);
-        if (logprobsEnabled) {
-            builder.logprobs(true);
-            Object topLogprobs = modelParams.remove("top_logprobs");
-            if (topLogprobs instanceof Number) {
-                builder.topLogprobs(((Number) topLogprobs).longValue());
-            }
-        } else {
-            modelParams.remove("top_logprobs");
+        if (modelParams.containsKey("top_p")) {
+            Number topP = (Number) modelParams.remove("top_p");
+            builder.topP(topP == null ? null : topP.doubleValue());
         }
 
-        Object reasoningEffort = modelParams.remove("reasoning_effort");
-        if (reasoningEffort instanceof String) {
-            builder.reasoningEffort(ReasoningEffort.of((String) reasoningEffort));
+        if (modelParams.containsKey("store")) {
+            builder.store((Boolean) modelParams.remove("store"));
         }
 
-        if (additionalKwargs != null) {
-            additionalKwargs.forEach(
-                    (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));
+        if (modelParams.containsKey("reasoning_effort")) {
+            String effort = (String) modelParams.remove("reasoning_effort");
+            builder.reasoningEffort(effort == null ? null : ReasoningEffort.of(effort));
         }
+
+        modelParams.forEach(
+                (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));
 
         return builder.build();
     }

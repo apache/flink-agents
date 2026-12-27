@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import ANY, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -88,7 +89,6 @@ def _expected_durable_function_id(
 
 def _request(model, tool_calls) -> ToolRequestEvent:
     return ToolRequestEvent(
-        model,
         [
             ToolCallBlock(
                 call_id=c["id"],
@@ -97,6 +97,7 @@ def _request(model, tool_calls) -> ToolRequestEvent:
             )
             for c in tool_calls
         ],
+        model=model,
     )
 
 
@@ -262,7 +263,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     context = {"task": "lookup", "item_id": "42"}
     ctx = _Context()
     event = _request(
-        model="model",
+        model=None,
         tool_calls=[
             {
                 "id": "call-1",
@@ -282,6 +283,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
     assert response.user_context == context
+    assert "chat_request_id" not in response.attributes
     assert response.request_id == event.id
     assert response.responses["call-1"].get_text() == "tenant-1:order-1"
     assert response.attachments == {}
@@ -304,6 +306,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
     assert failure.success["call-1"] is False
     assert failure.user_context == context
+    assert "chat_request_id" not in failure.attributes
     assert failure.attachments == {}
 
 
@@ -313,6 +316,42 @@ def test_tool_response_omits_context_when_the_request_does() -> None:
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
     assert response.user_context is None
     assert "user_context" not in response.attributes
+
+
+def test_tool_response_copies_the_chat_request_id_on_success_and_failure() -> None:
+    chat_request_id = uuid4()
+    ok = tool_request()
+    ok = ToolRequestEvent(
+        model=ok.model, tool_calls=ok.tool_calls, chat_request_id=chat_request_id
+    )
+    ctx = _Context()
+    asyncio.run(process_tool_request(ok, ctx))
+    response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert response.chat_request_id == chat_request_id
+    assert response.request_id == ok.id
+
+    missing = ToolRequestEvent(
+        model="model",
+        tool_calls=[
+            ToolCallBlock(
+                call_id="call-1", name="missing_tool", input={"order_id": "order-1"}
+            )
+        ],
+        chat_request_id=chat_request_id,
+    )
+    failed_ctx = _Context()
+    asyncio.run(process_tool_request(missing, failed_ctx))
+    failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
+    assert failure.success["call-1"] is False
+    assert failure.chat_request_id == chat_request_id
+
+
+def test_chat_requests_cannot_omit_the_model() -> None:
+    request = ToolRequestEvent(
+        tool_calls=tool_request().tool_calls, chat_request_id=uuid4()
+    )
+    with pytest.raises(ValueError, match="requires a model"):
+        asyncio.run(process_tool_request(request, _Context()))
 
 
 def test_tool_call_action_injects_args_from_config_without_mutating_request() -> None:
@@ -1590,14 +1629,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
     """A registered callable is not implicitly enabled for every model."""
     tool = MagicMock()
     ctx, events = trace_context(tool)
-    model = SimpleNamespace(
-        get_tool_names=lambda: {name} if enabled else set(),
-        resource_context=SimpleNamespace(
-            get_subagent_tool=lambda resource_name: ctx.get_resource(
-                resource_name, ResourceType.AGENT
-            )
-        ),
-    )
+    model = SimpleNamespace(get_tool_names=lambda: {name} if enabled else set())
 
     def resolve(resource_name: str, kind: ResourceType) -> SimpleNamespace:
         if kind == ResourceType.CHAT_MODEL:
@@ -1608,7 +1640,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
 
     ctx.get_resource.side_effect = resolve
     request = ToolRequestEvent(
-        "selected-model", [ToolCallBlock(call_id="id", name=name, input={})]
+        [ToolCallBlock(call_id="id", name=name, input={})], model="selected-model"
     )
     asyncio.run(process_tool_request(request, ctx))
     response = events[0]
@@ -1616,6 +1648,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
     if enabled:
         assert "registered resource initialization failed" in response.error["id"]
         assert ctx.get_resource.call_count == 2
+        ctx.get_resource.assert_called_with(name, ResourceType.TOOL)
     else:
         assert response.error["id"] == (
             f"Tool '{name}' is not enabled for model 'selected-model'."
@@ -1630,13 +1663,13 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
 def test_disallowed_call_does_not_block_allowed_calls() -> None:
     ctx = _Context()
     request = ToolRequestEvent(
-        "model-a",
         [
             ToolCallBlock(call_id="denied", name="delete_order", input={}),
             ToolCallBlock(
                 call_id="allowed", name="query_order", input={"order_id": "1"}
             ),
         ],
+        model="model-a",
     )
     asyncio.run(process_tool_request(request, ctx))
     response = ctx.sent_events[0]

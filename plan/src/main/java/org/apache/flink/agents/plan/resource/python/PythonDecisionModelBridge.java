@@ -20,9 +20,9 @@ package org.apache.flink.agents.plan.resource.python;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.decision.DecisionJson;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 import pemja.core.object.PyObject;
 
 import javax.annotation.Nullable;
@@ -65,9 +65,10 @@ final class PythonDecisionModelBridge implements AutoCloseable {
                         resource,
                         requestJson,
                         model,
-                        DecisionJson.copy(
+                        JsonValueCopy.copy(
                                 Objects.requireNonNull(requestParams, "requestParams"),
-                                "request_params"));
+                                "request_params",
+                                true));
         if (!(value instanceof Map)) {
             throw new IllegalStateException("Invalid DecisionModel invocation outcome from Python");
         }

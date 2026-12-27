@@ -181,6 +181,28 @@ class ToolResultTruncationTest {
     }
 
     @Test
+    void textBlocksKeepTheirMetadata() {
+        TextBlock unchanged = new TextBlock("end", Map.of("tag", "unchanged"));
+        ToolResultBlock result =
+                new ToolResultBlock(
+                        "c1", List.of(new TextBlock(LONG, Map.of("tag", "cut")), unchanged), false);
+
+        List<DataContentBlock> sent =
+                resultBlock(
+                                ToolResultTruncation.apply(
+                                                List.of(
+                                                        calling("c1", "search"),
+                                                        ChatMessage.tool(result)),
+                                                limit(100))
+                                        .get(1))
+                        .getBlocks();
+
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(0).getMetadata()).isEqualTo(Map.of("tag", "cut"));
+        assertThat(sent.get(1)).isSameAs(unchanged);
+    }
+
+    @Test
     void anImageInAResultStaysWhereItIs() {
         ImageBlock image = ImageBlock.fromBase64("image/png", "aGk=");
         ToolResultBlock result =

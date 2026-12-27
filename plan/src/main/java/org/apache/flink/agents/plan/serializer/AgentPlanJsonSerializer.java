@@ -43,6 +43,10 @@ public class AgentPlanJsonSerializer extends StdSerializer<AgentPlan> {
 
         jsonGenerator.writeStringField("agent_name", agentPlan.getAgentName());
 
+        if (!agentPlan.getHookBindings().isEmpty()) {
+            jsonGenerator.writeObjectField("hook_bindings", agentPlan.getHookBindings());
+        }
+
         // Serialize actions
         jsonGenerator.writeFieldName("actions");
         jsonGenerator.writeStartObject();

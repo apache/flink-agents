@@ -18,7 +18,9 @@
 from typing import Any
 from unittest.mock import Mock
 
-from flink_agents.api.events.event import Event
+import pytest
+
+from flink_agents.api.events.event import Event, InputEvent
 from flink_agents.api.memory_reference import MemoryRef
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
@@ -77,6 +79,9 @@ class _FakeJavaRunnerContext:
     def sendEventJson(self, event_json: str) -> None:
         self.sent_event_json = event_json
 
+    def getActionName(self) -> str:
+        return "answer"
+
 
 def _bridge_context() -> tuple[FlinkRunnerContext, _FakeJavaRunnerContext]:
     java_context = _FakeJavaRunnerContext()
@@ -111,6 +116,24 @@ def test_send_event_preserves_identity_and_payload() -> None:
     assert forwarded.id == event.id
     assert forwarded.get_type() == event.get_type()
     assert forwarded.get_attr("source") == "user"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [InputEvent(input=1), Event(type=InputEvent.EVENT_TYPE, attributes={"input": 1})],
+)
+def test_send_event_rejects_input_event(event: Event) -> None:
+    ctx, java_context = _bridge_context()
+
+    with pytest.raises(ValueError) as error:
+        ctx.send_event(event)
+
+    assert str(error.value) == (
+        "Action 'answer' cannot send an InputEvent. The framework creates an "
+        "InputEvent for each input record. To trigger another Action in the current "
+        'run, send a custom Event instead, for example Event(type="retry").'
+    )
+    assert java_context.sent_event_json is None
 
 
 # Java SubagentResult JSON uses string object keys and preserves nested nulls.

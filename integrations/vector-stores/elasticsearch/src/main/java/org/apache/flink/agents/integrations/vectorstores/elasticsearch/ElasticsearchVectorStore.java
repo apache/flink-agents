@@ -193,10 +193,10 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         final List<HttpHost> httpHosts = new ArrayList<>();
 
         if (hostUrl != null) {
-            httpHosts.add(HttpHost.create(hostUrl));
+            httpHosts.add(httpHost(hostUrl, "host"));
         } else if (hostsCsv != null) {
             for (String host : hostsCsv.split(",")) {
-                httpHosts.add(HttpHost.create(host.trim()));
+                httpHosts.add(httpHost(host.trim(), "hosts"));
             }
         } else {
             httpHosts.add(HttpHost.create("localhost:9200"));
@@ -236,6 +236,15 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         final ElasticsearchTransport transport =
                 new RestClientTransport(restClient, new JacksonJsonpMapper());
         this.client = new ElasticsearchClient(transport);
+    }
+
+    private static HttpHost httpHost(String value, String key) {
+        try {
+            return HttpHost.create(value);
+        } catch (IllegalArgumentException e) {
+            // Do not chain the SDK error: its message can contain the host value.
+            throw new IllegalArgumentException(key + ": expected a valid host:port");
+        }
     }
 
     @Override
@@ -300,6 +309,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     public void deleteCollection(String name) throws Exception {
         DeleteIndexRequest deleteIndexRequest = DeleteIndexRequest.of(d -> d.index(name));
         this.client.indices().delete(deleteIndexRequest);
+    }
+
+    @Override
+    public @Nullable String getDefaultCollection() {
+        return index;
     }
 
     /**

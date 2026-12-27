@@ -169,7 +169,7 @@ class OpenAICompletionsConnectionTest {
                         params.responseFormat()
                                 .orElseThrow()
                                 .asJsonSchema()
-                                .jsonSchema()
+                                .jsonSchemaOrThrow()
                                 ._schema());
     }
 
@@ -184,7 +184,7 @@ class OpenAICompletionsConnectionTest {
         return params.responseFormat()
                 .orElseThrow()
                 .asJsonSchema()
-                .jsonSchema()
+                .jsonSchemaOrThrow()
                 ._schema()
                 .toString();
     }
@@ -193,7 +193,6 @@ class OpenAICompletionsConnectionTest {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -203,7 +202,6 @@ class OpenAICompletionsConnectionTest {
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
                         .addInitialArgument("api_base_url", apiBaseUrl)
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -216,6 +214,16 @@ class OpenAICompletionsConnectionTest {
 
     private static List<ChatMessage> userMessage() {
         return List.of(new ChatMessage(MessageRole.USER, "hi"));
+    }
+
+    @Test
+    void rejectsFractionalTokenLimit() {
+        Map<String, Object> parameters = params("gpt-4o");
+        parameters.put("max_completion_tokens", 2.5);
+        assertThatThrownBy(
+                        () -> connection().buildRequest(userMessage(), List.of(), parameters, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_completion_tokens");
     }
 
     @Test
@@ -463,7 +471,7 @@ class OpenAICompletionsConnectionTest {
 
         assertThat(params.responseFormat()).isPresent();
         ResponseFormatJsonSchema jsonSchema = params.responseFormat().get().asJsonSchema();
-        assertThat(jsonSchema.jsonSchema().strict()).contains(true);
+        assertThat(jsonSchema.jsonSchemaOrThrow().strict()).contains(true);
         // Asserting the members rather than only the flags: a schema declaring no properties
         // would satisfy strict() and the derived name while constraining nothing at all.
         assertThat(nativeSchemaPayload(params))
@@ -569,7 +577,6 @@ class OpenAICompletionsConnectionTest {
                         ResourceDescriptor.Builder.newBuilder(
                                         OpenAICompletionsConnection.class.getName())
                                 .addInitialArgument("api_key", "test-key")
-                                .addInitialArgument("model", "gpt-4o")
                                 .build(),
                         NOOP) {
                     @Override
@@ -589,7 +596,7 @@ class OpenAICompletionsConnectionTest {
                     connection.buildRequest(userMessage(), List.of(), modelParams, Person.class);
 
             assertThat(queried).isNotNull();
-            assertThat(request.model()).isEqualTo(ChatModel.of(queried));
+            assertThat(request.model()).contains(ChatModel.of(queried));
         }
     }
 

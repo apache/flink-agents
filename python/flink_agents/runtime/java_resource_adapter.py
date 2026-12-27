@@ -30,11 +30,29 @@ class JavaResourceAdapterImpl:
         self._bridge = bridge
 
     def __getattr__(self, name: str) -> Any:
+        if self._bridge is None:
+            msg = (
+                f"'{name}' needs the Java runtime: Java resources are reached"
+                " through the resource bridge, which a standalone Python runtime"
+                " does not have."
+            )
+            raise RuntimeError(msg)
         return getattr(self._bridge, name)
 
     def getResource(self, name: str, resource_type: str) -> Any:
         """Resolve a resource from the Java resource context."""
+        if self._bridge is None:
+            msg = (
+                f"Java resource '{name}' needs the Java runtime: it is resolved"
+                " through the resource bridge, which a standalone Python runtime"
+                " does not have."
+            )
+            raise RuntimeError(msg)
         return self._bridge.getResource(name, resource_type)
+
+    def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
+        """Return the embedding model bound by the Java store."""
+        return self._bridge.getVectorStoreEmbeddingModel(store)
 
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]

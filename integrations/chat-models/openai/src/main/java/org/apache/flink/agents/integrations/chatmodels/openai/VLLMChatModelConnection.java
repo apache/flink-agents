@@ -20,9 +20,6 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
-import java.util.Map;
-
 /**
  * Chat model connection for a <a href="https://docs.vllm.ai">vLLM</a> server.
  *
@@ -38,8 +35,7 @@ import java.util.Map;
  *       with {@code --api-key}.
  * </ul>
  *
- * <p>All other connection arguments ({@code timeout}, {@code max_retries}, {@code default_headers},
- * {@code model}) behave exactly as in {@link OpenAICompletionsConnection}.
+ * <p>All other options behave as in {@link OpenAICompletionsConnection}.
  *
  * <p>Example usage:
  *
@@ -66,7 +62,10 @@ public class VLLMChatModelConnection extends OpenAICompletionsConnection {
     public static final String DEFAULT_VLLM_API_KEY = "EMPTY";
 
     public VLLMChatModelConnection(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(withVLLMDefaults(descriptor), resourceContext);
+        super(
+                descriptor,
+                resourceContext,
+                new VLLMConnectionConfiguration(descriptor.getInitialArguments()));
     }
 
     /**
@@ -80,20 +79,5 @@ public class VLLMChatModelConnection extends OpenAICompletionsConnection {
     @Override
     protected boolean modelSupportsNativeStructuredOutput(String effectiveModel) {
         return effectiveModel != null && !effectiveModel.isBlank();
-    }
-
-    // Package-visible so tests can assert on the descriptor the defaults produce.
-    static ResourceDescriptor withVLLMDefaults(ResourceDescriptor descriptor) {
-        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
-        Object apiBaseUrl = arguments.get("api_base_url");
-        if (apiBaseUrl == null
-                || (apiBaseUrl instanceof String && ((String) apiBaseUrl).isBlank())) {
-            arguments.put("api_base_url", DEFAULT_VLLM_API_BASE_URL);
-        }
-        Object apiKey = arguments.get("api_key");
-        if (apiKey == null || (apiKey instanceof String && ((String) apiKey).isBlank())) {
-            arguments.put("api_key", DEFAULT_VLLM_API_KEY);
-        }
-        return new ResourceDescriptor(descriptor.getClazz(), arguments);
     }
 }

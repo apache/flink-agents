@@ -29,6 +29,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models import DecisionRequest, DecisionResult
 from flink_agents.api.decision_models.decision_model import _validate_request_params
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import experimental
 
 
@@ -43,7 +44,7 @@ class DecisionRequestEvent(Event):
     is not part of ``request`` or ``request_params``, and is omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_decision_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.DecisionRequestEvent
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("model", str),
         BuiltInAttribute.required_untyped("request"),
@@ -139,7 +140,7 @@ class DecisionResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_decision_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.DecisionResponseEvent
     SUCCESS: ClassVar[str] = "SUCCESS"
     FAILED: ClassVar[str] = "FAILED"
 
@@ -151,12 +152,12 @@ class DecisionResponseEvent(Event):
     _TOTAL_RETRY_WAIT_MS: ClassVar[str] = "total_retry_wait_ms"
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
-        BuiltInAttribute.required_untyped(_REQUEST_ID),
+        BuiltInAttribute.required_uuid(_REQUEST_ID),
         BuiltInAttribute.required_untyped(_STATUS),
         BuiltInAttribute.optional_untyped(_RESPONSE),
         BuiltInAttribute.optional_untyped(_ERROR),
-        BuiltInAttribute.optional(_RETRY_COUNT, int),
-        BuiltInAttribute.optional(_TOTAL_RETRY_WAIT_MS, int),
+        BuiltInAttribute.required(_RETRY_COUNT, int),
+        BuiltInAttribute.required(_TOTAL_RETRY_WAIT_MS, int),
         BuiltInAttribute.optional("user_context", dict),
     )
 
@@ -265,8 +266,8 @@ class DecisionResponseEvent(Event):
             status=attributes[cls._STATUS],
             response=response,
             error=attributes.get(cls._ERROR),
-            retry_count=attributes.get(cls._RETRY_COUNT, 0),
-            total_retry_wait_ms=attributes.get(cls._TOTAL_RETRY_WAIT_MS, 0),
+            retry_count=attributes[cls._RETRY_COUNT],
+            total_retry_wait_ms=attributes[cls._TOTAL_RETRY_WAIT_MS],
             user_context=attributes.get("user_context"),
         )
         return result.reconstruct_from(event)

@@ -23,6 +23,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import pemja.core.object.PyObject;
 
+import javax.annotation.Nullable;
+
 import java.util.HashMap;
 import java.util.Map;
 
@@ -53,6 +55,11 @@ public class PythonCollectionManageableVectorStore extends PythonVectorStore
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
         super(adapter, vectorStore, descriptor, resourceContext);
+    }
+
+    @Override
+    public @Nullable String getDefaultCollection() {
+        return (String) adapter.invoke("python_java_utils.get_default_collection", vectorStore);
     }
 
     @Override

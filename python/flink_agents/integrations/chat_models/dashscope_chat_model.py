@@ -60,7 +60,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -75,7 +75,6 @@ from flink_agents.integrations.common.dashscope.configuration import (
     REGION_OPTION,
     TIMEOUT_OPTION,
     WORKSPACE_OPTION,
-    validate_connection_strings,
 )
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
@@ -408,11 +407,6 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
     REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
     WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate credentials and gateway settings before conversion."""
-        validate_connection_strings(arguments)
-        super().__init__(arguments)
 
 
 class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection):
@@ -772,19 +766,17 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.DASHSCOPE_SETUP
 
     MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "model", str, DEFAULT_MODEL, description="Name of the DashScope model to use."
+        "model",
+        str,
+        DEFAULT_MODEL,
+        constraint=NonBlank(),
+        description="Name of the DashScope model to use.",
     )
     TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
         "temperature",
         float,
         constraint=NumericRange.closed_open(0.0, 2.0),
         description="The temperature to use for sampling.",
-    )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional DashScope parameters overriding named model parameters.",
     )
     EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
@@ -810,35 +802,16 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
         description="Select transcription or image generation instead of chat.",
     )
 
-    _MODEL_KEYS = ("model", "temperature", "extract_reasoning", "api_type", "task")
+    OPTIONS = ("model", "temperature", "extract_reasoning", "api_type", "task")
 
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Apply model overrides before validating the effective setup."""
-        merged = dict(arguments)
-        raw = merged.get("additional_kwargs")
-        if isinstance(raw, Mapping):
-            extras = dict(raw)
-            for key in self._MODEL_KEYS:
-                if key in extras:
-                    merged[key] = extras.pop(key)
-            merged["additional_kwargs"] = extras
-        model = merged.get("model")
-        if model is None:
-            task = merged.get("task")
-            if task in get_args(_DashScopeTask):
-                msg = f"Specify a compatible model for task={task!r}."
-                raise ValueError(msg)
-            merged.pop("model", None)
-        elif not isinstance(model, str):
-            msg = "model: expected a string"
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = super()._apply_additional_kwargs(arguments)
+        task = merged.get("task")
+        if "model" not in merged and task in get_args(_DashScopeTask):
+            msg = f"Specify a compatible model for task={task!r}."
             raise ValueError(msg)
-        elif not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        super().__init__(merged)
-        if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
-            msg = "additional_kwargs: expected string keys"
-            raise ValueError(msg)
+        return merged
 
 
 class DashScopeChatModelSetup(BaseChatModelSetup):
@@ -877,10 +850,6 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
         default=DashScopeSetupConfiguration.TEMPERATURE.get_default_value(),
         description=DashScopeSetupConfiguration.TEMPERATURE.get_description(),
     )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
-    )
     extract_reasoning: bool = Field(
         default=DashScopeSetupConfiguration.EXTRACT_REASONING.get_default_value(),
         description=DashScopeSetupConfiguration.EXTRACT_REASONING.get_description(),
@@ -918,18 +887,6 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
             task=task,
             **kwargs,
         )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return the effective model fields and extra SDK options."""
-        parameters = self.additional_kwargs.copy()
-        for key in DashScopeSetupConfiguration._MODEL_KEYS:
-            value = getattr(self, key)
-            if value is None:
-                parameters.pop(key, None)
-            else:
-                parameters[key] = value
-        return parameters
 
     @override
     def _validate_structured_output_request(self) -> None:

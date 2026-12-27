@@ -57,9 +57,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_NUM_PARTITIONS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -241,8 +241,8 @@ public class KafkaActionStateStoreRecoveryTest {
             kafka.start();
             AgentConfiguration configuration = new AgentConfiguration();
             configuration.set(KAFKA_BOOTSTRAP_SERVERS, kafka.getBootstrapServers());
-            configuration.set(KAFKA_ACTION_STATE_TOPIC, TOPIC);
-            configuration.set(KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS, 1);
+            configuration.set(KAFKA_TOPIC, TOPIC);
+            configuration.set(KAFKA_NUM_PARTITIONS, 1);
             AgentPlan agentPlan = plan();
             OperatorSubtaskState queuedCheckpoint;
             OperatorSubtaskState pendingResultCheckpoint;

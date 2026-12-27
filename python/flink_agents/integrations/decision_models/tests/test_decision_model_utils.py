@@ -33,6 +33,12 @@ from flink_agents.api.decision_models import (
 from flink_agents.integrations.decision_models.decision_model_utils import (
     validate_result,
 )
+from flink_agents.integrations.decision_models.openai_decision_model import (
+    OpenAIDecisionConnectionConfiguration,
+)
+from flink_agents.integrations.decision_models.typesafe_decision_model import (
+    TypeSafeDecisionConnectionConfiguration,
+)
 
 
 def choice_request():
@@ -170,3 +176,17 @@ def test_score_legend_must_retain_original_json_meanings(meaning):
 
     with pytest.raises(ValueError, match="must retain the requested score levels"):
         validate_result(request, result)
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [OpenAIDecisionConnectionConfiguration, TypeSafeDecisionConnectionConfiguration],
+)
+@pytest.mark.parametrize(
+    ("key", "value"), [("api_key", 1), ("base_url", 1), ("base_url", " ")]
+)
+def test_connection_argument_errors_name_the_parameter(
+    configuration, key: str, value: object
+) -> None:
+    with pytest.raises(ValueError, match=key):
+        configuration.from_arguments({key: value})

@@ -111,6 +111,34 @@ def test_generation_change_reloads_user_package_and_resources(
     assert importlib.import_module(f"{package_name}.action") is new_module
 
 
+def test_generation_change_reloads_bridge_tool_and_hook(
+    tmp_path: Path, restore_import_state, request
+):
+    from flink_agents.runtime import python_java_utils as bridge
+
+    request.addfinalizer(bridge.clear_compiled_tool_caches)
+
+    package = f"generation_package_{uuid.uuid4().hex}"
+    restore_import_state.add(package)
+    module = f"{package}.action"
+    for version in ("old", "new"):
+        directory, path = _create_generation(tmp_path, version, package, version)
+        (path / package / "action.py").write_text(
+            "from flink_agents.api.hooks import ToolHookContext\n"
+            f"def lookup() -> str:\n    return {version!r}\n"
+            "def audit(ctx: ToolHookContext) -> ToolHookContext:\n"
+            f"    return ctx.reject_tool_call({version!r})\n"
+        )
+        _python_dependency.ensure_python_dependency_generation(
+            "job-bridge", str(directory), str(path)
+        )
+        tool = bridge.invoke_python_tool(module, "lookup", {})
+        hook = bridge.invoke_python_tool_hook(
+            module, "audit", {"name": "lookup", "kwargs": {}}
+        )
+        assert (tool["blocks"][0]["text"], hook["rejection"]) == (version, version)
+
+
 def test_generation_change_preserves_other_active_job(
     tmp_path: Path, restore_import_state
 ):

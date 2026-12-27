@@ -1,0 +1,40 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+################################################################################
+# YAML-declared agent whose MCP server is the bundled Java implementation
+# (`clazz: mcp` with `type: java`) against a real FastMCP endpoint, and whose
+# action body is a Java static method. The Java-driven e2e
+# (YamlJavaMCPCrossLanguageTest) and the Python-driven e2e
+# (yaml_java_mcp_cross_language_test.py) both reference this same shape.
+agents:
+  - name: yaml_java_mcp_agent
+    description: |
+      Verifies the YAML Java MCP declaration end to end: the bundled Java MCP
+      implementation connects to the endpoint, JavaMCPResourceDiscovery
+      registers the advertised tools and prompts, and the action uses them.
+
+    actions:
+      - name: test_java_mcp
+        type: java
+        function: org.apache.flink.agents.resource.test.JavaMCPCrossLanguageAction:testJavaMCP
+        trigger_conditions: [input]
+
+    mcp_servers:
+      - name: java_mcp
+        clazz: mcp
+        type: java
+        endpoint: http://127.0.0.1:8000/mcp

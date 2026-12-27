@@ -19,6 +19,7 @@ package org.apache.flink.agents.plan.resource.python;
 
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -48,14 +49,18 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
      *     reflection-based instantiation but not used directly in this implementation)
      * @param embeddingModelSetup The Python embedding model object
      * @param descriptor The resource descriptor
-     * @param getResource Function to retrieve resources by name and type
+     * @param resourceContext Context for resolving resources
      */
     public PythonEmbeddingModelSetup(
             PythonResourceAdapter adapter,
             PyObject embeddingModelSetup,
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        // Python validates the effective model, which can supersede the descriptor's raw value.
+        super(
+                BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
+                        descriptor.getInitialArguments()),
+                resourceContext);
         this.embeddingModelSetup = embeddingModelSetup;
         this.adapter = adapter;
     }

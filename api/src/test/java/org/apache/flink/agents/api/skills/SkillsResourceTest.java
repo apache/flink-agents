@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.skills;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -35,6 +36,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SkillsResourceTest {
 
     @Test
+    void bindingResourceContextDoesNotChangeSerializedSkills() {
+        ObjectMapper mapper = new ObjectMapper();
+        Skills skills = Skills.fromLocalDir("/tmp/skills");
+        JsonNode unbound = mapper.valueToTree(skills);
+        assertFalse(unbound.has("resourceContext"));
+
+        skills.setResourceContext(TestResourceContexts.fromGetResource((name, type) -> null));
+
+        assertEquals(unbound, mapper.valueToTree(skills));
+    }
+
+    @Test
     void pythonPackageDeclarationRoundTripsWithoutPython() throws Exception {
         Skills skills = Skills.fromPackage("my_package", "skills");
         ObjectMapper mapper = new ObjectMapper();
@@ -44,6 +57,22 @@ class SkillsResourceTest {
                         new SkillSourceSpec(
                                 "package", Map.of("package", "my_package", "resource", "skills"))),
                 restored.getSources());
+    }
+
+    @Test
+    void combineKeepsSourcesInArgumentOrder() {
+        Skills skills =
+                Skills.combine(
+                        Skills.fromLocalDir("/tmp/a"),
+                        Skills.fromUrl("https://example.com/skills.zip"),
+                        Skills.fromClasspath("skills"));
+        assertEquals(
+                List.of(
+                        new SkillSourceSpec("local", Map.of("path", "/tmp/a")),
+                        new SkillSourceSpec("url", Map.of("url", "https://example.com/skills.zip")),
+                        new SkillSourceSpec("classpath", Map.of("resource", "skills"))),
+                skills.getSources());
+        assertEquals(List.of(), Skills.combine().getSources());
     }
 
     @Test
@@ -320,6 +349,5 @@ class SkillsResourceTest {
     void reservedNamesMatchPython() {
         assertEquals("_skills_config", Skills.SKILLS_CONFIG);
         assertEquals("load_skill", Skills.LOAD_SKILL_TOOL);
-        assertEquals("bash", Skills.BASH_TOOL);
     }
 }

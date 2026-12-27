@@ -37,7 +37,7 @@ from flink_agents.api.chat_models.chat_model import (
     BaseChatModelSetup,
 )
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
-from flink_agents.api.skills import BASH_TOOL, LOAD_SKILL_TOOL, Skills
+from flink_agents.api.skills import LOAD_SKILL_TOOL, Skills
 from flink_agents.api.tools.tool import Tool
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
@@ -136,12 +136,12 @@ def test_builtin_bash_requires_explicit_model_tool_configuration(
     with_skills: bool,
 ) -> None:
     agent = ReActAgent(
-        chat_model=_chat_model(tools=[BASH_TOOL] if enabled else []),
+        chat_model=_chat_model(tools=[BashTool.TOOL_NAME] if enabled else []),
         skills=["github"] if with_skills else [],
     )
 
     with _opened_chat_model(agent, register_skill_source=with_skills) as setup:
-        assert (BASH_TOOL in setup.get_tool_names()) == enabled
+        assert (BashTool.TOOL_NAME in setup.get_tool_names()) == enabled
         assert (LOAD_SKILL_TOOL in setup.get_tool_names()) == with_skills
         if enabled:
             assert isinstance(setup.tools[0], BashTool)

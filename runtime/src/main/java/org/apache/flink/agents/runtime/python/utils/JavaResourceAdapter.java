@@ -23,6 +23,8 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -33,10 +35,18 @@ import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
+import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.hooks.Hook;
+import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
+
+import javax.annotation.Nullable;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -44,11 +54,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
 public class JavaResourceAdapter {
-    private static final String TOOL_RESULT_MARKER = "__flink_agents_tool_result__";
     private static final ObjectMapper DATA_BLOCK_MAPPER = new ObjectMapper();
 
     private final ResourceContext resourceContext;
@@ -61,8 +72,8 @@ public class JavaResourceAdapter {
      */
     private final transient ClassLoader userCodeClassLoader;
 
-    private final Map<String, FunctionTool> functionTools =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, FunctionTool> functionTools = new ConcurrentHashMap<>();
+    private final Map<Method, UnaryOperator<ToolHookContext>> toolHooks = new ConcurrentHashMap<>();
 
     public JavaResourceAdapter(ResourceContext resourceContext, ClassLoader userCodeClassLoader) {
         this.resourceContext = resourceContext;
@@ -109,6 +120,19 @@ public class JavaResourceAdapter {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
     }
 
+    /** Whether the Java store supports creating and deleting collections. */
+    public boolean supportsCollectionManagement(BaseVectorStore store) {
+        return store instanceof CollectionManageableVectorStore;
+    }
+
+    /** Reuse the store's bound model, unwrapping a Python model for its original interpreter. */
+    public @Nullable Object getVectorStoreEmbeddingModel(BaseVectorStore store) {
+        BaseEmbeddingModelSetup model = store.getEmbeddingModel();
+        return model instanceof PythonResourceWrapper
+                ? ((PythonResourceWrapper) model).getPythonResource()
+                : model;
+    }
+
     /**
      * Generate the available skills prompt for the given skill names. Used by the Python {@code
      * JavaResourceContextWrapper} when a Python chat model running in a Java agent needs the skill
@@ -144,7 +168,7 @@ public class JavaResourceAdapter {
      */
     public List<String> resolveSkillNamesForSources(List<Map<String, Object>> sources)
             throws Exception {
-        List<SkillSourceSpec> specs = new java.util.ArrayList<>();
+        List<SkillSourceSpec> specs = new ArrayList<>();
         if (sources != null) {
             ObjectMapper mapper = new ObjectMapper();
             for (Map<String, Object> source : sources) {
@@ -308,17 +332,56 @@ public class JavaResourceAdapter {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Flatten the metadata of a Java tool instance the caller already holds.
+     *
+     * <p>Backs {@code JavaMCPServer} in Python, which wraps the tool instances the Java server
+     * advertises. The fields cross as strings, because a call originating on a non-main interpreter
+     * thread must not hand back Java objects.
+     *
+     * @param tool the Java tool the caller holds
+     * @return the tool name, description, and input schema
+     */
+    public Map<String, String> getToolMetadata(Tool tool) {
+        ToolMetadata metadata = tool.getMetadata();
+        Map<String, String> result = new HashMap<>();
+        result.put("name", metadata.getName());
+        result.put("description", metadata.getDescription());
+        result.put("inputSchema", metadata.getInputSchema());
+        return result;
+    }
+
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
-    private Map<String, Object> toolResponseToMap(ToolResponse response) {
+    static Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();
-        result.put(TOOL_RESULT_MARKER, "response");
+        result.put(PythonToolResultConverter.RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
         result.put("success", response.isSuccess());
         result.put("error", response.getError());
         result.put("execution_time_ms", response.getExecutionTimeMs());
         result.put("tool_name", response.getToolName());
-        result.put("blocks", new ObjectMapper().convertValue(response.getBlocks(), List.class));
+        result.put("blocks", DATA_BLOCK_MAPPER.convertValue(response.getBlocks(), List.class));
         return result;
+    }
+
+    public Map<String, Object> invokeJavaToolHook(
+            String clazz, String method, List<String> types, Map<String, Object> context)
+            throws Exception {
+        Method resolved = resolveMethod(clazz, method, types);
+        UnaryOperator<ToolHookContext> hook =
+                toolHooks.computeIfAbsent(resolved, m -> Hook.fromMethod(m).forTool());
+        ToolHookContext ctx = ToolHookContextCodec.decode(context);
+        boolean post = ctx.getResult() != null;
+        if (post) {
+            ctx = new HookedTool.Context(HookedTool.copyRequest(ctx.getRequest()), ctx.getResult());
+        }
+        ToolHookContext next = hook.apply(ctx);
+        HookedTool.validateOutput(ctx, next);
+        return ToolHookContextCodec.encode(
+                next,
+                post
+                        ? (Map<String, Object>) context.get("kwargs")
+                        : ToolHookContextCodec.arguments(next.getRequest()));
     }
 
     /** Invoke a Java static action method with positional arguments from Python. */
@@ -341,7 +404,7 @@ public class JavaResourceAdapter {
     }
 
     private FunctionTool functionTool(Method method, List<String> injectedNames) {
-        List<String> sortedNames = new java.util.ArrayList<>(injectedNames);
+        List<String> sortedNames = new ArrayList<>(injectedNames);
         java.util.Collections.sort(sortedNames);
         String key = method.toGenericString() + sortedNames;
         return functionTools.computeIfAbsent(

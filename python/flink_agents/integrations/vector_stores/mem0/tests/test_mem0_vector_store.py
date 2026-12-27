@@ -29,7 +29,10 @@ import pytest
 
 pytest.importorskip("mem0")
 
-from flink_agents.api.vector_stores.vector_store import Document
+from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
+from flink_agents.api.resource import ResourceType
+from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.vector_stores.vector_store import Document, VectorStoreQuery
 from flink_agents.integrations.vector_stores.mem0.mem0_vector_store import (
     Mem0VectorStore,
 )
@@ -55,6 +58,64 @@ def _doc(
         metadata=metadata or {},
         embedding=_embed(content or id_),
     )
+
+
+def test_mem0_defaults() -> None:
+    store = Mem0VectorStore(provider="qdrant")
+    assert store.embedding_model is None
+    assert store.default_collection == "flink_agents_mem0_vs"
+    assert store.provider_config == {}
+
+
+@pytest.mark.parametrize(
+    ("provider", "key"), [("qdrant", "collection_name"), ("baidu", "table_name")]
+)
+@patch("mem0.utils.factory.VectorStoreFactory.create")
+def test_mem0_collection_overrides_provider_config(create, provider, key) -> None:
+    options = {"host": "localhost", key: "ignored"}
+    store = Mem0VectorStore(
+        provider=provider, provider_config=options, collection="docs"
+    )
+    store.open()
+    create.assert_not_called()
+    store.add(_doc("a"))
+    store.add(_doc("b"), collection_name="other")
+    assert create.call_args_list == [
+        call(provider, {"host": "localhost", key: "docs"}),
+        call(provider, {"host": "localhost", key: "other"}),
+    ]
+    assert store.provider_config == options == {"host": "localhost", key: "ignored"}
+
+
+def test_mem0_resolves_only_named_embedding_models() -> None:
+    context = Mock(spec=ResourceContext)
+    model = Mock(spec=BaseEmbeddingModelSetup)
+    context.get_resource.return_value = model
+    for source in ("encoder", model):
+        store = Mem0VectorStore(
+            provider="qdrant", embedding_model=source, resource_context=context
+        )
+        store.open()
+        assert store.embedding_model is model
+    context.get_resource.assert_called_once_with(
+        "encoder", ResourceType.EMBEDDING_MODEL
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "key"),
+    [
+        ({}, "provider"),
+        ({"provider": " "}, "provider"),
+        ({"provider": "qdrant", "collection": " "}, "collection"),
+        ({"provider": "qdrant", "embedding_model": " "}, "embedding_model"),
+        ({"provider": "qdrant", "provider_config": []}, "provider_config"),
+        ({"provider": "qdrant", "collection_name": "docs"}, "collection_name"),
+    ],
+)
+def test_mem0_rejects_invalid_options(options, key) -> None:
+    with pytest.raises(ValueError, match=key):
+        Mem0VectorStore(**options)
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +201,7 @@ def test_add_lazy_creates_collection(tmp_path) -> None:
 @pytest.mark.integration
 def test_add_uses_collection_when_none(tmp_path) -> None:
     vs = _make_store(tmp_path, collection="the_default")
+    assert vs.default_collection == "the_default"
     vs.add(documents=[_doc("x", "hi")])
     assert "the_default" in vs._stores
 
@@ -342,6 +404,8 @@ def test_auto_embed_without_model_raises(tmp_path) -> None:
             documents=[Document(id="x", content="no embedding")],
             collection_name="no_emb",
         )
+    with pytest.raises(TypeError, match="No embedding model configured"):
+        vs.query(VectorStoreQuery(query_text="search"))
 
 
 def _store(provider, driver) -> Mem0VectorStore:

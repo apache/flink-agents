@@ -24,10 +24,10 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
  * Chat model setup for a <a href="https://docs.vllm.ai">vLLM</a> server, delegating execution to
  * {@link VLLMChatModelConnection}.
  *
- * <p>Behaves like {@link OpenAICompletionsSetup} with one difference: <b>model</b> is required and
- * has no default, because a vLLM server only serves the model(s) it was started with — there is no
- * meaningful universal default. The value must match the model name announced by the server (see
- * {@code vllm serve <model>}, or query {@code GET /v1/models}).
+ * <p>The <b>model</b> is required and has no default, because a vLLM server only serves the
+ * model(s) it was started with — there is no meaningful universal default. The value must match the
+ * model name announced by the server (see {@code vllm serve <model>}, or query {@code GET
+ * /v1/models}).
  *
  * <p>Example usage:
  *
@@ -47,12 +47,15 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 public class VLLMChatModelSetup extends OpenAICompletionsSetup {
 
     public VLLMChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        String model = descriptor.getArgument("model");
-        if (model == null) {
-            throw new IllegalArgumentException(
-                    "model is required for vLLM: it must match the model name served by the vLLM"
-                            + " server (see `vllm serve <model>` or GET /v1/models).");
-        }
+        super(
+                descriptor,
+                resourceContext,
+                new VLLMSetupConfiguration(configurationArguments(descriptor)));
+    }
+
+    @Override
+    boolean requiresNoReasoningForTools(String model) {
+        // Served model names are local aliases, even when they match OpenAI model names.
+        return false;
     }
 }

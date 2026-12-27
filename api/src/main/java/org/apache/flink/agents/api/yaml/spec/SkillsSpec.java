@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Collections;
 import java.util.List;
@@ -42,6 +43,7 @@ import java.util.List;
  * Java or Python runtime bridge at execution time.
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class SkillsSpec {
     private final String name;
     private final List<String> paths;

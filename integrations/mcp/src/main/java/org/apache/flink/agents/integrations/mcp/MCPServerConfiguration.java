@@ -141,10 +141,6 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
         rename(values, "maxRetries", MAX_RETRIES);
         rename(values, "initialBackoff", INITIAL_BACKOFF);
         rename(values, "maxBackoff", MAX_BACKOFF);
-        Object endpoint = values.get(ENDPOINT.getKey());
-        if (endpoint != null && !(endpoint instanceof String)) {
-            throw new IllegalArgumentException("endpoint: expected a string.");
-        }
         Object headers = values.get(HEADERS.getKey());
         if (headers instanceof Map) {
             Map<?, ?> copy = new HashMap<>((Map<?, ?>) headers);

@@ -23,7 +23,6 @@ import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.listener.EventListener;
@@ -124,7 +123,7 @@ public class AgentRunBeginEventEmissionTest {
     private static AgentConfiguration listenerConfig() {
         AgentConfiguration config = new AgentConfiguration();
         config.set(
-                AgentConfigOptions.EVENT_LISTENERS,
+                AgentExecutionOptions.EVENT_LISTENERS,
                 List.of(CollectingEventListener.class.getName()));
         return config;
     }

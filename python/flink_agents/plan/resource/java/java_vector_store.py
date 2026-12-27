@@ -20,22 +20,20 @@ from typing import Any, Dict, List
 
 from typing_extensions import override
 
+from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStore,
     CollectionManageableVectorStore,
     Document,
     _maybe_cast_to_list,
 )
 from flink_agents.plan.resource.java.conversions import from_java_document
+from flink_agents.plan.resource.java.java_embedding_model import JavaEmbeddingModelSetup
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
 
-class JavaVectorStore(CollectionManageableVectorStore):
-    """Java-based implementation of EmbeddingModelSetup that wraps a Java embedding
-    model object.
-    This class serves as a bridge between Python and Java embedding model environments,
-    but unlike JavaEmbeddingModelConnection, it does not provide direct embedding
-    functionality in Python.
-    """
+class JavaVectorStore(BaseVectorStore):
+    """Wrap a vector store already opened by the Java resource cache."""
 
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
@@ -43,20 +41,12 @@ class JavaVectorStore(CollectionManageableVectorStore):
     def __init__(
         self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
     ) -> None:
-        """Creates a new JavaEmbeddingModelSetup.
-
-        Args:
-            j_resource: The Java resource object
-            j_resource_adapter: The Java resource adapter for method invocation
-            **kwargs: Additional keyword arguments
-        """
-        # embedding_model are required parameters for BaseVectorStore
-        embedding_model = kwargs.pop("embedding_model", "")
-        # Elasticsearch/OpenSearch call their document container "index";
-        # expose it as BaseVectorStore's generic default collection.
-        if kwargs.get("collection") is None and kwargs.get("index") is not None:
-            kwargs["collection"] = kwargs["index"]
-        super().__init__(embedding_model=embedding_model, **kwargs)
+        """Keep the model selected in the scope that owns the Java store."""
+        model = j_resource_adapter.getVectorStoreEmbeddingModel(j_resource)
+        if model is not None and not isinstance(model, BaseEmbeddingModelSetup):
+            model = JavaEmbeddingModelSetup(model, j_resource_adapter)
+        kwargs["embedding_model"] = model
+        super().__init__(**kwargs)
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter
@@ -70,18 +60,6 @@ class JavaVectorStore(CollectionManageableVectorStore):
     @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {}
-
-    @override
-    def open(self) -> None:
-        # Resolve ``embedding_model`` (string → BaseEmbeddingModelSetup instance) on
-        # the Python side via ``BaseVectorStore.open`` so that ``add``/``query``/
-        # ``update`` can embed in Python before crossing to Java. Doing the embed
-        # on the Java side would force a Java→Python re-entry through pemja for
-        # PYTHON-backed embedding models, which corrupts the CPython per-thread
-        # state and crashes the next ``interpreter.get(...)`` inside
-        # ``JcpPyDecimal_Check → PyImport_ImportModule``.
-        super().open()
-        self._j_resource.open()
 
     @override
     def get(
@@ -115,18 +93,6 @@ class JavaVectorStore(CollectionManageableVectorStore):
                 return
             filters = None
         self._j_resource.delete(ids, collection_name, filters, kwargs)
-
-    @override
-    def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
-        """Forward to the Java side, passing all kwargs through as a map; the Java
-        ``createCollectionIfNotExists(name, kwargs)`` ignores keys it does not
-        understand (e.g. ``metadata`` for backends that do not support it).
-        """
-        self._j_resource.createCollectionIfNotExists(name, kwargs)
-
-    @override
-    def delete_collection(self, name: str) -> None:
-        self._j_resource.deleteCollection(name)
 
     @override
     def _add_embedding(
@@ -172,6 +138,29 @@ class JavaVectorStore(CollectionManageableVectorStore):
             _to_j_document(self._j_resource_adapter, doc) for doc in documents
         ]
         self._j_resource.updateEmbedding(j_documents, collection_name, kwargs)
+
+
+class JavaCollectionManageableVectorStore(
+    JavaVectorStore, CollectionManageableVectorStore
+):
+    """Expose collection operations supported by the underlying Java store."""
+
+    @property
+    @override
+    def default_collection(self) -> str | None:
+        return self._j_resource.getDefaultCollection()
+
+    @override
+    def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
+        """Forward to the Java side, passing all kwargs through as a map; the Java
+        ``createCollectionIfNotExists(name, kwargs)`` ignores keys it does not
+        understand (e.g. ``metadata`` for backends that do not support it).
+        """
+        self._j_resource.createCollectionIfNotExists(name, kwargs)
+
+    @override
+    def delete_collection(self, name: str) -> None:
+        self._j_resource.deleteCollection(name)
 
 
 def _to_j_document(j_resource_adapter: JavaResourceAdapter, doc: Document) -> Any:

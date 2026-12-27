@@ -22,22 +22,19 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.Map;
-
 import static org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingSetupConfiguration.MODEL;
 
 /**
  * An embedding model setup for Ollama.
  *
- * <p>Parameters are declared in {@link OllamaEmbeddingSetupConfiguration}, which inherits {@code
- * connection} from {@link
- * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
+ * <p>Parameters are declared in {@link OllamaEmbeddingSetupConfiguration}:
  *
  * <ul>
  *   <li><b>connection</b> (required): name of the OllamaEmbeddingModelConnection resource
- *   <li><b>model</b> (optional): embedding model name (default: nomic-embed-text)
+ *   <li><b>model</b> (optional): non-blank embedding model name (omitted or null at setup:
+ *       nomic-embed-text)
  *   <li><b>truncate</b> (optional): whether Ollama truncates inputs that exceed the model's context
- *       length; if false, such inputs fail (default: true)
+ *       length; if false, such inputs fail (default: true; null is not allowed)
  *   <li><b>keep_alive</b> (optional): how long the model stays loaded after a request, as an Ollama
  *       duration string such as {@code "5m"} or {@code "-1m"} or a finite number of seconds;
  *       omitted or null uses the Ollama server default
@@ -46,11 +43,12 @@ import static org.apache.flink.agents.integrations.embeddingmodels.ollama.Ollama
  *       keep_alive} override the named parameters (default: empty)
  * </ul>
  *
- * <p>Unknown parameters are rejected.
+ * <p>Unknown top-level setup parameters are rejected. Pass overrides directly to {@code embed}, for
+ * example {@code Map.of("truncate", false, "num_ctx", 2048)}, not in {@code additional_kwargs}.
+ * Only the supplied fields change for that call. A null {@code keep_alive} uses the server default;
+ * {@code model} and {@code truncate} cannot be null on a call.
  */
 public class OllamaEmbeddingModelSetup extends BaseEmbeddingModelSetup {
-    private final OllamaEmbeddingSetupConfiguration configuration;
-
     /**
      * Creates a setup from its declared initialization parameters.
      *
@@ -67,17 +65,5 @@ public class OllamaEmbeddingModelSetup extends BaseEmbeddingModelSetup {
             OllamaEmbeddingSetupConfiguration configuration, ResourceContext resourceContext) {
         super(configuration, resourceContext);
         this.model = configuration.get(MODEL);
-        this.configuration = configuration;
-    }
-
-    /**
-     * Returns the Ollama request parameters of this setup: the {@code additional_kwargs} entries
-     * with {@code model}, {@code truncate}, and {@code keep_alive} when it is set.
-     */
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = configuration.modelParameters();
-        parameters.put(MODEL.getKey(), model);
-        return parameters;
     }
 }

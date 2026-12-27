@@ -25,6 +25,11 @@ from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agents.api.tools._argument_binding import (
+    _BoundToolArguments,
+    _extract_dict_arguments,
+)
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
@@ -74,14 +79,45 @@ class CallableJavaTool(JavaTool):
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
-        from flink_agents.plan.function import _decode_java_tool_result
-
         if args:
             msg = "Java tools require named arguments"
             raise TypeError(msg)
+        return self._invoke(kwargs)
+
+    def _invoke(self, arguments: Mapping[str, Any]) -> Any:
+        from flink_agents.plan.function import _decode_java_tool_result
+
         return _decode_java_tool_result(
-            self.adapter.invokeToolInstance(self.j_tool, kwargs)
+            self.adapter.invokeToolInstance(self.j_tool, arguments)
         )
+
+
+class CallableJavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
+    """Preserve MCP arguments and trace metadata when calling through Java."""
+
+    execution_metadata: dict[str, Any] = Field(exclude=True)
+
+    @classmethod
+    @override
+    def tool_type(cls) -> ToolType:
+        return ToolType.MCP
+
+    @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.from_dict(args, kwargs)
+
+    @override
+    def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
+        arguments = _extract_dict_arguments(args, kwargs)
+        return self._invoke(arguments)
+
+    @override
+    def get_tool_execution_metadata(
+        self, parameters: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        return dict(self.execution_metadata)
 
 
 class JavaPrompt(Prompt):
@@ -98,6 +134,11 @@ class JavaPrompt(Prompt):
 
     j_prompt: Any = Field(exclude=True)
     j_resource_adapter: Any = Field(exclude=True)
+    # The AgentPlan resource name, filled in when discovery registers the
+    # wrapper. Formatting never reads it: the wrapper formats the instance it
+    # was built around, and a name-less conversion (Java hands Python a prompt
+    # it already holds) is still usable.
+    name: str = Field(default="", exclude=True)
 
     @override
     def format_string(self, **kwargs: str) -> str:
@@ -129,9 +170,9 @@ class JavaResourceContextWrapper(ResourceContext):
         self._j_resource_adapter = j_resource_adapter
 
     @override
-    def get_resource(self, name: str, type: ResourceType) -> Resource:
+    def get_resource(self, name: str, resource_type: ResourceType) -> Resource:
         """Get a resource by name and type."""
-        return self._j_resource_adapter.getResource(name, type.value)
+        return self._j_resource_adapter.getResource(name, resource_type.value)
 
     @override
     def get_subagent_tool(self, name: str) -> Tool:

@@ -17,13 +17,15 @@
  */
 package org.apache.flink.agents.api.configuration;
 
-import org.apache.commons.lang3.ClassUtils;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
 import java.util.Objects;
 
 /** A {@code ConfigOption} describes a configuration parameter. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ConfigOption<T> {
     private final String key;
     private final Class<T> type;
@@ -31,17 +33,6 @@ public class ConfigOption<T> {
     private final boolean required;
     private final String description;
     @Nullable private final ValueConstraint<T> constraint;
-
-    /**
-     * Constructs a new configuration option.
-     *
-     * @param key The configuration key name
-     * @param type The expected type of the configuration value
-     * @param defaultValue The default value for this configuration option (can be null)
-     */
-    public ConfigOption(String key, Class<T> type, @Nullable T defaultValue) {
-        this(key, type, defaultValue, false, "", null);
-    }
 
     ConfigOption(
             String key,
@@ -57,7 +48,7 @@ public class ConfigOption<T> {
         this.description = Objects.requireNonNull(description);
         this.constraint = constraint;
         if (constraint != null) {
-            constraint.checkType(key, ClassUtils.primitiveToWrapper(type));
+            constraint.checkType(key, ConfigurationValueConverter.boxedType(type));
         }
         if (defaultValue != null) {
             if (required) {
@@ -88,15 +79,6 @@ public class ConfigOption<T> {
      */
     public Class<T> getType() {
         return type;
-    }
-
-    /**
-     * Gets the expected type name of the configuration value.
-     *
-     * @return the type name
-     */
-    public String getTypeName() {
-        return type.getTypeName();
     }
 
     /**
@@ -134,7 +116,7 @@ public class ConfigOption<T> {
             }
             return null;
         }
-        if (!ClassUtils.primitiveToWrapper(type).isInstance(value)) {
+        if (!ConfigurationValueConverter.boxedType(type).isInstance(value)) {
             throw new IllegalArgumentException(key + ": expected " + type.getTypeName());
         }
         if (constraint != null) {

@@ -336,8 +336,8 @@ public class Event {
     }
 
     /**
-     * Asserts a required built-in event attribute is a {@link UUID} or a {@link UUID} string, the
-     * two forms it takes natively versus after JSON deserialization.
+     * Asserts a built-in event attribute is a {@link UUID} or a {@link UUID} string, the two forms
+     * it takes natively versus after JSON deserialization.
      *
      * @throws IllegalArgumentException if the attribute is missing or not a UUID / UUID string
      */
@@ -349,8 +349,10 @@ public class Event {
         }
         if (value instanceof String) {
             try {
-                UUID.fromString((String) value);
-                return;
+                UUID parsed = UUID.fromString((String) value);
+                if (parsed.toString().equalsIgnoreCase((String) value)) {
+                    return;
+                }
             } catch (IllegalArgumentException ignored) {
                 // Fall through to the shared rejection below.
             }
@@ -360,7 +362,7 @@ public class Event {
                         + name
                         + "' of built-in event type '"
                         + type
-                        + "' must be a UUID or UUID string, but was "
+                        + "' must be a UUID or canonical UUID string, but was "
                         + (value == null ? "null" : value.getClass().getSimpleName())
                         + ".");
     }
@@ -433,7 +435,9 @@ public class Event {
                             type, attributes, name, attribute.elementDescription, types);
                     break;
                 case UUID:
-                    requireUuidBuiltInAttribute(type, attributes, name);
+                    if (attribute.required || attributes.get(name) != null) {
+                        requireUuidBuiltInAttribute(type, attributes, name);
+                    }
                     break;
             }
         }
@@ -526,6 +530,11 @@ public class Event {
         /** A required UUID attribute, accepted as a {@link java.util.UUID} or a UUID string. */
         public static BuiltInAttribute requiredUuid(String name) {
             return new BuiltInAttribute(name, true, Kind.UUID, new Class<?>[0], null);
+        }
+
+        /** An optional UUID attribute accepting UUIDs or canonical hyphenated UUID strings. */
+        public static BuiltInAttribute optionalUuid(String name) {
+            return new BuiltInAttribute(name, false, Kind.UUID, new Class<?>[0], null);
         }
     }
 

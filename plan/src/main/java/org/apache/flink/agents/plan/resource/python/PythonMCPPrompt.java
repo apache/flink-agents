@@ -17,91 +17,20 @@
  */
 package org.apache.flink.agents.plan.resource.python;
 
-import org.apache.flink.agents.api.chat.messages.ChatMessage;
-import org.apache.flink.agents.api.chat.messages.MessageRole;
-import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agents.api.prompt.Prompt;
 import pemja.core.object.PyObject;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-public class PythonMCPPrompt extends Prompt implements PythonResourceWrapper {
-    private static final String FROM_JAVA_MESSAGE_ROLE = "python_java_utils.from_java_message_role";
-
-    private final PyObject prompt;
-    private final PythonResourceAdapter adapter;
-    private boolean closed;
+/** A Python prompt registered under the name advertised by its MCP server. */
+public class PythonMCPPrompt extends PythonPrompt {
     private String name;
 
     public PythonMCPPrompt(PythonResourceAdapter adapter, PyObject prompt) {
-        this.adapter = adapter;
-        this.prompt = prompt;
-    }
-
-    @Override
-    public Object getPythonResource() {
-        return prompt;
-    }
-
-    @Override
-    public PythonResourceAdapter getPythonResourceAdapter() {
-        return adapter;
-    }
-
-    @Override
-    public void setMetricGroup(FlinkAgentsMetricGroup metricGroup) {
-        super.setMetricGroup(metricGroup);
-        setPythonResourceMetricGroup(metricGroup);
+        super(adapter, prompt);
     }
 
     public String getName() {
         if (name == null) {
-            name = prompt.getAttr("name").toString();
+            name = getPythonResource().getAttr("name").toString();
         }
         return name;
-    }
-
-    @Override
-    public String formatString(Map<String, String> kwargs) {
-        Map<String, Object> parameters = new HashMap<>(kwargs);
-        return adapter.callMethod(prompt, "format_string", parameters).toString();
-    }
-
-    @Override
-    public List<ChatMessage> formatMessages(MessageRole defaultRole, Map<String, String> kwargs) {
-        // Template variables travel in their own map, so one named "role" is not
-        // overwritten by the message role.
-        Map<String, Object> parameters = new HashMap<>();
-        parameters.put("variables", new HashMap<>(kwargs));
-        try (PythonObjectScope scope = new PythonObjectScope()) {
-            Object pythonRole = adapter.invoke(FROM_JAVA_MESSAGE_ROLE, defaultRole);
-            parameters.put("role", pythonRole);
-
-            Object result = scope.own(adapter.callMethod(prompt, "format_messages", parameters));
-            if (result instanceof List) {
-                List<Object> pythonMessages = (List<Object>) result;
-                List<ChatMessage> messages = new ArrayList<>(pythonMessages.size());
-                for (Object pythonMessage : pythonMessages) {
-                    messages.add(adapter.fromPythonChatMessage(pythonMessage));
-                }
-                return messages;
-            }
-            return Collections.emptyList();
-        }
-    }
-
-    @Override
-    public void close() throws Exception {
-        if (closed || prompt == null) {
-            return;
-        }
-        closed = true;
-        try (prompt) {
-            adapter.callMethod(prompt, "close", Map.of());
-        }
     }
 }

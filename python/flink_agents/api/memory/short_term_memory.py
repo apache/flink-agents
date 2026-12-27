@@ -43,25 +43,34 @@ class ShortTermMemoryTtlVisibility(Enum):
 class ShortTermMemoryOptions:
     """Configuration options for short-term memory."""
 
-    # Short-term memory time-to-live. Non-positive values disable expiration.
-    # Positive values must be at least 1 ms and are truncated to milliseconds.
     SHORT_TERM_MEMORY_STATE_TTL = ConfigOption(
         key="short-term-memory.state-ttl",
         config_type=timedelta,
         default=timedelta(0),
+        description=(
+            "Short-term memory TTL. Non-positive values disable expiration. "
+            "Positive values must be at least 1 ms and are truncated to "
+            "milliseconds."
+        ),
     )
 
-    # Update policy for short-term memory TTL, consulted only when TTL is enabled.
     SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE = ConfigOption(
         key="short-term-memory.state-ttl.update-type",
         config_type=ShortTermMemoryTtlUpdate,
         default=ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE,
+        description=(
+            "When TTL is enabled, refresh expiration on creation and writes "
+            "(ON_CREATE_AND_WRITE), or also on reads (ON_READ_AND_WRITE)."
+        ),
     )
 
-    # Visibility policy for expired short-term memory state, consulted only when TTL
-    # is enabled.
     SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY = ConfigOption(
         key="short-term-memory.state-ttl.visibility",
         config_type=ShortTermMemoryTtlVisibility,
         default=ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
+        description=(
+            "When TTL is enabled, never return expired state "
+            "(NEVER_RETURN_EXPIRED), or allow it until cleanup "
+            "(RETURN_EXPIRED_IF_NOT_CLEANED_UP)."
+        ),
     )

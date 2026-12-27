@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Built-in event-type constants, sourced from each ``XxxEvent.EVENT_TYPE``.
+"""Built-in event-type constants shared by event classes and YAML aliases.
 
 Usage: ``@action(EventType.InputEvent)``, or in a trigger condition:
 ``type == EventType.InputEvent``.
@@ -26,63 +26,6 @@ from __future__ import annotations
 from typing import Annotated
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.events.chat_event import (
-    ChatRequestEvent as _ChatRequestEvent,
-)
-from flink_agents.api.events.chat_event import (
-    ChatResponseEvent as _ChatResponseEvent,
-)
-from flink_agents.api.events.context_retrieval_event import (
-    ContextRetrievalRequestEvent as _ContextRetrievalRequestEvent,
-)
-from flink_agents.api.events.context_retrieval_event import (
-    ContextRetrievalResponseEvent as _ContextRetrievalResponseEvent,
-)
-from flink_agents.api.events.decision_event import (
-    DecisionRequestEvent as _DecisionRequestEvent,
-)
-from flink_agents.api.events.decision_event import (
-    DecisionResponseEvent as _DecisionResponseEvent,
-)
-from flink_agents.api.events.event import (
-    InputEvent as _InputEvent,
-)
-from flink_agents.api.events.event import (
-    OutputEvent as _OutputEvent,
-)
-from flink_agents.api.events.memory_event import (
-    LongTermGetEvent as _LongTermGetEvent,
-)
-from flink_agents.api.events.memory_event import (
-    LongTermSearchEvent as _LongTermSearchEvent,
-)
-from flink_agents.api.events.memory_event import (
-    LongTermUpdateEvent as _LongTermUpdateEvent,
-)
-from flink_agents.api.events.memory_event import (
-    SensoryReadEvent as _SensoryReadEvent,
-)
-from flink_agents.api.events.memory_event import (
-    SensoryWriteEvent as _SensoryWriteEvent,
-)
-from flink_agents.api.events.memory_event import (
-    ShortTermReadEvent as _ShortTermReadEvent,
-)
-from flink_agents.api.events.memory_event import (
-    ShortTermWriteEvent as _ShortTermWriteEvent,
-)
-from flink_agents.api.events.model_routing_event import (
-    ModelRoutingEvent as _ModelRoutingEvent,
-)
-from flink_agents.api.events.run_event import (
-    AgentRunBeginEvent as _AgentRunBeginEvent,
-)
-from flink_agents.api.events.tool_event import (
-    ToolRequestEvent as _ToolRequestEvent,
-)
-from flink_agents.api.events.tool_event import (
-    ToolResponseEvent as _ToolResponseEvent,
-)
 from flink_agents.api.stability import Experimental, stable
 
 
@@ -93,44 +36,42 @@ class EventType:
     Usage: ``@action(EventType.InputEvent)``.
     """
 
-    InputEvent: str = _InputEvent.EVENT_TYPE
-    OutputEvent: str = _OutputEvent.EVENT_TYPE
-    ChatRequestEvent: str = _ChatRequestEvent.EVENT_TYPE
-    ChatResponseEvent: str = _ChatResponseEvent.EVENT_TYPE
+    InputEvent: str = "_input_event"
+    OutputEvent: str = "_output_event"
+    ChatRequestEvent: str = "_chat_request_event"
+    ChatResponseEvent: str = "_chat_response_event"
     ModelRoutingEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _ModelRoutingEvent.EVENT_TYPE
+        "_model_routing_event"
     )
     DecisionRequestEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _DecisionRequestEvent.EVENT_TYPE
+        "_decision_request_event"
     )
     DecisionResponseEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _DecisionResponseEvent.EVENT_TYPE
+        "_decision_response_event"
     )
-    ToolRequestEvent: str = _ToolRequestEvent.EVENT_TYPE
-    ToolResponseEvent: str = _ToolResponseEvent.EVENT_TYPE
-    ContextRetrievalRequestEvent: str = _ContextRetrievalRequestEvent.EVENT_TYPE
-    ContextRetrievalResponseEvent: str = _ContextRetrievalResponseEvent.EVENT_TYPE
+    ToolRequestEvent: str = "_tool_request_event"
+    ToolResponseEvent: str = "_tool_response_event"
+    ContextRetrievalRequestEvent: str = "_context_retrieval_request_event"
+    ContextRetrievalResponseEvent: str = "_context_retrieval_response_event"
     ShortTermWriteEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _ShortTermWriteEvent.EVENT_TYPE
+        "_short_term_write_event"
     )
     ShortTermReadEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _ShortTermReadEvent.EVENT_TYPE
+        "_short_term_read_event"
     )
     SensoryWriteEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _SensoryWriteEvent.EVENT_TYPE
+        "_sensory_write_event"
     )
-    SensoryReadEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _SensoryReadEvent.EVENT_TYPE
-    )
+    SensoryReadEvent: Annotated[str, Experimental(since=V1_0_0)] = "_sensory_read_event"
     LongTermUpdateEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _LongTermUpdateEvent.EVENT_TYPE
+        "_long_term_update_event"
     )
     LongTermGetEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _LongTermGetEvent.EVENT_TYPE
+        "_long_term_get_event"
     )
     LongTermSearchEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _LongTermSearchEvent.EVENT_TYPE
+        "_long_term_search_event"
     )
     AgentRunBeginEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        _AgentRunBeginEvent.EVENT_TYPE
+        "_agent_run_begin_event"
     )

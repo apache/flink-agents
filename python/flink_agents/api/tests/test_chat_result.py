@@ -159,12 +159,13 @@ def test_response_rejects_invalid_blocks_before_dispatch(wire):
 
 def test_tool_cycle_recovers_typed_results_with_original_id():
     request = ToolRequestEvent(
-        "local", [ToolCallBlock(call_id="provider-id", name="tool", input={"x": 1})]
+        [ToolCallBlock(call_id="provider-id", name="tool", input={"x": 1})], "local"
     )
     restored_request = ToolRequestEvent.from_event(
         Event.from_json(request.model_dump_json())
     )
     assert restored_request.tool_calls == request.tool_calls
+    assert restored_request.model == "local"
     response = ToolResponse(metadata={"private": 1}, blocks=[TextBlock(text="public")])
     event = ToolResponseEvent(request.id, {"provider-id": response})
     restored = ToolResponseEvent.from_event(Event.from_json(event.model_dump_json()))

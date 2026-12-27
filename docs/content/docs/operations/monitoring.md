@@ -266,17 +266,17 @@ agent:
 
 This example uses file output so the records can be read locally. The [Recording Level](#recording-level) section explains how the selected level and the `standard` limits affect the recorded data.
 
-Java and Python can configure the same selection with `TraceLogTarget` through `TRACE_LOG_TARGETS`:
+Java and Python can configure the same selection with `TraceLogTarget` through `TraceLogOptions.TARGETS`:
 
 {{< tabs >}}
 {{< tab "python" >}}
 
 ```python
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import TraceLogOptions
 from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
 
 agents_env.get_config().set(
-    AgentConfigOptions.TRACE_LOG_TARGETS,
+    TraceLogOptions.TARGETS,
     [
         TraceLogTarget.all(TraceLogLevel.STANDARD),
         TraceLogTarget.tool("search", TraceLogLevel.VERBOSE),
@@ -289,12 +289,12 @@ agents_env.get_config().set(
 
 ```java
 import java.util.List;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 
 agentsEnv.getConfig().set(
-        AgentConfigOptions.TRACE_LOG_TARGETS,
+        TraceLogOptions.TARGETS,
         List.of(
                 TraceLogTarget.all(TraceLogLevel.STANDARD),
                 TraceLogTarget.tool("search", TraceLogLevel.VERBOSE)));

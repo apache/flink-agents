@@ -35,6 +35,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Checks numeric timeouts through declarations and SDK request configuration. */
 class GeminiTimeoutConfigurationTest {
@@ -95,6 +96,18 @@ class GeminiTimeoutConfigurationTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("timeout");
         }
+    }
+
+    @Test
+    void invalidTimeoutNeverEchoesTheValueOrCause() {
+        String secret = "{{SECRET_8xk2m5qa}}";
+        Throwable error =
+                catchThrowable(() -> new GeminiChatModelConnection(descriptor(secret), null));
+        assertThat(error)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("timeout")
+                .hasMessageNotContaining(secret)
+                .hasNoCause();
     }
 
     @Test

@@ -31,6 +31,14 @@ TIMER_KINDS = ("new_run", "current_run", "event_time")
 PAYLOAD = b"\xff\x00timer"
 
 
+def _timer_test_dir(ctx: RunnerContext) -> Path:
+    value = ctx.config.get_str("timer_test_dir")
+    if not value:
+        msg = "Missing config for the timer recovery job: timer_test_dir"
+        raise ValueError(msg)
+    return Path(value)
+
+
 class TimerRecoveryAgent(Agent):
     @action(EventType.InputEvent)
     @staticmethod
@@ -38,7 +46,7 @@ class TimerRecoveryAgent(Agent):
         kind = InputEvent.from_event(event).input
         if kind == "fail":
             return
-        directory = Path(ctx.config.get_str("timer_test_dir"))
+        directory = _timer_test_dir(ctx)
         # An external counter detects input re-execution instead of state restore.
         with (directory / f"registered-{kind}").open("a") as registrations:
             registrations.write("registered\n")
@@ -70,7 +78,7 @@ class TimerRecoveryAgent(Agent):
     @staticmethod
     def registered(event: Event, ctx: RunnerContext) -> None:
         # This Action runs after the registering Action commits its timer and memory.
-        directory = Path(ctx.config.get_str("timer_test_dir"))
+        directory = _timer_test_dir(ctx)
         (directory / f"ready-{event.attributes['kind']}").write_text(
             str(event.attributes["deadline"])
         )
@@ -78,7 +86,7 @@ class TimerRecoveryAgent(Agent):
     @action("timeout")
     @staticmethod
     def timeout(event: Event, ctx: RunnerContext) -> None:
-        directory = Path(ctx.config.get_str("timer_test_dir"))
+        directory = _timer_test_dir(ctx)
         assert (directory / "recovered").exists(), "Timer fired before recovery"
         kind = event.attributes["kind"]
         assert event.attributes["value"] == 42

@@ -25,6 +25,7 @@ from uuid import UUID
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.vector_stores.vector_store import Document
 
@@ -46,12 +47,12 @@ class ContextRetrievalRequestEvent(Event):
         to the vector-store query. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_context_retrieval_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ContextRetrievalRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("query", str),
         BuiltInAttribute.required("vector_store", str),
-        BuiltInAttribute.optional("max_results", int),
+        BuiltInAttribute.required("max_results", int),
         BuiltInAttribute.optional("user_context", dict),
     )
 
@@ -103,7 +104,7 @@ class ContextRetrievalRequestEvent(Event):
         result = ContextRetrievalRequestEvent(
             query=attributes["query"],
             vector_store=attributes["vector_store"],
-            max_results=attributes.get("max_results", 3),
+            max_results=attributes["max_results"],
             user_context=attributes.get("user_context"),
         )
         return result.reconstruct_from(event)
@@ -146,7 +147,7 @@ class ContextRetrievalResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_context_retrieval_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ContextRetrievalResponseEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_uuid("request_id"),

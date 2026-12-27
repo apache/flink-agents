@@ -33,180 +33,397 @@ classes in the default package are not supported.
 For Java resources, the loader resolves the alias to the Java FQN and
 creates a JavaResourceDescriptor. Plan selects the execution wrapper.
 
-The Java ``router`` alias is the one entry that is not a class path: a Java
-model router declaration carries a placeholder, and the Java plan names the
-class.
+The ``router`` alias is the entry that is not a class path: its declaration
+carries a placeholder (``ResourceName.ModelRouter.MODEL_ROUTER``, in both
+languages), and the plan names the built-in implementation class. The ``mcp``
+alias resolves directly to the built-in implementation for the declared
+language.
 """
 
-from typing import Dict
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Annotated, Dict
 
-from flink_agents.api.events.chat_event import (
-    ChatRequestEvent,
-    ChatResponseEvent,
-)
-from flink_agents.api.events.context_retrieval_event import (
-    ContextRetrievalRequestEvent,
-    ContextRetrievalResponseEvent,
-)
-from flink_agents.api.events.decision_event import (
-    DecisionRequestEvent,
-    DecisionResponseEvent,
-)
-from flink_agents.api.events.event import InputEvent, OutputEvent
-from flink_agents.api.events.tool_event import (
-    ToolRequestEvent,
-    ToolResponseEvent,
-)
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.resource import ResourceName, ResourceType
-from flink_agents.api.yaml.specs import Language
+from flink_agents.api.stability import (
+    Deprecated,
+    Experimental,
+    Internal,
+    Stable,
+    internal,
+)
+from flink_agents.api.yaml import Language
+from flink_agents.api.yaml._lifecycle import _lifecycle_metadata
 
-EVENT_ALIASES: Dict[str, str] = {
-    "input": InputEvent.EVENT_TYPE,
-    "output": OutputEvent.EVENT_TYPE,
-    "chat_request": ChatRequestEvent.EVENT_TYPE,
-    "chat_response": ChatResponseEvent.EVENT_TYPE,
-    "decision_request": DecisionRequestEvent.EVENT_TYPE,
-    "decision_response": DecisionResponseEvent.EVENT_TYPE,
-    "tool_request": ToolRequestEvent.EVENT_TYPE,
-    "tool_response": ToolResponseEvent.EVENT_TYPE,
-    "context_retrieval_request": ContextRetrievalRequestEvent.EVENT_TYPE,
-    "context_retrieval_response": ContextRetrievalResponseEvent.EVENT_TYPE,
+
+@dataclass(frozen=True)
+class _Alias:
+    """Lifecycle of the YAML name in its mapping, independent of the target."""
+
+    target: str
+    stability: Stable | Experimental
+    deprecated: Deprecated | None = None
+    replacement: str | None = None
+
+
+_EVENT_ALIAS_DEFINITIONS: dict[str, _Alias] = {
+    "input": _Alias(EventType.InputEvent, Stable(since=V1_0_0)),
+    "output": _Alias(EventType.OutputEvent, Stable(since=V1_0_0)),
+    "chat_request": _Alias(EventType.ChatRequestEvent, Stable(since=V1_0_0)),
+    "chat_response": _Alias(EventType.ChatResponseEvent, Stable(since=V1_0_0)),
+    "decision_request": _Alias(
+        EventType.DecisionRequestEvent, Experimental(since=V1_0_0)
+    ),
+    "decision_response": _Alias(
+        EventType.DecisionResponseEvent, Experimental(since=V1_0_0)
+    ),
+    "tool_request": _Alias(EventType.ToolRequestEvent, Stable(since=V1_0_0)),
+    "tool_response": _Alias(EventType.ToolResponseEvent, Stable(since=V1_0_0)),
+    "context_retrieval_request": _Alias(
+        EventType.ContextRetrievalRequestEvent, Stable(since=V1_0_0)
+    ),
+    "context_retrieval_response": _Alias(
+        EventType.ContextRetrievalResponseEvent, Stable(since=V1_0_0)
+    ),
 }
 
-# resource_type -> language -> alias -> fully-qualified class path
-CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
+# TODO: Remove plain string support once all resource aliases use _Alias.
+_CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]] = {
     ResourceType.CHAT_MODEL_CONNECTION: {
         "python": {
-            "ollama": ResourceName.ChatModel.OLLAMA_CONNECTION,
-            "openai": ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION,
-            "anthropic": ResourceName.ChatModel.ANTHROPIC_CONNECTION,
-            "dashscope": ResourceName.ChatModel.DASHSCOPE_CONNECTION,
-            "azure_openai": ResourceName.ChatModel.AZURE_OPENAI_CONNECTION,
-            "vllm": ResourceName.ChatModel.VLLM_CONNECTION,
-            "watsonx": ResourceName.ChatModel.WATSONX_CONNECTION,
+            "ollama": _Alias(
+                ResourceName.ChatModel.OLLAMA_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "openai": _Alias(
+                ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
+            "anthropic": _Alias(
+                ResourceName.ChatModel.ANTHROPIC_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "dashscope": _Alias(
+                ResourceName.ChatModel.DASHSCOPE_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.AZURE_OPENAI_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "vllm": _Alias(
+                ResourceName.ChatModel.VLLM_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "watsonx": _Alias(
+                ResourceName.ChatModel.WATSONX_CONNECTION, Stable(since=V1_0_0)
+            ),
         },
         "java": {
-            "ollama": ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
-            "openai_completions": ResourceName.ChatModel.Java.OPENAI_COMPLETIONS_CONNECTION,
-            "openai_responses": ResourceName.ChatModel.Java.OPENAI_RESPONSES_CONNECTION,
-            "anthropic": ResourceName.ChatModel.Java.ANTHROPIC_CONNECTION,
-            "gemini": ResourceName.ChatModel.Java.GEMINI_CONNECTION,
-            "azure_openai": ResourceName.ChatModel.Java.AZURE_OPENAI_CONNECTION,
-            "bedrock": ResourceName.ChatModel.Java.BEDROCK_CONNECTION,
-            "vllm": ResourceName.ChatModel.Java.VLLM_CONNECTION,
-            "watsonx": ResourceName.ChatModel.Java.WATSONX_CONNECTION,
+            "ollama": _Alias(
+                ResourceName.ChatModel.Java.OLLAMA_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "openai_completions": _Alias(
+                ResourceName.ChatModel.Java.OPENAI_COMPLETIONS_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
+            "openai_responses": _Alias(
+                ResourceName.ChatModel.Java.OPENAI_RESPONSES_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
+            "anthropic": _Alias(
+                ResourceName.ChatModel.Java.ANTHROPIC_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "gemini": _Alias(
+                ResourceName.ChatModel.Java.GEMINI_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.Java.AZURE_OPENAI_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
+            "bedrock": _Alias(
+                ResourceName.ChatModel.Java.BEDROCK_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "vllm": _Alias(
+                ResourceName.ChatModel.Java.VLLM_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "watsonx": _Alias(
+                ResourceName.ChatModel.Java.WATSONX_CONNECTION, Stable(since=V1_0_0)
+            ),
         },
     },
     ResourceType.CHAT_MODEL: {
         "python": {
-            "ollama": ResourceName.ChatModel.OLLAMA_SETUP,
-            "openai": ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP,
-            "anthropic": ResourceName.ChatModel.ANTHROPIC_SETUP,
-            "dashscope": ResourceName.ChatModel.DASHSCOPE_SETUP,
-            "azure_openai": ResourceName.ChatModel.AZURE_OPENAI_SETUP,
-            "vllm": ResourceName.ChatModel.VLLM_SETUP,
-            "watsonx": ResourceName.ChatModel.WATSONX_SETUP,
+            "ollama": _Alias(ResourceName.ChatModel.OLLAMA_SETUP, Stable(since=V1_0_0)),
+            "openai": _Alias(
+                ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP, Stable(since=V1_0_0)
+            ),
+            "anthropic": _Alias(
+                ResourceName.ChatModel.ANTHROPIC_SETUP, Stable(since=V1_0_0)
+            ),
+            "dashscope": _Alias(
+                ResourceName.ChatModel.DASHSCOPE_SETUP, Stable(since=V1_0_0)
+            ),
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.AZURE_OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
+            "vllm": _Alias(ResourceName.ChatModel.VLLM_SETUP, Stable(since=V1_0_0)),
+            "watsonx": _Alias(
+                ResourceName.ChatModel.WATSONX_SETUP, Stable(since=V1_0_0)
+            ),
         },
         "java": {
-            "ollama": ResourceName.ChatModel.Java.OLLAMA_SETUP,
-            "openai_completions": ResourceName.ChatModel.Java.OPENAI_COMPLETIONS_SETUP,
-            "openai_responses": ResourceName.ChatModel.Java.OPENAI_RESPONSES_SETUP,
-            "anthropic": ResourceName.ChatModel.Java.ANTHROPIC_SETUP,
-            "gemini": ResourceName.ChatModel.Java.GEMINI_SETUP,
-            "azure_openai": ResourceName.ChatModel.Java.AZURE_OPENAI_SETUP,
-            "bedrock": ResourceName.ChatModel.Java.BEDROCK_SETUP,
-            "vllm": ResourceName.ChatModel.Java.VLLM_SETUP,
-            "watsonx": ResourceName.ChatModel.Java.WATSONX_SETUP,
+            "ollama": _Alias(
+                ResourceName.ChatModel.Java.OLLAMA_SETUP, Stable(since=V1_0_0)
+            ),
+            "openai_completions": _Alias(
+                ResourceName.ChatModel.Java.OPENAI_COMPLETIONS_SETUP,
+                Stable(since=V1_0_0),
+            ),
+            "openai_responses": _Alias(
+                ResourceName.ChatModel.Java.OPENAI_RESPONSES_SETUP, Stable(since=V1_0_0)
+            ),
+            "anthropic": _Alias(
+                ResourceName.ChatModel.Java.ANTHROPIC_SETUP, Stable(since=V1_0_0)
+            ),
+            "gemini": _Alias(
+                ResourceName.ChatModel.Java.GEMINI_SETUP, Stable(since=V1_0_0)
+            ),
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.Java.AZURE_OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
+            "bedrock": _Alias(
+                ResourceName.ChatModel.Java.BEDROCK_SETUP, Stable(since=V1_0_0)
+            ),
+            "vllm": _Alias(
+                ResourceName.ChatModel.Java.VLLM_SETUP, Stable(since=V1_0_0)
+            ),
+            "watsonx": _Alias(
+                ResourceName.ChatModel.Java.WATSONX_SETUP, Stable(since=V1_0_0)
+            ),
         },
     },
     ResourceType.DECISION_MODEL_CONNECTION: {
         "python": {
-            "typesafe": ResourceName.DecisionModel.TYPESAFE_CONNECTION,
-            "openai": ResourceName.DecisionModel.OPENAI_CONNECTION,
+            "typesafe": _Alias(
+                ResourceName.DecisionModel.TYPESAFE_CONNECTION,
+                Experimental(since=V1_0_0),
+            ),
+            "openai": _Alias(
+                ResourceName.DecisionModel.OPENAI_CONNECTION, Experimental(since=V1_0_0)
+            ),
         },
     },
     ResourceType.DECISION_MODEL: {
         "python": {
-            "typesafe": ResourceName.DecisionModel.TYPESAFE_SETUP,
-            "openai": ResourceName.DecisionModel.OPENAI_SETUP,
+            "typesafe": _Alias(
+                ResourceName.DecisionModel.TYPESAFE_SETUP, Experimental(since=V1_0_0)
+            ),
+            "openai": _Alias(
+                ResourceName.DecisionModel.OPENAI_SETUP, Experimental(since=V1_0_0)
+            ),
         },
     },
     ResourceType.EMBEDDING_MODEL_CONNECTION: {
         "python": {
-            "ollama": ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-            "openai": ResourceName.EmbeddingModel.OPENAI_CONNECTION,
-            "dashscope": ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION,
+            "ollama": _Alias(
+                ResourceName.EmbeddingModel.OLLAMA_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "openai": _Alias(
+                ResourceName.EmbeddingModel.OPENAI_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "dashscope": _Alias(
+                ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION, Stable(since=V1_0_0)
+            ),
         },
         "java": {
-            "ollama": ResourceName.EmbeddingModel.Java.OLLAMA_CONNECTION,
-            "bedrock": ResourceName.EmbeddingModel.Java.BEDROCK_CONNECTION,
-            "openai": ResourceName.EmbeddingModel.Java.OPENAI_CONNECTION,
+            "ollama": _Alias(
+                ResourceName.EmbeddingModel.Java.OLLAMA_CONNECTION, Stable(since=V1_0_0)
+            ),
+            "bedrock": _Alias(
+                ResourceName.EmbeddingModel.Java.BEDROCK_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
+            "openai": _Alias(
+                ResourceName.EmbeddingModel.Java.OPENAI_CONNECTION, Stable(since=V1_0_0)
+            ),
         },
     },
     ResourceType.EMBEDDING_MODEL: {
         "python": {
-            "ollama": ResourceName.EmbeddingModel.OLLAMA_SETUP,
-            "openai": ResourceName.EmbeddingModel.OPENAI_SETUP,
-            "dashscope": ResourceName.EmbeddingModel.DASHSCOPE_SETUP,
+            "ollama": _Alias(
+                ResourceName.EmbeddingModel.OLLAMA_SETUP, Stable(since=V1_0_0)
+            ),
+            "openai": _Alias(
+                ResourceName.EmbeddingModel.OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
+            "dashscope": _Alias(
+                ResourceName.EmbeddingModel.DASHSCOPE_SETUP, Stable(since=V1_0_0)
+            ),
         },
         "java": {
-            "ollama": ResourceName.EmbeddingModel.Java.OLLAMA_SETUP,
-            "bedrock": ResourceName.EmbeddingModel.Java.BEDROCK_SETUP,
-            "openai": ResourceName.EmbeddingModel.Java.OPENAI_SETUP,
+            "ollama": _Alias(
+                ResourceName.EmbeddingModel.Java.OLLAMA_SETUP, Stable(since=V1_0_0)
+            ),
+            "bedrock": _Alias(
+                ResourceName.EmbeddingModel.Java.BEDROCK_SETUP, Stable(since=V1_0_0)
+            ),
+            "openai": _Alias(
+                ResourceName.EmbeddingModel.Java.OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
         },
     },
     ResourceType.VECTOR_STORE: {
         "python": {
-            "chroma": ResourceName.VectorStore.CHROMA_VECTOR_STORE,
-            "mem0": ResourceName.VectorStore.MEM0_VECTOR_STORE,
+            "chroma": _Alias(
+                ResourceName.VectorStore.CHROMA_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
+            "mem0": _Alias(
+                ResourceName.VectorStore.MEM0_VECTOR_STORE, Experimental(since=V1_0_0)
+            ),
         },
         "java": {
             "elasticsearch": ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
-            "opensearch": ResourceName.VectorStore.Java.OPENSEARCH_VECTOR_STORE,
-            "s3_vectors": ResourceName.VectorStore.Java.S3_VECTORS_VECTOR_STORE,
-            "milvus": ResourceName.VectorStore.Java.MILVUS_VECTOR_STORE,
-            "pgvector": ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+            "opensearch": _Alias(
+                ResourceName.VectorStore.Java.OPENSEARCH_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
+            "s3_vectors": _Alias(
+                ResourceName.VectorStore.Java.S3_VECTORS_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
+            "milvus": _Alias(
+                ResourceName.VectorStore.Java.MILVUS_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
+            "pgvector": _Alias(
+                ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
         },
     },
     ResourceType.MCP_SERVER: {
+        # Each bucket names the built-in implementation for its language directly:
+        # `type` already fixes the language, so no placeholder step is needed.
         "python": {
-            "mcp": ResourceName.MCP_SERVER,
+            "mcp": _Alias(
+                "flink_agents.integrations.mcp.mcp.MCPServer", Stable(since=V1_0_0)
+            ),
+        },
+        "java": {
+            "mcp": _Alias(
+                "org.apache.flink.agents.integrations.mcp.MCPServer",
+                Stable(since=V1_0_0),
+            ),
         },
     },
     ResourceType.MODEL_ROUTER: {
         "python": {
-            "router": ResourceName.ModelRouter.MODEL_ROUTER,
+            "router": _Alias(
+                ResourceName.ModelRouter.MODEL_ROUTER, Experimental(since=V1_0_0)
+            ),
         },
         "java": {
-            "router": ResourceName.ModelRouter.Java.MODEL_ROUTER,
+            "router": _Alias(
+                ResourceName.ModelRouter.Java.MODEL_ROUTER, Experimental(since=V1_0_0)
+            ),
         },
     },
     ResourceType.MEDIA_MODEL: {
         "python": {
-            "dashscope_tts": ResourceName.MediaModel.DASHSCOPE_SPEECH_SYNTHESIS_SETUP,
-            "dashscope_asr": ResourceName.MediaModel.DASHSCOPE_TRANSCRIPTION_SETUP,
-            "dashscope_image": ResourceName.MediaModel.DASHSCOPE_IMAGE_GENERATION_SETUP,
-            "dashscope_video": ResourceName.MediaModel.DASHSCOPE_VIDEO_GENERATION_SETUP,
+            "dashscope_tts": _Alias(
+                ResourceName.MediaModel.DASHSCOPE_SPEECH_SYNTHESIS_SETUP,
+                Experimental(since=V1_0_0),
+            ),
+            "dashscope_asr": _Alias(
+                ResourceName.MediaModel.DASHSCOPE_TRANSCRIPTION_SETUP,
+                Experimental(since=V1_0_0),
+            ),
+            "dashscope_image": _Alias(
+                ResourceName.MediaModel.DASHSCOPE_IMAGE_GENERATION_SETUP,
+                Experimental(since=V1_0_0),
+            ),
+            "dashscope_video": _Alias(
+                ResourceName.MediaModel.DASHSCOPE_VIDEO_GENERATION_SETUP,
+                Experimental(since=V1_0_0),
+            ),
         },
     },
     ResourceType.MEDIA_MODEL_CONNECTION: {
         "python": {
-            "dashscope": ResourceName.MediaModel.DASHSCOPE_CONNECTION,
+            "dashscope": _Alias(
+                ResourceName.MediaModel.DASHSCOPE_CONNECTION, Experimental(since=V1_0_0)
+            ),
         },
     },
     ResourceType.RERANK_MODEL_CONNECTION: {
         "python": {
-            "dashscope": ResourceName.RerankModel.DASHSCOPE_CONNECTION,
+            "dashscope": _Alias(
+                ResourceName.RerankModel.DASHSCOPE_CONNECTION,
+                Experimental(since=V1_0_0),
+            ),
         },
     },
     ResourceType.RERANK_MODEL: {
         "python": {
-            "dashscope": ResourceName.RerankModel.DASHSCOPE_SETUP,
+            "dashscope": _Alias(
+                ResourceName.RerankModel.DASHSCOPE_SETUP, Experimental(since=V1_0_0)
+            ),
         },
     },
 }
 
 
+def _targets(entries: Mapping[str, str | _Alias]) -> dict[str, str]:
+    return {
+        name: entry.target if isinstance(entry, _Alias) else entry
+        for name, entry in entries.items()
+    }
+
+
+def _alias_targets() -> dict[ResourceType, dict[str, dict[str, str]]]:
+    return {
+        resource_type: {
+            language: _targets(entries) for language, entries in languages.items()
+        }
+        for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items()
+    }
+
+
+EVENT_ALIASES: Annotated[Dict[str, str], Internal()] = _targets(
+    _EVENT_ALIAS_DEFINITIONS
+)
+CLAZZ_ALIASES: Annotated[Dict[ResourceType, Dict[str, Dict[str, str]]], Internal()] = (
+    _alias_targets()
+)
+
+
+def _alias_metadata(
+    entries: Mapping[str, str | _Alias], path: str
+) -> dict[str, object]:
+    return {
+        name: _lifecycle_metadata(
+            entry.stability, entry.deprecated, entry.replacement, path=f"{path}.{name}"
+        )
+        for name, entry in entries.items()
+        if isinstance(entry, _Alias)
+    }
+
+
+def _event_alias_metadata() -> dict[str, object]:
+    return _alias_metadata(_EVENT_ALIAS_DEFINITIONS, "x-event-aliases")
+
+
+def _clazz_alias_metadata() -> dict[str, dict[str, dict[str, object]]]:
+    """Include only mappings with an explicit lifecycle declaration."""
+    result: dict[str, dict[str, dict[str, object]]] = {}
+    for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items():
+        for language, entries in languages.items():
+            path = f"x-clazz-aliases.{resource_type.value}.{language}"
+            if metadata := _alias_metadata(entries, path):
+                result.setdefault(resource_type.value, {})[language] = metadata
+    return result
+
+
+@internal
 def resolve_event_type(name: str) -> str:
     """Replace an event alias with its fully-qualified event type string,
     or pass through if no alias matches.
@@ -214,6 +431,7 @@ def resolve_event_type(name: str) -> str:
     return EVENT_ALIASES.get(name, name)
 
 
+@internal
 def resolve_clazz(
     name: str, resource_type: ResourceType, language: Language = "python"
 ) -> str:
@@ -225,8 +443,9 @@ def resolve_clazz(
     short alias registered only for the other language. Java classes in the
     default package are not supported.
 
-    The Java ``router`` alias returns the declaration placeholder instead of a
-    class path; see the module docstring.
+    The ``router`` alias returns the declaration placeholder instead of a class
+    path; see the module docstring. The ``mcp`` alias returns the built-in
+    implementation class for the declared language directly.
     """
     bucket = CLAZZ_ALIASES.get(resource_type, {}).get(language, {})
     resolved = bucket.get(name)

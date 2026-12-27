@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.yaml.Language;
 
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ import java.util.Map;
  * {@code type} optionally pins the language. All remaining properties are captured into {@link
  * #getExtras()} and forwarded as ResourceDescriptor init args by the loader.
  */
+@Internal
 public final class DescriptorSpec {
     private final String name;
     private final String clazz;

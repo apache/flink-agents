@@ -198,9 +198,9 @@ def test_tool_rounds_keep_each_request_context() -> None:
     assert tool_a.tool_calls[0].input == {"x": 1}
     assert tool_a.attachments == {}
 
-    parked = memory.get("_TOOL_REQUEST_EVENT_CONTEXT")
-    parked[str(tool_b.id)]["user_context"] = json.loads(
-        json.dumps(parked[str(tool_b.id)]["user_context"])
+    parked = memory.get("_TOOL_CALL_CONTEXT")
+    parked[str(tool_b.chat_request_id)]["user_context"] = json.loads(
+        json.dumps(parked[str(tool_b.chat_request_id)]["user_context"])
     )
 
     def _tool_response(tool_request: ToolRequestEvent) -> ToolResponseEvent:
@@ -209,6 +209,7 @@ def test_tool_rounds_keep_each_request_context() -> None:
             responses={"call-1": ToolResponse.text("ok")},
             success={"call-1": True},
             error={},
+            chat_request_id=tool_request.chat_request_id,
         )
 
     asyncio.run(process_chat_request_or_tool_response(_tool_response(tool_b), ctx))
@@ -257,7 +258,7 @@ def test_tool_round_restores_event_serializable_user_context() -> None:
     tool_request = sent[0]
     assert isinstance(tool_request, ToolRequestEvent)
     assert tool_request.user_context is None
-    stored = memory.get("_TOOL_REQUEST_EVENT_CONTEXT")[str(tool_request.id)][
+    stored = memory.get("_TOOL_CALL_CONTEXT")[str(tool_request.chat_request_id)][
         "user_context"
     ]
     validate_memory_value("user_context", stored)
@@ -268,8 +269,10 @@ def test_tool_round_restores_event_serializable_user_context() -> None:
     assert stored["payload"]["row"]["type"] == "Row"
     assert type(stored["payload"]["tags"]) is list
     # Checkpoint restore returns the JSON form sensory memory persisted.
-    parked = memory.get("_TOOL_REQUEST_EVENT_CONTEXT")
-    parked[str(tool_request.id)]["user_context"] = json.loads(json.dumps(stored))
+    parked = memory.get("_TOOL_CALL_CONTEXT")
+    parked[str(tool_request.chat_request_id)]["user_context"] = json.loads(
+        json.dumps(stored)
+    )
 
     asyncio.run(
         process_chat_request_or_tool_response(
@@ -278,6 +281,7 @@ def test_tool_round_restores_event_serializable_user_context() -> None:
                 responses={"call-1": ToolResponse.text("ok")},
                 success={"call-1": True},
                 error={},
+                chat_request_id=tool_request.chat_request_id,
             ),
             ctx,
         )

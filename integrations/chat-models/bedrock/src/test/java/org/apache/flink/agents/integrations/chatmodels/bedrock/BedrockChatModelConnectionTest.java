@@ -73,6 +73,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Tests for {@link BedrockChatModelConnection}. */
 class BedrockChatModelConnectionTest {
@@ -114,6 +115,34 @@ class BedrockChatModelConnectionTest {
                         () -> new BedrockChatModelConnection(descriptor(Map.of(key, value)), NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key);
+    }
+
+    @Test
+    void validationErrorsNeverEchoValuesOrCauses() {
+        String secret = "{{SECRET_2vn8r4xz}}";
+        for (Map.Entry<String, Object> invalid :
+                List.<Map.Entry<String, Object>>of(
+                        Map.entry("retry_mode", secret),
+                        Map.entry("max_retries", secret),
+                        Map.entry("region", List.of(secret)),
+                        Map.entry("retry_modee", secret))) {
+            Throwable error =
+                    catchThrowable(
+                            () ->
+                                    new BedrockChatModelConnection(
+                                            descriptor(
+                                                    Map.of(invalid.getKey(), invalid.getValue())),
+                                            NOOP));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey())
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
+        }
     }
 
     /** Minimal tool carrying only metadata; never invoked in these tests. */
@@ -384,6 +413,25 @@ class BedrockChatModelConnectionTest {
         ConverseRequest bare =
                 connection().buildRequest(messages, null, Map.of("model", INCAPABLE_MODEL), null);
         assertThat(bare.inferenceConfig()).isNull();
+    }
+
+    @Test
+    void acceptsLongTokenLimitFromPython() {
+        var request =
+                connection()
+                        .buildRequest(
+                                List.of(ChatMessage.user("hi")), null,
+                                Map.of("model", CAPABLE_MODEL, "max_tokens", 32L), null);
+        assertThat(request.inferenceConfig().maxTokens()).isEqualTo(32);
+    }
+
+    @Test
+    void rejectsFractionalTokenLimit() {
+        Map<String, Object> params = Map.of("model", CAPABLE_MODEL, "max_tokens", 2.5);
+        var messages = List.of(ChatMessage.user("hi"));
+        assertThatThrownBy(() -> connection().buildRequest(messages, null, params, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_tokens");
     }
 
     @Test
@@ -867,8 +915,8 @@ class BedrockChatModelConnectionTest {
     }
 
     @ParameterizedTest
-    @MethodSource("invalidInferenceParameters")
-    void rejectsInvalidRequestOverrides(String key, Object value) {
+    @MethodSource("invalidExtraFields")
+    void rejectsMalformedSdkFields(String key, Object value) {
         assertThatThrownBy(
                         () ->
                                 connection()
@@ -881,31 +929,7 @@ class BedrockChatModelConnectionTest {
                 .hasMessageContaining(key);
     }
 
-    static Stream<Arguments> invalidInferenceParameters() {
-        return Stream.of(
-                Arguments.of("temperature", Double.POSITIVE_INFINITY),
-                Arguments.of("temperature", -1),
-                Arguments.of("max_tokens", "0"),
-                Arguments.of("max_tokens", 2.5),
-                Arguments.of("max_tokens", new StringBuilder("42")),
-                Arguments.of("max_tokens", Long.MAX_VALUE));
-    }
-
-    @Test
-    void invalidRequestModelsAreRejected() {
-        for (Object model : Arrays.asList(null, "", "   ", 42)) {
-            Map<String, Object> parameters = new HashMap<>();
-            parameters.put("model", model);
-            assertThatThrownBy(
-                            () ->
-                                    connection()
-                                            .buildRequest(
-                                                    List.of(ChatMessage.user("hi")),
-                                                    null,
-                                                    parameters,
-                                                    null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model");
-        }
+    static Stream<Arguments> invalidExtraFields() {
+        return Stream.of(Arguments.of("top_p", "bad"), Arguments.of("stop_sequences", List.of(1)));
     }
 }

@@ -40,6 +40,7 @@ import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.slf4j.Logger;
@@ -62,39 +63,31 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** Chat model connection for the IBM watsonx.ai text chat REST API. */
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.API_KEY;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.API_VERSION;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.IAM_URL;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.PROJECT_ID;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.REQUEST_TIMEOUT;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.SPACE_ID;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.TOKEN;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.URL;
+
+/**
+ * Chat model connection for the IBM watsonx.ai text chat REST API.
+ *
+ * <p>Direct callers of {@code chat} must supply a flat map of valid parameters including {@code
+ * model}. Use {@link WatsonxChatModelSetup} for type conversion and range checks.
+ */
 public class WatsonxChatModelConnection extends BaseChatModelConnection {
 
     private static final Logger LOG = LoggerFactory.getLogger(WatsonxChatModelConnection.class);
 
-    static final String DEFAULT_IAM_URL = "https://iam.cloud.ibm.com";
-    static final String DEFAULT_API_VERSION = "2025-04-23";
-    static final long DEFAULT_REQUEST_TIMEOUT_SEC = 120;
-    static final int DEFAULT_MAX_RETRIES = 3;
     private static final Set<Integer> RETRYABLE_STATUS_CODES = Set.of(408, 429, 500, 502, 503, 504);
 
     private static final Set<String> CONTROL_PARAMS =
-            Set.of(
-                    "model",
-                    "tool_choice",
-                    "tool_choice_option",
-                    "extract_reasoning",
-                    "additional_kwargs");
-    private static final Set<String> REQUEST_OWNED_PARAMS =
-            Set.of("model_id", "messages", "tools", "project_id", "space_id");
-    private static final Set<String> RESERVED_ADDITIONAL_KWARGS =
-            Set.of(
-                    "model",
-                    "model_id",
-                    "messages",
-                    "tools",
-                    "project_id",
-                    "space_id",
-                    "temperature",
-                    "max_tokens",
-                    "extract_reasoning",
-                    "tool_choice",
-                    "tool_choice_option");
+            Set.of("model", "tool_choice", "tool_choice_option", "extract_reasoning");
+    private static final Set<String> RESERVED_PARAMS = Set.of("model_id", "project_id", "space_id");
 
     private static final Pattern[] REASONING_PATTERNS = {
         Pattern.compile("<think>(.*?)</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE),
@@ -143,106 +136,19 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             Function<String, String> environmentLookup) {
         super(descriptor, resourceContext);
 
-        this.url =
-                trimTrailingSlash(
-                        argumentOrEnv(descriptor, "url", "WATSONX_URL", environmentLookup));
-        this.apiKey = argumentOrEnv(descriptor, "api_key", "WATSONX_API_KEY", environmentLookup);
-        this.staticToken = argumentOrEnv(descriptor, "token", "WATSONX_TOKEN", environmentLookup);
-        this.projectId =
-                argumentOrEnv(descriptor, "project_id", "WATSONX_PROJECT_ID", environmentLookup);
-        this.spaceId = argumentOrEnv(descriptor, "space_id", "WATSONX_SPACE_ID", environmentLookup);
-
-        String apiVersion = normalize(descriptor.getArgument("api_version"));
-        this.apiVersion = apiVersion != null ? apiVersion : DEFAULT_API_VERSION;
-        String iamUrl = normalize(descriptor.getArgument("iam_url"));
-        this.iamUrl = trimTrailingSlash(iamUrl != null ? iamUrl : DEFAULT_IAM_URL);
-        this.requestTimeout =
-                descriptor.getDurationArgument(
-                        "request_timeout", Duration.ofSeconds(DEFAULT_REQUEST_TIMEOUT_SEC));
-        if (requestTimeout.isZero() || requestTimeout.isNegative()) {
-            throw new IllegalArgumentException("request_timeout must be a positive duration.");
-        }
-        Number maxRetries = descriptor.getArgument("max_retries");
-        this.maxRetries =
-                maxRetries != null
-                        ? requireInteger(maxRetries, "max_retries", 0)
-                        : DEFAULT_MAX_RETRIES;
-
-        if (this.url == null || this.url.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai url is not provided. Please pass the 'url' argument or set the"
-                            + " 'WATSONX_URL' environment variable.");
-        }
-        if ((this.apiKey == null || this.apiKey.isEmpty())
-                && (this.staticToken == null || this.staticToken.isEmpty())) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai credentials are not provided. Please pass the 'api_key' or 'token'"
-                            + " argument, or set the 'WATSONX_API_KEY' or 'WATSONX_TOKEN'"
-                            + " environment variable.");
-        }
-        if (this.apiKey != null && this.staticToken != null) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai api_key and token cannot both be provided. Please configure"
-                            + " exactly one credential source.");
-        }
-        if ((this.projectId == null || this.projectId.isEmpty())
-                && (this.spaceId == null || this.spaceId.isEmpty())) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai project or space is not provided. Please pass the 'project_id' or"
-                            + " 'space_id' argument, or set the 'WATSONX_PROJECT_ID' or"
-                            + " 'WATSONX_SPACE_ID' environment variable.");
-        }
-        if (this.projectId != null
-                && !this.projectId.isEmpty()
-                && this.spaceId != null
-                && !this.spaceId.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai project and space cannot both be provided. Please configure"
-                            + " exactly one of 'project_id' or 'space_id'.");
-        }
-
+        WatsonxConnectionConfiguration configuration =
+                WatsonxConnectionConfiguration.fromArguments(
+                        descriptor.getInitialArguments(), environmentLookup);
+        this.url = configuration.get(URL);
+        this.apiKey = configuration.get(API_KEY);
+        this.staticToken = configuration.get(TOKEN);
+        this.projectId = configuration.get(PROJECT_ID);
+        this.spaceId = configuration.get(SPACE_ID);
+        this.apiVersion = configuration.get(API_VERSION);
+        this.iamUrl = configuration.get(IAM_URL);
+        this.requestTimeout = configuration.get(REQUEST_TIMEOUT);
+        this.maxRetries = configuration.get(MAX_RETRIES);
         this.httpClient = HttpClient.newBuilder().connectTimeout(requestTimeout).build();
-    }
-
-    static int requireInteger(Number value, String argumentName, int minimum) {
-        double numericValue = value.doubleValue();
-        if (!Double.isFinite(numericValue)
-                || numericValue != Math.rint(numericValue)
-                || numericValue < minimum
-                || numericValue > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException(
-                    argumentName
-                            + " must be "
-                            + (minimum == 0 ? "a non-negative" : "a positive")
-                            + " integer.");
-        }
-        return (int) numericValue;
-    }
-
-    private static String argumentOrEnv(
-            ResourceDescriptor descriptor,
-            String argumentName,
-            String envName,
-            Function<String, String> environmentLookup) {
-        String value = normalize(descriptor.getArgument(argumentName));
-        if (value == null) {
-            value = normalize(environmentLookup.apply(envName));
-        }
-        return value;
-    }
-
-    private static String normalize(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return value.trim();
-    }
-
-    private static String trimTrailingSlash(String value) {
-        if (value != null && value.endsWith("/")) {
-            return value.substring(0, value.length() - 1);
-        }
-        return value;
     }
 
     /**
@@ -323,6 +229,8 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         // Media blocks are not sent yet; fail rather than drop them (#1059).
         UnsupportedContentBlockException.rejectMedia("IBM watsonx.ai", messages);
+        StringValidationUtils.requireNonBlank(
+                modelParams == null ? null : modelParams.get("model"), "model");
         return doChat(messages, tools, modelParams, outputSchema);
     }
 
@@ -336,7 +244,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             final boolean extractReasoning =
                     Boolean.TRUE.equals(modelParams.get("extract_reasoning"));
             final ObjectNode payload = buildPayload(messages, tools, modelParams, outputSchema);
-            if (projectId != null && !projectId.isEmpty()) {
+            if (projectId != null) {
                 payload.put("project_id", projectId);
             } else {
                 payload.put("space_id", spaceId);
@@ -521,10 +429,6 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             payload.put("tool_choice_option", toolChoiceOption.toString());
         }
 
-        @SuppressWarnings("unchecked")
-        final Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.get("additional_kwargs");
-
         // Native structured output applies only for a POJO Class schema; any other schema form,
         // such as a RowTypeInfo wrapped in OutputSchema, keeps the prompt-engineering fallback.
         // The derived schema is a request field of its own rather than a sampling option, so it is
@@ -534,55 +438,32 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
         // The feasibility check is asked rather than restated, so a caller asking the same question
         // gets the answer this branch acts on.
         if (canApplyNativeStructuredOutput(outputSchema, tools, modelParams)) {
-            // A caller reaches the same payload field through either channel. Only the branch that
-            // actually sends a derived schema may reject the caller's value; every path that skips
-            // it leaves that value untouched. A null is not a conflict, because both write loops
-            // below skip null values and it therefore never reaches the payload.
-            final boolean callerSuppliedResponseFormat =
-                    modelParams.get("response_format") != null
-                            || (additionalKwargs != null
-                                    && additionalKwargs.get("response_format") != null);
-            if (callerSuppliedResponseFormat) {
+            if (modelParams.get("response_format") != null) {
                 throw new IllegalArgumentException(
                         "The "
                                 + ((Class<?>) outputSchema).getSimpleName()
                                 + " output schema is sent as response_format, so response_format"
-                                + " must not also be set in the model parameters or in"
-                                + " additional_kwargs. Remove that value, or omit the output"
-                                + " schema to set response_format directly.");
+                                + " must not also be set in the model parameters. Remove that value,"
+                                + " or omit the output schema to set response_format directly.");
             }
             payload.set("response_format", toNativeResponseFormat((Class<?>) outputSchema));
         }
 
-        if (additionalKwargs != null) {
-            final Set<String> collisions = new java.util.HashSet<>(additionalKwargs.keySet());
-            collisions.retainAll(RESERVED_ADDITIONAL_KWARGS);
-            if (!collisions.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs must not contain reserved typed fields: "
-                                + collisions
-                                + ". Set these via the corresponding Setup field instead.");
-            }
-            additionalKwargs.forEach(
-                    (key, value) -> {
-                        if (value != null) {
-                            payload.set(key, MAPPER.valueToTree(value));
-                        }
-                    });
-        }
-
-        final Set<String> collisions = new java.util.HashSet<>(modelParams.keySet());
-        collisions.retainAll(REQUEST_OWNED_PARAMS);
-        if (!collisions.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "model parameters must not contain framework-owned fields: " + collisions);
-        }
+        checkRequestParameters(modelParams);
         for (Map.Entry<String, Object> entry : modelParams.entrySet()) {
             if (!CONTROL_PARAMS.contains(entry.getKey()) && entry.getValue() != null) {
                 payload.set(entry.getKey(), MAPPER.valueToTree(entry.getValue()));
             }
         }
         return payload;
+    }
+
+    static void checkRequestParameters(Map<String, Object> parameters) {
+        for (String key : RESERVED_PARAMS) {
+            if (parameters.containsKey(key)) {
+                throw new IllegalArgumentException("Model parameters must not contain " + key);
+            }
+        }
     }
 
     // Derives the response_format value watsonx.ai expects from a POJO class. The schema inside it

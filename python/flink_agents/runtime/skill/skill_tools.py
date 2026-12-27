@@ -28,8 +28,10 @@ if TYPE_CHECKING:
     from flink_agents.runtime.skill.skill_manager import SkillManager
 
 from pydantic import BaseModel, Field
+from typing_extensions import override
 
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agents.api.tools._argument_binding import _BoundToolArguments
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import ToolExecutionMetadataKeys
 
@@ -104,12 +106,17 @@ class LoadSkillTool(Tool, ToolExecutionMetadataProvider):
         )
         return metadata
 
+    @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.single("name", args, kwargs)
+
     def call(self, *args: Any, **kwargs: Any) -> str | ToolResponse:
         """Call the tool to load a skill."""
         if args:
-            parsed_args = LoadSkillArgs(name=args[0], **kwargs)
-        else:
-            parsed_args = LoadSkillArgs(**kwargs)
+            kwargs = self._bind_arguments(args, kwargs).arguments
+        parsed_args = LoadSkillArgs(**kwargs)
 
         skill_name = parsed_args.name
         resource_path = _normalize_skill_resource_path(parsed_args.path)

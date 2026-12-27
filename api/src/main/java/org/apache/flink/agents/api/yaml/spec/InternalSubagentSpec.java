@@ -20,10 +20,12 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Map;
 
 /** A reference to a child Agent in this file or already registered in the environment. */
+@Internal
 public final class InternalSubagentSpec {
     private final String name;
     private final String agent;

@@ -43,7 +43,7 @@ from pyflink.datastream.connectors.file_system import (
 )
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.decorators import (
     action,
     chat_model_connection,
@@ -186,7 +186,6 @@ class LongTermMemoryAgent(Agent):
             clazz=ResourceName.VectorStore.CHROMA_VECTOR_STORE,
             embedding_model="ollama_nomic_embed_text",
             persist_directory=os.environ[_CHROMADB_PATH_ENV],
-            collection="context",
         )
 
     @action(EventType.InputEvent)
@@ -259,12 +258,13 @@ def test_long_term_memory_async_execution_in_action(tmp_path: Path) -> None:
 
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
     agents_config = agents_env.get_config()
-    agents_config.set(AgentConfigOptions.JOB_IDENTIFIER, "LTM_TEST_JOB")
+    agents_config.set(AgentExecutionOptions.JOB_IDENTIFIER, "LTM_TEST_JOB")
     agents_config.set(LongTermMemoryOptions.Mem0.CHAT_MODEL_SETUP, "ollama_qwen3")
     agents_config.set(
         LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "ollama_nomic_embed_text"
     )
     agents_config.set(LongTermMemoryOptions.Mem0.VECTOR_STORE, "chroma_ltm_store")
+    agents_config.set(LongTermMemoryOptions.Mem0.COLLECTION, "context")
 
     output_datastream = (
         agents_env.from_datastream(

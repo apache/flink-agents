@@ -21,11 +21,13 @@
 package org.apache.flink.agents.api.prompt;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -311,9 +313,11 @@ class PromptTest {
     void testStringPromptSerializeAndDeserialize() throws JsonProcessingException {
         ObjectMapper mapper = new ObjectMapper();
         String json = mapper.writeValueAsString(textPrompt);
+        JsonNode serialized = mapper.readTree(json);
+        assertEquals(textPrompt.formatString(Map.of()), serialized.get("template").textValue());
+        assertFalse(serialized.has("resourceContext"));
         Prompt deserialized = mapper.readValue(json, Prompt.class);
-        Map<String, String> empty = new HashMap<>();
-        Assertions.assertEquals(textPrompt.formatString(empty), deserialized.formatString(empty));
+        assertEquals(textPrompt, deserialized);
     }
 
     @Test
@@ -321,10 +325,11 @@ class PromptTest {
     void testMessagePromptSerializeAndDeserialize() throws JsonProcessingException {
         ObjectMapper mapper = new ObjectMapper();
         String json = mapper.writeValueAsString(messagesPrompt);
+        assertEquals(
+                mapper.valueToTree(messagesPrompt.formatMessages(Map.of())),
+                mapper.readTree(json).get("template"));
         Prompt deserialized = mapper.readValue(json, Prompt.class);
-        Map<String, String> empty = new HashMap<>();
-        Assertions.assertEquals(
-                messagesPrompt.formatString(empty), deserialized.formatString(empty));
+        assertEquals(messagesPrompt, deserialized);
     }
 
     @Test
@@ -336,5 +341,31 @@ class PromptTest {
         assertEquals(1, messages.size());
         assertEquals(MessageRole.SYSTEM, messages.get(0).getRole());
         assertEquals("Hello World", messages.get(0).getText());
+    }
+
+    @Test
+    @DisplayName("Formatting keeps the metadata of text blocks, in messages and tool results")
+    void testFormatMessagesKeepsTextBlockMetadata() {
+        Map<String, Object> metadata = Map.of("tag", "keep");
+        Prompt prompt =
+                Prompt.fromMessages(
+                        List.of(
+                                new ChatMessage(
+                                        MessageRole.USER,
+                                        List.of(new TextBlock("Hello {name}", metadata))),
+                                ChatMessage.tool(
+                                        new ToolResultBlock(
+                                                "call",
+                                                List.of(new TextBlock("plain", metadata)),
+                                                false))));
+
+        List<ChatMessage> messages =
+                prompt.formatMessages(MessageRole.USER, Map.of("name", "World"));
+
+        TextBlock text = (TextBlock) messages.get(0).getBlocks().get(0);
+        assertEquals("Hello World", text.getText());
+        assertEquals(metadata, text.getMetadata());
+        ToolResultBlock result = (ToolResultBlock) messages.get(1).getBlocks().get(0);
+        assertEquals(metadata, result.getBlocks().get(0).getMetadata());
     }
 }

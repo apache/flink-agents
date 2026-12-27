@@ -30,6 +30,7 @@ import java.lang.annotation.Target;
  * <p>The method is scanned during agent plan creation. It must be static and return a {@code
  * ResourceDescriptor}.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface MediaModelConnection {}

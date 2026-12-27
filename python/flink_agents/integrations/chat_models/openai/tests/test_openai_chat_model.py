@@ -17,7 +17,7 @@
 #################################################################################
 import math
 import os
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
 import httpx2
@@ -174,9 +174,69 @@ def test_connection_rejects_non_finite_timeout(timeout: float) -> None:
 def test_connection_rejects_values_beyond_java_sdk_limits(
     argument: str, value: float | int
 ) -> None:
-    with pytest.raises(ValidationError, match="less than or equal"):
+    with pytest.raises(ValidationError, match=f"{argument}: value is above maximum"):
         OpenAIChatModelConnection(
             api_key="fake",
             api_base_url="http://localhost",
             **{argument: value},
         )
+
+
+def test_connection_resolves_and_forwards_options(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    monkeypatch.setenv("OPENAI_API_BASE_URL", "http://env.example/v1")
+    connection = OpenAIChatModelConnection(
+        max_retries="0",
+        timeout="1.5",
+        default_headers={"X-Test": "test"},
+        default_query={"route": "shared"},
+        reuse_client="false",
+    )
+    with patch(
+        "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAI"
+    ) as client:
+        assert connection.client is client.return_value
+        assert connection.client is client.return_value
+        assert client.call_count == 2
+        client.assert_called_with(
+            api_key="env-key",
+            base_url="http://env.example/v1",
+            max_retries=0,
+            timeout=1.5,
+            default_headers={"X-Test": "test"},
+            default_query={"route": "shared"},
+            http_client=None,
+        )
+    explicit = OpenAIChatModelConnection(
+        api_key="explicit", api_base_url="http://explicit.example/v1"
+    )
+    assert explicit.api_key == "explicit"
+    assert explicit.api_base_url == "http://explicit.example/v1"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("api_key", "  "),
+        ("api_key", False),
+        ("api_base_url", 0),
+        ("api_base_url", ""),
+        ("api_base_url", 42),
+        ("max_retries", 1.5),
+        ("max_retries", True),
+        ("default_headers", {"X-Test": 3}),
+        ("default_query", {"version": 1}),
+        ("model", "wrong-owner"),
+        ("async_http_client", None),
+        ("reuse_client", "maybe"),
+    ],
+)
+def test_invalid_connection_options(key, value) -> None:
+    with pytest.raises(ValueError, match=key):
+        OpenAIChatModelConnection(**{"api_key": "key", key: value})
+
+
+def test_missing_api_key_fails_after_checking_fallbacks(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with patch("openai.api_key", None), pytest.raises(ValueError, match="api_key"):
+        OpenAIChatModelConnection()

@@ -252,6 +252,12 @@ Some tools need runtime data that should not be chosen by the model, such as a t
 
 The model only sees and provides normal tool parameters. The built-in `tool_call_action` resolves injected values and overwrites any model-supplied values for the same parameters before calling the tool.
 
+{{< hint info >}}
+The Java and Python tool parameter injection APIs are
+[experimental]({{< ref "docs/development/api-stability" >}}) as of 1.0.0.
+They can change in a minor or major release.
+{{< /hint >}}
+
 Choose the source according to where the value is available when the tool runs:
 
 | Source | Runtime value | Python declaration |
@@ -273,7 +279,7 @@ which covers the configuration shape, defaults, and examples.
 
 For the following example, set `tenant_id` on the agent execution environment
 with `agents_env.get_config().set_str("tenant_id", "tenant-a")` in Python or
-`agentsEnv.getConfig().setStr("tenant_id", "tenant-a")` in Java.
+`agentsEnv.getConfig().setString("tenant_id", "tenant-a")` in Java.
 
 {{< tabs "Inject Tool Parameters" >}}
 
@@ -377,6 +383,12 @@ The built-in `tool_call_action` resolves injection before invoking a function to
 
 This resolution is part of the built-in tool-call flow. When calling a function
 tool directly, supply its required arguments yourself.
+
+## Tool call hooks
+
+Use pre-hooks to change arguments, supply a result, or reject a call. Post-hooks
+can inspect or replace the result. See
+[Hooks]({{< ref "docs/development/calling-llms/hooks" >}}) for details.
 
 ## Parallel Tool Calls
 
@@ -573,4 +585,78 @@ of being returned to the model as tool failures.
 
 When the tool request comes from `chat_model_action`, that Action automatically handles the emitted `ToolResponseEvent` to continue the chat. See [Tool Calling in Chat with Models]({{< ref "docs/development/calling-llms/chat#built-in-events-and-actions" >}}) for details on how `chat_model_action` handles tool responses.
 
-Users can also send `ToolRequestEvent` directly when they want to invoke tools programmatically.
+### Send tool requests directly
+
+An Action can also send a `ToolRequestEvent` itself to invoke tools without calling a
+chat model. `chat_model_action` ignores the response, so handle it in your own Action:
+
+{{< tabs "Send tool requests directly" >}}
+
+{{< tab "Python" >}}
+```python
+@action(EventType.InputEvent)
+@staticmethod
+def request_tool(event: Event, ctx: RunnerContext) -> None:
+    call = ToolCallBlock(
+        call_id="notify",
+        name="notify_shipping_manager",
+        input={"id": "item-42", "review": "The box was damaged."},
+    )
+    ctx.send_event(ToolRequestEvent([call], user_context={"item_id": "item-42"}))
+
+@action("type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)")
+@staticmethod
+def handle_tool_response(event: Event, ctx: RunnerContext) -> None:
+    response = ToolResponseEvent.from_event(event)
+    ctx.send_event(OutputEvent(output={
+        "item_id": response.user_context["item_id"],
+        "notified": response.success["notify"],
+    }))
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+@Action(EventType.InputEvent)
+public static void requestTool(Event event, RunnerContext ctx) {
+    Map<String, Object> input = new HashMap<>();
+    input.put("id", "item-42");
+    input.put("review", "The box was damaged.");
+    ToolCallBlock call = new ToolCallBlock("notify", "notifyShippingManager", input);
+    ctx.sendEvent(new ToolRequestEvent(List.of(call))
+            .withUserContext(Map.of("item_id", "item-42")));
+}
+
+@Action("type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)")
+public static void handleToolResponse(Event event, RunnerContext ctx) {
+    ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
+    ctx.sendEvent(new OutputEvent(Map.of(
+            "item_id", response.getUserContext().get("item_id"),
+            "notified", response.getSuccess().get("notify"))));
+}
+```
+{{< /tab >}}
+
+{{< /tabs >}}
+
+- In Python, `tool_calls` is the first required argument. If you previously passed
+  the model first, use `ToolRequestEvent([call], model="my_model")` instead.
+- In Java, the event copies the list of calls but retains each `ToolCallBlock`.
+  Use values that Kryo can serialize and restore for inputs and metadata, including
+  nested collections. Prefer `HashMap` and `ArrayList` over `Map.of`, `List.of`,
+  or unmodifiable wrappers inside a call. Do not mutate a call after sending it.
+- Omit `model` to invoke registered tools without configuring a chat model. If you
+  supply `model`, its `tools` list limits which tools the request can invoke.
+  The model itself is not called. An unknown name or the name of a
+  model router fails the job; a tool that is not in the list is reported as a failed call.
+- The response's `request_id` is the ID of the `ToolRequestEvent`, and its results are
+  keyed by the tool call IDs you chose.
+- An Action that listens to every `ToolResponseEvent` also receives the responses of
+  chat tool calls. The framework sets `chat_request_id` (`getChatRequestId()` in Java)
+  on those to the ID of the `ChatRequestEvent`. Responses to direct requests do not have
+  this attribute, which is what the condition above checks.
+
+When upgrading from a version that did not set `chat_request_id`, let pending chat
+tool calls finish before taking the savepoint used for the upgrade. Restored tool
+requests without this ID are treated as direct requests, so their responses cannot
+resume the original chat.

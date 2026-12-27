@@ -71,6 +71,11 @@ public final class InternalSubagentCompilationHelper {
         return owner;
     }
 
+    /** Child plans collected during this compilation, available for root-scope validation. */
+    public static List<AgentPlan> compiledPlans() {
+        return List.copyOf(STATE.get().compiled.values());
+    }
+
     /** Cleans up the thread-local state. Only call when {@link #begin} returned true. */
     public static void end() {
         STATE.remove();

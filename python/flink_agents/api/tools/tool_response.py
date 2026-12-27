@@ -25,9 +25,12 @@ from pydantic import (
     model_validator,
 )
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import DataContentBlock, TextBlock, ToolResultBlock
+from flink_agents.api.stability import internal, stable
 
 
+@stable(since=V1_0_0)
 class ToolResponse(BaseModel):
     """Represents the result and status of one Python tool execution.
 
@@ -48,6 +51,7 @@ class ToolResponse(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
+    @internal
     def from_wire(cls, value: Any) -> Any:
         """Read Java/Python execution results using one wire shape."""
         if isinstance(value, dict) and "success" in value:
@@ -61,6 +65,7 @@ class ToolResponse(BaseModel):
         return value
 
     @model_serializer
+    @internal
     def to_wire(self) -> dict:
         """Serialize execution data separately from its model-facing projection."""
         return {
@@ -72,6 +77,7 @@ class ToolResponse(BaseModel):
             "blocks": self.blocks,
         }
 
+    @internal
     def to_result_block(self, call_id: str) -> ToolResultBlock:
         """Project a tool execution into model-facing content."""
         if self.is_error():

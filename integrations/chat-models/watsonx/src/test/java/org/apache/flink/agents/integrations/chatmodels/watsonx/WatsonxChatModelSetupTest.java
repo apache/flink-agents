@@ -25,8 +25,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
+import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,98 +39,157 @@ class WatsonxChatModelSetupTest {
     private static final ResourceContext NOOP =
             TestResourceContexts.fromGetResource((a, b) -> null);
 
-    @Test
-    @DisplayName("Default model applies when the model argument is omitted")
-    void testDefaultModel() {
-        WatsonxChatModelSetup setup =
-                new WatsonxChatModelSetup(
-                        ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
-                                .addInitialArgument("connection", "watsonx")
-                                .build(),
-                        NOOP);
+    private static WatsonxChatModelSetup setup(Map<String, Object> arguments) {
+        ResourceDescriptor.Builder builder =
+                ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                        .addInitialArgument("connection", "watsonx");
+        arguments.forEach(builder::addInitialArgument);
+        return new WatsonxChatModelSetup(builder.build(), NOOP);
+    }
 
-        Map<String, Object> params = setup.getParameters();
-        assertThat(params.get("model")).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
-        assertThat(params.get("temperature")).isEqualTo(WatsonxChatModelSetup.DEFAULT_TEMPERATURE);
-        assertThat(params).doesNotContainKey("max_tokens");
+    @Test
+    void testDefaultModel() {
+        assertThat(setup(Map.of()).getParameters())
+                .containsEntry("model", WatsonxChatModelSetup.DEFAULT_MODEL)
+                .containsEntry("extract_reasoning", false)
+                .doesNotContainKeys("temperature", "max_completion_tokens", "additional_kwargs");
+    }
+
+    @Test
+    void nullModelSelectsDefaultAfterMergingExtras() {
+        assertThat(setup(Collections.singletonMap("model", null)).getModel())
+                .isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
+        Map<String, Object> extras = Collections.singletonMap("model", null);
+        WatsonxChatModelSetup setup = setup(Map.of("model", "custom", "additional_kwargs", extras));
+        assertThat(setup.getModel()).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"extract_reasoning", "additional_kwargs"})
+    void rejectsNullForDefaultedOptions(String option) {
+        assertThatThrownBy(() -> setup(Collections.singletonMap(option, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(option);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"model_id", "project_id", "space_id"})
+    void rejectsReservedIdsInExtras(String option) {
+        assertThatThrownBy(() -> setup(Map.of("additional_kwargs", Map.of(option, "override"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(option);
+    }
+
+    @Test
+    void rejectsUnknownOrConflictingSetupOptions() {
+        for (Map.Entry<String, ?> option :
+                List.of(
+                        entry("max_token", 10),
+                        entry("max_tokens", 10),
+                        entry("extract_reasoning", "yes"))) {
+            assertThatThrownBy(() -> setup(Map.of(option.getKey(), option.getValue())))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(option.getKey());
+        }
+    }
+
+    @Test
+    void forwardsExtraParametersWithoutRenamingThem() {
+        assertThat(setup(Map.of("additional_kwargs", Map.of("max_tokens", 10))).getParameters())
+                .containsEntry("max_tokens", 10)
+                .doesNotContainKey("max_completion_tokens");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "   "})
-    @DisplayName("A blank model is rejected instead of defaulting")
     void testBlankModelRejected(String model) {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
-                        .addInitialArgument("connection", "watsonx")
-                        .addInitialArgument("model", model)
-                        .build();
-
-        assertThatThrownBy(() -> new WatsonxChatModelSetup(desc, NOOP))
+        assertThatThrownBy(() -> setup(Map.of("model", model)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model")
+                .hasMessageContaining("must not be blank");
     }
 
     @Test
-    @DisplayName("Configured model, temperature and max_tokens are exposed as parameters")
     void testConfiguredParameters() {
-        WatsonxChatModelSetup setup =
-                new WatsonxChatModelSetup(
-                        ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
-                                .addInitialArgument("connection", "watsonx")
-                                .addInitialArgument("model", "ibm/granite-3-3-8b-instruct")
-                                .addInitialArgument("temperature", 0.2)
-                                .addInitialArgument("max_tokens", 512)
-                                .addInitialArgument("extract_reasoning", true)
-                                .addInitialArgument(
-                                        "additional_kwargs", Map.of("top_p", 0.9, "seed", 7))
-                                .build(),
-                        NOOP);
+        Map<String, Object> arguments =
+                Map.ofEntries(
+                        entry("model", "ibm/granite-3-3-8b-instruct"),
+                        entry("temperature", 0.2),
+                        entry("max_completion_tokens", Integer.MAX_VALUE),
+                        entry("extract_reasoning", true),
+                        entry("additional_kwargs", Map.of("top_p", 0.9, "seed", 7)));
+        assertThat(setup(arguments).getParameters())
+                .containsEntry("model", "ibm/granite-3-3-8b-instruct")
+                .containsEntry("temperature", 0.2)
+                .containsEntry("max_completion_tokens", Integer.MAX_VALUE)
+                .containsEntry("extract_reasoning", true)
+                .containsEntry("top_p", 0.9)
+                .containsEntry("seed", 7)
+                .doesNotContainKey("additional_kwargs");
+    }
 
-        Map<String, Object> params = setup.getParameters();
-        assertThat(params.get("model")).isEqualTo("ibm/granite-3-3-8b-instruct");
-        assertThat(params.get("temperature")).isEqualTo(0.2);
-        assertThat(params.get("max_tokens")).isEqualTo(512);
-        assertThat(params.get("extract_reasoning")).isEqualTo(true);
-        assertThat(params.get("additional_kwargs")).isEqualTo(Map.of("top_p", 0.9, "seed", 7));
+    @Test
+    void extrasWinBeforeParsingAndValidation() {
+        Map<String, Object> extras =
+                Map.ofEntries(
+                        entry("model", "custom"),
+                        entry("temperature", "2"),
+                        entry("max_completion_tokens", "0"),
+                        entry("extract_reasoning", "true"),
+                        entry("seed", "7"));
+        WatsonxChatModelSetup setup =
+                setup(
+                        Map.ofEntries(
+                                entry("model", " "),
+                                entry("temperature", -1),
+                                entry("max_completion_tokens", "invalid"),
+                                entry("extract_reasoning", "invalid"),
+                                entry("additional_kwargs", extras)));
+        assertThat(setup.getModel()).isEqualTo("custom");
+        assertThat(setup.getParameters())
+                .containsEntry("model", "custom")
+                .containsEntry("temperature", 2.0)
+                .containsEntry("max_completion_tokens", 0)
+                .containsEntry("extract_reasoning", true)
+                .containsEntry("seed", "7")
+                .doesNotContainKey("additional_kwargs");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"temperature", "max_completion_tokens"})
+    void extrasCanClearOptionalParameters(String key) {
+        Map<String, Object> extras = Collections.singletonMap(key, null);
+        WatsonxChatModelSetup setup = setup(Map.of(key, 1, "additional_kwargs", extras));
+        assertThat(setup.getParameters()).doesNotContainKey(key);
     }
 
     @Test
     @DisplayName("Out-of-range and non-finite temperatures are rejected")
     void testTemperatureValidation() {
-        for (double invalidTemperature :
-                new double[] {-0.1, 2.5, Double.NaN, Double.POSITIVE_INFINITY}) {
-            assertThatThrownBy(
-                            () ->
-                                    new WatsonxChatModelSetup(
-                                            ResourceDescriptor.Builder.newBuilder(
-                                                            WatsonxChatModelSetup.class.getName())
-                                                    .addInitialArgument("connection", "watsonx")
-                                                    .addInitialArgument(
-                                                            "temperature", invalidTemperature)
-                                                    .build(),
-                                            NOOP))
+        for (double invalid : new double[] {-0.1, 2.5, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThatThrownBy(() -> setup(Map.of("temperature", invalid)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("temperature");
         }
     }
 
     @Test
-    @DisplayName("max_tokens must be a positive integer")
-    void testMaxTokensValidation() {
-        for (Number invalidMaxTokens :
-                new Number[] {0, -1, 1.5, Double.NaN, Double.POSITIVE_INFINITY}) {
-            assertThatThrownBy(
-                            () ->
-                                    new WatsonxChatModelSetup(
-                                            ResourceDescriptor.Builder.newBuilder(
-                                                            WatsonxChatModelSetup.class.getName())
-                                                    .addInitialArgument("connection", "watsonx")
-                                                    .addInitialArgument(
-                                                            "max_tokens", invalidMaxTokens)
-                                                    .build(),
-                                            NOOP))
+    void testMaxCompletionTokensValidation() {
+        for (Number invalid :
+                new Number[] {-1, 1.0, 1.5, 2147483648L, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThatThrownBy(() -> setup(Map.of("max_completion_tokens", invalid)))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("max_tokens");
+                    .hasMessageContaining("max_completion_tokens");
         }
+        assertThatThrownBy(
+                        () ->
+                                setup(
+                                        Map.of(
+                                                "max_completion_tokens",
+                                                10,
+                                                "additional_kwargs",
+                                                Map.of("max_completion_tokens", -1))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_completion_tokens");
     }
 }

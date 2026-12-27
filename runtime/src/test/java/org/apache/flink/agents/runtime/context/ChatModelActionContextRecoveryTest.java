@@ -19,7 +19,9 @@
 package org.apache.flink.agents.runtime.context;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -45,6 +47,10 @@ import org.apache.flink.agents.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agents.runtime.memory.ForTestMemoryMapState;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryUpdateReplayer;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -70,7 +76,6 @@ import static org.mockito.Mockito.when;
  */
 class ChatModelActionContextRecoveryTest {
 
-    private static final String TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT";
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
 
     /** What the tool returns after the recovery: 1,000 characters. */
@@ -103,6 +108,58 @@ class ChatModelActionContextRecoveryTest {
 
         assertThat(sentResult).isEqualTo(RESULT);
         assertThat(storedResult).isEqualTo(RESULT);
+    }
+
+    @Test
+    void replaysChatRequestWithPojoSchema() throws Exception {
+        assertThat(processReplayedRequest(Quantity.class))
+                .isInstanceOf(Quantity.class)
+                .extracting("qty")
+                .isEqualTo(7);
+    }
+
+    @Test
+    void replaysChatRequestWithRowSchema() throws Exception {
+        OutputSchema schema =
+                new OutputSchema(
+                        new RowTypeInfo(
+                                new TypeInformation<?>[] {Types.INT}, new String[] {"qty"}));
+        Row result = (Row) processReplayedRequest(schema);
+        assertThat(result.getField("qty")).isEqualTo(7);
+    }
+
+    public static class Quantity {
+        public int qty;
+    }
+
+    private static Object processReplayedRequest(Object schema) throws Exception {
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema(schema);
+        ActionState state = new ActionState(new InputEvent("input"));
+        state.addEvent(request);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        Object live = processRequest(request);
+        Object replayed =
+                processRequest(ChatRequestEvent.fromEvent(restored.getOutputEvents().get(0)));
+        assertThat(replayed).usingRecursiveComparison().isEqualTo(live);
+        return replayed;
+    }
+
+    private static Object processRequest(ChatRequestEvent request) throws Exception {
+        List<Event> sentEvents = new ArrayList<>();
+        RunnerContext ctx = context(newMemory(new ArrayList<>()), sentEvents, null);
+        BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
+        when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);
+        when(chatModel.chat(any(), any(), any()))
+                .thenReturn(new ChatResult(ChatMessage.assistant("{\"qty\":7}")));
+
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+
+        ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));
+        assertThat(response.getRequestId()).isEqualTo(request.getId());
+        assertThat(response.getResponse().getText()).isEqualTo("{\"qty\":7}");
+        return response.getStructuredOutput();
     }
 
     /**
@@ -155,7 +212,7 @@ class ChatModelActionContextRecoveryTest {
 
         ToolRequestEvent toolRequest = ToolRequestEvent.fromEvent(sentEvents.get(0));
         assertThat(toolRequest.getUserContext()).isNull();
-        Object liveParked = sensory.get(TOOL_REQUEST_EVENT_CONTEXT).getValue();
+        Object liveParked = sensory.get(TOOL_CALL_CONTEXT).getValue();
 
         ActionState state = new ActionState(request);
         for (MemoryUpdate update : updates) {
@@ -166,14 +223,14 @@ class ChatModelActionContextRecoveryTest {
 
         MemoryUpdate parked =
                 restored.getSensoryMemoryUpdates().stream()
-                        .filter(update -> TOOL_REQUEST_EVENT_CONTEXT.equals(update.getPath()))
+                        .filter(update -> TOOL_CALL_CONTEXT.equals(update.getPath()))
                         .reduce((first, second) -> second)
                         .orElseThrow();
         assertThat(parked.getValue()).isEqualTo(liveParked);
         assertThat(parked.getValue()).isNotSameAs(liveParked);
         // The request's policy is restored as the policy it was parked as.
         Map<?, ?> parkedContext = (Map<?, ?>) parked.getValue();
-        assertThat(((Map<?, ?>) parkedContext.get(toolRequest.getId())).get("context_management"))
+        assertThat(((Map<?, ?>) parkedContext.get(request.getId())).get("context_management"))
                 .isEqualTo(requestPolicy)
                 .isNotSameAs(requestPolicy);
         // So is the policy on the restored request event.
@@ -188,12 +245,17 @@ class ChatModelActionContextRecoveryTest {
         ToolRequestEvent restoredTool =
                 ToolRequestEvent.fromEvent(restored.getOutputEvents().get(0));
         assertThat(restoredTool.getId()).isEqualTo(toolRequest.getId());
+        // The ID is read from the restored event, as a UUID rather than its JSON string.
+        assertThat(toolRequest.getChatRequestId()).isEqualTo(request.getId());
+        assertThat(restoredTool.getChatRequestId()).isEqualTo(request.getId());
+        assertThat(restoredTool.getAttr("chat_request_id")).isInstanceOf(UUID.class);
         ChatModelAction.processChatRequestOrToolResponse(
                 new ToolResponseEvent(
-                        restoredTool.getId(),
-                        Map.of("call-1", ToolResponse.text(RESULT)),
-                        Map.of("call-1", true),
-                        Map.of()),
+                                restoredTool.getId(),
+                                Map.of("call-1", ToolResponse.text(RESULT)),
+                                Map.of("call-1", true),
+                                Map.of())
+                        .withChatRequestId(restoredTool.getChatRequestId()),
                 ctx);
 
         ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));
@@ -207,8 +269,10 @@ class ChatModelActionContextRecoveryTest {
     @SuppressWarnings("unchecked")
     private static List<ChatMessage> storedConversation(MemoryObject sensory, UUID requestId)
             throws Exception {
-        return ((Map<UUID, List<ChatMessage>>) sensory.get(TOOL_CALL_CONTEXT).getValue())
-                .get(requestId);
+        return (List<ChatMessage>)
+                ((Map<UUID, Map<String, Object>>) sensory.get(TOOL_CALL_CONTEXT).getValue())
+                        .get(requestId)
+                        .get("messages");
     }
 
     private static String result(ChatMessage toolMessage) {

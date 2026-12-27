@@ -26,72 +26,55 @@ import org.apache.flink.agents.api.annotation.Stable;
 import java.util.Map;
 
 /**
- * Compile-time constants for built-in event types, sourced from each {@code XxxEvent.EVENT_TYPE}.
+ * Compile-time constants for built-in event types.
  *
  * <p>Usage: {@code @Action(EventType.InputEvent)}.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class EventType {
 
-    public static final String InputEvent = org.apache.flink.agents.api.InputEvent.EVENT_TYPE;
-    public static final String OutputEvent = org.apache.flink.agents.api.OutputEvent.EVENT_TYPE;
-    public static final String ChatRequestEvent =
-            org.apache.flink.agents.api.event.ChatRequestEvent.EVENT_TYPE;
-    public static final String ChatResponseEvent =
-            org.apache.flink.agents.api.event.ChatResponseEvent.EVENT_TYPE;
+    public static final String InputEvent = "_input_event";
+    public static final String OutputEvent = "_output_event";
+    public static final String ChatRequestEvent = "_chat_request_event";
+    public static final String ChatResponseEvent = "_chat_response_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String DecisionRequestEvent =
-            org.apache.flink.agents.api.event.DecisionRequestEvent.EVENT_TYPE;
+    public static final String DecisionRequestEvent = "_decision_request_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String DecisionResponseEvent =
-            org.apache.flink.agents.api.event.DecisionResponseEvent.EVENT_TYPE;
+    public static final String DecisionResponseEvent = "_decision_response_event";
 
-    public static final String ToolRequestEvent =
-            org.apache.flink.agents.api.event.ToolRequestEvent.EVENT_TYPE;
-    public static final String ToolResponseEvent =
-            org.apache.flink.agents.api.event.ToolResponseEvent.EVENT_TYPE;
-    public static final String ContextRetrievalRequestEvent =
-            org.apache.flink.agents.api.event.ContextRetrievalRequestEvent.EVENT_TYPE;
-    public static final String ContextRetrievalResponseEvent =
-            org.apache.flink.agents.api.event.ContextRetrievalResponseEvent.EVENT_TYPE;
+    public static final String ToolRequestEvent = "_tool_request_event";
+    public static final String ToolResponseEvent = "_tool_response_event";
+    public static final String ContextRetrievalRequestEvent = "_context_retrieval_request_event";
+    public static final String ContextRetrievalResponseEvent = "_context_retrieval_response_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String ModelRoutingEvent =
-            org.apache.flink.agents.api.event.ModelRoutingEvent.EVENT_TYPE;
+    public static final String ModelRoutingEvent = "_model_routing_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String ShortTermWriteEvent =
-            org.apache.flink.agents.api.event.ShortTermWriteEvent.EVENT_TYPE;
+    public static final String ShortTermWriteEvent = "_short_term_write_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String ShortTermReadEvent =
-            org.apache.flink.agents.api.event.ShortTermReadEvent.EVENT_TYPE;
+    public static final String ShortTermReadEvent = "_short_term_read_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String SensoryWriteEvent =
-            org.apache.flink.agents.api.event.SensoryWriteEvent.EVENT_TYPE;
+    public static final String SensoryWriteEvent = "_sensory_write_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String SensoryReadEvent =
-            org.apache.flink.agents.api.event.SensoryReadEvent.EVENT_TYPE;
+    public static final String SensoryReadEvent = "_sensory_read_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String LongTermUpdateEvent =
-            org.apache.flink.agents.api.event.LongTermUpdateEvent.EVENT_TYPE;
+    public static final String LongTermUpdateEvent = "_long_term_update_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String LongTermGetEvent =
-            org.apache.flink.agents.api.event.LongTermGetEvent.EVENT_TYPE;
+    public static final String LongTermGetEvent = "_long_term_get_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String LongTermSearchEvent =
-            org.apache.flink.agents.api.event.LongTermSearchEvent.EVENT_TYPE;
+    public static final String LongTermSearchEvent = "_long_term_search_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String AgentRunBeginEvent =
-            org.apache.flink.agents.api.event.AgentRunBeginEvent.EVENT_TYPE;
+    public static final String AgentRunBeginEvent = "_agent_run_begin_event";
 
     private static final Map<String, String> ALL_CONSTANTS =
             Map.ofEntries(

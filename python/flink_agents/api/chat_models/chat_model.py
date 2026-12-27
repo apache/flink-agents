@@ -39,16 +39,24 @@ from flink_agents.api.chat_message import (
     find_first_system_message,
 )
 from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import LOAD_SKILL_TOOL, SkillSourceSpec
-from flink_agents.api.stability import Experimental, stable
+from flink_agents.api.stability import (
+    Experimental,
+    Internal,
+    experimental,
+    internal,
+    stable,
+)
 from flink_agents.api.tools.tool import Tool
 
 
+@experimental(since=V1_0_0)
 class NativeStructuredOutputSupport(str, Enum):
     """How far a connection can apply an output schema natively to one request.
 
@@ -71,6 +79,7 @@ class NativeStructuredOutputSupport(str, Enum):
     NATIVE_RECOMMENDED = "native_recommended"
 
 
+@experimental(since=V1_0_0)
 class StructuredOutputStrategy(str, Enum):
     """User intent about how an output schema should be applied to a chat request.
 
@@ -155,6 +164,7 @@ class StructuredOutputStrategy(str, Enum):
         return None
 
 
+@stable(since=V1_0_0)
 class BaseChatModelConnection(Resource, ABC):
     """Base abstract class for chat model connection.
 
@@ -170,7 +180,9 @@ class BaseChatModelConnection(Resource, ABC):
     Multiple chat model setups can share one connection.
     """
 
-    DEFAULT_REASONING_PATTERNS: ClassVar[Tuple[re.Pattern[str], ...]] = (
+    DEFAULT_REASONING_PATTERNS: ClassVar[
+        Annotated[Tuple[re.Pattern[str], ...], Internal()]
+    ] = (
         re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE),
         re.compile(r"<analysis>(.*?)</analysis>", re.DOTALL | re.IGNORECASE),
         re.compile(r"<reasoning>(.*?)</reasoning>", re.DOTALL | re.IGNORECASE),
@@ -197,6 +209,7 @@ class BaseChatModelConnection(Resource, ABC):
         """Return resource type of class."""
         return ResourceType.CHAT_MODEL_CONNECTION
 
+    @experimental(since=V1_0_0)
     def supports_native_structured_output(
         self,
         output_schema: OutputSchema | None,
@@ -329,7 +342,9 @@ class BaseChatModelConnection(Resource, ABC):
         self,
         messages: Sequence[ChatMessage],
         tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
+        output_schema: Annotated[
+            OutputSchema | None, Experimental(since=V1_0_0)
+        ] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Direct communication with model service for chat conversation.
@@ -395,13 +410,20 @@ _TOOL_ONLY_PARAMS = frozenset(
 )
 
 
+def _check_reserved_parameters(parameters: Mapping[str, Any]) -> None:
+    for key in ("messages", "tools", "output_schema"):
+        if key in parameters:
+            msg = f"Model parameters cannot contain {key}"
+            raise ValueError(msg)
+
+
 def _without_tool_only_params(kwargs: Mapping[str, Any]) -> Dict[str, Any]:
     stripped = {k: v for k, v in kwargs.items() if k not in _TOOL_ONLY_PARAMS}
-    nested = stripped.get("additional_kwargs")
+    # TODO: Drop nested filtering once all setups pass flat parameters.
+    key = BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_key()
+    nested = stripped.get(key)
     if isinstance(nested, Mapping):
-        stripped["additional_kwargs"] = {
-            k: v for k, v in nested.items() if k not in _TOOL_ONLY_PARAMS
-        }
+        stripped[key] = {k: v for k, v in nested.items() if k not in _TOOL_ONLY_PARAMS}
     return stripped
 
 
@@ -423,6 +445,7 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         "connection",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Referenced connection resource name.",
     )
 
@@ -474,11 +497,62 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         description="Policy for applying an output schema.",
     )
 
+    ADDITIONAL_KWARGS: ResourceOption[dict] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional model parameters supplied at setup initialization.",
+    )
+
+    # TODO: Once all providers declare request options, remove the empty-tuple default
+    # and the opt-in checks in _apply_additional_kwargs, model_kwargs and chat.
+    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
+    """Keys of the model options that can be overridden for each call."""
+
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = dict(arguments)
+        extras_key = cls.ADDITIONAL_KWARGS.get_key()
+        if cls.OPTIONS and extras_key in merged:
+            raw = merged[extras_key]
+            if not isinstance(raw, Mapping) or any(not isinstance(k, str) for k in raw):
+                msg = f"{extras_key}: expected a mapping with string keys"
+                raise ValueError(msg)
+            if extras_key in raw:
+                msg = f"{extras_key} cannot contain {extras_key}"
+                raise ValueError(msg)
+            _check_reserved_parameters(raw)
+            extras = dict(raw)
+            for key in cls.OPTIONS:
+                if key in extras:
+                    merged[key] = extras.pop(key)
+            merged[extras_key] = extras
+
+        # Only the effective setup model can select its default with an explicit None.
+        if "model" in cls.OPTIONS and merged.get("model") is None:
+            model = getattr(cls, "MODEL", None)
+            if model is not None and model.get_default_value() is not None:
+                merged.pop("model", None)
+        return merged
+
+    @classmethod
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate supplied model options and keep provider-specific extras intact."""
+        extras_key = cls.ADDITIONAL_KWARGS.get_key()
+        if extras_key in arguments:
+            msg = f"{extras_key} is only allowed during setup initialization."
+            raise ValueError(msg)
+        _check_reserved_parameters(arguments)
+        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        if not named:
+            return dict(arguments)
+        return {**arguments, **cls._parse_partial_arguments(named)}
+
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Parse shared and inherited options without coercing resource names."""
-        normalized = dict(arguments)
+        normalized = self._apply_additional_kwargs(arguments)
         value_types = {
-            "connection": str,
             "prompt": Prompt | str,
             "tools": List[str] | List[Tool],
             "subagents": List[str],
@@ -490,7 +564,11 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
             if key in normalized and normalized[key] is not None:
                 try:
                     normalized[key] = TypeAdapter(
-                        value_type, config=ConfigDict(arbitrary_types_allowed=True)
+                        value_type,
+                        config=ConfigDict(
+                            arbitrary_types_allowed=True,
+                            hide_input_in_errors=True,
+                        ),
                     ).validate_python(normalized[key])
                 except ValidationError as error:
                     raise ValidationError.from_exception_data(
@@ -499,16 +577,14 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                             {**detail, "loc": (key, *detail["loc"])}
                             for detail in error.errors(include_url=False)
                         ],
+                        hide_input=True,
                     ) from error
         super().__init__(normalized)
-        if not self.get(self.CONNECTION).strip():
-            msg = "Chat model setup connection must not be blank."
-            raise ValueError(msg)
 
     @staticmethod
     def _common_arguments(arguments: Mapping[str, Any]) -> Dict[str, Any]:
-        # Parse only the base-owned slice while providers migrate independently.
-        # Full concrete configurations still reject unknown keys.
+        # TODO: Remove this helper and the fallback in _parse_setup_options once all
+        # providers and cross-language wrappers supply a concrete setup configuration.
         options = [
             value
             for value in vars(BaseChatModelSetupConfiguration).values()
@@ -524,6 +600,7 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         return {key: parsed[key] for key in common}
 
 
+@stable(since=V1_0_0)
 class BaseChatModelSetup(Resource):
     """Base abstract class for chat model setup.
 
@@ -546,6 +623,10 @@ class BaseChatModelSetup(Resource):
 
     connection: str = Field(description="The referenced connection name.")
     model: str = Field(description="Name of the chat model to use.")
+    additional_kwargs: Dict[str, Any] = Field(
+        default_factory=BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
+    )
     _resolved_connection: BaseChatModelConnection | None = PrivateAttr(default=None)
     _subagent_tools: list[Tool] = PrivateAttr(default_factory=list)
     prompt: Prompt | str | None = Field(
@@ -554,22 +635,24 @@ class BaseChatModelSetup(Resource):
     tools: List[str] | List[Tool] = Field(
         default_factory=BaseChatModelSetupConfiguration.TOOLS.get_default_value
     )
-    subagents: List[str] = Field(
+    subagents: Annotated[List[str], Experimental(since=V1_0_0)] = Field(
         default_factory=BaseChatModelSetupConfiguration.SUBAGENTS.get_default_value,
         description="Names of the AGENT resources this setup may delegate to.",
     )
     skills: List[str] | None = Field(
         default_factory=BaseChatModelSetupConfiguration.SKILLS.get_default_value
     )
-    skills_sources: List[SkillSourceSpec] | None = None
-    skill_discovery_prompt: str | None = None
+    skills_sources: Annotated[List[SkillSourceSpec] | None, Internal()] = None
+    skill_discovery_prompt: Annotated[str | None, Internal()] = None
     allowed_commands: List[str] = Field(
         default_factory=BaseChatModelSetupConfiguration.ALLOWED_COMMANDS.get_default_value
     )
     allowed_script_dirs: List[str] = Field(
         default_factory=BaseChatModelSetupConfiguration.ALLOWED_SCRIPT_DIRS.get_default_value
     )
-    structured_output_strategy: StructuredOutputStrategy = Field(
+    structured_output_strategy: Annotated[
+        StructuredOutputStrategy, Experimental(since=V1_0_0)
+    ] = Field(
         default_factory=BaseChatModelSetupConfiguration.STRUCTURED_OUTPUT_STRATEGY.get_default_value,
         description=(
             "Intent about how an output schema should be applied. "
@@ -581,9 +664,12 @@ class BaseChatModelSetup(Resource):
 
     _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
 
+    # TODO: Remove this validator once all setups parse model through a ResourceOption.
     @field_validator("model")
     @classmethod
-    def _validate_model(cls, model: str) -> str:
+    def _validate_legacy_model(cls, model: str) -> str:
+        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
+            return model
         if not model.strip():
             msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
@@ -604,9 +690,17 @@ class BaseChatModelSetup(Resource):
         }
 
     @property
-    @abstractmethod
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return chat model settings."""
+        """Return a fresh map of effective setup parameters for the connection."""
+        config = self._setup_configuration
+        if config is None or not config.OPTIONS:
+            raise NotImplementedError
+        parameters = self.additional_kwargs.copy()
+        for key in config.OPTIONS:
+            value = getattr(self, key)
+            if value is not None:
+                parameters[key] = value
+        return parameters
 
     @classmethod
     @override
@@ -694,6 +788,7 @@ class BaseChatModelSetup(Resource):
         self._subagent_tools = subagent_tools
         self.tools = callables
 
+    @internal
     def prepare_request_messages(
         self,
         messages: Sequence[ChatMessage],
@@ -729,8 +824,8 @@ class BaseChatModelSetup(Resource):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
         *,
-        tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
+        tools: Annotated[List[Tool] | None, Internal()] = None,
+        output_schema: Annotated[OutputSchema | None, Internal()] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Send a chat request to the connection.
@@ -756,6 +851,9 @@ class BaseChatModelSetup(Resource):
             output_schema: The schema the provider applies natively, or ``None``
                 for an unconstrained request.
             **kwargs: Model parameters for this call, merged over ``model_kwargs``.
+                Providers declaring request options validate only supplied overrides.
+                For these providers, ``additional_kwargs`` is accepted only at setup
+                initialization and explicit ``None`` overrides a nullable option.
 
         Returns:
             The connection's result for this request.
@@ -775,7 +873,10 @@ class BaseChatModelSetup(Resource):
         if tools is None:
             messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
-        merged_kwargs = self.model_kwargs.copy()
+        config = self._setup_configuration
+        if kwargs and config is not None and config.OPTIONS:
+            kwargs = config.parse_parameters(kwargs)
+        merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)
         connection = self._get_connection()
         if not tools:
@@ -786,6 +887,7 @@ class BaseChatModelSetup(Resource):
             messages, tools=tools, output_schema=output_schema, **merged_kwargs
         )
 
+    @internal
     def will_apply_native_structured_output(
         self, output_schema: OutputSchema | None
     ) -> bool:

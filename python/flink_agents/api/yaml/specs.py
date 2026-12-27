@@ -32,21 +32,32 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
+    RootModel,
     StrictBool,
     field_validator,
     model_validator,
 )
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import DataContentBlock
+from flink_agents.api.hooks import HookTarget
+from flink_agents.api.stability import Experimental, Internal, Stable, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
+    ToolParameterSource,
     normalize_injected_args,
 )
+from flink_agents.api.yaml import Language as Language
+from flink_agents.api.yaml._lifecycle import (
+    _apply_field_lifecycles,
+    _lifecycle_metadata,
+    _YamlJsonSchemaGenerator,
+)
+from flink_agents.api.yaml.aliases import _clazz_alias_metadata, _event_alias_metadata
 
-Language = Literal["python", "java"]
-"""Implementation language of a YAML-declared resource, action, or tool."""
 
-
+@internal
 class DescriptorSpec(BaseModel):
     """Schema for any ResourceDescriptor-backed resource.
 
@@ -58,17 +69,23 @@ class DescriptorSpec(BaseModel):
     wrapping is done by ``loader._build_descriptor``.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(
+        extra="allow", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     clazz: str
     type: Language | None = None
 
 
+@internal
 class InternalSubagentSpec(BaseModel):
     """Reference a child Agent in this file or already registered in the environment."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
     name: str
     agent: Annotated[str, Field(pattern=r"\S")]
@@ -86,9 +103,11 @@ def _parse_subagent(value: Any) -> Any:
 SubagentSpec = Annotated[
     InternalSubagentSpec | DescriptorSpec,
     BeforeValidator(_parse_subagent),
+    Internal(),
 ]
 
 
+@internal
 class MessageRole(str, Enum):
     """Role of a message in a chat conversation."""
 
@@ -98,6 +117,7 @@ class MessageRole(str, Enum):
     TOOL = "tool"
 
 
+@internal
 class PromptMessage(BaseModel):
     """One message in a multi-turn prompt template.
 
@@ -106,18 +126,23 @@ class PromptMessage(BaseModel):
     ``document``), so a prompt can carry media next to its text.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     role: MessageRole = MessageRole.USER
     content: str | Annotated[List[DataContentBlock], Field(min_length=1)]
 
 
+@internal
 class PromptSpec(BaseModel):
     """Declarative prompt: either a single ``text`` template or a list of
     role-tagged ``messages``. Exactly one of the two fields must be set.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     text: str | None = None
@@ -134,6 +159,11 @@ class PromptSpec(BaseModel):
         return self
 
 
+_INJECTION_SOURCES = tuple(source.value for source in ToolParameterSource)
+_Name = Annotated[str, Field(pattern=r"\S")]
+
+
+@internal
 class ToolSpec(BaseModel):
     """Points ``function:`` at a callable tool.
 
@@ -159,44 +189,85 @@ class ToolSpec(BaseModel):
     ``java.util.List<String>``).
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            **_lifecycle_metadata(Stable(since=V1_0_0)),
+            "if": {
+                "required": ["type"],
+                "properties": {"type": {"const": "java"}},
+            },
+            "then": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "else": {"properties": {"parameter_types": {"type": "null"}}},
+        },
+    )
 
     name: str
-    function: str | None = None
+    function: str
     type: Language | None = None
     parameter_types: List[str] | None = None
-    injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
+    injected_args: Dict[str, InjectedArg] = Field(
+        default_factory=dict,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    pre_hooks: List[_Name] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    post_hooks: List[_Name] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
-    @model_validator(mode="before")
+    @field_validator("injected_args", mode="before")
     @classmethod
-    def _normalize_injected_args(cls, data: dict) -> dict:
-        if isinstance(data, dict) and "injected_args" in data:
-            data = dict(data)
-            data["injected_args"] = normalize_injected_args(data["injected_args"])
-        return data
+    def _normalize_injected_args(cls, value: Any) -> Any:
+        # Check YAML before the shared model drops extras and normalizes sources.
+        if isinstance(value, dict):
+            for name, spec in value.items():
+                if not isinstance(spec, dict):
+                    continue
+                for field in spec:
+                    if field not in InjectedArg.model_fields:
+                        msg = f"Unknown field injected_args.{name}.{field}"
+                        raise ValueError(msg)
+                if "source" in spec and spec["source"] not in _INJECTION_SOURCES:
+                    msg = f"Invalid injected_args.{name}.source: {spec['source']!r}"
+                    raise ValueError(msg)
+        return normalize_injected_args(value) if value is not None else value
 
 
+@internal
 class PackageSkillSpec(BaseModel):
     """A single ``package`` skill source entry: a Python package name plus a
     resource path relative to that package's root.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     package: str
     resource: str
 
 
+@internal
 class UrlSkillSpec(BaseModel):
     """A URL-backed skill archive with optional integrity and transport policy."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     url: str
     sha256: str | None = None
     allow_insecure_http: StrictBool = False
 
 
+@internal
 class SkillsSpec(BaseModel):
     """Declarative Skills resource: one or more skill sources grouped by scheme.
 
@@ -215,7 +286,9 @@ class SkillsSpec(BaseModel):
     the corresponding Java or Python runtime bridge at execution time.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     paths: List[str] = Field(default_factory=list)
@@ -223,13 +296,6 @@ class SkillsSpec(BaseModel):
     url_sources: List[UrlSkillSpec] = Field(default_factory=list)
     classpath: List[str] = Field(default_factory=list)
     package: List[PackageSkillSpec] = Field(default_factory=list)
-
-    @field_validator(
-        "paths", "urls", "url_sources", "classpath", "package", mode="before"
-    )
-    @classmethod
-    def _normalize_null_sources(cls, value: object) -> object:
-        return [] if value is None else value
 
     @model_validator(mode="after")
     def _require_one_source(self) -> "SkillsSpec":
@@ -248,6 +314,7 @@ class SkillsSpec(BaseModel):
         return self
 
 
+@internal
 class ActionSpec(BaseModel):
     """An action referencing a user function and its trigger conditions.
 
@@ -258,15 +325,131 @@ class ActionSpec(BaseModel):
     validation occurs when the plan is applied.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
-    function: str | None = None
+    function: str
     trigger_conditions: List[Annotated[str, Field(pattern=r"\S")]] = Field(min_length=1)
     config: Dict[str, Any] | None = None
     type: Language | None = None
 
 
+@internal
+class HookSpec(BaseModel):
+    """Named function implementing a hook."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            **_lifecycle_metadata(Experimental(since=V1_0_0)),
+            "if": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "then": {
+                "required": ["type"],
+                "properties": {
+                    "type": {"const": "java"},
+                    "parameter_types": {"minItems": 1, "maxItems": 1},
+                },
+            },
+        },
+    )
+    name: str
+    function: str
+    type: Language | None = None
+
+    parameter_types: List[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_parameter_types(self) -> "HookSpec":
+        if self.parameter_types is not None and (
+            self.type != "java" or len(self.parameter_types) != 1
+        ):
+            msg = "Only a Java hook accepts parameter_types, with one context class"
+            raise ValueError(msg)
+        return self
+
+
+class _Tools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    tools: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
+
+
+class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    tools_matching: _Name
+
+
+class _McpToolsByServer(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    server: _Name
+
+
+class _McpToolsByServerAndPattern(_McpToolsByServer):
+    pattern: _Name
+
+
+class _McpTools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    mcp_tools: _McpToolsByServer | _McpToolsByServerAndPattern
+
+
+@internal
+class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
+    """A single YAML selector for a hook binding."""
+
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    _target: HookTarget = PrivateAttr()
+
+    def model_post_init(self, context: Any) -> None:
+        """Resolve YAML shorthand through the public factories during validation."""
+        if isinstance(self.root, _Tools):
+            names = self.root.tools
+            self._target = (
+                HookTarget.all_tools()
+                if names == "*"
+                else HookTarget.tools(list(names))
+            )
+        elif isinstance(self.root, _MatchingTools):
+            self._target = HookTarget.tools_matching(self.root.tools_matching)
+        else:
+            mcp = self.root.mcp_tools
+            self._target = HookTarget.mcp_tools(
+                mcp.server,
+                mcp.pattern if isinstance(mcp, _McpToolsByServerAndPattern) else None,
+            )
+
+    def to_hook_target(self) -> HookTarget:
+        """Return the validated resource selection."""
+        return self._target
+
+
+@internal
+class HookBindingSpec(BaseModel, extra="forbid"):
+    """Agent-scoped hooks for a tool selection."""
+
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    target: HookTargetSpec
+    hook_point: Literal["pre_call", "post_call"]
+    hooks: tuple[_Name, ...] = Field(min_length=1)
+
+
+@internal
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -274,32 +457,67 @@ class AgentSpec(BaseModel):
     at the file level (siblings of ``agents:``) are merged in by the loader.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     description: str | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    hook_bindings: List[HookBindingSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    decision_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    decision_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    media_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    media_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
-    model_routers: List[DescriptorSpec] = Field(default_factory=list)
-    subagents: List[SubagentSpec] = Field(default_factory=list)
+    model_routers: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    subagents: List[SubagentSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
 
+@internal
 class YamlAgentsDocument(BaseModel):
     """Top-level YAML document.
 
@@ -312,30 +530,96 @@ class YamlAgentsDocument(BaseModel):
     referenced from any agent by name string.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     agents: List[AgentSpec] = Field(default_factory=list)
 
     prompts: List[PromptSpec] = Field(default_factory=list)
-    tools: List[ToolSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    tools: List[
+        Annotated[
+            ToolSpec,
+            Field(
+                json_schema_extra={
+                    "properties": {
+                        "pre_hooks": {"maxItems": 0},
+                        "post_hooks": {"maxItems": 0},
+                    }
+                }
+            ),
+        ]
+    ] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    decision_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    decision_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    media_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    media_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
-    model_routers: List[DescriptorSpec] = Field(default_factory=list)
-    subagents: List[DescriptorSpec] = Field(default_factory=list)
+    model_routers: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    subagents: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
+    @field_validator("tools")
+    @classmethod
+    def _validate_shared_tools(cls, tools: List[ToolSpec]) -> List[ToolSpec]:
+        for tool in tools:
+            if tool.pre_hooks or tool.post_hooks:
+                msg = f"Top-level tool '{tool.name}' cannot bind hooks. Declare the binding on the agent."
+                raise ValueError(msg)
+        return tools
+
+
+# Apply these lifecycles only to the YAML export. Shared models and enums
+# have their own code API classifications and may appear in other schemas.
+_DEFINITION_LIFECYCLES = {
+    "MessageRole": _lifecycle_metadata(Stable(since=V1_0_0)),
+    "TextBlock": _lifecycle_metadata(Stable(since=V1_0_0)),
+    "ImageBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "AudioBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "VideoBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "DocumentBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "UrlSource": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "Base64Source": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "InjectedArg": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "ToolParameterSource": _lifecycle_metadata(Experimental(since=V1_0_0)),
+}
 
 _DISCRIMINATED_DEFS = (
     "TextBlock",
@@ -348,6 +632,7 @@ _DISCRIMINATED_DEFS = (
 )
 
 
+@internal
 def export() -> str:
     """Return the JSON Schema for the YAML API as a string.
 
@@ -358,7 +643,18 @@ def export() -> str:
     contract. The output is checked in at ``docs/yaml-schema.json``;
     keep it in sync by re-running this helper after editing the specs.
     """
-    schema = YamlAgentsDocument.model_json_schema()
+    schema = YamlAgentsDocument.model_json_schema(
+        schema_generator=_YamlJsonSchemaGenerator
+    )
+    schema["$comment"] = (
+        "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually."
+    )
+    for name, metadata in _DEFINITION_LIFECYCLES.items():
+        schema["$defs"][name].update(metadata)
+    _apply_field_lifecycles(schema)
+    schema["$defs"]["InjectedArg"]["additionalProperties"] = False
+    schema["x-clazz-aliases"] = _clazz_alias_metadata()
+    schema["x-event-aliases"] = _event_alias_metadata()
     # YAML parsing requires an explicit discriminator, even though direct
     # construction of concrete block/source models has defaults.
     for name in _DISCRIMINATED_DEFS:

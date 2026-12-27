@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.Objects;
@@ -26,6 +29,7 @@ import java.util.Set;
  * Bounds for Integer, Long, Float, or Double options. The factory method determines which bounds
  * are inclusive.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class NumericRange<T extends Number> extends ValueConstraint<T> {
     private static final Set<Class<? extends Number>> SUPPORTED_BOUND_TYPES =
             Set.of(Integer.class, Long.class, Float.class, Double.class);

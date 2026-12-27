@@ -24,7 +24,9 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.decision.DecisionRequest;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -186,6 +188,39 @@ class BuiltInEventOptionsTest {
         assertThat(restoredDecision.getTotalRetryWaitMs()).isEqualTo(10);
         assertThat(restoredDecision.getRequestId()).isEqualTo(requestId);
         assertThat(restoredDecision.getError()).isEqualTo("failed");
+    }
+
+    @Test
+    void directToolRequestRoundTripsWithoutModel() throws Exception {
+        ToolRequestEvent restored = (ToolRequestEvent) roundTrip(new ToolRequestEvent(List.of()));
+        assertThat(restored.getModel()).isNull();
+        assertThat(restored.getAttributes()).doesNotContainKey("model");
+    }
+
+    @Test
+    void toolEventsCarryAnOptionalChatRequestIdThatSurvivesJson() throws Exception {
+        UUID chatRequestId = UUID.randomUUID();
+        ToolRequestEvent request =
+                new ToolRequestEvent("model", List.of(new ToolCallBlock("c", "echo", Map.of())));
+        ToolResponseEvent response =
+                new ToolResponseEvent(
+                        request.getId(),
+                        Map.of("c", ToolResponse.text("ok")),
+                        Map.of("c", true),
+                        Map.of());
+        assertThat(request.withChatRequestId(chatRequestId)).isSameAs(request);
+        assertThat(response.withChatRequestId(chatRequestId)).isSameAs(response);
+        assertThat(ToolRequestEvent.fromEvent(roundTrip(request)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+        assertThat(ToolResponseEvent.fromEvent(roundTrip(response)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+
+        request.withChatRequestId(null);
+        response.withChatRequestId(null);
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
     }
 
     private static Event roundTrip(Event event) throws Exception {

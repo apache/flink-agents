@@ -24,7 +24,7 @@ import org.apache.flink.agents.api.EventContext;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
@@ -35,6 +35,7 @@ import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.listener.EventListener;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
@@ -210,7 +211,7 @@ public class ActionExecutionOperatorTest {
     @Test
     void testDefaultStoreUsesKeyedStateBackendSerializer() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "kafka");
+        config.set(ActionStateStoreOptions.BACKEND, "kafka");
         AtomicReference<ActionStateKeyEncoder> capturedEncoder = new AtomicReference<>();
 
         try (MockedConstruction<KafkaActionStateStore> stores =
@@ -1209,6 +1210,105 @@ public class ActionExecutionOperatorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void queuedInputEventSurvivesRepeatedRestore(boolean withStore) throws Exception {
+        // The parallel engine is off here, as it always is on JDK 21. Restored keys then resume
+        // only when their kick mails run, so nothing executes before the final drain.
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
+        InMemoryActionStateStore store = withStore ? new InMemoryActionStateStore(false) : null;
+        TestAgent.ACTION1_CALL_COUNTER.set(0);
+        TestAgent.ACTION2_CALL_COUNTER.set(0);
+
+        OperatorSubtaskState snapshot;
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> original =
+                moduloTenKeyHarness(agentPlan, store)) {
+            original.open();
+            original.processElement(new StreamRecord<>(1L));
+            // Same key as 1, so it waits in pendingInputEvents behind 1's action task.
+            original.processElement(new StreamRecord<>(11L));
+            original.processElement(new StreamRecord<>(2L));
+            snapshot = original.snapshot(1L, 1L);
+        }
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            // Checkpoint again before the restored kick mails run.
+            snapshot = restored.snapshot(2L, 2L);
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isZero();
+
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) restored.getOperator();
+            operator.waitInFlightEventsFinished();
+
+            assertThat(restored.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactlyInAnyOrder(4L, 24L, 6L)
+                    .containsSubsequence(4L, 24L);
+            assertThat(operator.getOperatorStateManager().getProcessingKeys()).isEmpty();
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(3);
+        assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void pendingChainedActionSurvivesRestore(boolean withStore) throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
+        InMemoryActionStateStore store = withStore ? new InMemoryActionStateStore(false) : null;
+        TestAgent.ACTION1_CALL_COUNTER.set(0);
+        TestAgent.ACTION2_CALL_COUNTER.set(0);
+
+        OperatorSubtaskState snapshot;
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> original =
+                moduloTenKeyHarness(agentPlan, store)) {
+            original.open();
+            original.processElement(new StreamRecord<>(1L));
+            // Run only action1. Its MiddleEvent leaves action2 queued and tmp in short-term memory.
+            original.getTaskMailbox().take(TaskMailbox.MIN_PRIORITY).run();
+            assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(1);
+            assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isZero();
+            assertThat(original.getRecordOutput()).isEmpty();
+            snapshot = original.snapshot(1L, 1L);
+        }
+
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) restored.getOperator();
+            operator.waitInFlightEventsFinished();
+
+            assertThat(restored.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(4L);
+            assertThat(operator.getOperatorStateManager().getProcessingKeys()).isEmpty();
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(1);
+        assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isEqualTo(1);
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> moduloTenKeyHarness(
+            AgentPlan agentPlan, InMemoryActionStateStore store) throws Exception {
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new ActionExecutionOperatorFactory<>(agentPlan, true, store),
+                (KeySelector<Long, Long>) value -> value % 10,
+                TypeInformation.of(Long.class));
+    }
+
     @Test
     @Timeout(15)
     void defaultSingleActionPendingEventsDrainOncePerInput() throws Exception {
@@ -1890,7 +1990,8 @@ public class ActionExecutionOperatorTest {
                         components.durableExecManager,
                         1,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         Field executorField =
                 ActionTaskContextManager.class.getDeclaredField("continuationActionExecutor");
         executorField.setAccessible(true);
@@ -2377,14 +2478,15 @@ public class ActionExecutionOperatorTest {
 
     private static AgentConfiguration traceEnabledConfig() {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.all()));
+        config.set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.all()));
         return config;
     }
 
     @Test
     void testEventListenersFromAgentConfig() throws Exception {
         final AgentConfiguration config = traceEnabledConfig();
-        config.set(AgentConfigOptions.EVENT_LISTENERS, List.of(TestEventListener.class.getName()));
+        config.set(
+                AgentExecutionOptions.EVENT_LISTENERS, List.of(TestEventListener.class.getName()));
         final AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -2526,10 +2628,7 @@ public class ActionExecutionOperatorTest {
 
     @Test
     @Timeout(10)
-    void runBeginForActionProducedInputReferencesTheInput() throws Exception {
-        AgentConfiguration config = traceEnabledConfig();
-        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
-        config.set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, true);
+    void actionCannotSendInputEvent() throws Exception {
         Action action =
                 new Action(
                         "emitChildInputOnce",
@@ -2538,8 +2637,7 @@ public class ActionExecutionOperatorTest {
                                 "emitChildInputOnce",
                                 new Class<?>[] {Event.class, RunnerContext.class}),
                         List.of(InputEvent.EVENT_TYPE));
-        AgentPlan agentPlan =
-                new AgentPlan(Map.of(action.getName(), action), new HashMap<>(), config);
+        AgentPlan agentPlan = new AgentPlan(Map.of(action.getName(), action), new HashMap<>());
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
@@ -2548,79 +2646,15 @@ public class ActionExecutionOperatorTest {
                         TypeInformation.of(Long.class))) {
             harness.open();
             harness.processElement(new StreamRecord<>(1L));
-            ((ActionExecutionOperator<Long, Object>) harness.getOperator())
-                    .waitInFlightEventsFinished();
-            List<StreamRecord<Object>> output =
-                    (List<StreamRecord<Object>>) harness.getRecordOutput();
-            assertThat(output).extracting(StreamRecord::getValue).containsExactly(2L);
+            assertThatThrownBy(
+                            () ->
+                                    ((ActionExecutionOperator<?, ?>) harness.getOperator())
+                                            .waitInFlightEventsFinished())
+                    .rootCause()
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(
+                            "Action 'emitChildInputOnce' cannot send an InputEvent.");
         }
-
-        Map<Object, TraceRecord> inputsByValue =
-                RecordingTraceLogger.records().stream()
-                        .filter(
-                                record ->
-                                        InputEvent.EVENT_TYPE.equals(
-                                                record.getContext().getEntityName()))
-                        .collect(
-                                Collectors.toMap(
-                                        record -> record.getAttributes().get("input"),
-                                        record -> record));
-        assertThat(inputsByValue).containsOnlyKeys(1L, 2L);
-        TraceRecord rootInput = inputsByValue.get(1L);
-        TraceRecord childInput = inputsByValue.get(2L);
-        String rootInputId = (String) rootInput.getContext().getEntityMetadata().get("eventId");
-        String childInputId = (String) childInput.getContext().getEntityMetadata().get("eventId");
-        assertThat(rootInputId).isNotBlank().isNotEqualTo(childInputId);
-        assertThat(childInputId).isNotBlank();
-
-        Map<Object, TraceRecord> markersByUpstream =
-                RecordingTraceLogger.records().stream()
-                        .filter(
-                                record ->
-                                        AgentRunBeginEvent.EVENT_TYPE.equals(
-                                                record.getContext().getEntityName()))
-                        .collect(
-                                Collectors.toMap(
-                                        record ->
-                                                record.getContext()
-                                                        .getEntityMetadata()
-                                                        .get("upstreamEventId"),
-                                        record -> record));
-        assertThat(markersByUpstream).containsOnlyKeys(rootInputId, childInputId);
-        TraceRecord rootMarker = markersByUpstream.get(rootInputId);
-        TraceRecord childMarker = markersByUpstream.get(childInputId);
-        TraceRecord producer =
-                RecordingTraceLogger.records().stream()
-                        .filter(record -> TraceRecord.Statuses.STARTED.equals(record.getStatus()))
-                        .filter(
-                                record ->
-                                        rootInputId.equals(
-                                                record.getContext()
-                                                        .getEntityMetadata()
-                                                        .get("triggerEventId")))
-                        .findFirst()
-                        .orElseThrow(() -> new AssertionError("Missing child InputEvent producer"));
-
-        assertThat(producer.getContext().getEntityName()).isEqualTo("emitChildInputOnce");
-        assertThat(childInput.getContext().getEntityMetadata())
-                .containsEntry("producerExecutionId", producer.getContext().getExecutionId())
-                .containsEntry("upstreamEventId", rootInputId)
-                .containsEntry("upstreamActionName", "emitChildInputOnce");
-        assertThat(childMarker.getContext().getEntityMetadata())
-                .containsEntry("upstreamEventId", childInputId)
-                .containsEntry("upstreamActionName", "agent_run_begin_action")
-                .doesNotContainKey("producerExecutionId");
-        assertThat(rootMarker.getContext().getEntityMetadata())
-                .containsEntry("upstreamEventId", rootInputId)
-                .doesNotContainKey("producerExecutionId");
-        assertThat(rootInput.getContext().getInputRunId()).isNotBlank();
-        assertThat(List.of(rootInput, childInput, rootMarker, childMarker))
-                .allSatisfy(
-                        record -> {
-                            assertThat(record.getContext().getInputRunId())
-                                    .isEqualTo(rootInput.getContext().getInputRunId());
-                            assertThat(record.getContext().getExecutionId()).isNull();
-                        });
     }
 
     @Test
@@ -2662,7 +2696,7 @@ public class ActionExecutionOperatorTest {
     void testActionFinishesBeforeItsOutputEventIsProcessed() throws Exception {
         AgentConfiguration config = traceEnabledConfig();
         config.set(
-                AgentConfigOptions.EVENT_LISTENERS,
+                AgentExecutionOptions.EVENT_LISTENERS,
                 List.of(FailingMiddleEventListener.class.getName()));
         AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
@@ -2790,7 +2824,7 @@ public class ActionExecutionOperatorTest {
                 selectAction1Only ? new AgentConfiguration() : traceEnabledConfig();
         if (selectAction1Only) {
             config.set(
-                    AgentConfigOptions.TRACE_LOG_TARGETS,
+                    TraceLogOptions.TARGETS,
                     List.of(
                             TraceLogTarget.events(),
                             TraceLogTarget.action("action1", TraceLogLevel.VERBOSE)));
@@ -2860,9 +2894,9 @@ public class ActionExecutionOperatorTest {
     void testTraceLogBaseDirFromAgentConfig() throws Exception {
         String baseLogDir = "/tmp/flink-agents-test";
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, baseLogDir);
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT, true);
+        config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
+        config.set(TraceLogOptions.BASE_DIR, baseLogDir);
+        config.set(TraceLogOptions.PRETTY_PRINT, true);
         AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -2888,10 +2922,8 @@ public class ActionExecutionOperatorTest {
             Map<String, Object> agentConfig =
                     (Map<String, Object>)
                             properties.get(TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY);
-            assertThat(agentConfig.get(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey()))
-                    .isEqualTo(baseLogDir);
-            assertThat(agentConfig.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey()))
-                    .isEqualTo(true);
+            assertThat(agentConfig.get(TraceLogOptions.BASE_DIR.getKey())).isEqualTo(baseLogDir);
+            assertThat(agentConfig.get(TraceLogOptions.PRETTY_PRINT.getKey())).isEqualTo(true);
         }
     }
 
@@ -3173,9 +3205,26 @@ public class ActionExecutionOperatorTest {
             testHarness.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
+            List<ActionTask> reusedTasks = new ArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            reusedTasks.add(task);
+                        }
+                    });
 
             testHarness.processElement(new StreamRecord<>(inputValue));
             operator.waitInFlightEventsFinished();
+
+            // Both engines must release the task contexts before the operator closes.
+            assertThat(reusedTasks)
+                    .extracting(task -> task.getAction().getName())
+                    .containsExactlyInAnyOrder("action1", "action2");
+            Field field = ActionExecutionOperator.class.getDeclaredField("contextManager");
+            field.setAccessible(true);
+            ActionTaskContextManager contexts = (ActionTaskContextManager) field.get(operator);
+            assertThat(reusedTasks).noneMatch(contexts::hasContexts);
 
             List<StreamRecord<Object>> outputRecords =
                     (List<StreamRecord<Object>>) testHarness.getRecordOutput();
@@ -4328,7 +4377,7 @@ public class ActionExecutionOperatorTest {
             context.sendEvent(new MiddleEvent(inputData + 1));
         }
 
-        /** Emits one child input, whose invocation produces an output and stops the chain. */
+        /** Sends an InputEvent for input 1 and an OutputEvent for any other input. */
         public static void emitChildInputOnce(Event event, RunnerContext context) {
             Long input = (Long) InputEvent.fromEvent(event).getInput();
             if (input == 1L) {

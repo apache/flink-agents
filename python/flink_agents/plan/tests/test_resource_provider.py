@@ -20,7 +20,9 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 
+from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.prompts.prompt import LocalPrompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -30,6 +32,9 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource.java.java_resource_wrapper import (
+    JavaResourceContextWrapper,
+)
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,
@@ -61,6 +66,24 @@ def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> 
     assert "FunctionTool" in message
 
 
+def test_java_resource_context_accepts_resource_type_keyword() -> None:
+    adapter = Mock()
+    context = JavaResourceContextWrapper(adapter)
+
+    prompt = context.get_resource(name="prompt", resource_type=ResourceType.PROMPT)
+
+    assert prompt is adapter.getResource.return_value
+    adapter.getResource.assert_called_once_with("prompt", ResourceType.PROMPT.value)
+
+
+def test_serializable_resource_rejects_non_serializable_field_on_creation() -> None:
+    class CustomPrompt(LocalPrompt):
+        payload: object
+
+    with pytest.raises(ValidationError, match="Unable to serialize"):
+        CustomPrompt(template="Hello", payload=object())
+
+
 class ContextDependentPrompt(LocalPrompt):
     def open(self) -> None:
         self.resource_context.get_resource("dependency", ResourceType.PROMPT)
@@ -83,6 +106,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     else:
         assert provided is resource
     assert provided.resource_context is context
+    assert "resource_context" not in provided.model_dump()
     provided.open()
     context.get_resource.assert_called_once_with("dependency", ResourceType.PROMPT)
 
@@ -98,7 +122,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
             type=ResourceType.PROMPT,
             module="org.apache.flink.agents.api.prompt",
             clazz="org.apache.flink.agents.api.prompt.Prompt$LocalPrompt",
-            serializedResource='{"template":{"content":"Hello"}}',
+            serializedResource='{"template":"Hello"}',
         ),
     ],
     ids=["python", "java"],
@@ -121,6 +145,35 @@ def test_serializable_provider_reuses_resource_with_current_context(
     assert "resource" not in provider.model_dump()
 
 
+def test_java_message_prompt_preserves_role_and_formats_variables() -> None:
+    clazz = "org.apache.flink.agents.api.prompt.Prompt$LocalPrompt"
+    provider = JavaSerializableResourceProvider(
+        name="greeting",
+        type=ResourceType.PROMPT,
+        module="org.apache.flink.agents.api.prompt",
+        clazz=clazz,
+        serializedResource=json.dumps(
+            {
+                "@class": clazz,
+                "template": [
+                    {
+                        "role": "user",
+                        "blocks": [{"type": "text", "text": "Hello {name}"}],
+                        "metadata": {},
+                    }
+                ],
+            }
+        ),
+    )
+
+    prompt = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+    assert isinstance(prompt, LocalPrompt)
+    assert prompt.format_messages(variables={"name": "Ada"}) == [
+        ChatMessage.of(MessageRole.USER, "Hello Ada")
+    ]
+
+
 class MockChatModelImpl(Resource):
     host: str
     desc: str
@@ -128,6 +181,21 @@ class MockChatModelImpl(Resource):
     @classmethod
     def resource_type(cls) -> ResourceType:
         return ResourceType.CHAT_MODEL
+
+
+def test_explicit_resource_type_defers_loading_until_provide() -> None:
+    descriptor = ResourceDescriptor(clazz="missing_resource_module.Chat")
+    provider = PythonResourceProvider.get("chat", descriptor, ResourceType.CHAT_MODEL)
+    restored = PythonResourceProvider.model_validate_json(provider.model_dump_json())
+
+    with pytest.raises(ModuleNotFoundError, match="missing_resource_module"):
+        restored.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+
+def test_provider_infers_type_when_omitted() -> None:
+    descriptor = ResourceDescriptor(clazz=f"{__name__}.MockChatModelImpl")
+    provider = PythonResourceProvider.get("chat", descriptor)
+    assert provider.type == ResourceType.CHAT_MODEL
 
 
 @pytest.fixture(scope="module")
@@ -240,12 +308,12 @@ def test_internal_descriptor_is_java_owned(
     ("timeout_line", "expected"),
     [
         ("", "default"),
-        ("        request_timeout: 5\n", 5.0),
-        ("        request_timeout: null\n", None),
+        ("        timeout: 5\n", 5.0),
+        ("        timeout: null\n", None),
     ],
     ids=["omitted", "number", "null"],
 )
-def test_yaml_request_timeout_contract(
+def test_yaml_timeout_contract(
     tmp_path: Path,
     section: str,
     resource_type: ResourceType,
@@ -255,7 +323,7 @@ def test_yaml_request_timeout_contract(
     timeout_line: str,
     expected: object,
 ) -> None:
-    """A YAML connection's request_timeout, as the runtime provider builds it.
+    """A YAML connection's timeout, as the runtime provider builds it.
 
     Omitted uses the default, a number is used as given, and ``null`` is a
     validation error rather than another way to select the default.
@@ -267,8 +335,6 @@ def test_yaml_request_timeout_contract(
     from flink_agents.api.yaml.loader import build_agents
 
     path = tmp_path / "agent.yaml"
-    timeout_key = "timeout" if clazz == "ollama" else "request_timeout"
-    timeout_line = timeout_line.replace("request_timeout", timeout_key)
     path.write_text(
         "agents:\n"
         "  - name: test_agent\n"
@@ -283,16 +349,13 @@ def test_yaml_request_timeout_contract(
     provider = PythonResourceProvider.get("conn", descriptor, resource_type)
 
     if expected is None:
-        with pytest.raises(ValidationError, match=timeout_key):
+        with pytest.raises(ValidationError, match="timeout"):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
     if expected == "default":
-        default_name = (
-            "DEFAULT_TIMEOUT" if clazz == "ollama" else "DEFAULT_REQUEST_TIMEOUT"
-        )
-        expected = getattr(importlib.import_module(default_module), default_name)
-    assert getattr(connection, timeout_key) == expected
+        expected = importlib.import_module(default_module).DEFAULT_TIMEOUT
+    assert connection.timeout == expected
 
 
 _UNSET = object()

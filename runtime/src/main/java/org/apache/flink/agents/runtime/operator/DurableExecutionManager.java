@@ -18,6 +18,7 @@
 package org.apache.flink.agents.runtime.operator;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.actions.Action;
@@ -31,6 +32,7 @@ import org.apache.flink.agents.runtime.actionstate.KafkaActionStateStore;
 import org.apache.flink.agents.runtime.actionstate.RecoveryMarkerState;
 import org.apache.flink.agents.runtime.context.ActionStatePersister;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
+import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.functions.RuntimeContext;
 import org.apache.flink.api.common.state.ListState;
@@ -53,7 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.ACTION_STATE_STORE_BACKEND;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.BACKEND;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateStore.BackendType.FLUSS;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateStore.BackendType.KAFKA;
 
@@ -113,9 +115,8 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
      * Lazily creates a default {@link ActionStateStore} from configuration if none was
      * pre-injected.
      *
-     * <p>Only creates a store when this manager was constructed without one and the configuration
-     * selects a recognized backend. Otherwise this is a no-op, which leaves durable execution
-     * disabled.
+     * <p>Without a pre-injected store, an unset backend disables durable execution and an unknown
+     * backend fails initialization.
      *
      * @param config the agent configuration carrying the backend selection.
      * @param maxParallelism the operator maximum parallelism used for key-group assignment.
@@ -124,7 +125,7 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
     void maybeInitActionStateStore(
             AgentConfiguration config, int maxParallelism, TypeSerializer<?> keySerializer) {
         if (actionStateStore == null) {
-            String backend = config.get(ACTION_STATE_STORE_BACKEND);
+            String backend = config.get(BACKEND);
             if (KAFKA.getType().equalsIgnoreCase(backend)) {
                 LOG.info("Using Kafka as backend of action state store.");
                 actionStateStore =
@@ -135,6 +136,9 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
                 actionStateStore =
                         new FlussActionStateStore(
                                 config, new ActionStateKeyEncoder(maxParallelism, keySerializer));
+            } else if (backend != null) {
+                throw new IllegalArgumentException(
+                        BACKEND.getKey() + ": expected kafka or fluss, got " + backend);
             }
         }
     }
@@ -281,7 +285,11 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
         }
 
         for (Event outputEvent : actionTaskResult.getOutputEvents()) {
-            actionState.addEvent(outputEvent);
+            // An output may also be sent as a base Event; persist both forms the same way.
+            actionState.addEvent(
+                    EventUtil.isOutputEvent(outputEvent) && !(outputEvent instanceof OutputEvent)
+                            ? OutputEvent.fromEvent(outputEvent)
+                            : outputEvent);
         }
         actionState.markCompleted();
         actionState.getTimerOperations().addAll(context.getTimerOperations());

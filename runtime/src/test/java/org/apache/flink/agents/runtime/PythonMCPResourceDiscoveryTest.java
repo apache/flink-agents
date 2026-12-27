@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.runtime;
 
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resource.python.PythonMCPPrompt;
 import org.apache.flink.agents.plan.resource.python.PythonMCPServer;
@@ -24,6 +25,9 @@ import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.agents.runtime.JavaMCPResourceDiscoveryTest.FakeMCPServer;
+import org.apache.flink.agents.runtime.JavaMCPResourceDiscoveryTest.FakeMCPTool;
+import org.apache.flink.agents.runtime.JavaMCPResourceDiscoveryTest.StubJavaResourceProvider;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.junit.jupiter.api.Test;
 
@@ -61,7 +65,11 @@ class PythonMCPResourceDiscoveryTest {
         try (ResourceCache parent = new ResourceCache(Map.of());
                 ResourceCache child =
                         new ResourceCache(
-                                providers, getClass().getClassLoader(), parent, "child-scope")) {
+                                providers,
+                                List.of(),
+                                getClass().getClassLoader(),
+                                parent,
+                                "child-scope")) {
             parent.setPythonActionExecutor(executor);
             parent.setPythonResourceAdapter(adapter);
             child.initializeResourceScope("child-plan-json");
@@ -80,22 +88,34 @@ class PythonMCPResourceDiscoveryTest {
         PythonMCPServer server = mock(PythonMCPServer.class);
         PythonMCPTool tool = mock(PythonMCPTool.class);
         Map<ResourceType, Map<String, ResourceProvider>> providers =
-                Map.of(MCP_SERVER, Map.of("remote", provider));
+                Map.of(
+                        MCP_SERVER,
+                        Map.of(
+                                "remote",
+                                provider,
+                                "local",
+                                new StubJavaResourceProvider(
+                                        "local",
+                                        new FakeMCPServer(
+                                                List.of(new FakeMCPTool("lookup")),
+                                                List.of(),
+                                                false))));
         try (ResourceCache cache = new ResourceCache(providers)) {
             when(provider.getName()).thenReturn("remote");
             when(provider.provide(any())).thenReturn(server);
             when(server.listTools("remote")).thenReturn(List.of(tool));
             when(tool.getName()).thenReturn("lookup");
-            org.apache.flink.agents.api.resource.Resource existing =
-                    mock(org.apache.flink.agents.api.resource.Resource.class);
-            cache.put("lookup", TOOL, existing);
+            JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
+            Resource existing = cache.getResource("lookup", TOOL);
 
             assertThatThrownBy(
                             () ->
                                     PythonMCPResourceDiscovery.discoverPythonMCPResources(
                                             providers, mock(PythonResourceAdapter.class), cache))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Duplicate tool name 'lookup'");
+                    .hasMessageContaining("Duplicate tool name 'lookup'")
+                    .hasMessageContaining("MCP server 'local'")
+                    .hasMessageContaining("MCP server 'remote'");
             assertThat(cache.getResource("lookup", TOOL)).isSameAs(existing);
         }
         verify(server).close();

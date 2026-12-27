@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.yaml.Language;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ActionSpecTest {
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @Test
     void minimal() throws Exception {

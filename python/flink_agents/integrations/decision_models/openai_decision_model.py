@@ -28,7 +28,7 @@ from pydantic import Field, JsonValue, PrivateAttr, model_validator
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.decision_models import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
@@ -53,7 +53,6 @@ from flink_agents.api.stability import experimental
 from flink_agents.integrations.decision_models.decision_model_utils import (
     create_result,
     prepare_request_params,
-    validate_connection_arguments,
 )
 
 
@@ -215,6 +214,7 @@ class OpenAIDecisionConnectionConfiguration(ResourceConfiguration):
     BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
         "base_url",
         str,
+        constraint=NonBlank(),
         description="OpenAI API root. Defaults to OPENAI_BASE_URL or the SDK endpoint.",
     )
     TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
@@ -229,11 +229,6 @@ class OpenAIDecisionConnectionConfiguration(ResourceConfiguration):
         constraint=NumericRange.at_least(0),
         description="Maximum SDK retries per request. Omit for the SDK default.",
     )
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate credentials and the API root before applying client defaults."""
-        validate_connection_arguments(arguments)
-        super().__init__(arguments)
 
 
 @experimental(since=V1_0_0)

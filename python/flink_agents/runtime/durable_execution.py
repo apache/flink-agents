@@ -15,88 +15,121 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import functools
 import hashlib
 import inspect
+import marshal
+from itertools import chain
 from typing import Any, Callable
 
-import cloudpickle
-
-_DURABLE_ID_ATTR = "__flink_agents_durable_id__"
-
-
-def with_durable_id(func: Callable, durable_id: str) -> Callable:
-    """Wrap ``func`` so durable execution keys it by ``durable_id``.
-
-    Callers that own a stable identity for a durable call attach it here
-    instead of relying on the module/qualname of the callable, which is
-    shared by every call issued from the same implementation.
-    """
-
-    @functools.wraps(func)
-    def wrapped(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
-
-    setattr(wrapped, _DURABLE_ID_ATTR, durable_id)
-    return wrapped
-
-
-def get_durable_id(func: Callable) -> str | None:
-    """Return the explicit durable id attached by :func:`with_durable_id`.
-
-    Returns ``None`` when the callable carries no explicit id, in which case
-    callers fall back to deriving the identity from the callable itself.
-    """
-    return getattr(func, _DURABLE_ID_ATTR, None)
+# Marshal format 2 encodes each scalar by type and value, with no object
+# references. Equal strings have the same encoding even when interned.
+_MARSHAL_VERSION = 2
 
 
 def durable_identity_for_call(
     func: Callable,
     args: tuple,
     kwargs: dict | None,
+    *,
+    durable_id: str | None = None,
 ) -> str:
-    """Return the durable journal identity for a single callable invocation.
+    """Identify the call at its position in the Action's durable journal.
 
-    When the callable carries an explicit id attached by :func:`with_durable_id`,
-    that id is returned directly. Otherwise the identity is derived as
-    ``module.qualname`` concatenated with a stable digest of the serialized
-    arguments.
+    An explicit ID identifies the operation independently of its arguments.
+    The default combines the callable's qualified name with a digest of the
+    argument values at submission. Lookup and completion use this same ID,
+    even if the function mutates a container it receives.
+
+    Raises:
+        TypeError: Automatic IDs require supported argument types and
+            acyclic containers within the interpreter's recursion limit.
     """
-    explicit_id = get_durable_id(func)
-    if explicit_id is not None:
-        return explicit_id
-    call_kwargs = kwargs or {}
-    function_id = _compute_function_id(func)
-    args_digest = _compute_args_digest(args, call_kwargs)
-    return f"{function_id}::{args_digest}"
+    if durable_id is not None:
+        return durable_id
+    return f"{_compute_function_id(func)}::{_compute_args_digest(args, kwargs or {})}"
 
 
 def _compute_function_id(func: Callable) -> str:
-    """Compute a stable function identifier from a callable.
+    """Return the module and qualified name shared by calls to this function.
 
-    An explicit id attached by :func:`with_durable_id` wins over the derived
-    module/qualname.
+    Bound methods on different instances share a name. Callers supply an
+    explicit ID when the receiver or closure distinguishes two operations.
     """
-    explicit_id = get_durable_id(func)
-    if explicit_id is not None:
-        return explicit_id
-    module_obj = inspect.getmodule(func)
-    module = (
-        module_obj.__name__
-        if module_obj is not None
-        else getattr(func, "__module__", "<unknown>")
-    )
+    module = getattr(func, "__module__", "<unknown>")
     qualname = getattr(func, "__qualname__", getattr(func, "__name__", "<unknown>"))
     return f"{module}.{qualname}"
 
 
 def _compute_args_digest(args: tuple, kwargs: dict) -> str:
-    """Compute a stable digest of the serialized arguments."""
+    """Hash positional and keyword arguments as two ordered groups.
+
+    The memo belongs to one submission. Each occurrence of a shared container
+    contributes the same digest as an independent copy at that position.
+    """
     try:
-        serialized = cloudpickle.dumps((args, kwargs))
-        return hashlib.sha256(serialized).hexdigest()[:16]
-    except Exception:
-        return hashlib.sha256(str((args, kwargs)).encode()).hexdigest()[:16]
+        return _container_digest((args, kwargs), {}).hex()[:16]
+    except RecursionError as error:
+        msg = "Pass an explicit durable_id for deeply nested arguments."
+        raise TypeError(msg) from error
+
+
+def _container_digest(container: Any, memo: dict[int, bytes | None]) -> bytes:
+    """Hash each container once. Only set and frozenset members are sorted.
+
+    A memo entry is None while the container is on the current traversal
+    path. Revisiting it signals a cycle. Completed entries can be reused
+    across branches. Object IDs are local lookup keys only.
+    """
+    container_id = id(container)
+    if container_id in memo:
+        cached = memo[container_id]
+        if cached is None:
+            msg = "Pass an explicit durable_id for cyclic arguments."
+            raise TypeError(msg)
+        return cached
+
+    memo[container_id] = None
+    kind = type(container)
+    # Alternating keys and values retain dict order and non-string key types.
+    items = chain.from_iterable(container.items()) if kind is dict else container
+    members = []
+    # Only exact built-ins have a defined encoding. A metaclass can make
+    # different types compare equal.
+    for item in items:
+        item_type = type(item)
+        if (
+            item_type is int
+            or item_type is str
+            or item_type is float
+            or item_type is bool
+            or item_type is bytes
+            or item is None
+        ):
+            members.append(item)
+        elif (
+            item_type is list
+            or item_type is tuple
+            or item_type is dict
+            or item_type is set
+            or item_type is frozenset
+        ):
+            # The pair distinguishes a nested container from a bytes argument
+            # with the same contents as its digest.
+            members.append((item_type.__name__, _container_digest(item, memo)))
+        else:
+            # Use type's own representation without calling user-defined
+            # name or repr hooks on the metaclass.
+            name = type.__repr__(item_type)
+            msg = f"Arguments of type {name} require an explicit durable_id."
+            raise TypeError(msg)
+
+    if kind is set or kind is frozenset:
+        # Encoded bytes give mixed types a common sort order.
+        members.sort(key=lambda item: marshal.dumps(item, _MARSHAL_VERSION))
+
+    result = hashlib.sha256(marshal.dumps(members, _MARSHAL_VERSION)).digest()
+    memo[container_id] = result
+    return result
 
 
 def _can_bind_call(

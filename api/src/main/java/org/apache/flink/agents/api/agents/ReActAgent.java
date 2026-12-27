@@ -257,10 +257,7 @@ public class ReActAgent extends Agent {
         if (skills == null || skills.getSources().isEmpty()) {
             return descriptor;
         }
-        Map<String, Object> arguments =
-                descriptor.getInitialArguments() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(descriptor.getInitialArguments());
+        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
         arguments.put(SKILLS_SOURCES_ARGUMENT, skills.getSources());
         // Rebuilt through the language dispatch so a Python chat model stays a Python declaration.
         return ResourceDescriptor.fromJson(
@@ -272,10 +269,7 @@ public class ReActAgent extends Agent {
         if (skills == null || skills.isEmpty()) {
             return descriptor;
         }
-        Map<String, Object> arguments =
-                descriptor.getInitialArguments() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(descriptor.getInitialArguments());
+        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
         @SuppressWarnings("unchecked")
         List<String> declared = (List<String>) arguments.get(SKILLS_ARGUMENT);
         Set<String> merged = new LinkedHashSet<>(declared == null ? List.of() : declared);
@@ -514,7 +508,10 @@ public class ReActAgent extends Agent {
 
         /**
          * Registers the supplied skill sources on the agent and exposes all their skills to the
-         * model, alongside any explicit skill names. Null or empty adds nothing.
+         * model, alongside any explicit skill names. Null or empty adds nothing. Use {@link
+         * Skills#combine} to pass sources of different kinds. For skills available only from
+         * separately registered sources, list their names in {@link #skillNames(List)} or in the
+         * chat model descriptor.
          */
         public Builder skills(@Nullable Skills skills) {
             this.skills = skills;

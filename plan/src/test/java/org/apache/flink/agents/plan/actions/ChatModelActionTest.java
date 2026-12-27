@@ -29,9 +29,12 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.plan.ChatFixtures;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.core.memory.DataInputDeserializer;
+import org.apache.flink.core.memory.DataOutputSerializer;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -94,6 +97,32 @@ class ChatModelActionTest {
                                 rowSchema());
         assertEquals("Ada", row.getField("name"));
         assertEquals(36, row.getField("age"));
+    }
+
+    @Test
+    void rowSchemaOutputUsesDeclaredTypesBeforeFlinkSerialization() throws Exception {
+        RowTypeInfo type =
+                new RowTypeInfo(
+                        new TypeInformation<?>[] {
+                            BasicTypeInfo.INT_TYPE_INFO, BasicTypeInfo.LONG_TYPE_INFO,
+                            BasicTypeInfo.SHORT_TYPE_INFO, BasicTypeInfo.FLOAT_TYPE_INFO,
+                            BasicTypeInfo.DOUBLE_TYPE_INFO, BasicTypeInfo.LONG_TYPE_INFO
+                        },
+                        new String[] {"count", "qty", "code", "ratio", "score", "optional"});
+        Row row =
+                (Row)
+                        ChatModelAction.generateStructuredOutput(
+                                ChatFixtures.response(
+                                        "{\"qty\":7,\"code\":3,\"count\":7,\"ratio\":0.5,"
+                                                + "\"score\":1,\"optional\":null,\"extra\":true}"),
+                                new OutputSchema(type));
+
+        var serializer = type.createSerializer(new SerializerConfigImpl());
+        var out = new DataOutputSerializer(64);
+        serializer.serialize(row, out);
+        Row restored = serializer.deserialize(new DataInputDeserializer(out.getCopyOfBuffer()));
+        assertEquals(7L, row.getField("qty"));
+        assertEquals(Row.of(7, 7L, (short) 3, 0.5f, 1.0d, null), restored);
     }
 
     @Test

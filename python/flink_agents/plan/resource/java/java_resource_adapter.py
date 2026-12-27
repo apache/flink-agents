@@ -34,10 +34,22 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def supportsCollectionManagement(self, store: Any) -> bool:
+        """Return whether the Java store implements CollectionManageableVectorStore."""
+        ...
+
+    def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
+        """Return the already bound Java or Python model, or None."""
+        ...
+
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict]:
         """Format a Java prompt into flat message maps, resolving its role in Java."""
+        ...
+
+    def getToolMetadata(self, tool: Any) -> dict[str, str]:
+        """Flatten the metadata of a Java tool instance the caller holds."""
         ...
 
     def chatWithExplicitTools(

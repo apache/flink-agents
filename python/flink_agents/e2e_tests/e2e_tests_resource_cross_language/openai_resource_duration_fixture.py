@@ -57,14 +57,12 @@ def write_cases(directory: Path, entry: str) -> None:
             if embedding
             else ResourceType.CHAT_MODEL_CONNECTION
         )
-        parameter = "request_timeout" if embedding else "timeout"
         section = (
             "embedding_model_connections" if embedding else "chat_model_connections"
         )
         for arguments, expected in values:
             if embedding and expected == 60_000:
                 expected = 30_000
-            arguments = {parameter: arguments["timeout"]} if arguments else {}
             arguments = {"api_key": "test-key", **arguments}
             if clazz == "AzureOpenAIChatModelConnection":
                 arguments.update(
@@ -112,7 +110,7 @@ def write_cases(directory: Path, entry: str) -> None:
                 )
             cases.append(
                 {
-                    "name": f"{entry}/{clazz}/{arguments.get(parameter, 'default')}",
+                    "name": f"{entry}/{clazz}/{arguments.get('timeout', 'default')}",
                     "expected_millis": expected,
                     "embedding": embedding,
                     "plan": json.loads(plan.model_dump_json()),

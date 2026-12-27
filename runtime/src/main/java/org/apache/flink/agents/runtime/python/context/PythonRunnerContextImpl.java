@@ -59,14 +59,16 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
             AgentPlan agentPlan,
             ResourceCache resourceCache,
             String jobIdentifier,
-            TypeSerializer<Event> eventSerializer) {
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
         super(
                 agentMetricGroup,
                 mailboxThreadChecker,
                 agentPlan,
                 resourceCache,
                 jobIdentifier,
-                eventSerializer);
+                eventSerializer,
+                usesBatchStateBackend);
     }
 
     /**

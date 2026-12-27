@@ -20,6 +20,7 @@ import importlib
 import inspect
 import logging
 from abc import ABC, abstractmethod
+from operator import attrgetter
 from typing import Any, Callable, Dict, List, Tuple, get_type_hints
 
 from pydantic import BaseModel, PrivateAttr, model_serializer
@@ -251,15 +252,7 @@ class PythonFunction(Function):
     def __get_func(self) -> Callable:
         if self.__func is None:
             module = importlib.import_module(self.module)
-            # TODO: support function of inner class.
-            if "." in self.qualname:
-                # Handle class methods (e.g., 'ClassName.method')
-                classname, methodname = self.qualname.rsplit(".", 1)
-                clazz = getattr(module, classname)
-                self.__func = getattr(clazz, methodname)
-            else:
-                # Handle standalone functions
-                self.__func = getattr(module, self.qualname)
+            self.__func = attrgetter(self.qualname)(module)
         return self.__func
 
     def is_cacheable(self) -> bool:
@@ -360,7 +353,30 @@ def read_function(data: dict[str, Any]) -> JavaFunction | PythonFunction:
     raise ValueError(msg)
 
 
+def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
+    """Encode content blocks separately from application metadata."""
+    from flink_agents.plan.actions.tool_result_utils import to_tool_response
+
+    response = to_tool_response(result)
+    return {
+        _TOOL_RESULT_MARKER: "response",
+        "success": response.is_success(),
+        "error": response.error_message,
+        "execution_time_ms": response.execution_time_ms,
+        "tool_name": response.tool_name,
+        "blocks": [block.model_dump(mode="json") for block in response.blocks],
+        "metadata": response.metadata,
+    }
+
+
 def _decode_java_tool_result(value: Any) -> Any:
+    """Decode the bridge envelope a Java tool call returns.
+
+    The Java bridge flattens a ``ToolResponse`` into a map carrying the marker
+    key, because pemja cannot safely hand arbitrary Java objects back to
+    Python. Values without the marker are returned unchanged, so a Java tool
+    that returns a plain value keeps working.
+    """
     if not isinstance(value, dict) or value.get(_TOOL_RESULT_MARKER) != "response":
         return value
     return ToolResponse.model_validate(

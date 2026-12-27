@@ -41,7 +41,6 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +49,18 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.COLLECTION;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.CONTENT_FIELD;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.CREATE_EXTENSION;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.DIMS;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.ID_FIELD;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.INDEX_TYPE;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.ITERATIVE_SCAN;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.METADATA_FIELD;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.METRIC_TYPE;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.SCHEMA;
+import static org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStoreConfiguration.VECTOR_FIELD;
 
 /**
  * PostgreSQL <a href="https://github.com/pgvector/pgvector">pgvector</a> backed implementation of a
@@ -65,8 +76,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>{@code uri} (optional): JDBC URL, default {@code
- *       jdbc:postgresql://localhost:5432/postgres}. Alternatively {@code host}, {@code port} and
- *       {@code database} build the URL.
+ *       jdbc:postgresql://localhost:5432/postgres}.
  *   <li>{@code username}, {@code password} (optional): connection credentials.
  *   <li>{@code connect_timeout_s} (optional): seconds to wait for a TCP connection and login.
  *       {@code socket_timeout_s} (optional): seconds to wait for a reply to any statement before
@@ -75,9 +85,8 @@ import java.util.regex.Pattern;
  *       parameters of {@code uri} apply. Set a socket timeout when the job must fail over rather
  *       than wait on a hung server; keep it above the longest index build you expect from {@code
  *       createCollectionIfNotExists}.
- *   <li>{@code collection} (optional): default table name, default {@link #DEFAULT_COLLECTION};
- *       {@code collection_name} and {@code index} are accepted as aliases. {@code schema}
- *       (optional) selects the PostgreSQL schema, default {@code public}.
+ *   <li>{@code collection} (optional): default table name, default {@link #DEFAULT_COLLECTION}.
+ *       {@code schema} (optional) selects the PostgreSQL schema, default {@code public}.
  *   <li>{@code id_field}, {@code content_field}, {@code metadata_field}, {@code vector_field}
  *       (optional): column names.
  *   <li>{@code dims} (optional): vector dimensionality, default {@link #DEFAULT_DIMENSION}.
@@ -127,17 +136,12 @@ import java.util.regex.Pattern;
 public class PgVectorVectorStore extends BaseVectorStore
         implements CollectionManageableVectorStore {
 
-    /** Default table name used when {@code collection} and its aliases are omitted. */
+    /** Default table name used when {@code collection} is omitted. */
     public static final String DEFAULT_COLLECTION = "flink_agents_pgvector_collection";
     /** Default PostgreSQL schema. */
     public static final String DEFAULT_SCHEMA = "public";
-    /** Defaults for {@code host}, {@code port} and {@code database} when {@code uri} is omitted. */
-    public static final String DEFAULT_HOST = "localhost";
-
-    public static final int DEFAULT_PORT = 5432;
-    public static final String DEFAULT_DATABASE = "postgres";
-    /** Default JDBC URL, built from the three defaults above. */
-    public static final String DEFAULT_URI = jdbcUrl(DEFAULT_HOST, DEFAULT_PORT, DEFAULT_DATABASE);
+    /** Default PostgreSQL JDBC URL. */
+    public static final String DEFAULT_URI = "jdbc:postgresql://localhost:5432/postgres";
     /** Default primary key column name. */
     public static final String DEFAULT_ID_FIELD = "id";
     /** Default column name used to store document content. */
@@ -235,22 +239,9 @@ public class PgVectorVectorStore extends BaseVectorStore
     /** pgvector's HNSW and IVFFlat indexes reject {@code vector} columns wider than this. */
     static final int MAX_INDEXED_DIMENSIONS = 2000;
 
-    private static final Pattern INDEX_PARAM_VALUE = Pattern.compile("[A-Za-z0-9_]+");
-
     private final ObjectMapper mapper = new ObjectMapper();
 
-    /** JDBC URL. */
-    private final String uri;
-    /** JDBC URL with any {@code user}/{@code password} query parameters removed. */
-    private final String publicUri;
-    /** Credentials; never exposed through {@link #getStoreKwargs()}. */
-    private final @Nullable String username;
-
-    private final @Nullable String password;
-    /** Explicit timeouts; {@code null} leaves the driver's (or the URL's) setting in place. */
-    private final @Nullable Integer connectTimeoutSeconds;
-
-    private final @Nullable Integer socketTimeoutSeconds;
+    private final PgVectorVectorStoreConfiguration config;
     /** PostgreSQL schema that holds the tables. */
     private final String schema;
     /** Default table name used when a per-call collection is not supplied. */
@@ -262,13 +253,6 @@ public class PgVectorVectorStore extends BaseVectorStore
     private final String vectorField;
     /** See {@link #distanceAlias(String, String, String)}. */
     private final String distanceAlias;
-
-    private final int dims;
-    private final MetricType metricType;
-    private final IndexType indexType;
-    private final Map<String, Object> indexParams;
-    private final boolean createExtension;
-    private final IterativeScan iterativeScan;
 
     /** Whether the connected server's pgvector supports iterative scans; resolved lazily. */
     private @Nullable Boolean iterativeScanSupported;
@@ -303,55 +287,22 @@ public class PgVectorVectorStore extends BaseVectorStore
      * The JDBC connection is opened lazily on first use.
      */
     public PgVectorVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                new PgVectorVectorStoreConfiguration(descriptor.getInitialArguments()),
+                resourceContext);
+    }
 
-        this.uri = resolveUri(descriptor);
-        this.publicUri = stripCredentials(this.uri);
-        this.username = stringArg(descriptor, "username", null);
-        this.password = stringArg(descriptor, "password", null);
-        this.connectTimeoutSeconds = optionalSeconds(descriptor, "connect_timeout_s");
-        this.socketTimeoutSeconds = optionalSeconds(descriptor, "socket_timeout_s");
-        this.schema = identifierArg(descriptor, "schema", DEFAULT_SCHEMA);
-        this.defaultCollection =
-                identifier(
-                        "collection",
-                        stringArg(
-                                descriptor,
-                                "collection",
-                                stringArg(
-                                        descriptor,
-                                        "collection_name",
-                                        stringArg(descriptor, "index", DEFAULT_COLLECTION))));
-        this.idField = identifierArg(descriptor, "id_field", DEFAULT_ID_FIELD);
-        this.contentField = identifierArg(descriptor, "content_field", DEFAULT_CONTENT_FIELD);
-        this.metadataField =
-                indexedColumn(
-                        "metadata_field",
-                        identifierArg(descriptor, "metadata_field", DEFAULT_METADATA_FIELD));
-        this.vectorField =
-                indexedColumn(
-                        "vector_field",
-                        identifierArg(descriptor, "vector_field", DEFAULT_VECTOR_FIELD));
+    private PgVectorVectorStore(
+            PgVectorVectorStoreConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
+        this.config = config;
+        this.schema = config.get(SCHEMA);
+        this.defaultCollection = config.get(COLLECTION);
+        this.idField = config.get(ID_FIELD);
+        this.contentField = config.get(CONTENT_FIELD);
+        this.metadataField = config.get(METADATA_FIELD);
+        this.vectorField = config.get(VECTOR_FIELD);
         this.distanceAlias = distanceAlias(this.idField, this.contentField, this.metadataField);
-        this.dims = positive("dims", intArg(descriptor, "dims", DEFAULT_DIMENSION));
-        this.metricType =
-                enumArg(
-                        MetricType.class,
-                        "metric_type",
-                        stringArg(descriptor, "metric_type", MetricType.COSINE.name()));
-        this.indexType =
-                enumArg(
-                        IndexType.class,
-                        "index_type",
-                        stringArg(descriptor, "index_type", IndexType.HNSW.name()));
-        this.indexParams = indexParams(mapArg(descriptor, "index_params"));
-        this.createExtension = booleanArg(descriptor, "create_extension", true);
-        this.iterativeScan =
-                enumArg(
-                        IterativeScan.class,
-                        "iterative_scan",
-                        stringArg(
-                                descriptor, "iterative_scan", IterativeScan.RELAXED_ORDER.name()));
     }
 
     /**
@@ -365,34 +316,28 @@ public class PgVectorVectorStore extends BaseVectorStore
         this.dataSource = null;
     }
 
+    @Override
+    public String getDefaultCollection() {
+        return defaultCollection;
+    }
+
     /**
      * Returns default store-level arguments collected from the descriptor. Credentials are not
      * included.
      */
     @Override
     public Map<String, Object> getStoreKwargs() {
-        Map<String, Object> kwargs = new HashMap<>();
-        kwargs.put("uri", this.publicUri);
-        kwargs.put("schema", this.schema);
-        kwargs.put("collection", this.defaultCollection);
-        kwargs.put("index", this.defaultCollection);
-        kwargs.put("id_field", this.idField);
-        kwargs.put("content_field", this.contentField);
-        kwargs.put("metadata_field", this.metadataField);
-        kwargs.put("vector_field", this.vectorField);
-        kwargs.put("dims", this.dims);
-        kwargs.put("metric_type", this.metricType.name());
-        kwargs.put("index_type", this.indexType.name());
-        kwargs.put("index_params", new LinkedHashMap<>(this.indexParams));
-        kwargs.put("create_extension", this.createExtension);
-        kwargs.put("iterative_scan", this.iterativeScan.name());
-        return kwargs;
+        return Map.of(
+                METRIC_TYPE.getKey(),
+                config.get(METRIC_TYPE).name(),
+                ITERATIVE_SCAN.getKey(),
+                config.get(ITERATIVE_SCAN).name());
     }
 
     /**
      * Creates the table for the given collection if it does not exist, together with the vector
      * index for the configured metric and a GIN index on the metadata column. {@code dims}, {@code
-     * metric_type}, {@code index_type} and {@code index_params} in {@code kwargs} override the
+     * metric_type}, {@code index_type} and {@code index_params} in {@code options} override the
      * descriptor defaults for a new table.
      */
     @Override
@@ -433,7 +378,7 @@ public class PgVectorVectorStore extends BaseVectorStore
                                 PreparedStatement lock =
                                         connection.prepareStatement(
                                                 "SELECT pg_advisory_xact_lock(hashtext(?))")) {
-                            if (this.createExtension) {
+                            if (config.get(CREATE_EXTENSION)) {
                                 lock.setString(1, EXTENSION_LOCK_KEY);
                                 lock.execute();
                                 statement.execute("CREATE EXTENSION IF NOT EXISTS vector");
@@ -582,19 +527,15 @@ public class PgVectorVectorStore extends BaseVectorStore
 
     /**
      * Resolves {@code dims}, {@code metric_type}, {@code index_type} and {@code index_params} from
-     * per-call options over the descriptor defaults; {@code null} options (or values) fall back.
+     * per-call options over the descriptor defaults. Explicit {@code null} values are rejected.
      */
     private TableSpec tableSpec(@Nullable Map<String, Object> options) {
         Map<String, Object> kwargs = options == null ? Collections.emptyMap() : options;
-        int dimension = positive("dims", intFromMap(kwargs, "dims", this.dims));
-        MetricType metric = enumFromMap(MetricType.class, kwargs, "metric_type", this.metricType);
-        IndexType index = enumFromMap(IndexType.class, kwargs, "index_type", this.indexType);
-        Object params = kwargs.get("index_params");
         return new TableSpec(
-                dimension,
-                metric,
-                index,
-                params == null ? this.indexParams : indexParams(toMap("index_params", params)));
+                config.get(DIMS, kwargs),
+                config.get(METRIC_TYPE, kwargs),
+                config.get(INDEX_TYPE, kwargs),
+                config.indexParams(kwargs));
     }
 
     private List<String> schemaMismatches(
@@ -834,9 +775,8 @@ public class PgVectorVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
         String table = resolveCollection(collection);
-        MetricType metric = enumFromMap(MetricType.class, args, "metric_type", this.metricType);
-        IterativeScan scan =
-                enumFromMap(IterativeScan.class, args, "iterative_scan", this.iterativeScan);
+        MetricType metric = config.get(METRIC_TYPE, args);
+        IterativeScan scan = config.get(ITERATIVE_SCAN, args);
         String filterJson = filtersToJson(filters);
         String sql = searchSql(table, metric, filterJson != null);
         String vector = vectorLiteral(embedding);
@@ -1056,22 +996,7 @@ public class PgVectorVectorStore extends BaseVectorStore
         discardConnection();
         PGSimpleDataSource source = this.dataSource;
         if (source == null) {
-            source = new PGSimpleDataSource();
-            source.setUrl(this.uri);
-            if (this.username != null) {
-                source.setUser(this.username);
-            }
-            if (this.password != null) {
-                source.setPassword(this.password);
-            }
-            // Only explicit arguments override what the URL (or the driver default) says.
-            if (this.connectTimeoutSeconds != null) {
-                source.setConnectTimeout(this.connectTimeoutSeconds);
-                source.setLoginTimeout(this.connectTimeoutSeconds);
-            }
-            if (this.socketTimeoutSeconds != null) {
-                source.setSocketTimeout(this.socketTimeoutSeconds);
-            }
+            source = config.createDataSource();
             this.dataSource = source;
         }
         current = source.getConnection();
@@ -1474,119 +1399,6 @@ public class PgVectorVectorStore extends BaseVectorStore
         return clause.append(')').toString();
     }
 
-    /**
-     * Validates index storage parameters: keys are identifiers and values are integers (integral
-     * floating-point numbers such as YAML {@code 16.0} are normalized) or simple word tokens, so
-     * they can be rendered into DDL without quoting.
-     */
-    private static Map<String, Object> indexParams(Map<String, Object> raw) {
-        Map<String, Object> params = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : raw.entrySet()) {
-            String key = identifier("index_params key", entry.getKey());
-            Object value = entry.getValue();
-            if (value instanceof Number) {
-                double number = ((Number) value).doubleValue();
-                if (Double.isNaN(number)
-                        || Double.isInfinite(number)
-                        || number != Math.rint(number)) {
-                    throw new IllegalArgumentException(
-                            "index_params value for '"
-                                    + key
-                                    + "' must be an integer, got: "
-                                    + value);
-                }
-                params.put(key, ((Number) value).longValue());
-                continue;
-            }
-            String text = String.valueOf(value);
-            if (value == null || !INDEX_PARAM_VALUE.matcher(text).matches()) {
-                throw new IllegalArgumentException(
-                        "index_params value for '"
-                                + key
-                                + "' must be an integer or a plain word, got: "
-                                + text);
-            }
-            params.put(key, text);
-        }
-        return params;
-    }
-
-    // ---- argument parsing
-
-    private static String resolveUri(ResourceDescriptor descriptor) {
-        String uri = stringArg(descriptor, "uri", null);
-        if (uri != null && !uri.isEmpty()) {
-            if (!uri.startsWith("jdbc:postgresql:")) {
-                throw new IllegalArgumentException(
-                        "uri must be a PostgreSQL JDBC URL starting with jdbc:postgresql:, got: "
-                                + redactUri(uri));
-            }
-            for (String conflicting : new String[] {"host", "port", "database"}) {
-                if (descriptor.getArgument(conflicting) != null) {
-                    throw new IllegalArgumentException(
-                            "uri and " + conflicting + " must not both be set.");
-                }
-            }
-            return uri;
-        }
-        return jdbcUrl(
-                stringArg(descriptor, "host", DEFAULT_HOST),
-                positive("port", intArg(descriptor, "port", DEFAULT_PORT)),
-                stringArg(descriptor, "database", DEFAULT_DATABASE));
-    }
-
-    private static String jdbcUrl(String host, int port, String database) {
-        return "jdbc:postgresql://" + host + ":" + port + "/" + database;
-    }
-
-    /**
-     * Removes {@code user}, {@code password} and any other {@code *password} query parameter (such
-     * as pgjdbc's {@code sslpassword}) from a JDBC URL so that credentials embedded in {@code uri}
-     * never leak through {@link #getStoreKwargs()}.
-     */
-    static String stripCredentials(String uri) {
-        int query = uri.indexOf('?');
-        if (query < 0) {
-            return uri;
-        }
-        StringBuilder kept = new StringBuilder();
-        for (String parameter : uri.substring(query + 1).split("&")) {
-            int eq = parameter.indexOf('=');
-            String key = (eq < 0 ? parameter : parameter.substring(0, eq)).toLowerCase(Locale.ROOT);
-            if (key.equals("user") || key.endsWith("password")) {
-                continue;
-            }
-            kept.append(kept.length() == 0 ? '?' : '&').append(parameter);
-        }
-        return uri.substring(0, query) + kept;
-    }
-
-    /** Masks {@code user:password@} and drops credential query parameters for messages. */
-    static String redactUri(String uri) {
-        return stripCredentials(uri).replaceAll("//[^/@]*@", "//***@");
-    }
-
-    /** Validates that an indexed column name leaves room for a unique index name. */
-    private static String indexedColumn(String argumentName, String value) {
-        if (value.length() > MAX_INDEXED_COLUMN_LENGTH) {
-            throw new IllegalArgumentException(
-                    argumentName
-                            + " must be at most "
-                            + MAX_INDEXED_COLUMN_LENGTH
-                            + " characters so that its index name fits the PostgreSQL identifier"
-                            + " limit, got "
-                            + value.length()
-                            + ": "
-                            + value);
-        }
-        return value;
-    }
-
-    private static String identifierArg(
-            ResourceDescriptor descriptor, String key, String defaultValue) {
-        return identifier(key, stringArg(descriptor, key, defaultValue));
-    }
-
     /** Validates a SQL identifier so it can be safely quoted into statements. */
     static String identifier(String argumentName, @Nullable String value) {
         if (value == null || !IDENTIFIER.matcher(value).matches()) {
@@ -1609,108 +1421,11 @@ public class PgVectorVectorStore extends BaseVectorStore
         return value;
     }
 
-    private static @Nullable Integer optionalSeconds(ResourceDescriptor descriptor, String key) {
-        if (descriptor.getArgument(key) == null) {
-            return null;
-        }
-        int value = intArg(descriptor, key, 0);
-        if (value < 0) {
-            throw new IllegalArgumentException(key + " must be zero or positive, got: " + value);
-        }
-        return value;
-    }
-
     private static int positive(String argumentName, int value) {
         if (value <= 0) {
             throw new IllegalArgumentException(
                     argumentName + " must be a positive integer, got: " + value);
         }
         return value;
-    }
-
-    private static Map<String, Object> mapArg(ResourceDescriptor descriptor, String key) {
-        return toMap(key, descriptor.getArgument(key));
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> toMap(String key, @Nullable Object value) {
-        if (value instanceof Map) {
-            return new LinkedHashMap<>((Map<String, Object>) value);
-        }
-        if (value != null) {
-            throw new IllegalArgumentException(key + " must be a map.");
-        }
-        return Collections.emptyMap();
-    }
-
-    private static String stringArg(
-            ResourceDescriptor descriptor, String key, @Nullable String defaultValue) {
-        Object value = descriptor.getArgument(key);
-        return value == null ? defaultValue : String.valueOf(value);
-    }
-
-    private static int intArg(ResourceDescriptor descriptor, String key, int defaultValue) {
-        Object value = descriptor.getArgument(key);
-        return intValue(key, value, defaultValue);
-    }
-
-    private static int intFromMap(Map<String, Object> args, String key, int defaultValue) {
-        return intValue(key, args.get(key), defaultValue);
-    }
-
-    private static int intValue(String key, @Nullable Object value, int defaultValue) {
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Number) {
-            double number = ((Number) value).doubleValue();
-            if (number != Math.rint(number)
-                    || number < Integer.MIN_VALUE
-                    || number > Integer.MAX_VALUE) {
-                throw new IllegalArgumentException(key + " must be an integer, got: " + value);
-            }
-            return (int) number;
-        }
-        try {
-            return Integer.parseInt(String.valueOf(value).trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " must be an integer, got: " + value, e);
-        }
-    }
-
-    private static boolean booleanArg(
-            ResourceDescriptor descriptor, String key, boolean defaultValue) {
-        Object value = descriptor.getArgument(key);
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value instanceof Boolean) {
-            return (Boolean) value;
-        }
-        String text = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
-        if (text.equals("true") || text.equals("false")) {
-            return Boolean.parseBoolean(text);
-        }
-        throw new IllegalArgumentException(key + " must be true or false, got: " + value);
-    }
-
-    private static <E extends Enum<E>> E enumFromMap(
-            Class<E> enumClass, Map<String, Object> args, String key, E defaultValue) {
-        Object value = args.get(key);
-        return value == null ? defaultValue : enumArg(enumClass, key, String.valueOf(value));
-    }
-
-    private static <E extends Enum<E>> E enumArg(Class<E> enumClass, String key, String value) {
-        try {
-            return Enum.valueOf(enumClass, value.trim().replace('-', '_').toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(
-                    key
-                            + " must be one of "
-                            + List.of(enumClass.getEnumConstants())
-                            + ", got: "
-                            + value,
-                    e);
-        }
     }
 }

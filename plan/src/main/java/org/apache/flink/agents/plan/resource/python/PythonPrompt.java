@@ -18,62 +18,83 @@
 package org.apache.flink.agents.plan.resource.python;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.MessageRole;
+import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
+import pemja.core.object.PyObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * PythonPrompt is a subclass of Prompt.LocalPrompt that provides a method to parse a Python prompt
- * from a serialized map.
- */
-public class PythonPrompt extends Prompt.LocalPrompt {
-    public PythonPrompt(String template) {
-        super(template);
+/** Forwards formatting to a live Python prompt and owns its Pemja handle. */
+public class PythonPrompt extends Prompt implements PythonResourceWrapper {
+    private static final String FROM_JAVA_MESSAGE_ROLE = "python_java_utils.from_java_message_role";
+
+    private final PyObject prompt;
+    private final PythonResourceAdapter adapter;
+    private boolean closed;
+
+    public PythonPrompt(PythonResourceAdapter adapter, PyObject prompt) {
+        this.adapter = adapter;
+        this.prompt = prompt;
     }
 
-    public PythonPrompt(List<ChatMessage> template) {
-        super(template);
+    @Override
+    public PyObject getPythonResource() {
+        return prompt;
     }
 
-    public static PythonPrompt fromSerializedMap(Map<String, Object> serialized) {
-        if (serialized == null || !serialized.containsKey("template")) {
-            throw new IllegalArgumentException("Map must contain 'template' key");
-        }
+    @Override
+    public PythonResourceAdapter getPythonResourceAdapter() {
+        return adapter;
+    }
 
-        Object templateObj = serialized.get("template");
-        if (templateObj instanceof String) {
-            return new PythonPrompt((String) templateObj);
-        } else if (templateObj instanceof List) {
-            List<?> templateList = (List<?>) templateObj;
-            if (templateList.isEmpty()) {
-                throw new IllegalArgumentException("Template list cannot be empty");
-            }
+    @Override
+    public void setMetricGroup(FlinkAgentsMetricGroup metricGroup) {
+        super.setMetricGroup(metricGroup);
+        setPythonResourceMetricGroup(metricGroup);
+    }
 
-            List<ChatMessage> messages = new ArrayList<>();
-            for (Object item : templateList) {
-                if (!(item instanceof Map)) {
-                    throw new IllegalArgumentException("Each template item must be a Map");
+    @Override
+    public String formatString(Map<String, String> kwargs) {
+        Map<String, Object> parameters = new HashMap<>(kwargs);
+        return adapter.callMethod(prompt, "format_string", parameters).toString();
+    }
+
+    @Override
+    public List<ChatMessage> formatMessages(MessageRole defaultRole, Map<String, String> kwargs) {
+        // Template variables travel in their own map, so one named "role" is not
+        // overwritten by the message role.
+        Map<String, Object> parameters = new HashMap<>();
+        parameters.put("variables", new HashMap<>(kwargs));
+        try (PythonObjectScope scope = new PythonObjectScope()) {
+            Object pythonRole = scope.own(adapter.invoke(FROM_JAVA_MESSAGE_ROLE, defaultRole));
+            parameters.put("role", pythonRole);
+
+            Object result = scope.own(adapter.callMethod(prompt, "format_messages", parameters));
+            if (result instanceof List) {
+                List<?> pythonMessages = (List<?>) result;
+                List<ChatMessage> messages = new ArrayList<>(pythonMessages.size());
+                for (Object pythonMessage : pythonMessages) {
+                    messages.add(adapter.fromPythonChatMessage(pythonMessage));
                 }
-
-                Map<String, Object> messageMap = (Map<String, Object>) item;
-                ChatMessage chatMessage = parseChatMessage(messageMap);
-                messages.add(chatMessage);
+                return messages;
             }
-
-            return new PythonPrompt(messages);
+            return Collections.emptyList();
         }
-        throw new IllegalArgumentException(
-                "Python prompt parsing failed. Template is not a string or list.");
     }
 
-    /**
-     * Parse a single ChatMessage from the Python {@code model_dump()} representation, where the
-     * content arrives as a list of discriminated block maps under {@code blocks}.
-     */
-    @SuppressWarnings("unchecked")
-    private static ChatMessage parseChatMessage(Map<String, Object> messageMap) {
-        return ChatMessage.fromMap(messageMap);
+    @Override
+    public void close() throws Exception {
+        if (closed || prompt == null) {
+            return;
+        }
+        closed = true;
+        try (prompt) {
+            adapter.callMethod(prompt, "close", Map.of());
+        }
     }
 }

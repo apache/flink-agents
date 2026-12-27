@@ -16,10 +16,12 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from typing import List, Mapping, Sequence
+from typing import Annotated, List, Mapping, Sequence
 
+from pydantic import Field
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     ContentBlock,
@@ -30,14 +32,16 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.prompts.utils import format_string
 from flink_agents.api.resource import ResourceType, SerializableResource
+from flink_agents.api.stability import stable
 
 
+@stable(since=V1_0_0)
 class Prompt(SerializableResource, ABC):
     """Base prompt abstract."""
 
     @staticmethod
     def from_messages(messages: Sequence[ChatMessage]) -> "Prompt":
-        """Create prompt from sequence of ChatMessage."""
+        """Create a prompt from a non-empty sequence of chat messages."""
         return LocalPrompt(template=messages)
 
     @staticmethod
@@ -73,16 +77,17 @@ class Prompt(SerializableResource, ABC):
         return ResourceType.PROMPT
 
 
+@stable(since=V1_0_0)
 class LocalPrompt(Prompt):
     """Prompt for a language model.
 
     Attributes:
     ----------
     template : Union[Sequence[ChatMessage], str]
-        The prompt template.
+        A text template or a non-empty sequence of chat messages.
     """
 
-    template: Sequence[ChatMessage] | str
+    template: Annotated[Sequence[ChatMessage], Field(min_length=1)] | str
 
     def format_string(self, **kwargs: str) -> str:
         """Generate text string from template with input arguments."""
@@ -118,7 +123,9 @@ class LocalPrompt(Prompt):
     ) -> DataContentBlock:
         """Substitute template text and preserve media as-is."""
         if isinstance(block, TextBlock):
-            return TextBlock(text=format_string(block.text, **kwargs))
+            return TextBlock(
+                text=format_string(block.text, **kwargs), metadata=block.metadata
+            )
         return block
 
     @classmethod

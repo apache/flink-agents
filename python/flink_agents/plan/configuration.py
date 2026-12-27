@@ -17,7 +17,7 @@
 #################################################################################
 from datetime import timedelta
 from enum import Enum
-from typing import Any, Dict, Type
+from typing import Any, Dict, Type, TypeVar
 
 from pydantic import BaseModel
 from typing_extensions import override
@@ -25,12 +25,15 @@ from typing_extensions import override
 from flink_agents.api.configuration import (
     ConfigOption,
     Configuration,
+    _parse_integer,
 )
 from flink_agents.api.duration import (
     format_duration,
     parse_duration,
 )
 from flink_agents.api.trace_log import _parse_targets, _serialize_targets
+
+T = TypeVar("T")
 
 _TRACE_LOG_TARGETS_KEY = "trace-log.targets"
 
@@ -64,10 +67,10 @@ class AgentConfiguration(BaseModel, Configuration):
         else:
             super().__init__(conf_data=_normalize_conf_data(conf_data))
 
-    def get_value_with_type(
+    def _get_value_with_type(
         self, key: str, config_type: Type[Any], default: Any
     ) -> Any:
-        """Helper method for all the get_xxx functions to avoid duplicate code.
+        """Convert a stored value or return the supplied default.
 
         Args:
             key: The configuration key to retrieve
@@ -82,6 +85,12 @@ class AgentConfiguration(BaseModel, Configuration):
         if value is None:
             return default
 
+        if config_type is int:
+            try:
+                return _parse_integer(value)
+            except ValueError as error:
+                msg = f"Invalid value for {key}: {error}"
+                raise ValueError(msg) from error
         if config_type is bool and isinstance(value, str):
             # The legacy flink-conf.yaml keeps values as strings and Flink
             # converts them when an option is read, accepting "true"
@@ -104,29 +113,17 @@ class AgentConfiguration(BaseModel, Configuration):
             raise ValueError(msg) from e
 
     @override
-    def get_int(self, key: str, default: int | None = None) -> int:
-        return self.get_value_with_type(key, int, default)
+    def get_str(self, key: str, default: str | None = None) -> str | None:
+        return self._get_value_with_type(key, str, default)
 
     @override
-    def get_float(self, key: str, default: float | None = None) -> float:
-        return self.get_value_with_type(key, float, default)
-
-    @override
-    def get_bool(self, key: str, default: bool | None = None) -> bool:
-        return self.get_value_with_type(key, bool, default)
-
-    @override
-    def get_str(self, key: str, default: str | None = None) -> str:
-        return self.get_value_with_type(key, str, default)
-
-    @override
-    def get(self, option: ConfigOption) -> Any:
+    def get(self, option: ConfigOption[T]) -> T | None:
         if option.get_key() == _TRACE_LOG_TARGETS_KEY:
             value = _parse_targets(
                 self.conf_data.get(option.get_key(), option.get_default_value())
             )
         else:
-            value = self.get_value_with_type(
+            value = self._get_value_with_type(
                 option.get_key(), option.get_type(), option.get_default_value()
             )
         return option.validate(value)
@@ -136,19 +133,7 @@ class AgentConfiguration(BaseModel, Configuration):
         self.conf_data[key] = value
 
     @override
-    def set_int(self, key: str, value: int) -> None:
-        self.conf_data[key] = value
-
-    @override
-    def set_float(self, key: str, value: float) -> None:
-        self.conf_data[key] = value
-
-    @override
-    def set_bool(self, key: str, value: bool) -> None:
-        self.conf_data[key] = value
-
-    @override
-    def set(self, option: ConfigOption, value: Any) -> None:
+    def set(self, option: ConfigOption[T], value: T) -> None:
         if option.get_key() == _TRACE_LOG_TARGETS_KEY:
             stored = _serialize_targets(value)
         elif option.get_type() is timedelta:

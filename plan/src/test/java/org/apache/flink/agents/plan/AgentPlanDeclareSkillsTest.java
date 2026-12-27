@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -135,7 +136,7 @@ class AgentPlanDeclareSkillsTest {
                 ((JavaResourceProvider) tools.get(Skills.LOAD_SKILL_TOOL))
                         .getDescriptor()
                         .getClazz());
-        assertNull(tools.get(Skills.BASH_TOOL));
+        assertNull(tools.get(BashTool.TOOL_NAME));
     }
 
     @Test
@@ -193,7 +194,7 @@ class AgentPlanDeclareSkillsTest {
         Map<String, ResourceProvider> tools =
                 plan.getResourceProviders().getOrDefault(ResourceType.TOOL, Map.of());
         assertNull(tools.get(Skills.LOAD_SKILL_TOOL));
-        assertNull(tools.get(Skills.BASH_TOOL));
+        assertNull(tools.get(BashTool.TOOL_NAME));
     }
 
     @ParameterizedTest
@@ -208,15 +209,15 @@ class AgentPlanDeclareSkillsTest {
                             ? new PythonResourceDescriptor(
                                     "unavailable",
                                     "Model",
-                                    Map.of("tools", List.of(Skills.BASH_TOOL)))
+                                    Map.of("tools", List.of(BashTool.TOOL_NAME)))
                             : new ResourceDescriptor(
                                     "unavailable.Model",
-                                    Map.of("tools", List.of(Skills.BASH_TOOL))));
+                                    Map.of("tools", List.of(BashTool.TOOL_NAME))));
             ResourceProvider provider =
                     new AgentPlan(agent)
                             .getResourceProviders()
                             .get(ResourceType.TOOL)
-                            .get(Skills.BASH_TOOL);
+                            .get(BashTool.TOOL_NAME);
             if (agent instanceof CustomBashAgent) {
                 assertTrue(provider instanceof JavaSerializableResourceProvider);
             } else {
@@ -233,7 +234,7 @@ class AgentPlanDeclareSkillsTest {
                 new AgentPlan(new CustomBashAgent())
                         .getResourceProviders()
                         .get(ResourceType.TOOL)
-                        .get(Skills.BASH_TOOL);
+                        .get(BashTool.TOOL_NAME);
         assertTrue(provider instanceof JavaSerializableResourceProvider);
     }
 

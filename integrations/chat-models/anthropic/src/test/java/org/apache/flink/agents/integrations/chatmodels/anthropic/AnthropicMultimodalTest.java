@@ -85,10 +85,7 @@ class AnthropicMultimodalTest {
     private static JsonNode wire(List<ChatMessage> messages) {
         return ObjectMappers.jsonMapper()
                 .valueToTree(
-                        connection()
-                                .buildRequest(messages, List.of(), params(), null)
-                                .params
-                                .messages());
+                        connection().buildRequest(messages, List.of(), params(), null).messages());
     }
 
     private static JsonNode json(Object value) {

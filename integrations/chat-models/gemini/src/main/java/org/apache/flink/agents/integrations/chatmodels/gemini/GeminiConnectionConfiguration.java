@@ -21,15 +21,14 @@ package org.apache.flink.agents.integrations.chatmodels.gemini;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /** Initialization parameters for {@link GeminiChatModelConnection}. */
@@ -39,12 +38,14 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
 
     public static final ResourceOption<String> API_KEY =
             ResourceOption.builder("api_key", String.class)
+                    .constraint(new NonBlank())
                     .description(
                             "Developer API key. Omit for Vertex AI or a proxy that injects the key.")
                     .build();
 
     public static final ResourceOption<String> BASE_URL =
             ResourceOption.builder("base_url", String.class)
+                    .constraint(new NonBlank())
                     .description("Custom Gemini endpoint. Omit to use the SDK endpoint.")
                     .build();
 
@@ -73,12 +74,14 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<String> PROJECT =
             ResourceOption.builder("project", String.class)
+                    .constraint(new NonBlank())
                     .description("Vertex AI project ID. Required with a custom base_url.")
                     .build();
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<String> LOCATION =
             ResourceOption.builder("location", String.class)
+                    .constraint(new NonBlank())
                     .description("Vertex AI location. Required with a custom base_url.")
                     .build();
 
@@ -113,9 +116,6 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
             throw new IllegalArgumentException(
                     "Set model on GeminiChatModelSetup or pass it to chat().");
         }
-        for (ResourceOption<String> option : List.of(API_KEY, BASE_URL, PROJECT, LOCATION)) {
-            StringValidationUtils.optionalNonBlank(arguments.get(option.getKey()), option.getKey());
-        }
 
         // Timeouts accept integral numbers (including JSON 1500.0), but never numeric strings.
         Object timeout = arguments.get(TIMEOUT.getKey());
@@ -135,9 +135,8 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
             }
         }
         throw new IllegalArgumentException(
-                "timeout must be an integer between 0 and "
+                "timeout: expected an integer between 0 and "
                         + Integer.MAX_VALUE
-                        + " milliseconds, got: "
-                        + value);
+                        + " milliseconds");
     }
 }

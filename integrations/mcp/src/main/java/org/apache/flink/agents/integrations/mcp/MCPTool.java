@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolExecutionMetadataProvider;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -42,7 +43,7 @@ import java.util.Objects;
  * <p>This represents a single tool from an MCP server. It extends the base Tool class and delegates
  * actual execution to the MCP server.
  */
-public class MCPTool extends Tool implements ToolExecutionMetadataProvider {
+public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPServerNameProvider {
 
     private static final String FIELD_MCP_SERVER = "mcpServer";
     private static final String FIELD_MCP_SERVER_NAME = "mcpServerName";
@@ -127,6 +128,7 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider {
     }
 
     /** Returns the AgentPlan resource name of the MCP server, if available. */
+    @Override
     public String getMcpServerName() {
         return mcpServerName;
     }
@@ -159,10 +161,5 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider {
     public String toString() {
         return String.format(
                 "MCPTool{name='%s', server='%s'}", metadata.getName(), mcpServer.getEndpoint());
-    }
-
-    @Override
-    public void close() throws Exception {
-        this.mcpServer.close();
     }
 }

@@ -85,6 +85,11 @@ class BaseChatModelSetupSubagentTest {
                     () -> null,
                     new AgentConfiguration()) {
                 @Override
+                public Tool getSubagentTool(String name) throws Exception {
+                    return SubagentTool.of(name, getResource(name, ResourceType.AGENT), this);
+                }
+
+                @Override
                 public String generateAvailableSkillsPrompt(List<String> skillNames) {
                     return "<available_skills>" + skillNames + "</available_skills>";
                 }

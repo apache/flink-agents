@@ -19,6 +19,8 @@ package org.apache.flink.agents.api.function;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.Serializable;
 import java.lang.reflect.Method;
@@ -36,6 +38,7 @@ import java.util.Objects;
  * generic parameters. The wire form keeps the descriptor pure data; class resolution is deferred to
  * the plan-layer twin.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class JavaFunction implements Function, Serializable {
 
     private static final String FIELD_QUAL_NAME = "qualName";

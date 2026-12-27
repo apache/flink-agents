@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,18 +45,19 @@ public final class RerankResult {
             @JsonProperty(value = "results", required = true) List<RerankHit> results,
             @JsonProperty("usage") @Nullable Map<String, Object> usage,
             @JsonProperty("request_id") @Nullable String requestId) {
-        this.results = List.copyOf(Objects.requireNonNull(results, "results"));
-        this.usage =
-                usage == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(usage));
+        // Kryo restores collections by inserting entries. Keep mutable defensive copies
+        // internally and expose only read-only views.
+        this.results = new ArrayList<>(List.copyOf(Objects.requireNonNull(results, "results")));
+        this.usage = usage == null ? new LinkedHashMap<>() : new LinkedHashMap<>(usage);
         this.requestId = requestId;
     }
 
     public List<RerankHit> getResults() {
-        return results;
+        return Collections.unmodifiableList(results);
     }
 
     public Map<String, Object> getUsage() {
-        return usage;
+        return Collections.unmodifiableMap(usage);
     }
 
     @JsonProperty("request_id")

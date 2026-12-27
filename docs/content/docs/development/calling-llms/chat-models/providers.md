@@ -38,6 +38,20 @@ For message roles, content blocks, and source construction, see
 
 For which providers and models enforce an `output_schema` natively, see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}).
 
+### Model Parameter Overrides
+
+These rules apply to Amazon Bedrock, Anthropic, Azure OpenAI, DashScope, Gemini,
+IBM watsonx.ai, Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
+
+- Prefer named setup options when available. Use `additional_kwargs` for
+  other provider-specific request parameters only when creating a setup.
+- If a key in `additional_kwargs` matches a named setup option, its value takes
+  precedence before validation.
+- Model parameters cannot contain `messages`, `tools`, or `output_schema`.
+- Pass overrides directly to `chat()` for a single call. Each override replaces
+  the entire value, including maps. Flink Agents validates only the named model
+  parameters you override.
+
 ### Provider Capabilities
 
 {{< hint warning >}}
@@ -120,7 +134,7 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
 | `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. |
 
 #### Usage Example
 
@@ -339,6 +353,7 @@ Account for both settings when limiting attempts.
 | `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
 | `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Use for `top_p`, `stop_sequences`, and model-specific options such as `top_k`. |
 
 {{< /tab >}}
 
@@ -347,10 +362,8 @@ Account for both settings when limiting attempts.
 The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
 you supply. For example, you can set `max_tokens` and omit `temperature` for
 [Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
-An explicit `temperature` of `0` still sends a value. Per-call parameters override
-the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
-omit a configured value for a single call. The setup includes `model` in the
-request parameters.
+An explicit `temperature` of `0` still sends a value. Pass `null` for `temperature`
+or `max_tokens` to omit a configured value for one call.
 
 #### Usage Example
 
@@ -430,9 +443,12 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | Anthropic API key for authentication |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Non-blank Anthropic API key |
+| `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | dict[str, str] | SDK defaults | HTTP headers sent with every request on this connection. |
+| `default_query` | dict[str, str] | Empty | URL query parameters sent with every request on this connection. |
+| `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
+| `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
 {{< /tab >}}
 
@@ -440,13 +456,39 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required | Anthropic API key for authentication |
-| `timeout` | Duration / String / Number | None | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `2` | Maximum number of API retry attempts |
+| `api_key` | String | Required | Non-blank Anthropic API key |
+| `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | Map&lt;String, String&gt; | SDK defaults | HTTP headers sent with every request on this connection. |
+| `default_query` | Map&lt;String, String&gt; | Empty | URL query parameters sent with every request on this connection. |
+| `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
+| `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `default_headers` on the connection for gateway routing or to override the SDK's
+`anthropic-version` header. The Java SDK 3.24.0 and the minimum supported Python SDK 2.0.0
+default to `2026-10-21`. Omit the version header to follow the SDK default.
+
+For example, to route requests through a gateway that requires an older API version, add
+these fields to the connection in YAML. Quote the version so YAML treats it as a string.
+
+```yaml
+default_headers:
+  X-Gateway-Tenant: team-a
+  anthropic-version: "2023-06-01"
+```
+
+Header names are case-insensitive and must be unique. Values must be strings without line breaks.
+Use `additional_kwargs` on the setup for request body fields.
+
+`max_retries` must be a non-negative integer. For example, `1` allows up to two HTTP attempts for a retryable error.
+Omitting it keeps the SDK default in Java (currently two retries) and the connector default in Python (three).
+The built-in Chat action can retry the entire call independently through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+
+Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional millisecond up to the next millisecond.
 
 #### AnthropicChatModelSetup Parameters
 
@@ -456,10 +498,16 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | int | `1024` | Maximum number of tokens to generate |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | bool | `False` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
+| `connection` | str | Required | Name of the Anthropic connection resource |
+| `model` | str | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | int | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | str | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | list[str] | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | bool | `False` | Set `strict` on each tool to enforce its input schema. |
+| `extra_headers` | dict[str, str] | Empty | HTTP headers that override matching connection defaults. |
+| `extra_query` | dict[str, str] | Empty | URL query parameters that override matching connection defaults. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
+| `additional_kwargs` | dict | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
@@ -467,16 +515,67 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | boolean | `false` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
-| `strict_tools` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Anthropic API parameters (`temperature`, `top_k`, `top_p`, `stop_sequences`); none of the three sampling parameters is sent on Claude 4.7 and later. A `temperature` supplied here takes precedence over the top-level one, and an `output_config` supplied here takes precedence over one derived from an output schema |
+| `connection` | String | Required | Name of the Anthropic connection resource |
+| `model` | String | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | long | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | String | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | List&lt;String&gt; | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | boolean | `false` | Set `strict` on each tool to enforce its input schema. |
+| `extra_headers` | Map&lt;String, String&gt; | Empty | HTTP headers that override matching connection defaults. |
+| `extra_query` | Map&lt;String, String&gt; | Empty | URL query parameters that override matching connection defaults. |
+| `timeout` | Duration / String / Number | Connection timeout | Use the connection duration format. Unitless integers are milliseconds. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map&lt;String, Object&gt; | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+**Request overrides.** Both languages accept flat body fields in `additional_kwargs` and
+as overrides on `chat()`. For example, use the following setup options for a gateway
+that routes requests by query parameter.
+
+```yaml
+extra_query:
+  route: standard
+additional_kwargs:
+  thinking:
+    type: adaptive
+```
+
+The URL includes `route=standard` and the JSON body contains `"thinking": {"type": "adaptive"}`.
+Pass `extra_query` with a different route to change it for one call. Header and query maps
+require string keys and values. A call replaces the whole setup map for that option.
+The SDK retains any connection defaults with different keys. Passing `null` (Python `None`)
+for a request HTTP option restores the connection default for that call.
+At setup, an entry in `additional_kwargs` wins over the same named option.
+
+**Combining options.** When you supply an output schema and `effort="high"`, the request carries
+both `output_config.effort` and the generated `output_config.format`. Supplying your own
+`output_config.format` prevents the framework from generating a format.
+The effective `effort` takes precedence over `output_config.effort`.
+
+When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
+with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
+
+**Upgrading an existing descriptor**
+
+- Java now treats `extra_headers`, `extra_query` and `timeout` as HTTP options.
+  These keys previously appeared in the JSON body. Python now validates them as setup
+  and call options. Use `0` to disable the timeout.
+- Both languages now send a caller-supplied `extra_body` as a literal JSON field.
+  If you used the Python SDK wrapper to send custom fields, move them up one level.
+  For example, replace `additional_kwargs={"extra_body": {"thinking": {"type": "adaptive"}}}`
+  with `additional_kwargs={"thinking": {"type": "adaptive"}}`.
+- Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
+  argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
+  for structured responses. The connector no longer adds an opening brace to requests or responses.
+- Check whether the endpoint supports `temperature`, `top_p` and `top_k`. The
+  [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+  rejects these fields. If the target endpoint and model support sampling, pass the fields
+  through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
+- Unknown initialization options now fail when the resource is created. Move any connection-level `model`
+  to the setup. Extra body fields cannot
+  replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example
 
@@ -504,7 +603,8 @@ class MyAgent(Agent):
             connection="anthropic_connection",
             model="claude-sonnet-4-6",
             max_tokens=2048,
-            temperature=0.7
+            effort="high",
+            stop_sequences=["END"]
         )
 
     ...
@@ -528,7 +628,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.ANTHROPIC_SETUP)
                 .addInitialArgument("connection", "anthropicConnection")
                 .addInitialArgument("model", "claude-sonnet-4-6")
-                .addInitialArgument("temperature", 0.7d)
+                .addInitialArgument("effort", "high")
+                .addInitialArgument("stop_sequences", List.of("END"))
                 .addInitialArgument("max_tokens", 2048)
                 .build();
     }
@@ -585,8 +686,10 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | str | Required | Azure OpenAI API key for authentication |
 | `api_version` | str | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | str | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
+| `default_headers` | `dict[str, str]` | None | HTTP headers to include on every request |
+| `default_query` | `dict[str, str]` | None | URL query parameters to include on every request |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
+| `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
 
 {{< /tab >}}
 
@@ -597,13 +700,31 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | String | Required | Azure OpenAI API key for authentication |
 | `api_version` | String | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | String | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) — either a direct Azure resource or a proxy/gateway URL that fronts an Azure OpenAI service |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `azure_url_path_mode` | String | `"AUTO"` | Controls how the SDK constructs Azure OpenAI request URLs. One of `"AUTO"`, `"LEGACY"`, or `"UNIFIED"`. Custom gateways that proxy Azure OpenAI typically need `"LEGACY"` to force the `/openai/deployments/{model}` path |
+| `default_headers` | `Map<String, String>` | None | HTTP headers to include on every request |
+| `default_query` | `Map<String, String>` | None | URL query parameters to include on every request |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers count as milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
+| `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
+| `azure_url_path_mode` | String | `"AUTO"` | Controls how the SDK constructs Azure OpenAI request URLs. Accepts `"AUTO"`, `"LEGACY"`, or `"UNIFIED"` regardless of case. Custom gateways that proxy Azure OpenAI typically need `"LEGACY"` to force the `/openai/deployments/{model}` path |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The connection requires nonblank strings for `api_key`, `api_version`, and
+`azure_endpoint`. Quote the API version in YAML, for example `api_version: "2024-10-21"`.
+
+Header and query maps require string keys and values. Header names must be
+unique within each map, ignoring case. Use printable ASCII for header
+values, with no leading or trailing whitespace. Tabs are allowed within a
+value. Set the API key and version through `api_key` and `api_version`.
+The `api-key` header and `api-version` query parameter are reserved,
+regardless of case.
+
+When upgrading, omit optional settings to use their defaults. Unknown
+connection options, explicit nulls for `timeout` or `max_retries`, and a
+blank Java `azure_url_path_mode` fail validation. For `max_retries`, use an
+integer or an integer string such as `"0"`. Replace floating-point values
+such as `1.0` with `1`.
 
 #### AzureOpenAIChatModelSetup Parameters
 
@@ -613,12 +734,14 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | Required | Name of OpenAI model deployment on Azure |
-| `model_of_azure_deployment` | str | None | The underlying model name (e.g., 'gpt-4', 'gpt-35-turbo'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
+| `model` | str | Required | Name of the Azure deployment that receives the request |
+| `model_of_azure_deployment` | str | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
-| `logprobs` | bool | `False` | Whether to return log probabilities of output tokens |
-| `additional_kwargs` | dict | `{}` | Additional Azure OpenAI API parameters |
+| `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `extra_headers` | `dict[str, str]` | None | HTTP headers for this setup. Matching names override `default_headers`. |
+| `extra_query` | `dict[str, str]` | None | URL query parameters for this setup. Matching keys override `default_query`. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
+| `additional_kwargs` | dict | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
 
@@ -626,16 +749,57 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | Required | Azure deployment name (not the underlying OpenAI model name) |
-| `model_of_azure_deployment` | String | None | The underlying model name (e.g., 'gpt-4', 'gpt-4o'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
+| `model` | String | Required | Name of the Azure deployment that receives the request |
+| `model_of_azure_deployment` | String | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
-| `logprobs` | boolean | `false` | Whether to return log probabilities of output tokens |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Azure OpenAI API parameters (forwarded to the OpenAI request body) |
+| `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers for this setup. Matching names override `default_headers`. |
+| `extra_query` | `Map<String, String>` | None | URL query parameters for this setup. Matching keys override `default_query`. |
+| `timeout` | Duration / String / Number | Connection timeout | Use the same duration format and limits as the connection. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `additional_kwargs` only when creating the setup. To override a parameter
+for one call, pass it directly to `chat()`. For example, if the setup specifies
+`seed=7`, passing `seed=9` changes only that request. The next call uses `7`.
+A map such as `metadata` replaces the entire configured map for that call.
+An explicit null override for `temperature` or `max_completion_tokens` sends
+JSON null. Omit the override to keep the setup value.
+
+When upgrading, move any per-call entries out of `additional_kwargs` into the
+Java model parameter map or Python keyword arguments. Omit `additional_kwargs`
+to use its empty default. An explicit null is invalid. Use a nonblank
+deployment name and omit `model_of_azure_deployment` if the backing model is
+unknown. Fractional or out-of-range `max_completion_tokens` values in the
+setup or its call overrides now fail before the request.
+
+Move any top-level `logprobs` setting into `additional_kwargs`. Both clients
+forward `logprobs` and `top_logprobs` as provider parameters, either through
+`additional_kwargs` or directly on a single `chat()` call. These fields are
+omitted by default. `ChatResult` does not expose token probabilities.
+
+**Custom request fields.** Put provider-specific fields directly in
+`additional_kwargs`. Both clients send them at the top level of the JSON
+body and preserve nested values. If your Python code used
+`additional_kwargs={"extra_body": {"custom_option": 7}}`, switch to
+`additional_kwargs={"custom_option": 7}`. An explicit `extra_body` now
+becomes a literal JSON field in both languages. Check that your endpoint
+accepts the fields you send.
+
+**HTTP options.** Both clients use `extra_headers`, `extra_query` and
+`timeout` to configure the HTTP request. Java callers that previously used
+these names as JSON fields should update their configurations. Passing
+`None` or `null` for one of these options on a call restores its connection
+default for that call.
+
+For example, with `default_query={"team": "search", "route": "a"}` on the
+connection and `extra_query={"route": "b"}` on the setup, requests include
+`team=search` and `route=b`. Passing `extra_query={"trace": "1"}` for one
+call replaces the setup map. That call sends `team=search`, `route=a` and
+`trace=1`. The next call uses `route=b` again.
 
 {{< hint info >}}
 Azure OpenAI accepts `max_completion_tokens` from API version `2024-10-21` (and `2024-09-01-preview`) and on the v1 API, and documents `max_tokens` as deprecated. Some older models don't accept it: Microsoft's FAQ names `gpt-4` (`turbo-2024-04-09`). For such a deployment, an older `api_version`, or a gateway that only takes `max_tokens`, leave `max_completion_tokens` unset and pass the limit as `additional_kwargs={"max_tokens": ...}` (in Java, an `additional_kwargs` map with `max_tokens`). It is sent as given, under that name. Don't set both: each is sent as configured.
@@ -776,13 +940,15 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
 | `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
-| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
+call. Supply a positive value to override `max_output_tokens`.
+Direct calls to the connection must supply a model.
 
 If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 
@@ -885,7 +1051,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | str \| float                             | None     | How long to keep model loaded in memory         |
 | `think`             | bool \| Literal["low", "medium", "high"] | None     | Thinking mode |
 | `extract_reasoning` | bool                                     | True     | Extract reasoning content from response         |
-| `additional_kwargs` | dict                                     | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | dict                                     | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 {{< /tab >}}
 
 {{< tab "Java" >}}
@@ -898,7 +1064,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
 | `think`             | Boolean \| String                           | null     | Thinking mode. Accepts `true`, `false`, `"low"`, `"medium"`, or `"high"`. |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
-| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 
 {{< /tab >}}
 
@@ -971,7 +1137,9 @@ public class MyAgent extends Agent {
 
 **Multimodal input.** The `ImageBlock`s of a user message are sent as the message's `images`, in block order, next to its text; Ollama's API does not interleave images with text. The images must be Base64 data, and the model must support vision. Images given by URL, other media, and media in system, assistant or tool messages raise `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python) before the request is sent.
 
-**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The `null` in its `enum`, if it has one, is left out as well. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+
+**Tool parameter schemas (Java).** Ollama4j describes a tool parameter by a type name, a description and string `enum` values. The Java connection sends these and leaves out the other schema keywords. In particular, the element schema (`items`) of an array parameter is not sent, and neither is an `enum` that has a value which is neither a string nor `null`.
 
 #### Available Models
 
@@ -1006,12 +1174,14 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | OpenAI API key for authentication |
-| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Pass a non-blank key or set `OPENAI_API_KEY`. The SDK module key is the last fallback. |
+| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL. When omitted, Python checks `OPENAI_API_BASE_URL` and then the SDK module before using the default. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `default_headers` | dict | None | Default headers for API requests |
+| `default_query` | `dict[str, str]` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 | `reuse_client` | bool | `True` | Whether to reuse the OpenAI client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1021,9 +1191,10 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1039,12 +1210,16 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | str | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | bool | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | bool | `False` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | str | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
-| `additional_kwargs` | dict | `{}` | Additional OpenAI API parameters |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | float | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | bool | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | bool | `False` | Store the completion for later retrieval. |
+| `strict` | bool | `False` | Enable strict schemas for function tools |
+| `reasoning_effort` | str | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
+| `extra_headers` | `dict[str, str]` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `dict[str, str]` | None | Additional URL query parameters. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
+| `additional_kwargs` | dict | `{}` | Additional request body fields, such as `metadata` or `seed` |
 
 {{< /tab >}}
 
@@ -1054,16 +1229,26 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | boolean | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | boolean | `false` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional OpenAI API parameters |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | boolean | `false` | Store the completion for later retrieval. |
+| `strict` | boolean | `false` | Enable strict schemas for function tools |
+| `reasoning_effort` | String | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
+| `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional request body fields, such as `metadata` or `seed` |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Pass extra request body fields directly without wrapping them in `extra_body`.
+
+For Chat Completions, Responses and vLLM, a per-call `extra_headers` or `extra_query`
+replaces the entire setup map. Pass `None` or `null` for `extra_headers`, `extra_query`
+or `timeout` to use the connection default for that option.
 
 {{< hint info >}}
 `gpt-6-luna` and `gpt-6-sol` support function calling in Chat Completions only with `reasoning_effort` set to `"none"`. The setup sends `"none"` on a request to one of these two models that carries at least one tool, counting the tools added for skills and sub-agents, when `reasoning_effort` is not set directly, in `additional_kwargs` or for the call. The request's own model and tools decide, so a call that switches `model` to another model gets no default. A value you set is sent as given.
@@ -1177,9 +1362,10 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API (useful for proxies) |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1195,12 +1381,17 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | int | None | Upper bound on generated tokens, including visible output and reasoning tokens. Omitted when unset; must be greater than 0 when set |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning.effort` to `"none"`. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `max_output_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
 | `strict` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `reasoning` | Map<String, Object> | None | Set the reasoning effort and summary, e.g. `{"effort": "medium", "summary": "auto"}`. Supported values depend on the model. A per-call value replaces the entire map. |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
 | `instructions` | String | None | System-level instructions for the model |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Responses API parameters |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
+| `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional request body fields, such as `metadata` |
 
 {{< /tab >}}
 
@@ -1226,8 +1417,8 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiResponsesChatModel() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OPENAI_RESPONSES_SETUP)
                 .addInitialArgument("connection", "openaiResponsesConnection")
-                .addInitialArgument("model", "gpt-4o")
-                .addInitialArgument("temperature", 0.3d)
+                .addInitialArgument("model", "gpt-5")
+                .addInitialArgument("reasoning", Map.of("effort", "medium", "summary", "auto"))
                 .addInitialArgument("max_output_tokens", 2048)
                 .addInitialArgument("store", true)
                 .build();
@@ -1289,8 +1480,12 @@ Model availability and specifications may change. Always check the official Open
 |-----------|------|---------|-------------|
 | `api_base_url` | str | `"http://localhost:8000/v1"` | vLLM server URL |
 | `api_key` | str | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers. Unlike the OpenAI connection, the `OPENAI_API_KEY` / `OPENAI_API_BASE_URL` environment variables are not consulted |
-| `timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | HTTP request timeout in seconds. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Maximum number of API retries |
+| `default_headers` | dict | None | Extra HTTP headers for every request |
+| `default_query` | `dict[str, str]` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
+| `reuse_client` | bool | `True` | Reuse the client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1302,6 +1497,8 @@ Model availability and specifications may change. Always check the official Open
 | `api_key` | String | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | int | `3` | Retry attempts on failure |
+| `default_headers` | Map<String, String> | None | Extra HTTP headers for every request |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1309,7 +1506,15 @@ Model availability and specifications may change. Always check the official Open
 
 #### VLLMChatModelSetup Parameters
 
-Same as the [OpenAI Completions setup](#openaicompletionssetup-parameters), with one difference: `model` is **required** and has no default — it must match the model name served by the vLLM server (see `vllm serve <model>`, or query `GET /v1/models`).
+vLLM shares the [Chat Completions setup](#openaicompletionssetup-parameters) options with these differences.
+
+- `model` is required. Use a name served by the endpoint (see `GET /v1/models`).
+- `top_p` must be greater than 0 and at most 1.
+- The setup omits `store` and does not accept it as a named parameter.
+- The setup leaves `reasoning_effort` unset unless you specify it, even if a served model name matches an OpenAI model.
+
+For vLLM-specific options, set `additional_kwargs` to a map such as
+`{"top_k": 20, "chat_template_kwargs": {"enable_thinking": false}}`.
 
 #### Usage Example
 
@@ -1385,12 +1590,17 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 #### Prerequisites
 
-1. Create an account on [IBM Cloud](https://cloud.ibm.com/) and provision a [watsonx.ai](https://www.ibm.com/products/watsonx-ai) instance
-2. Create a watsonx.ai project or deployment space
-2. On Developer access, select your Project ID and create API Key
-4. Note the generated API Key, Project ID and watsonx.ai URL for configuring your connection
+1. Provision [watsonx.ai](https://www.ibm.com/products/watsonx-ai) on [IBM Cloud](https://cloud.ibm.com/) and note the service URL for your region.
+2. Create a project or deployment space and copy its ID.
+3. Create an IBM Cloud API key or supply a bearer token.
 
 #### WatsonxChatModelConnection Parameters
+
+For each of `url`, `api_key`, `token`, `project_id` and `space_id`, a non-blank
+argument takes precedence over the corresponding environment variable.
+The connection needs a URL, exactly one credential and exactly one project or space.
+For example, if you pass `space_id` while `WATSONX_PROJECT_ID` is set, the connection
+rejects the combination. Unset `WATSONX_PROJECT_ID` to use the space.
 
 {{< tabs "WatsonxChatModelConnection Parameters" >}}
 
@@ -1399,12 +1609,12 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `url` | str | `$WATSONX_URL` | watsonx.ai service endpoint of your region |
-| `api_key` | str | `$WATSONX_API_KEY` | IBM Cloud API key; configure exactly one of `api_key` and `token` |
-| `token` | str | `$WATSONX_TOKEN` | Caller-provided bearer token; it is not refreshed automatically and must remain valid for the job lifetime; configure exactly one of `api_key` and `token` |
+| `api_key` | str | `$WATSONX_API_KEY` | IBM Cloud API key |
+| `token` | str | `$WATSONX_TOKEN` | Bearer token. It must remain valid for the job lifetime because the connection does not refresh it. |
 | `project_id` | str | `$WATSONX_PROJECT_ID` | watsonx.ai project id (or use `space_id`) |
 | `space_id` | str | `$WATSONX_SPACE_ID` | Deployment space id, as an alternative to `project_id` |
-| `request_timeout` | float | `120.0` | HTTP request timeout in seconds |
-| `max_retries` | int | `3` | Maximum retries for transport failures and HTTP 408, 429, 500, 502, 503, and 504 responses |
+| `request_timeout` | float | `120.0` | Positive, finite HTTP request timeout in seconds |
+| `max_retries` | int | `3` | Retries after the first attempt (0 to 2147483647) |
 
 {{< /tab >}}
 
@@ -1413,18 +1623,23 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `url` | String | `$WATSONX_URL` | watsonx.ai service endpoint of your region |
-| `api_key` | String | `$WATSONX_API_KEY` | IBM Cloud API key; configure exactly one of `api_key` and `token` |
-| `token` | String | `$WATSONX_TOKEN` | Caller-provided bearer token; it is not refreshed automatically and must remain valid for the job lifetime; configure exactly one of `api_key` and `token` |
+| `api_key` | String | `$WATSONX_API_KEY` | IBM Cloud API key |
+| `token` | String | `$WATSONX_TOKEN` | Bearer token. It must remain valid for the job lifetime because the connection does not refresh it. |
 | `project_id` | String | `$WATSONX_PROJECT_ID` | watsonx.ai project id (or use `space_id`) |
 | `space_id` | String | `$WATSONX_SPACE_ID` | Deployment space id, as an alternative to `project_id` |
 | `api_version` | String | `"2025-04-23"` | watsonx.ai REST API version date |
 | `iam_url` | String | `"https://iam.cloud.ibm.com"` | IAM endpoint used to exchange the API key for a token |
-| `request_timeout` | Duration / String / Number | `Duration.ofSeconds(120)` | HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); must be positive. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `3` | Maximum retries for transport failures and HTTP 408, 429, 500, 502, 503, and 504 responses |
+| `request_timeout` | Duration / String / Integer | `Duration.ofSeconds(120)` | Positive HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Retries after the first attempt (0 to 2147483647) |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Set `max_retries=0` to disable connection retries for transport failures and
+HTTP 408, 429, 500, 502, 503 and 504 responses. The Chat action has a separate
+retry budget (`model.max-retries`). In Java, a 401 or 403 can still trigger
+one IAM token refresh and a second request when using an API key.
 
 #### WatsonxChatModelSetup Parameters
 
@@ -1434,11 +1649,11 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"ibm/granite-4-h-small"` | watsonx.ai model id to use |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `model` | str | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
+| `temperature` | float | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
+| `max_completion_tokens` | int | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | dict | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
@@ -1446,17 +1661,23 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"ibm/granite-4-h-small"` | watsonx.ai model id to use |
-| `temperature` | Double | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | Integer | None | Maximum number of tokens to generate |
+| `model` | String | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
+| `temperature` | Double | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
+| `max_completion_tokens` | Integer | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | Boolean | `false` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | Map | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
+| `additional_kwargs` | Map | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
+Omit `temperature` to use the model default. Pass `null` for `temperature` or
+`max_completion_tokens` to omit it for one call.
+
 #### Usage Example
+
+The examples read `WATSONX_URL`, `WATSONX_API_KEY` and `WATSONX_PROJECT_ID`
+from the environment. They set `top_p` without sending a temperature.
 
 {{< tabs "Watsonx Usage Example" >}}
 
@@ -1469,9 +1690,7 @@ class MyAgent(Agent):
     def watsonx_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.WATSONX_CONNECTION,
-            url="https://us-south.ml.cloud.ibm.com",  # set WATSONX_URL env var
-            api_key="your-api-key-here",  # set WATSONX_API_KEY env var
-            project_id="your-project-id",  # set WATSONX_PROJECT_ID env var
+            max_retries=0,
         )
 
     @chat_model_setup
@@ -1481,8 +1700,8 @@ class MyAgent(Agent):
             clazz=ResourceName.ChatModel.WATSONX_SETUP,
             connection="watsonx_connection",
             model="ibm/granite-4-h-small",
-            temperature=0.1,
-            max_tokens=1024
+            max_completion_tokens=1024,
+            additional_kwargs={"top_p": 0.9},
         )
 
     ...
@@ -1495,9 +1714,7 @@ public class MyAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor watsonxConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.WATSONX_CONNECTION)
-                .addInitialArgument("url", "https://us-south.ml.cloud.ibm.com")
-                .addInitialArgument("api_key", "your-api-key-here")
-                .addInitialArgument("project_id", "your-project-id")
+                .addInitialArgument("max_retries", 0)
                 .build();
     }
 
@@ -1506,7 +1723,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.WATSONX_SETUP)
                 .addInitialArgument("connection", "watsonxConnection")
                 .addInitialArgument("model", "ibm/granite-4-h-small")
-                .addInitialArgument("temperature", 0.1)
+                .addInitialArgument("max_completion_tokens", 1024)
+                .addInitialArgument("additional_kwargs", Map.of("top_p", 0.9))
                 .build();
     }
 

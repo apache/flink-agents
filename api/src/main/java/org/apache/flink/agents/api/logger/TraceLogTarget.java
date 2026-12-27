@@ -40,8 +40,7 @@ import java.util.Set;
  * with a null level, inherits the level of the nearest configured broader scope, falling back to
  * {@link TraceLogLevel#STANDARD} when none exists. An explicit level overrides that inheritance.
  *
- * <p>Use these targets with {@link
- * org.apache.flink.agents.api.configuration.AgentConfigOptions#TRACE_LOG_TARGETS}.
+ * <p>Use these targets with {@link TraceLogOptions#TARGETS}.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class TraceLogTarget {

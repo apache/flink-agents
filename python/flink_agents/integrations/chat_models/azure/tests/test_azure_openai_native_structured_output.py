@@ -29,6 +29,7 @@ from flink_agents.api.chat_models.chat_model import NativeStructuredOutputSuppor
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.azure.azure_openai_chat_model import (
     AzureOpenAIChatModelConnection,
+    AzureOpenAIChatModelSetup,
 )
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -138,27 +139,24 @@ def _create_call_kwargs(conn: AzureOpenAIChatModelConnection) -> dict[str, Any]:
 def _chat_with_caller_response_format(
     conn: AzureOpenAIChatModelConnection,
     *,
-    model_of_azure_deployment: str,
+    model_of_azure_deployment: str | None,
     in_additional_kwargs: bool,
     schema: Any = Person,
 ) -> None:
-    """Chat with a caller-supplied response_format, optionally with an output schema.
-
-    The value travels either inside additional_kwargs or as a direct kwarg; both end
-    up in the same create() call. A ``schema`` of ``None`` sends no output schema at
-    all rather than an empty one.
-    """
-    channel = (
-        {"additional_kwargs": {"response_format": CALLER_RESPONSE_FORMAT}}
-        if in_additional_kwargs
-        else {"response_format": CALLER_RESPONSE_FORMAT}
-    )
-    conn.chat(
-        [ChatMessage.of(MessageRole.USER, "hi")],
+    """Pass the caller's format as a setup extra or a flat per-call override."""
+    options = {"response_format": CALLER_RESPONSE_FORMAT}
+    setup = AzureOpenAIChatModelSetup(
+        connection="conn",
         model=DEPLOYMENT,
         model_of_azure_deployment=model_of_azure_deployment,
+        additional_kwargs=options if in_additional_kwargs else {},
+    )
+    setup._resolved_connection = conn
+    setup.chat(
+        [ChatMessage.user("hi")],
+        tools=[],
         output_schema=None if schema is None else OutputSchema(output_schema=schema),
-        **channel,
+        **({} if in_additional_kwargs else options),
     )
 
 
@@ -276,22 +274,6 @@ def test_native_not_applied_when_api_version_below_floor() -> None:
     assert "response_format" not in _create_call_kwargs(conn)
 
 
-def test_native_not_applied_when_api_version_empty() -> None:
-    """Native NOT applied when no api-version is configured.
-
-    The empty string stands in for an absent api-version: the field is required at
-    construction, so `None` is rejected by validation before chat() is ever reached.
-    """
-    conn = _connection(api_version="")
-    conn.chat(
-        [ChatMessage.of(MessageRole.USER, "hi")],
-        model=DEPLOYMENT,
-        model_of_azure_deployment="gpt-4o-mini",
-        output_schema=OutputSchema(output_schema=Person),
-    )
-    assert "response_format" not in _create_call_kwargs(conn)
-
-
 def test_native_not_applied_when_schema_none() -> None:
     """Native NOT applied when no output schema is supplied."""
     conn = _connection()
@@ -344,10 +326,7 @@ def test_caller_response_format_conflicts_with_native_schema(
 ) -> None:
     """A caller-supplied response_format alongside a natively applied schema raises.
 
-    Both values would otherwise reach the same create() call, where the direct kwarg
-    is silently overwritten and the additional_kwargs one becomes a duplicate keyword
-    argument reported by the SDK rather than by this connection. A listed, an unlisted
-    and an unset backing model all reach the native branch.
+    A listed, an unlisted and an unset backing model all reach the native branch.
     """
     conn = _connection()
     with pytest.raises(ValueError, match="response_format") as excinfo:
@@ -357,6 +336,37 @@ def test_caller_response_format_conflicts_with_native_schema(
             in_additional_kwargs=in_additional_kwargs,
         )
     assert "Person" in str(excinfo.value)
+
+
+def test_clearing_response_format_allows_native_schema_for_one_call() -> None:
+    conn = _connection()
+    setup = AzureOpenAIChatModelSetup(
+        connection="conn",
+        model=DEPLOYMENT,
+        additional_kwargs={"response_format": CALLER_RESPONSE_FORMAT},
+    )
+    setup._resolved_connection = conn
+    schema = OutputSchema(output_schema=Person)
+    messages = [ChatMessage.user("hi")]
+    setup.chat(messages, tools=[], output_schema=schema, response_format=None)
+    assert _create_call_kwargs(conn)["response_format"]["type"] == "json_schema"
+    with pytest.raises(ValueError, match="response_format"):
+        setup.chat(messages, tools=[], output_schema=schema)
+    conn.client.chat.completions.create.assert_called_once()
+
+
+def test_literal_extra_body_cannot_replace_a_native_format() -> None:
+    conn = _connection()
+    body = {"response_format": CALLER_RESPONSE_FORMAT}
+    conn.chat(
+        [ChatMessage.user("hi")],
+        model=DEPLOYMENT,
+        extra_body=body,
+        output_schema=OutputSchema(output_schema=Person),
+    )
+    request = _create_call_kwargs(conn)
+    assert request["response_format"]["type"] == "json_schema"
+    assert request["extra_body"] == {"extra_body": body}
 
 
 def test_caller_response_format_conflict_precedes_the_schema_render() -> None:
@@ -412,7 +422,10 @@ def test_caller_response_format_survives_when_native_is_skipped(
         in_additional_kwargs=in_additional_kwargs,
         schema=schema,
     )
-    assert _create_call_kwargs(conn)["response_format"] is CALLER_RESPONSE_FORMAT
+    assert (
+        _create_call_kwargs(conn)["extra_body"]["response_format"]
+        == CALLER_RESPONSE_FORMAT
+    )
 
 
 @pytest.mark.parametrize(
@@ -658,10 +671,7 @@ def test_query_follows_the_api_version_floor() -> None:
     )
 
 
-@pytest.mark.parametrize("in_additional_kwargs", [True, False])
-def test_query_ignores_a_caller_response_format(
-    in_additional_kwargs: bool,
-) -> None:
+def test_query_ignores_a_caller_response_format() -> None:
     """A caller-supplied response_format does not make a translatable schema infeasible.
 
     The branch answers that conflict by raising rather than by skipping, so the query
@@ -669,10 +679,7 @@ def test_query_ignores_a_caller_response_format(
     documented error into a silently unconstrained request.
     """
     params = _model_kwargs("gpt-4o-mini")
-    if in_additional_kwargs:
-        params["additional_kwargs"] = {"response_format": CALLER_RESPONSE_FORMAT}
-    else:
-        params["response_format"] = CALLER_RESPONSE_FORMAT
+    params["response_format"] = CALLER_RESPONSE_FORMAT
 
     assert (
         _connection().supports_native_structured_output(
@@ -683,13 +690,10 @@ def test_query_ignores_a_caller_response_format(
 
 
 def test_feasibility_is_asked_with_the_unstripped_kwargs() -> None:
-    """Feasibility sees the parameters as they arrived, not a copy ``chat`` stripped.
+    """Feasibility sees all input parameters.
 
-    ``chat`` removes ``model``, ``model_of_azure_deployment`` and ``additional_kwargs``
-    from its own mapping before the native branch runs. Asked with that copy, an
-    override reading any of them would answer about a request other than the one being
-    built. No term of today's answer reads them, so this pins the shape rather than a
-    live defect.
+    The query receives both the deployment and its backing model,
+    even though the SDK request only carries the deployment.
     """
     asked: List[Mapping[str, Any] | None] = []
 
@@ -728,7 +732,7 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs() -> None:
         [ChatMessage.of(role=MessageRole.USER, content="hi")],
         model=DEPLOYMENT,
         model_of_azure_deployment="gpt-4o-mini",
-        additional_kwargs={"user": "someone"},
+        user="someone",
         output_schema=OutputSchema(output_schema=Person),
     )
 
@@ -736,4 +740,4 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs() -> None:
     assert asked[0] is not None
     assert asked[0]["model"] == DEPLOYMENT
     assert asked[0]["model_of_azure_deployment"] == "gpt-4o-mini"
-    assert asked[0]["additional_kwargs"] == {"user": "someone"}
+    assert asked[0]["user"] == "someone"

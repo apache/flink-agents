@@ -15,3 +15,11 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+"""Shared types for YAML declarations and loading."""
+
+from typing import Annotated, Literal
+
+from flink_agents.api.stability import Internal
+
+Language = Annotated[Literal["python", "java"], Internal()]
+"""Implementation language of a YAML-declared resource, action, or tool."""

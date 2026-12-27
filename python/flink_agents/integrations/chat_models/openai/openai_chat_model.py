@@ -15,7 +15,17 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, Dict, List, Literal, Mapping, Sequence
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Sequence,
+    get_args,
+)
 
 import httpx
 import httpx2
@@ -35,13 +45,20 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 from flink_agents.integrations.chat_models.openai.openai_utils import (
@@ -99,9 +116,9 @@ _NATIVE_STRUCTURED_OUTPUT_MODELS = frozenset(
 # (for example gpt-6.2-astra) or call tools through the Responses API only, so "none"
 # would either fail the request or turn reasoning off without making tool calls
 # possible.
-_MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = frozenset({"gpt-6-luna", "gpt-6-sol"})
+_MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = ("gpt-6-luna", "gpt-6-sol")
 
-_ReasoningEffort = Literal["none", "low", "medium", "high"]
+_ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
@@ -130,6 +147,93 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+def _validate_string_map(key: str, values: dict | None) -> None:
+    """Require string names and values for HTTP headers and query parameters."""
+    if values is not None and any(
+        not isinstance(k, str) or not isinstance(v, str) for k, v in values.items()
+    ):
+        msg = f"{key}: expected string names and values"
+        raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+class OpenAICompatibleConnectionConfiguration(ResourceConfiguration):
+    """Transport options shared by OpenAI and compatible chat clients."""
+
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        3,
+        constraint=NumericRange.closed(0, MAX_OPENAI_RETRIES),
+        description="Maximum SDK retries after the first attempt. Zero disables retries.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        60.0,
+        constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
+        description="Request timeout in seconds. Zero disables timeouts.",
+    )
+    DEFAULT_HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "default_headers", dict, description="Extra HTTP headers for every request."
+    )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_query", dict, description="URL query parameters for every request."
+        )
+    )
+    REUSE_CLIENT: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "reuse_client", bool, True, description="Reuse the client between requests."
+        )
+    )
+    HTTP_CLIENT: Annotated[ResourceOption[object], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "http_client", object, description="Custom synchronous HTTP client."
+        )
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP options and the optional custom transport."""
+        super().__init__(arguments)
+        _validate_string_map("default_headers", self.get(self.DEFAULT_HEADERS))
+        _validate_string_map("default_query", self.get(self.DEFAULT_QUERY))
+        client = self.get(self.HTTP_CLIENT)
+        if client is not None and not isinstance(client, httpx.Client | httpx2.Client):
+            msg = "http_client: expected an httpx.Client or httpx2.Client"
+            raise TypeError(msg)
+
+
+@stable(since=V1_0_0)
+class OpenAIConnectionConfiguration(OpenAICompatibleConnectionConfiguration):
+    """Initialization parameters for the OpenAI Chat Completions client."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="OpenAI API key, also read from OPENAI_API_KEY or the SDK.",
+    )
+    API_BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_base_url",
+        str,
+        constraint=NonBlank(),
+        description="OpenAI endpoint, also read from OPENAI_API_BASE_URL or the SDK.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Resolve credentials before checking the required API key."""
+        api_key, api_base_url = resolve_openai_credentials(
+            api_key=arguments.get("api_key"), api_base_url=arguments.get("api_base_url")
+        )
+        super().__init__(
+            {**arguments, "api_key": api_key, "api_base_url": api_base_url}
+        )
+
+
 class OpenAIChatModelConnection(BaseChatModelConnection):
     """The connection to the OpenAI LLM.
 
@@ -145,34 +249,43 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         How long to wait, in seconds, for an API call before failing.
     default_headers : Optional[Dict[str, str]]
         The default headers for API requests.
+    default_query : Optional[Dict[str, str]]
+        URL query parameters for every request. ``extra_query`` overrides matching keys.
     reuse_client : bool
         Whether to reuse the OpenAI client between requests.
+    http_client : httpx.Client | httpx2.Client | None
+        Optional synchronous transport for direct Python construction.
     """
 
-    api_key: str = Field(default=None, description="The OpenAI API key.")
-    api_base_url: str = Field(description="The base URL for OpenAI API.")
+    _configuration: ClassVar[type[OpenAICompatibleConnectionConfiguration]] = (
+        OpenAIConnectionConfiguration
+    )
+    api_key: str = Field(
+        repr=False, description=OpenAIConnectionConfiguration.API_KEY.get_description()
+    )
+    api_base_url: str = Field(
+        description=OpenAIConnectionConfiguration.API_BASE_URL.get_description()
+    )
     max_retries: int = Field(
-        default=3,
-        description="The maximum number of API retries.",
-        ge=0,
-        le=MAX_OPENAI_RETRIES,
+        default=OpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=OpenAIConnectionConfiguration.MAX_RETRIES.get_description(),
     )
     timeout: float = Field(
-        default=60.0,
-        description="The timeout, in seconds, for API requests. Set to 0 to disable timeouts.",
-        ge=0,
-        le=MAX_OPENAI_TIMEOUT_SECONDS,
-        allow_inf_nan=False,
+        default=OpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=OpenAIConnectionConfiguration.TIMEOUT.get_description(),
     )
     default_headers: Dict[str, str] | None = Field(
-        default=None, description="The default headers for API requests."
+        default=None,
+        description=OpenAIConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+    )
+    default_query: Dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAIConnectionConfiguration.DEFAULT_QUERY.get_description(),
     )
     reuse_client: bool = Field(
-        default=True,
-        description=(
-            "Reuse the OpenAI client between requests. When doing anything with large "
-            "volumes of async API calls, setting this to false can improve stability."
-        ),
+        default=OpenAIConnectionConfiguration.REUSE_CLIENT.get_default_value(),
+        description=OpenAIConnectionConfiguration.REUSE_CLIENT.get_description(),
     )
 
     _client: OpenAI | None = PrivateAttr(default=None)
@@ -183,29 +296,29 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         *,
         api_key: str | None = None,
         api_base_url: str | None = None,
-        max_retries: int = 3,
-        timeout: float = 60.0,
-        reuse_client: bool = True,
+        max_retries: int = OpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        timeout: float = OpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        reuse_client: bool = (
+            OpenAIConnectionConfiguration.REUSE_CLIENT.get_default_value()
+        ),
         http_client: httpx.Client | httpx2.Client | None = None,
-        async_http_client: httpx.AsyncClient | httpx2.AsyncClient | None = None,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        api_key, api_base_url = resolve_openai_credentials(
-            api_key=api_key,
-            api_base_url=api_base_url,
+        """Parse client options and keep the transport out of serialized fields."""
+        options = self._configuration._parse_resource_arguments(
+            {
+                **kwargs,
+                "api_key": api_key,
+                "api_base_url": api_base_url,
+                "max_retries": max_retries,
+                "timeout": timeout,
+                "reuse_client": reuse_client,
+                "http_client": http_client,
+            }
         )
-        super().__init__(
-            api_key=api_key,
-            api_base_url=api_base_url,
-            max_retries=max_retries,
-            timeout=timeout,
-            reuse_client=reuse_client,
-            **kwargs,
-        )
-
-        self._http_client = http_client
-        self._async_http_client = async_http_client
+        client = options.pop("http_client")
+        super().__init__(**options)
+        self._http_client = client
         if self.timeout == 0 and self._http_client is not None:
             self._http_client.timeout = None
 
@@ -228,6 +341,7 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             "max_retries": self.max_retries,
             "timeout": None if self.timeout == 0 else self.timeout,
             "default_headers": self.default_headers,
+            "default_query": self.default_query,
             "http_client": self._http_client,
         }
 
@@ -345,12 +459,12 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             Model response message. When the response carries a finish reason,
             it is available as ``ChatResult.finish_reason``.
         """
-        # Snapshotted before the native branch below, so the feasibility check is
-        # asked with the parameters as they arrived, before strict is popped below.
-        raw_kwargs = dict(kwargs)
+        native = self._can_apply_native_structured_output(output_schema, tools, kwargs)
 
         # A framework parameter for the tool definitions, not a request field.
         strict = kwargs.pop("strict", False)
+        if not tools:
+            kwargs.pop("parallel_tool_calls", None)
         tool_specs = None
         if tools is not None:
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
@@ -359,26 +473,34 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
                     tool_spec["function"]["strict"] = strict
                     tool_spec["function"]["parameters"]["additionalProperties"] = False
 
-        # Native structured output applies only for a BaseModel schema; a RowTypeInfo
-        # schema carries no response_format.
-        #
-        # The feasibility check is shared with the structured-output query rather than
-        # restated, so the branch applies whenever the query answers other than
-        # INFEASIBLE. Model capability is not asked: a caller that hands this
-        # connection a schema has already chosen to send it.
-        if self._can_apply_native_structured_output(output_schema, tools, raw_kwargs):
-            kwargs["response_format"] = _native_response_format(output_schema)
+        # Only declared options are SDK arguments. Compatible servers can accept
+        # additional JSON fields that the SDK does not recognize.
+        request = {
+            key: kwargs.pop(key)
+            for key in OpenAISetupConfiguration.OPTIONS
+            if key in kwargs
+        }
+        # Omit cleared HTTP options to inherit the connection defaults.
+        for key in ("extra_headers", "extra_query", "timeout"):
+            if request.get(key) is None:
+                request.pop(key, None)
+        if request.get("timeout") == 0:
+            request["timeout"] = None  # The SDK disables timeouts with None.
+        if native:
+            kwargs.pop("response_format", None)
+            request["response_format"] = _native_response_format(output_schema)
 
         response = self.client.chat.completions.create(
             messages=convert_to_openai_messages(messages),
             tools=tool_specs or NOT_GIVEN,
-            **kwargs,
+            extra_body=kwargs or None,
+            **request,
         )
 
         choice = response.choices[0]
         return ChatResult(
             message=convert_from_openai_message(choice.message),
-            model=kwargs.get("model"),
+            model=request.get("model"),
             response_id=response.id,
             usage=TokenUsage(
                 prompt_tokens=response.usage.prompt_tokens,
@@ -398,7 +520,165 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
                 self._client = None
 
 
-class OpenAIChatModelSetup(BaseChatModelSetup):
+@stable(since=V1_0_0)
+class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Request parameters shared by OpenAI and compatible chat clients."""
+
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        constraint=NumericRange.closed(0.0, 2.0),
+        description="Sampling temperature. Omit to use the model default.",
+    )
+    MAX_COMPLETION_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_completion_tokens",
+        int,
+        constraint=NumericRange.closed(1, 2_147_483_647),
+        description="Maximum number of generated tokens, including reasoning tokens.",
+    )
+    PARALLEL_TOOL_CALLS: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "parallel_tool_calls",
+            bool,
+            description="Allow the model to request multiple tool calls in one turn.",
+        )
+    )
+    STRICT: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "strict", bool, False, description="Enable strict schemas for function tools."
+    )
+    REASONING_EFFORT: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "reasoning_effort",
+            str,
+            constraint=AllowedValues(get_args(_ReasoningEffort)),
+            description="Reasoning effort for models that support it.",
+        )
+    )
+
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_headers",
+            dict,
+            description="HTTP headers that override connection defaults.",
+        )
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_query",
+            dict,
+            description="URL query parameters that override matching connection defaults.",
+        )
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "timeout",
+            float,
+            constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
+            description="Override the connection timeout in seconds. Zero disables timeouts.",
+        )
+    )
+
+    OPTIONS = (
+        "model",
+        "temperature",
+        "max_completion_tokens",
+        "top_p",
+        "parallel_tool_calls",
+        "strict",
+        "reasoning_effort",
+        EXTRA_HEADERS.get_key(),
+        EXTRA_QUERY.get_key(),
+        TIMEOUT.get_key(),
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP options after applying additional_kwargs."""
+        super().__init__(arguments)
+        _validate_string_map("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_string_map("extra_query", self.get(self.EXTRA_QUERY))
+
+    @classmethod
+    @override
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate the HTTP options supplied for this call."""
+        overrides = super().parse_parameters(arguments)
+        _validate_string_map("extra_headers", overrides.get("extra_headers"))
+        _validate_string_map("extra_query", overrides.get("extra_query"))
+        return overrides
+
+
+@stable(since=V1_0_0)
+class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
+    """Initialization parameters for the OpenAI Chat Completions setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        DEFAULT_OPENAI_MODEL,
+        constraint=NonBlank(),
+        description="OpenAI model name.",
+    )
+    TOP_P: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "top_p",
+            float,
+            constraint=NumericRange.closed(0.0, 1.0),
+            description="Nucleus sampling probability. Omit to use the model default.",
+        )
+    )
+    STORE: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = ResourceOption(
+        "store", bool, False, description="Store the completion for later retrieval."
+    )
+
+    OPTIONS = (*OpenAICompatibleSetupConfiguration.OPTIONS, "store")
+
+
+class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
+    """Common request handling for OpenAI-compatible Chat Completions clients."""
+
+    _setup_configuration: ClassVar[type[OpenAICompatibleSetupConfiguration]]
+
+    extra_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAICompatibleSetupConfiguration.EXTRA_HEADERS.get_description(),
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAICompatibleSetupConfiguration.EXTRA_QUERY.get_description(),
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.TIMEOUT.get_description(),
+    )
+    temperature: float | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.TEMPERATURE.get_description(),
+    )
+    max_completion_tokens: int | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
+    )
+    top_p: float | None = None
+    parallel_tool_calls: bool | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.PARALLEL_TOOL_CALLS.get_description(),
+    )
+    strict: bool = Field(
+        default=OpenAICompatibleSetupConfiguration.STRICT.get_default_value(),
+        description=OpenAICompatibleSetupConfiguration.STRICT.get_description(),
+    )
+    reasoning_effort: _ReasoningEffort | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.REASONING_EFFORT.get_description(),
+    )
+
+
+class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
     """The settings for the OpenAI LLM.
 
     Attributes:
@@ -406,9 +686,8 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
     connection : str
         Name of the referenced connection. (Inherited from BaseChatModelSetup)
     model : str
-        The OpenAI model to use. Defaults to ``DEFAULT_OPENAI_MODEL`` when omitted via
-        ``__init__``. (Inherited from BaseChatModelSetup)
-    prompt : Optional[Union[Prompt, str]
+        The OpenAI model to use. Defaults to ``DEFAULT_OPENAI_MODEL``.
+    prompt : Optional[Union[Prompt, str]]
         Prompt template or string for the model. (Inherited from BaseChatModelSetup)
     tools : Optional[List[str]]
         List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
@@ -416,15 +695,23 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         The temperature to use during generation.
     max_completion_tokens : Optional[int]
         The maximum number of tokens to generate.
-    logprobs : Optional[bool]
-        Whether to return logprobs per token.
-    top_logprobs : int
-        The number of top token log probs to return.
+    top_p : Optional[float]
+        Nucleus sampling probability between 0 and 1.
+    parallel_tool_calls : Optional[bool]
+        Allow the model to request multiple tool calls in one turn.
+    store : bool
+        Store the completion for later retrieval. Defaults to False.
+    extra_headers : Optional[Dict[str, str]]
+        HTTP headers that override matching connection defaults.
+    extra_query : Optional[Dict[str, str]]
+        Additional URL query parameters.
+    timeout : Optional[float]
+        Override the connection timeout in seconds. Zero disables timeouts.
     additional_kwargs : Dict[str, Any]
-        Additional kwargs for the OpenAI API.
+        Additional request body fields for the OpenAI API.
     strict : bool
-        Whether to use strict mode for invoking tools/using schemas.
-    reasoning_effort : Optional[Literal["none", "low", "medium", "high"]]
+        Whether to enforce strict schemas for function tools.
+    reasoning_effort : Optional[str]
         The effort to use for reasoning models. Unset by default, with one
         exception: OpenAI documents some models as calling functions through Chat
         Completions only with ``reasoning_effort`` set to ``"none"`` (``gpt-6-luna``
@@ -436,60 +723,14 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         value is always sent as given.
     """
 
-    temperature: float | None = Field(
-        default=None,
-        description="The temperature to use during generation.",
-        ge=0.0,
-        le=2.0,
-    )
-    max_completion_tokens: int | None = Field(
-        description="The maximum number of tokens to generate.",
-        gt=0,
-    )
-    logprobs: bool | None = Field(
-        description="Whether to return logprobs per token.",
-        default=None,
-    )
-    top_logprobs: int = Field(
-        description="The number of top token log probs to return.",
-        default=0,
-        ge=0,
-        le=20,
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict, description="Additional kwargs for the OpenAI API."
-    )
-    strict: bool = Field(
-        default=False,
-        description="Whether to use strict mode for invoking tools/using schemas.",
-    )
-    reasoning_effort: _ReasoningEffort | None = Field(
-        default=None,
-        description="The effort to use for reasoning models.",
+    _setup_configuration: ClassVar[type[OpenAISetupConfiguration]] = (
+        OpenAISetupConfiguration
     )
 
-    def __init__(
-        self,
-        *,
-        model: str | None = DEFAULT_OPENAI_MODEL,
-        temperature: float | None = None,
-        max_completion_tokens: int | None = None,
-        additional_kwargs: Dict[str, Any] | None = None,
-        strict: bool = False,
-        reasoning_effort: _ReasoningEffort | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        additional_kwargs = additional_kwargs or {}
-        super().__init__(
-            model=DEFAULT_OPENAI_MODEL if model is None else model,
-            temperature=temperature,
-            max_completion_tokens=max_completion_tokens,
-            additional_kwargs=additional_kwargs,
-            strict=strict,
-            reasoning_effort=reasoning_effort,
-            **kwargs,
-        )
+    store: bool = Field(
+        default=OpenAISetupConfiguration.STORE.get_default_value(),
+        description=OpenAISetupConfiguration.STORE.get_description(),
+    )
 
     @override
     def chat(
@@ -501,40 +742,16 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         output_schema: OutputSchema | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        """Send a chat request, adding the default ``reasoning_effort`` described
-        on this class when the request needs it.
-
-        The default is chosen for each request from the model and the tools that
-        request carries, after the per-call ``model``, ``tools`` and keyword
-        arguments are applied.
-        """
+        """Apply overrides before choosing the model's tool-call reasoning default."""
         request_tools = self.tools if tools is None else tools
-        request = {**self.model_kwargs, **kwargs}
+        request_model = kwargs.get("model", self.model)
         if (
             request_tools
-            and "reasoning_effort" not in request
-            and request.get("model") in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+            and request_model in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+            and "reasoning_effort" not in kwargs
+            and self.reasoning_effort is None
         ):
             kwargs["reasoning_effort"] = "none"
         return super().chat(
             messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
         )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return chat model settings."""
-        base_kwargs = {"model": self.model}
-        if self.temperature is not None:
-            base_kwargs["temperature"] = self.temperature
-        if self.max_completion_tokens is not None:
-            base_kwargs["max_completion_tokens"] = self.max_completion_tokens
-        if self.logprobs is not None and self.logprobs is True:
-            base_kwargs["logprobs"] = self.logprobs
-            base_kwargs["top_logprobs"] = self.top_logprobs
-        if self.strict:
-            base_kwargs["strict"] = self.strict
-        if self.reasoning_effort is not None:
-            base_kwargs["reasoning_effort"] = self.reasoning_effort
-
-        all_kwargs = {**base_kwargs, **self.additional_kwargs}
-        return all_kwargs

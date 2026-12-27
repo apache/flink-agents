@@ -19,23 +19,24 @@ import asyncio
 import base64
 import builtins
 import json
-import multiprocessing
 import pickle
 import runpy
+import socket
 import time
 import warnings
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from typing import Any, AsyncIterator, ClassVar, Dict, Iterator, List
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlparse
 
 import anyio
 import httpx
 import pytest
+import uvicorn
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -49,6 +50,7 @@ from mcp.types import (
     GetPromptResult,
     ListPromptsResult,
     ListToolsResult,
+    PaginatedRequestParams,
     PromptArgument,
     PromptMessage,
     ResourceLink,
@@ -93,19 +95,34 @@ from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
 from flink_agents.runtime.resource_cache import ResourceCache
 
 
-def run_server() -> None:
-    runpy.run_path(f"{current_dir}/mcp_server.py")
+@pytest.fixture
+def mcp_endpoint() -> Iterator[str]:
+    """Keep the ephemeral port reserved from bind through server shutdown."""
+    # FastMCP's session manager can only run once. Create a fresh server per test.
+    mcp = runpy.run_path(str(Path(__file__).with_name("mcp_server.py")))["mcp"]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(mcp.streamable_http_app(), log_config=None)
+        )
+        thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() >= deadline:
+                    pytest.fail("MCP test server failed to start")
+                time.sleep(0.01)
+            yield f"http://127.0.0.1:{port}/mcp"
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+            assert not thread.is_alive()
 
 
-current_dir = Path(__file__).parent
-
-
-def test_mcp() -> None:
-    process = multiprocessing.Process(target=run_server)
-    process.start()
-    time.sleep(5)
-
-    mcp_server = MCPServer(endpoint="http://127.0.0.1:8000/mcp")
+def test_mcp(mcp_endpoint: str) -> None:
+    mcp_server = MCPServer(endpoint=mcp_endpoint)
     prompts = mcp_server.list_prompts()
     assert len(prompts) == 1
     prompt = prompts[0]
@@ -131,8 +148,6 @@ def test_mcp() -> None:
         ImageBlock.from_base64("image/png", "iVBORw0KGgo="),
         TextBlock(text="After the image."),
     )
-
-    process.kill()
 
 
 @pytest.mark.parametrize("method", ["format_messages", "format_string"])
@@ -164,6 +179,35 @@ def test_mcp_prompt_optional_arguments(
 
     get_prompt.assert_called_once_with("translate", arguments)
     assert result == (messages if method == "format_messages" else "Translated text")
+
+
+def test_list_prompts_accepts_a_prompt_without_arguments() -> None:
+    """The MCP schema lets a prompt omit ``arguments``; Java reads that as none."""
+
+    class Session:
+        def get_server_capabilities(self) -> ServerCapabilities:
+            return ServerCapabilities(prompts={})
+
+        async def list_prompts(self) -> ListPromptsResult:
+            return ListPromptsResult(prompts=[McpPromptSchema(name="greet")])
+
+    @asynccontextmanager
+    async def get_session(server: MCPServer) -> AsyncIterator[Session]:
+        yield Session()
+
+    server = MCPServer(endpoint="http://localhost:8000/mcp")
+    messages = [ChatMessage.of(MessageRole.USER, "Hello")]
+    with (
+        patch.object(MCPServer, "_get_session", get_session),
+        patch.object(MCPServer, "get_prompt", return_value=messages) as get_prompt,
+    ):
+        (prompt,) = server.list_prompts()
+        result = prompt.format_messages(variables={"undeclared": "ignored"})
+
+    assert prompt.name == "greet"
+    assert prompt.prompt_arguments == []
+    get_prompt.assert_called_once_with("greet", {})
+    assert result == messages
 
 
 @pytest.mark.parametrize("method", ["format_messages", "format_string"])
@@ -596,7 +640,7 @@ class _RecordingMCPHandler(BaseHTTPRequestHandler):
             {
                 "path": self.path,
                 "method": body.get("method"),
-                "headers": dict(self.headers.items()),
+                "headers": httpx.Headers(self.headers.items()),
             }
         )
         if self.path == "/old":
@@ -1039,6 +1083,79 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
     return httpx.HTTPStatusError(
         f"Server returned HTTP {status_code}", request=request, response=response
     )
+
+
+def test_list_tools_and_prompts_follow_cursors() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities(prompts={})
+    first = ListToolsResult(
+        tools=[McpToolSchema(name="first", inputSchema={})], nextCursor="tools/2"
+    )
+    last = ListToolsResult(tools=[McpToolSchema(name="last", inputSchema={})])
+    session.list_tools.side_effect = [first, last, first, last]
+    session.list_prompts.side_effect = [
+        ListPromptsResult(prompts=[], nextCursor="prompts/2"),
+        ListPromptsResult(prompts=[McpPromptSchema(name="greet", arguments=[])]),
+    ]
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with patch.object(MCPServer, "_get_session", return_value=nullcontext(session)):
+        assert [tool.name for tool in server.list_tools()] == ["first", "last"]
+        assert server.get_tool("last").name == "last"
+        assert [prompt.name for prompt in server.list_prompts()] == ["greet"]
+    tool_pages = [call(), call(params=PaginatedRequestParams(cursor="tools/2"))]
+    assert session.list_tools.await_args_list == tool_pages * 2
+    assert session.list_prompts.await_args_list == [
+        call(),
+        call(params=PaginatedRequestParams(cursor="prompts/2")),
+    ]
+
+
+def test_list_tools_restarts_after_a_transient_page_failure() -> None:
+    first = Mock(spec=ClientSession)
+    first.list_tools.side_effect = [
+        ListToolsResult(
+            tools=[McpToolSchema(name="stale", inputSchema={})], nextCursor="next"
+        ),
+        _http_status_error(503),
+    ]
+    second = Mock(spec=ClientSession)
+    second.list_tools.return_value = ListToolsResult(
+        tools=[McpToolSchema(name="fresh", inputSchema={})]
+    )
+    server = MCPServer(endpoint="https://example.com/mcp", max_retries=1)
+    with (
+        patch.object(
+            MCPServer,
+            "_get_session",
+            side_effect=[nullcontext(first), nullcontext(second)],
+        ),
+        patch("flink_agents.integrations.mcp.mcp.asyncio.sleep"),
+    ):
+        assert [tool.name for tool in server.list_tools()] == ["fresh"]
+    second.list_tools.assert_awaited_once_with()
+
+
+def test_list_prompts_rejects_a_cursor_cycle() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities(prompts={})
+    session.list_prompts.side_effect = [
+        ListPromptsResult(prompts=[], nextCursor=cursor) for cursor in ("a", "b", "a")
+    ]
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with (
+        patch.object(MCPServer, "_get_session", return_value=nullcontext(session)),
+        pytest.raises(RuntimeError, match="repeated pagination cursor"),
+    ):
+        server.list_prompts()
+
+
+def test_list_prompts_without_capability_skips_request() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities()
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with patch.object(MCPServer, "_get_session", return_value=nullcontext(session)):
+        assert server.list_prompts() == []
+    session.list_prompts.assert_not_awaited()
 
 
 def test_retry_succeeds_across_all_remote_operations() -> None:

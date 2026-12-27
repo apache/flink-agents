@@ -44,15 +44,14 @@ Mem0 Long-Term Memory uses the Python runtime with both the Java and Python APIs
 
 ## Configuration
 
-Mem0 Long-Term Memory is enabled by setting three configuration options:
+Set the chat model, embedding model, and vector store to enable Mem0 Long-Term Memory on the `RunnerContext`.
 
-| Key                                        | Type   | Description                      |
-|--------------------------------------------|--------|----------------------------------|
-| `long-term-memory.mem0.chat-model-setup`   | String | Resource name of the chat model  |
-| `long-term-memory.mem0.embedding-model-setup` | String | Resource name of the embedding model |
-| `long-term-memory.mem0.vector-store`       | String | Resource name of the vector store |
-
-When all three options are configured, the framework automatically creates a Mem0-based Long-Term Memory instance and attaches it to the `RunnerContext`.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `long-term-memory.mem0.chat-model-setup` | String | Required | Chat model resource name |
+| `long-term-memory.mem0.embedding-model-setup` | String | Required | Embedding model resource name |
+| `long-term-memory.mem0.vector-store` | String | Required | Vector store resource name |
+| `long-term-memory.mem0.collection` | String | `flink_agents_mem0_ltm` | Reserve this collection for memory. Mem0 deletes and recreates it on reset. |
 
 ### Configuration Example
 
@@ -64,7 +63,7 @@ When all three options are configured, the framework automatically creates a Mem
 from pyflink.datastream import StreamExecutionEnvironment
 
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
 
 env = StreamExecutionEnvironment.get_execution_environment()
@@ -72,7 +71,7 @@ agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 agents_config = agents_env.get_config()
 
 # Set job identifier (maps to Mem0 user_id)
-agents_config.set(AgentConfigOptions.JOB_IDENTIFIER, "my_job")
+agents_config.set(AgentExecutionOptions.JOB_IDENTIFIER, "my_job")
 
 # Configure Mem0 Long-Term Memory
 agents_config.set(
@@ -99,7 +98,7 @@ AgentsExecutionEnvironment agentsEnv =
 Configuration agentsConfig = agentsEnv.getConfig();
 
 // Set job identifier (maps to Mem0 user_id)
-agentsConfig.set(AgentConfigOptions.JOB_IDENTIFIER, "my_job");
+agentsConfig.set(AgentExecutionOptions.JOB_IDENTIFIER, "my_job");
 
 // Configure Mem0 Long-Term Memory
 agentsConfig.set(
@@ -504,7 +503,7 @@ from pyflink.datastream import StreamExecutionEnvironment
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import action
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.events.event import InputEvent, OutputEvent, Event
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
@@ -539,7 +538,7 @@ class PersonalizedAssistant(Agent):
 env = StreamExecutionEnvironment.get_execution_environment()
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 agents_config = agents_env.get_config()
-agents_config.set(AgentConfigOptions.JOB_IDENTIFIER, "personalized_assistant")
+agents_config.set(AgentExecutionOptions.JOB_IDENTIFIER, "personalized_assistant")
 agents_config.set(LongTermMemoryOptions.Mem0.CHAT_MODEL_SETUP, "my_chat_model")
 agents_config.set(LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "my_embedding_model")
 agents_config.set(LongTermMemoryOptions.Mem0.VECTOR_STORE, "my_vector_store")

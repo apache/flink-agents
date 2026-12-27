@@ -43,6 +43,7 @@ import org.mockito.MockedConstruction;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -177,17 +178,20 @@ class OllamaEmbeddingModelConnectionTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
+                setup.embed("third", Map.of("model", "456"));
             }
             List<String> models = new ArrayList<>();
-            for (OllamaEmbedRequest request : capturedRequests(clients, 4)) {
+            for (OllamaEmbedRequest request : capturedRequests(clients, 6)) {
                 models.add(request.getModel());
             }
             assertEquals(
                     List.of(
                             "nomic-embed-text",
                             "override-model",
+                            "456",
                             " custom-model ",
-                            "override-model"),
+                            "override-model",
+                            "456"),
                     models);
             verify(client, never()).pullModel(any());
         }
@@ -408,7 +412,7 @@ class OllamaEmbeddingModelConnectionTest {
     }
 
     @Test
-    @DisplayName("additional_kwargs entries override named model, truncate and keep_alive")
+    @DisplayName("additional_kwargs entries override named controls before validation")
     void testAdditionalKwargsOverrideReachRequest() throws Exception {
         try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
@@ -418,11 +422,11 @@ class OllamaEmbeddingModelConnectionTest {
                             connection,
                             Map.of(
                                     "model",
-                                    "named",
+                                    " ",
                                     "truncate",
-                                    true,
+                                    "invalid",
                                     "keep_alive",
-                                    "5m",
+                                    Double.POSITIVE_INFINITY,
                                     "additional_kwargs",
                                     Map.of(
                                             "model",
@@ -441,6 +445,50 @@ class OllamaEmbeddingModelConnectionTest {
             assertThat(request.getTruncate()).isEqualTo(Boolean.FALSE);
             assertThat(request.getKeepAlive()).isEqualTo("120s");
             assertThat(request.getOptions()).containsExactlyEntriesOf(Map.of("num_ctx", 512));
+        }
+    }
+
+    @Test
+    void testFlatOverridesAreConvertedAndIsolatedPerCall() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            OllamaEmbeddingModelSetup setup = openSetup(connection, Map.of("keep_alive", "5m"));
+            setup.embed("first", Map.of("truncate", "false", "num_ctx", 2048));
+            setup.embed("second", Collections.singletonMap("keep_alive", null));
+            setup.embed("third");
+
+            List<OllamaEmbedRequest> requests = capturedRequests(clients, 3);
+            assertThat(requests)
+                    .extracting(OllamaEmbedRequest::getTruncate)
+                    .containsExactly(false, true, true);
+            assertThat(requests)
+                    .extracting(OllamaEmbedRequest::getKeepAlive)
+                    .containsExactly("5m", null, "5m");
+            assertThat(requests)
+                    .extracting(OllamaEmbedRequest::getOptions)
+                    .containsExactly(Map.of("num_ctx", 2048), null, null);
+        }
+    }
+
+    @Test
+    void testDirectConnectionAllowsNullTruncateButNotStrings() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            Map<String, Object> parameters = new HashMap<>(Map.of("model", "m", "num_ctx", 2048));
+            parameters.put("truncate", null);
+            connection.embed("first", parameters);
+
+            assertThatThrownBy(
+                            () ->
+                                    connection.embed(
+                                            "second", Map.of("model", "m", "truncate", "false")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("truncate");
+            OllamaEmbedRequest request = capturedRequests(clients, 1).get(0);
+            assertThat(request.getTruncate()).isNull();
+            assertThat(request.getOptions()).containsExactlyEntriesOf(Map.of("num_ctx", 2048));
         }
     }
 
@@ -501,6 +549,9 @@ class OllamaEmbeddingModelConnectionTest {
                     new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             OllamaEmbeddingModelSetup setup = openSetup(connection, Map.of());
             assertThatThrownBy(() -> setup.embed("one", Map.of(key, value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(key + ":");
+            assertThatThrownBy(() -> connection.embed("one", Map.of("model", "m", key, value)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageStartingWith(key + ":");
             verify(clients.constructed().get(0), never()).embed(any());

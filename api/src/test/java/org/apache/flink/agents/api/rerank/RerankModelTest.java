@@ -23,10 +23,16 @@ import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.api.common.ExecutionConfig;
+import org.apache.flink.api.java.typeutils.runtime.kryo.KryoSerializer;
+import org.apache.flink.core.memory.DataInputDeserializer;
+import org.apache.flink.core.memory.DataOutputSerializer;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -72,6 +78,64 @@ class RerankModelTest {
         assertThatThrownBy(() -> new RerankResult(null, Map.of(), null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("results");
+    }
+
+    @Test
+    void emptyResultsAndUsageSurviveKryoRoundTrip() throws Exception {
+        for (RerankResult original :
+                List.of(
+                        new RerankResult(List.of(), null, null),
+                        new RerankResult(List.of(), Map.of(), "empty"))) {
+            RerankResult restored = kryoRoundTrip(original);
+            assertThat(restored.getResults()).isEmpty();
+            assertThat(restored.getUsage()).isEmpty();
+            assertThat(restored).isEqualTo(original).hasSameHashCodeAs(original);
+            assertThatThrownBy(() -> restored.getResults().add(new RerankHit(0, 1.0, null)))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(() -> restored.getUsage().put("extra", 1))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+    }
+
+    @Test
+    void populatedResultSurvivesKryoRoundTrip() throws Exception {
+        RerankHit withDoc = new RerankHit(0, 0.92, TextBlock.of("candidate"));
+        RerankHit withoutDoc = new RerankHit(1, 0.45, null);
+        List<RerankHit> hits = new ArrayList<>(List.of(withDoc, withoutDoc));
+        Map<String, Object> usage = new LinkedHashMap<>();
+        usage.put("tokens", 42);
+        usage.put("cached_tokens", null);
+        RerankResult original = new RerankResult(hits, usage, "req-1");
+        hits.clear();
+        usage.clear();
+
+        RerankResult restored = kryoRoundTrip(original);
+        assertThat(restored).isEqualTo(original).hasSameHashCodeAs(original);
+        assertThat(restored.getResults()).containsExactly(withDoc, withoutDoc);
+        assertThat(restored.getUsage())
+                .containsEntry("tokens", 42)
+                .containsEntry("cached_tokens", null);
+        assertThat(restored.getUsage().keySet()).containsExactly("tokens", "cached_tokens");
+        assertThat(restored.getRequestId()).isEqualTo("req-1");
+        assertThatThrownBy(() -> restored.getResults().add(withDoc))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> restored.getUsage().put("extra", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void rejectsNullHit() {
+        assertThatThrownBy(() -> new RerankResult(Collections.singletonList(null), Map.of(), null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    private static RerankResult kryoRoundTrip(RerankResult result) throws Exception {
+        KryoSerializer<RerankResult> serializer =
+                new KryoSerializer<>(
+                        RerankResult.class, new ExecutionConfig().getSerializerConfig());
+        DataOutputSerializer output = new DataOutputSerializer(128);
+        serializer.serialize(result, output);
+        return serializer.deserialize(new DataInputDeserializer(output.getCopyOfBuffer()));
     }
 
     @Test

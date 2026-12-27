@@ -21,11 +21,12 @@ package org.apache.flink.agents.api.vectorstores;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.TestResourceContexts;
-import org.junit.jupiter.api.BeforeEach;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -45,37 +47,63 @@ import static org.mockito.Mockito.withSettings;
 /** Tests automatic embedding and per-call options in the vector store base class. */
 class BaseVectorStoreTest {
     private final BaseEmbeddingModelSetup model = mock(BaseEmbeddingModelSetup.class);
-    private BaseVectorStore store;
+    private final ResourceContext context = mock(ResourceContext.class);
 
-    @BeforeEach
-    void openStore() throws Exception {
-        store =
-                mock(
-                        BaseVectorStore.class,
-                        withSettings()
-                                .useConstructor(
-                                        new ResourceDescriptor(
-                                                "test", Map.of("embedding_model", "model")),
-                                        TestResourceContexts.fromGetResource((name, type) -> model))
-                                .defaultAnswer(CALLS_REAL_METHODS));
+    private BaseVectorStore newStore(Map<String, Object> arguments) {
+        return mock(
+                BaseVectorStore.class,
+                withSettings()
+                        .useConstructor(new ResourceDescriptor("test", arguments), context)
+                        .defaultAnswer(CALLS_REAL_METHODS));
+    }
+
+    private BaseVectorStore openStore() throws Exception {
+        when(context.getResource("model", ResourceType.EMBEDDING_MODEL)).thenReturn(model);
+        var store = newStore(Map.of("embedding_model", "model"));
         store.open();
+        return store;
+    }
+
+    @Test
+    void descriptorDefersModelLookupUntilOpen() throws Exception {
+        var missing = new IllegalArgumentException("Missing model");
+        when(context.getResource("missing", ResourceType.EMBEDDING_MODEL)).thenThrow(missing);
+        var store = newStore(Map.of("embedding_model", "missing", "collection", "docs"));
+
+        verifyNoInteractions(context);
+        assertThatThrownBy(store::open).isSameAs(missing);
+    }
+
+    @Test
+    void textQueryWithoutModelExplainsVectorSearch() throws Exception {
+        var store = newStore(Collections.singletonMap("embedding_model", null));
+        store.open();
+        verifyNoInteractions(context);
+        assertThatThrownBy(() -> store.query(new VectorStoreQuery("text", 1)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("embedding_model")
+                .hasMessageContaining("queryEmbedding()");
     }
 
     @Test
     void writesApplyOverridesToACopyOfImmutableDefaults() throws Exception {
+        var store = newStore(Map.of());
+        store.open();
         when(store.getStoreKwargs()).thenReturn(Map.of("index", "docs", "refresh", false));
         List<Document> documents = List.of(new Document("first", Map.of(), "1", new float[] {1}));
 
         store.add(documents, null, Map.of("refresh", true));
         store.update(documents, null, Map.of("refresh", true));
 
+        verifyNoInteractions(context);
         Map<String, Object> expected = Map.of("index", "docs", "refresh", true);
         verify(store).addEmbedding(documents, null, expected);
         verify(store).updateEmbedding(documents, null, expected);
     }
 
     @Test
-    void queryOverridesDoNotLeakIntoTheNextQuery() {
+    void queryOverridesDoNotLeakIntoTheNextQuery() throws Exception {
+        var store = openStore();
         Map<String, Object> defaults = new HashMap<>(Map.of("metric", "L2"));
         when(store.getStoreKwargs()).thenReturn(defaults);
         float[] vector = {1};
@@ -92,6 +120,7 @@ class BaseVectorStoreTest {
 
     @Test
     void addEmbedsOnlyMissingVectorsInOrder() throws Exception {
+        var store = openStore();
         float[] existing = {2};
         List<Document> documents =
                 List.of(
@@ -116,6 +145,7 @@ class BaseVectorStoreTest {
 
     @Test
     void updateEmbedsEvenASingleMissingVectorAsABatch() throws Exception {
+        var store = openStore();
         Document doc = new Document("updated", Map.of(), "1");
         List<TextBlock> texts = List.of(new TextBlock("updated"));
         when(model.embed(texts)).thenReturn(new EmbeddingResult<>(List.of(new float[] {4}), null));
@@ -129,6 +159,7 @@ class BaseVectorStoreTest {
 
     @Test
     void rejectsWrongVectorCountBeforeModifyingOrWritingDocuments() throws Exception {
+        var store = openStore();
         List<Document> documents =
                 List.of(
                         new Document("first", Map.of(), "1"),

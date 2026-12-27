@@ -50,7 +50,7 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.api.chat_result import ChatResult
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import TraceLogOptions
 from flink_agents.api.decorators import action, chat_model_setup
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
@@ -176,7 +176,7 @@ def test_cross_language_media_sanitized_in_trace_log(tmp_path: Path) -> None:
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
     agents_env.get_config().set_str("trace-log.base-dir", str(trace_log_dir))
     agents_env.get_config().set(
-        AgentConfigOptions.TRACE_LOG_TARGETS,
+        TraceLogOptions.TARGETS,
         [TraceLogTarget.events(TraceLogLevel.VERBOSE)],
     )
 

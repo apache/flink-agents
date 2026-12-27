@@ -18,7 +18,10 @@
 import re
 from typing import Dict
 
+from flink_agents.api.stability import internal
 
+
+@internal
 class SafeFormatter:
     """Safe string formatter that does not raise KeyError if key is missing."""
 
@@ -35,6 +38,7 @@ class SafeFormatter:
         return str(self.kwargs.get(key, match.group(0)))
 
 
+@internal
 def format_string(_template: str, **kwargs: str) -> str:
     """Format a string with kwargs."""
     formatter = SafeFormatter(kwargs=kwargs)

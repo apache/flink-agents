@@ -19,9 +19,11 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 
@@ -30,6 +32,7 @@ import java.io.IOException;
  * {@link ActionSpec}.
  */
 @JsonDeserialize(using = AgentActionRef.Deserializer.class)
+@Internal
 public final class AgentActionRef {
     private final String reference;
     private final ActionSpec spec;
@@ -63,7 +66,7 @@ public final class AgentActionRef {
         @Override
         public AgentActionRef deserialize(JsonParser p, DeserializationContext ctxt)
                 throws IOException {
-            if (p.currentToken().isScalarValue()) {
+            if (p.hasToken(JsonToken.VALUE_STRING)) {
                 return AgentActionRef.of(p.getValueAsString());
             }
             ActionSpec spec = ctxt.readValue(p, ActionSpec.class);

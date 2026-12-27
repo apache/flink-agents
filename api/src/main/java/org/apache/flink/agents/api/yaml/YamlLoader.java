@@ -19,13 +19,16 @@
 package org.apache.flink.agents.api.yaml;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -38,6 +41,8 @@ import org.apache.flink.agents.api.yaml.spec.ActionSpec;
 import org.apache.flink.agents.api.yaml.spec.AgentActionRef;
 import org.apache.flink.agents.api.yaml.spec.AgentSpec;
 import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
+import org.apache.flink.agents.api.yaml.spec.HookBindingSpec;
+import org.apache.flink.agents.api.yaml.spec.HookSpec;
 import org.apache.flink.agents.api.yaml.spec.InternalSubagentSpec;
 import org.apache.flink.agents.api.yaml.spec.PackageSkillSpec;
 import org.apache.flink.agents.api.yaml.spec.PromptSpec;
@@ -46,6 +51,7 @@ import org.apache.flink.agents.api.yaml.spec.SubagentSpec;
 import org.apache.flink.agents.api.yaml.spec.ToolSpec;
 import org.apache.flink.agents.api.yaml.spec.UrlSkillSpec;
 import org.apache.flink.agents.api.yaml.spec.YamlAgentsDocument;
+import org.apache.flink.agents.api.yaml.spec.YamlMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -57,14 +63,16 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** YAML loader entry points and helpers. */
+@Internal
 public final class YamlLoader {
 
     private YamlLoader() {}
 
-    private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper YAML_MAPPER = YamlMapper.create();
 
     /** Default Java parameter types for an action method: (Event, RunnerContext). */
     private static final List<String> JAVA_ACTION_PARAMETER_TYPES =
@@ -125,7 +133,7 @@ public final class YamlLoader {
         Map<String, Object> extras = new LinkedHashMap<>(spec.getExtras());
 
         if (language == Language.PYTHON) {
-            if (!java.util.Set.of(
+            if (!Set.of(
                             ResourceType.CHAT_MODEL,
                             ResourceType.CHAT_MODEL_CONNECTION,
                             ResourceType.DECISION_MODEL,
@@ -150,6 +158,15 @@ public final class YamlLoader {
         }
         String javaFqn = Aliases.resolveClazz(spec.getClazz(), resourceType, Language.JAVA);
         return new ResourceDescriptor(javaFqn, extras);
+    }
+
+    private static Hook buildHook(HookSpec hook) {
+        return new Hook(
+                resolveFunction(
+                        hook.getName(),
+                        hook.getFunction(),
+                        hook.getType(),
+                        hook.getParameterTypes()));
     }
 
     /** Build a {@link FunctionTool} from a parsed {@link ToolSpec}. */
@@ -390,6 +407,13 @@ public final class YamlLoader {
                 sharedResources, ResourceType.MODEL_ROUTER, doc.getModelRouters(), path);
         addSharedDescriptors(sharedResources, ResourceType.AGENT, doc.getSubagents(), path);
 
+        for (HookSpec hook : doc.getHooks()) {
+            if (sharedResources.get(ResourceType.HOOK).put(hook.getName(), buildHook(hook))
+                    != null) {
+                throw new IllegalArgumentException(
+                        "Duplicate shared hook name '" + hook.getName() + "' in " + path);
+            }
+        }
         for (ToolSpec t : doc.getTools()) {
             if (sharedResources.get(ResourceType.TOOL).put(t.getName(), buildTool(t)) != null) {
                 throw new IllegalArgumentException(
@@ -513,6 +537,9 @@ public final class YamlLoader {
         addAgentDescriptors(
                 agent, ResourceType.CHAT_MODEL_CONNECTION, spec.getChatModelConnections());
         addAgentDescriptors(agent, ResourceType.CHAT_MODEL, spec.getChatModelSetups());
+        for (HookSpec hook : spec.getHooks()) {
+            agent.addResource(hook.getName(), ResourceType.HOOK, buildHook(hook));
+        }
         addAgentDescriptors(
                 agent, ResourceType.DECISION_MODEL_CONNECTION, spec.getDecisionModelConnections());
         addAgentDescriptors(agent, ResourceType.DECISION_MODEL, spec.getDecisionModelSetups());
@@ -531,8 +558,14 @@ public final class YamlLoader {
         addAgentDescriptors(agent, ResourceType.MCP_SERVER, spec.getMcpServers());
         addAgentDescriptors(agent, ResourceType.MODEL_ROUTER, spec.getModelRouters());
 
-        for (ToolSpec t : spec.getTools()) {
-            agent.addResource(t.getName(), ResourceType.TOOL, buildTool(t));
+        for (ToolSpec tool : spec.getTools()) {
+            agent.addResource(tool.getName(), ResourceType.TOOL, buildTool(tool));
+            HookTarget target = HookTarget.tools(List.of(tool.getName()));
+            agent.addHooks(target, ToolHookPoint.PRE_CALL, tool.getPreHooks());
+            agent.addHooks(target, ToolHookPoint.POST_CALL, tool.getPostHooks());
+        }
+        for (HookBindingSpec binding : spec.getHookBindings()) {
+            agent.addHookBinding(binding.toHookBinding());
         }
         for (PromptSpec p : spec.getPrompts()) {
             agent.addResource(p.getName(), ResourceType.PROMPT, buildPrompt(p));

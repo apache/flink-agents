@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.resource.Resource;
@@ -38,6 +41,7 @@ import java.util.Map;
  * key, connection timeout, and authentication information. Model selection and defaults belong to
  * the setup, which supplies the model with each request.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseChatModelConnection extends Resource {
 
     public BaseChatModelConnection(ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -78,6 +82,7 @@ public abstract class BaseChatModelConnection extends Resource {
      * @param modelParams the parameters the request would be built from, may be null
      * @return the connection's support for applying {@code outputSchema} natively
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
             @Nullable Object outputSchema,
             @Nullable List<Tool> tools,
@@ -143,6 +148,7 @@ public abstract class BaseChatModelConnection extends Resource {
      * @throws UnsupportedOperationException if {@code outputSchema} is non-null and this connection
      *     has no native structured-output translation
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatResult chat(
             List<ChatMessage> messages,
             List<Tool> tools,

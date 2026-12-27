@@ -31,6 +31,7 @@ from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.watsonx.watsonx_chat_model import (
     DEFAULT_MODEL,
     WatsonxChatModelConnection,
+    WatsonxChatModelSetup,
 )
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -124,9 +125,15 @@ def _sent_params(
 ) -> Dict[str, Any]:
     """The params dict one chat call hands to the provider."""
     connection, provider_model = _mocked_connection(monkeypatch)
-    kwargs.setdefault("model", test_model)
-    connection.chat(
-        [ChatMessage.of(role=MessageRole.USER, content="Hello!")],
+    setup = WatsonxChatModelSetup(
+        connection="conn",
+        model=test_model,
+        additional_kwargs=kwargs.pop("additional_kwargs", {}),
+    )
+    setup._resolved_connection = connection
+    setup.chat(
+        [ChatMessage.user("Hello!")],
+        tools=[],
         output_schema=output_schema,
         **kwargs,
     )
@@ -449,17 +456,6 @@ def test_query_ignores_a_caller_response_format() -> None:
         )
         is NativeStructuredOutputSupport.NATIVE_RECOMMENDED
     )
-    assert (
-        conn.supports_native_structured_output(
-            schema,
-            [],
-            {
-                "model": DEFAULT_MODEL,
-                "additional_kwargs": {"response_format": CALLER_FORMAT},
-            },
-        )
-        is NativeStructuredOutputSupport.NATIVE_RECOMMENDED
-    )
 
 
 def test_feasibility_is_asked_with_the_unstripped_kwargs(
@@ -468,10 +464,8 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs(
     """Feasibility sees the parameters as they arrived, not a copy ``chat`` stripped.
 
     ``chat`` removes ``model``, ``extract_reasoning``, ``tool_choice``,
-    ``tool_choice_option`` and ``additional_kwargs`` from its own mapping before the
-    native branch runs. Asked with that copy, an override reading any of them would
-    answer about a request other than the one being built. No term of today's answer
-    reads them, so this pins the shape rather than a live defect.
+    and ``tool_choice_option`` from its own mapping before the native branch runs.
+    The feasibility check must still see those original values.
     """
     asked: List[Mapping[str, Any] | None] = []
 
@@ -504,7 +498,7 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs(
         [ChatMessage.of(role=MessageRole.USER, content="Hello!")],
         model=DEFAULT_MODEL,
         extract_reasoning=True,
-        additional_kwargs={"user": "someone"},
+        user="someone",
         output_schema=OutputSchema(output_schema=Report),
     )
 
@@ -512,4 +506,4 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs(
     assert asked[0] is not None
     assert asked[0]["model"] == DEFAULT_MODEL
     assert asked[0]["extract_reasoning"] is True
-    assert asked[0]["additional_kwargs"] == {"user": "someone"}
+    assert asked[0]["user"] == "someone"

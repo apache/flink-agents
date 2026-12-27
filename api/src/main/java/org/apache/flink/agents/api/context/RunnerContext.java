@@ -18,6 +18,7 @@
 package org.apache.flink.agents.api.context;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
@@ -54,7 +55,11 @@ public interface RunnerContext {
      * <p>Create a new Event for each send. Do not reuse or modify it, its attributes, or its
      * attachment values after sending.
      *
+     * <p>An {@link InputEvent} cannot be sent, because the framework creates one for each input
+     * record. To trigger another Action in the current run, send a custom Event.
+     *
      * @param event the event to be sent
+     * @throws IllegalArgumentException if the event is an {@link InputEvent}
      */
     void sendEvent(Event event);
 

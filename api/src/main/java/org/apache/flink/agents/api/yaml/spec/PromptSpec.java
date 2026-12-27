@@ -21,11 +21,15 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.List;
 
 /** Declarative prompt: either a single text template or a list of role-tagged messages. */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class PromptSpec {
     private final String name;
     private final String text;
@@ -35,7 +39,8 @@ public final class PromptSpec {
     public PromptSpec(
             @JsonProperty(value = "name", required = true) String name,
             @JsonProperty("text") String text,
-            @JsonProperty("messages") List<PromptMessage> messages) {
+            @JsonProperty("messages") @JsonSetter(nulls = Nulls.SET, contentNulls = Nulls.FAIL)
+                    List<PromptMessage> messages) {
         this.name = name;
         this.text = text;
         this.messages = messages;

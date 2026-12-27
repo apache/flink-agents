@@ -31,11 +31,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -404,9 +404,9 @@ class KafkaActionStateCleanupCoordinatorTest {
     @ValueSource(ints = {-1, 0, 32768, 65537})
     void testRejectsInvalidReplicationFactorBeforeCreatingKafkaClients(int replicationFactor) {
         AgentConfiguration configuration = new AgentConfiguration();
-        configuration.set(KAFKA_ACTION_STATE_TOPIC, "action-state");
-        configuration.set(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, "action-state-control");
-        configuration.set(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR, replicationFactor);
+        configuration.set(KAFKA_TOPIC, "action-state");
+        configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, "action-state-control");
+        configuration.set(KAFKA_REPLICATION_FACTOR, replicationFactor);
         // Fail immediately if validation reaches client setup instead of rejecting the factor.
         configuration.set(KAFKA_BOOTSTRAP_SERVERS, "");
 
@@ -497,9 +497,9 @@ class KafkaActionStateCleanupCoordinatorTest {
     @Test
     void testRejectsTombstonesWithCheckpointAlignedCleanupBeforeConnecting() {
         AgentConfiguration configuration = new AgentConfiguration();
-        configuration.set(KAFKA_ACTION_STATE_TOPIC, "action-state");
-        configuration.set(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, "action-state-control");
-        configuration.set(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED, true);
+        configuration.set(KAFKA_TOPIC, "action-state");
+        configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, "action-state-control");
+        configuration.set(KAFKA_TOMBSTONE_ENABLED, true);
 
         assertThatThrownBy(() -> KafkaActionStateCleanupCoordinator.create(configuration))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -509,8 +509,8 @@ class KafkaActionStateCleanupCoordinatorTest {
     @Test
     void testRejectsSharedDataAndControlTopicBeforeConnecting() {
         AgentConfiguration configuration = new AgentConfiguration();
-        configuration.set(KAFKA_ACTION_STATE_TOPIC, "action-state");
-        configuration.set(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, "action-state");
+        configuration.set(KAFKA_TOPIC, "action-state");
+        configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, "action-state");
 
         assertThatThrownBy(() -> KafkaActionStateCleanupCoordinator.create(configuration))
                 .isInstanceOf(IllegalArgumentException.class)

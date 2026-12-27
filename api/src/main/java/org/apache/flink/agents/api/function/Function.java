@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.function;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /**
  * Pure-data marker for user-defined function descriptors carried on the api layer.
  *
@@ -25,4 +28,5 @@ package org.apache.flink.agents.api.function;
  * org.apache.flink.agents.plan.Function} and friends) own execution; the conversion from api → plan
  * happens during {@code AgentPlan} construction.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface Function {}

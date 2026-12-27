@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -37,6 +38,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class AgentPlanJsonDeserializer extends StdDeserializer<AgentPlan> {
@@ -114,6 +116,10 @@ public class AgentPlanJsonDeserializer extends StdDeserializer<AgentPlan> {
         }
         AgentConfiguration config = new AgentConfiguration(configData);
 
-        return new AgentPlan(actions, resourceProviders, config, agentName);
+        List<HookBinding> bindings =
+                node.has("hook_bindings")
+                        ? List.of(codec.treeToValue(node.get("hook_bindings"), HookBinding[].class))
+                        : List.of();
+        return new AgentPlan(actions, resourceProviders, config, agentName, bindings);
     }
 }

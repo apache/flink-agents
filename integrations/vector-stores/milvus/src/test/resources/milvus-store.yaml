@@ -1,0 +1,19 @@
+name: docs
+type: java
+clazz: milvus
+embedding_model: model
+uri: https://example.com:443/catalog
+token: test-token
+collection: articles
+id_field: uid
+content_field: body
+metadata_field: attrs
+vector_field: vec
+dims: "5"
+index_type: ivf_flat
+metric_type: ip
+index_params: {nlist: 16}
+search_params: {nprobe: 4}
+metadata_index_cast_types: {source: VARCHAR, rank: double}
+num_shards: "3"
+consistency_level: strong

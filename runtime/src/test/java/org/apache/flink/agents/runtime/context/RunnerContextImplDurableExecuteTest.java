@@ -18,8 +18,11 @@
 
 package org.apache.flink.agents.runtime.context;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
@@ -33,9 +36,12 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -68,6 +74,26 @@ class RunnerContextImplDurableExecuteTest {
     }
 
     @Test
+    void rejectsOffMailboxCallLookupWithoutDurableContext() {
+        IllegalStateException offMailbox = new IllegalStateException("Not on the mailbox thread");
+        RunnerContextImpl context =
+                new RunnerContextImpl(
+                        null,
+                        () -> {
+                            throw offMailbox;
+                        },
+                        new AgentPlan(Map.of()),
+                        null,
+                        "test-job",
+                        null,
+                        false);
+
+        assertSame(
+                offMailbox,
+                assertThrows(IllegalStateException.class, context::getCurrentCallResultFields));
+    }
+
+    @Test
     void testDurableExecuteLegacyCall() throws Exception {
         RunnerContextImpl context = createContext(new ActionState(null));
         TestDurableCallable<String> callable =
@@ -84,6 +110,31 @@ class RunnerContextImplDurableExecuteTest {
                 context.getDurableExecutionContext().getActionState().getCallResults().get(0);
         assertTrue(persisted.isSuccess());
         assertSame(context.getDurableExecutionContext().getActionState(), lastPersistedState);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replaysVectorStoreQueryResult(boolean asyncReplay) throws Exception {
+        List<Document> documents =
+                List.of(
+                        new Document("first", Map.of("page", 1), "a", new float[] {1, 2}, 0.8f),
+                        new Document("second", Map.of(), "b"));
+        TestDurableCallable<VectorStoreQueryResult> query =
+                new TestDurableCallable<>(
+                        "rag-async",
+                        VectorStoreQueryResult.class,
+                        () -> new VectorStoreQueryResult(documents));
+        RunnerContextImpl context = createContext(new ActionState(null));
+        context.durableExecute(query);
+
+        RunnerContextImpl replay = createContext(restoreLastPersistedState());
+        VectorStoreQueryResult result =
+                asyncReplay
+                        ? replay.durableExecuteAsync(query).await()
+                        : replay.durableExecute(query);
+
+        assertEquals(documents, result.getDocuments());
+        assertEquals(1, query.getCallCount());
     }
 
     @Test
@@ -240,6 +291,29 @@ class RunnerContextImplDurableExecuteTest {
         CallResult pending =
                 context.getDurableExecutionContext().getActionState().getCallResults().get(0);
         assertTrue(pending.isPending(), "interrupted pending slot should remain unfinalized");
+    }
+
+    @Test
+    void interruptionDuringResultSerializationLeavesTheCallPending() {
+        class InterruptedResult {
+            public String getValue() throws InterruptedException {
+                throw new InterruptedException();
+            }
+        }
+        ActionState state = new ActionState(null);
+        RunnerContextImpl context = createContext(state);
+        var call =
+                new TestReconcilableCallable<>(
+                        "call",
+                        InterruptedResult.class,
+                        InterruptedResult::new,
+                        () -> fail("a new call must not reconcile"));
+
+        JsonProcessingException failure =
+                assertThrows(JsonProcessingException.class, () -> context.durableExecute(call));
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        assertTrue(Thread.interrupted());
+        assertTrue(state.getCallResult(0).isPending());
     }
 
     @Test
@@ -662,7 +736,8 @@ class RunnerContextImplDurableExecuteTest {
                         null,
                         "test-job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         ActionStatePersister persister =
                 (key, sequenceNumber, action, event, state) -> {
                     persistCallCount.incrementAndGet();

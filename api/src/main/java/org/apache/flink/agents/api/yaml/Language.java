@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.yaml;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import org.apache.flink.agents.api.annotation.Internal;
 
 /**
  * Implementation language of a YAML-declared resource, action, or tool.
@@ -27,6 +28,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * <p>The JSON/YAML wire form is the lowercase string ({@code "python"} or {@code "java"}); the
  * loader supplies the host-default when the field is omitted.
  */
+@Internal
 public enum Language {
     PYTHON("python"),
     JAVA("java");

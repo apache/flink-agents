@@ -21,16 +21,20 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Collections;
 import java.util.List;
 
 /** One agent inside a YAML file's {@code agents:} list. */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class AgentSpec {
     private final String name;
     private final String description;
     private final List<PromptSpec> prompts;
+    private final List<HookSpec> hooks;
+    private final List<HookBindingSpec> hookBindings;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<AgentActionRef> actions;
@@ -54,6 +58,8 @@ public final class AgentSpec {
             @JsonProperty(value = "name", required = true) String name,
             @JsonProperty("description") String description,
             @JsonProperty("prompts") List<PromptSpec> prompts,
+            @JsonProperty("hooks") List<HookSpec> hooks,
+            @JsonProperty("hook_bindings") List<HookBindingSpec> hookBindings,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<AgentActionRef> actions,
@@ -76,6 +82,8 @@ public final class AgentSpec {
         this.name = name;
         this.description = description;
         this.prompts = orEmpty(prompts);
+        this.hooks = orEmpty(hooks);
+        this.hookBindings = List.copyOf(orEmpty(hookBindings));
         this.tools = orEmpty(tools);
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
@@ -109,6 +117,14 @@ public final class AgentSpec {
 
     public List<PromptSpec> getPrompts() {
         return prompts;
+    }
+
+    public List<HookSpec> getHooks() {
+        return hooks;
+    }
+
+    public List<HookBindingSpec> getHookBindings() {
+        return hookBindings;
     }
 
     public List<ToolSpec> getTools() {

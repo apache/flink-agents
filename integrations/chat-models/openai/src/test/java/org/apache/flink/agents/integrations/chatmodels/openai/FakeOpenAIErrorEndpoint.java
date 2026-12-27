@@ -18,12 +18,12 @@
 
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
+import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A loopback HTTP endpoint that answers every request with the provider error envelope OpenAI
@@ -45,24 +45,27 @@ final class FakeOpenAIErrorEndpoint implements AutoCloseable {
                     + "\"}}";
 
     private final HttpServer server;
-    private final AtomicReference<String> requestBody;
+    private volatile String requestBody;
+    private volatile Headers headers;
+    private volatile String query;
 
-    private FakeOpenAIErrorEndpoint(HttpServer server, AtomicReference<String> requestBody) {
+    private FakeOpenAIErrorEndpoint(HttpServer server) {
         this.server = server;
-        this.requestBody = requestBody;
     }
 
     static FakeOpenAIErrorEndpoint rejectingWith400() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         byte[] body = ERROR_BODY.getBytes(StandardCharsets.UTF_8);
-        AtomicReference<String> requestBody = new AtomicReference<>();
+        FakeOpenAIErrorEndpoint endpoint = new FakeOpenAIErrorEndpoint(server);
         server.createContext(
                 "/",
                 exchange -> {
-                    requestBody.set(
+                    endpoint.headers = exchange.getRequestHeaders();
+                    endpoint.query = exchange.getRequestURI().getQuery();
+                    endpoint.requestBody =
                             new String(
                                     exchange.getRequestBody().readAllBytes(),
-                                    StandardCharsets.UTF_8));
+                                    StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().add("Content-Type", "application/json");
                     exchange.sendResponseHeaders(400, body.length);
                     exchange.getResponseBody().write(body);
@@ -70,11 +73,19 @@ final class FakeOpenAIErrorEndpoint implements AutoCloseable {
                 });
         server.setExecutor(null);
         server.start();
-        return new FakeOpenAIErrorEndpoint(server, requestBody);
+        return endpoint;
     }
 
     String requestBody() {
-        return requestBody.get();
+        return requestBody;
+    }
+
+    Headers headers() {
+        return headers;
+    }
+
+    String query() {
+        return query;
     }
 
     String baseUrl() {

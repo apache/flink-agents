@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -93,6 +94,7 @@ class YamlLoaderBuildAgentsTest {
     void toolsAndPrompts() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_tools_and_prompts.yaml"));
         Agent agent = out.getAgents().get("tool_agent");
+        assertThat(agent.getHookBindings()).isEmpty();
 
         FunctionTool tool =
                 (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("notify");
@@ -100,6 +102,22 @@ class YamlLoaderBuildAgentsTest {
 
         Prompt p1 = (Prompt) agent.getResources().get(ResourceType.PROMPT).get("text_prompt");
         assertThat(p1.formatString(Map.of("name", "x"))).isEqualTo("hello x");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pre_hooks", "post_hooks"})
+    void rejectsBlankToolHookName(String field, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("blank_hook.yaml");
+        Files.writeString(
+                file,
+                "agents:\n  - name: a\n    tools:\n      - name: search\n"
+                        + "        function: pkg:search\n        "
+                        + field
+                        + ": [' ']\n");
+
+        assertThatThrownBy(() -> YamlLoader.buildAgents(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'hooks' must be a non-blank string");
     }
 
     @Test
@@ -180,6 +198,50 @@ class YamlLoaderBuildAgentsTest {
         assertThat(javaVideo).isNotInstanceOf(PythonResourceDescriptor.class);
         assertThat(javaVideo.getLanguage()).isEqualTo("java");
         assertThat(javaVideo.getClazz()).isEqualTo("com.example.CustomVideoSetup");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"python", "java"})
+    void descriptorReadsDatesAndBase60IntegersAsStrings(String language, @TempDir Path tmp)
+            throws Exception {
+        Path file = tmp.resolve("scalars.yaml");
+        Files.writeString(
+                file,
+                "chat_model_connections:\n"
+                        + "  - name: custom\n"
+                        + "    clazz: example.Custom\n"
+                        + "    type: "
+                        + language
+                        + "\n"
+                        + "    api_version: 2024-02-01\n"
+                        + "    released: 2024-02-01T10:00:00Z\n"
+                        + "    window: 12:30\n"
+                        + "    count: 0x1F\n"
+                        + "    weight: 0.5\n"
+                        + "    enabled: true\n");
+
+        ResourceDescriptor descriptor =
+                (ResourceDescriptor)
+                        YamlLoader.buildAgents(file)
+                                .getSharedResources()
+                                .get(ResourceType.CHAT_MODEL_CONNECTION)
+                                .get("custom");
+
+        assertThat(descriptor.getInitialArguments())
+                .containsExactlyInAnyOrderEntriesOf(
+                        Map.of(
+                                "api_version",
+                                "2024-02-01",
+                                "released",
+                                "2024-02-01T10:00:00Z",
+                                "window",
+                                "12:30",
+                                "count",
+                                31,
+                                "weight",
+                                0.5,
+                                "enabled",
+                                true));
     }
 
     @Test
@@ -402,9 +464,50 @@ class YamlLoaderBuildAgentsTest {
                                     .get(ResourceType.MCP_SERVER)
                                     .get("local_mcp")
                 }) {
+            // The loader resolves the alias directly to the built-in Python implementation,
+            // because `type` already fixes the language.
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
-            assertThat(descriptor.getModule()).isEqualTo("flink_agents.integrations.mcp.mcp");
-            assertThat(descriptor.getClazz()).isEqualTo("MCPServer");
+            assertThat(descriptor.getModule() + "." + descriptor.getClazz())
+                    .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
+        }
+    }
+
+    @Test
+    void mcpServersSupportAgentAndSharedJavaResources(@TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "mcp_servers:\n"
+                        + "  - name: shared_mcp\n"
+                        + "    clazz: mcp\n"
+                        + "    type: java\n"
+                        + "    endpoint: http://127.0.0.1:8000/mcp\n"
+                        + "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: local_mcp\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8001/mcp\n");
+
+        LoadedFile out = YamlLoader.buildAgents(file);
+        for (ResourceDescriptor descriptor :
+                new ResourceDescriptor[] {
+                    (ResourceDescriptor)
+                            out.getSharedResources().get(ResourceType.MCP_SERVER).get("shared_mcp"),
+                    (ResourceDescriptor)
+                            out.getAgents()
+                                    .get("a")
+                                    .getResources()
+                                    .get(ResourceType.MCP_SERVER)
+                                    .get("local_mcp")
+                }) {
+            // The loader resolves the alias directly to the built-in Java implementation,
+            // because `type` already fixes the language.
+            assertThat(descriptor.getLanguage()).isEqualTo("java");
+            assertThat(descriptor.getModule()).isEmpty();
+            assertThat(descriptor.getClazz())
+                    .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
         }
     }
 

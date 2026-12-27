@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.event;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 
@@ -36,7 +37,7 @@ import java.util.UUID;
 @Experimental(since = ApiVersions.V1_0_0)
 public class LongTermSearchEvent extends MemoryEvent {
 
-    public static final String EVENT_TYPE = "_long_term_search_event";
+    public static final String EVENT_TYPE = EventType.LongTermSearchEvent;
 
     public LongTermSearchEvent(String key, Map<String, Object> value) {
         super(EVENT_TYPE, key, value);

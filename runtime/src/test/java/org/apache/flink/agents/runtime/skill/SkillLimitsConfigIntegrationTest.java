@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.skill;
 
 import com.sun.net.httpserver.HttpServer;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.skills.SkillOptions;
 import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -64,7 +65,7 @@ class SkillLimitsConfigIntegrationTest {
         // The same archive must fail at one entry and load at the exact boundary of two.
         for (int maxEntries : new int[] {1, 2}) {
             AgentConfiguration config = new AgentConfiguration();
-            config.setInt("skill.max-archive-entries", maxEntries);
+            config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, maxEntries);
             AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>(), config);
             try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
                     new KeyedOneInputStreamOperatorTestHarness<>(
@@ -99,9 +100,9 @@ class SkillLimitsConfigIntegrationTest {
                 new URLClassLoader(new URL[] {tempDir.toUri().toURL()}, null)) {
             for (int maxEntries : new int[] {1, 2}) {
                 AgentConfiguration config = new AgentConfiguration();
-                config.setInt("skill.max-archive-entries", maxEntries);
+                config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, maxEntries);
                 try (ResourceCache cache =
-                        new ResourceCache(new HashMap<>(), loader, () -> null, config)) {
+                        new ResourceCache(new HashMap<>(), List.of(), loader, () -> null, config)) {
                     cache.put(
                             Skills.SKILLS_CONFIG,
                             ResourceType.SKILLS,
@@ -138,6 +139,7 @@ class SkillLimitsConfigIntegrationTest {
         ResourceCache cache =
                 new ResourceCache(
                         new HashMap<>(),
+                        List.of(),
                         Thread.currentThread().getContextClassLoader(),
                         () -> null,
                         config);
@@ -190,7 +192,7 @@ class SkillLimitsConfigIntegrationTest {
                         ? Skills.fromLocalDir(zip.toString())
                         : Skills.fromUrlUnsafe(url(server));
         AgentConfiguration config = new AgentConfiguration();
-        config.setStr(key, value);
+        config.setString(key, value);
         try (ResourceCache cache = cacheWith(skills, config)) {
             Exception error =
                     assertThrows(
@@ -226,7 +228,7 @@ class SkillLimitsConfigIntegrationTest {
         Path zip = tempDir.resolve("skills.zip");
         Files.write(zip, skillZip(3));
         AgentConfiguration config = new AgentConfiguration();
-        config.setInt("skill.max-archive-entries", 3);
+        config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 3);
 
         try (ResourceCache cache = cacheWith(Skills.fromLocalDir(zip.toString()), config)) {
             assertEquals(3, cache.getResourceContext().getSkillManager().getAllSkillNames().size());
@@ -239,7 +241,7 @@ class SkillLimitsConfigIntegrationTest {
         Path zip = tempDir.resolve("skills.zip");
         Files.write(zip, skillZip(1));
         AgentConfiguration config = new AgentConfiguration();
-        config.setInt("skill.max-archive-entries", 0);
+        config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 0);
 
         try (ResourceCache cache = cacheWith(Skills.fromLocalDir(zip.toString()), config)) {
             Exception ex =
@@ -268,7 +270,7 @@ class SkillLimitsConfigIntegrationTest {
         byte[] body = skillZip(2);
         HttpServer server = serve(body);
         AgentConfiguration config = new AgentConfiguration();
-        config.setLong("skill.max-download-bytes", body.length - 1L);
+        config.set(SkillOptions.MAX_DOWNLOAD_BYTES, body.length - 1L);
 
         try (ResourceCache cache = cacheWith(Skills.fromUrlUnsafe(url(server)), config)) {
             Exception ex =
@@ -288,7 +290,7 @@ class SkillLimitsConfigIntegrationTest {
         byte[] body = skillZip(2);
         HttpServer server = serve(body);
         AgentConfiguration config = new AgentConfiguration();
-        config.setLong("skill.max-download-bytes", (long) body.length);
+        config.set(SkillOptions.MAX_DOWNLOAD_BYTES, (long) body.length);
 
         try (ResourceCache cache = cacheWith(Skills.fromUrlUnsafe(url(server)), config)) {
             assertEquals(2, cache.getResourceContext().getSkillManager().getAllSkillNames().size());
@@ -304,12 +306,13 @@ class SkillLimitsConfigIntegrationTest {
         Path zip = tempDir.resolve("skills.zip");
         Files.write(zip, skillZip(3));
         AgentConfiguration config = new AgentConfiguration();
-        config.setInt("skill.max-archive-entries", 2);
+        config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 2);
 
         try (ResourceCache root = cacheWith(Skills.fromLocalDir(zip.toString()), config);
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null)) {
@@ -327,14 +330,15 @@ class SkillLimitsConfigIntegrationTest {
         Path zip = tempDir.resolve("skills.zip");
         Files.write(zip, skillZip(3));
         AgentConfiguration rootConfig = new AgentConfiguration();
-        rootConfig.setInt("skill.max-archive-entries", 2);
+        rootConfig.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 2);
         AgentConfiguration childConfig = new AgentConfiguration();
-        childConfig.setInt("skill.max-archive-entries", 3);
+        childConfig.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 3);
 
         try (ResourceCache root = cacheWith(Skills.fromLocalDir(zip.toString()), rootConfig);
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null,
@@ -355,6 +359,7 @@ class SkillLimitsConfigIntegrationTest {
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null)) {

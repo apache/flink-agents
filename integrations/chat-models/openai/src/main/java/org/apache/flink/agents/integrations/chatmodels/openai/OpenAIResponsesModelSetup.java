@@ -21,11 +21,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-
 /**
  * Chat model setup for the OpenAI Responses API.
  *
@@ -35,26 +30,23 @@ import java.util.Set;
  *
  * <p>{@code max_output_tokens} is optional. When set, it must be greater than 0, and it is omitted
  * from the request when unset. The value is the Responses API output limit: it counts visible
- * output tokens and reasoning tokens together. The setup reads {@code max_output_tokens} only. A
- * {@code max_tokens} argument is not read. Flink Agents 0.x does not keep a compatibility alias for
- * this setting.
+ * output tokens and reasoning tokens together. The setup reads {@code max_output_tokens} only.
  *
- * <p>{@code reasoning_effort} accepts {@code none}, {@code low}, {@code medium} or {@code high}. It
- * is unset by default, whether or not tools are bound, so the model's own default applies.
+ * <p>{@code reasoning} is an optional map of Responses reasoning options such as {@code effort} and
+ * {@code summary}. A per-call value replaces the entire map.
  *
  * <p>Example usage:
  *
  * <pre>{@code
  * public class MyAgent extends Agent {
  *   @ChatModelSetup
- *   public static ResourceDesc openAIResponses() {
+ *   public static ResourceDescriptor openAIResponses() {
  *     return ResourceDescriptor.Builder.newBuilder(OpenAIResponsesModelSetup.class.getName())
  *             .addInitialArgument("connection", "myOpenAIResponsesConnection")
- *             .addInitialArgument("model", "gpt-4o")
- *             .addInitialArgument("temperature", 0.3d)
+ *             .addInitialArgument("model", "gpt-5")
  *             .addInitialArgument("max_output_tokens", 2048)
  *             .addInitialArgument("strict", true)
- *             .addInitialArgument("reasoning_effort", "medium")
+ *             .addInitialArgument("reasoning", Map.of("effort", "medium", "summary", "auto"))
  *             .addInitialArgument("store", true)
  *             .addInitialArgument("tools", List.of("getWeather", "searchDB"))
  *             .build();
@@ -64,92 +56,19 @@ import java.util.Set;
  */
 public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
 
-    private static final String DEFAULT_MODEL = "gpt-6-luna";
-    private static final boolean DEFAULT_STRICT = false;
-    private static final boolean DEFAULT_STORE = false;
-    private static final Set<String> VALID_REASONING_EFFORTS =
-            Set.of("none", "low", "medium", "high");
-
-    private final Double temperature;
-    private final Integer maxOutputTokens;
-    private final Boolean strict;
-    private final String reasoningEffort;
-    private final Boolean store;
-    private final String instructions;
-    private final Map<String, Object> additionalArguments;
-
     public OpenAIResponsesModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-
-        this.temperature =
-                Optional.ofNullable(descriptor.<Number>getArgument("temperature"))
-                        .map(Number::doubleValue)
-                        .orElse(null);
-        if (this.temperature != null && (this.temperature < 0.0 || this.temperature > 2.0)) {
-            throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
-        }
-
-        this.maxOutputTokens =
-                Optional.ofNullable(descriptor.<Number>getArgument("max_output_tokens"))
-                        .map(Number::intValue)
-                        .orElse(null);
-        if (this.maxOutputTokens != null && this.maxOutputTokens <= 0) {
-            throw new IllegalArgumentException("max_output_tokens must be greater than 0");
-        }
-
-        this.strict =
-                Optional.ofNullable(descriptor.<Boolean>getArgument("strict"))
-                        .orElse(DEFAULT_STRICT);
-
-        this.reasoningEffort = descriptor.getArgument("reasoning_effort");
-        if (this.reasoningEffort != null
-                && !VALID_REASONING_EFFORTS.contains(this.reasoningEffort)) {
-            throw new IllegalArgumentException(
-                    "reasoning_effort must be one of: none, low, medium, high");
-        }
-
-        this.store =
-                Optional.ofNullable(descriptor.<Boolean>getArgument("store")).orElse(DEFAULT_STORE);
-
-        this.instructions = descriptor.getArgument("instructions");
-
-        this.additionalArguments =
-                Optional.ofNullable(
-                                descriptor.<Map<String, Object>>getArgument("additional_kwargs"))
-                        .map(HashMap::new)
-                        .orElseGet(HashMap::new);
-
-        if (this.model == null) {
-            this.model = DEFAULT_MODEL;
-        }
+        this(
+                descriptor,
+                resourceContext,
+                new OpenAIResponsesSetupConfiguration(configurationArguments(descriptor)));
     }
 
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = new HashMap<>();
-        if (model != null) {
-            parameters.put("model", model);
-        }
-        if (temperature != null) {
-            parameters.put("temperature", temperature);
-        }
-        if (maxOutputTokens != null) {
-            parameters.put("max_output_tokens", maxOutputTokens);
-        }
-        if (strict) {
-            parameters.put("strict", strict);
-        }
-        if (reasoningEffort != null) {
-            parameters.put("reasoning_effort", reasoningEffort);
-        }
-        parameters.put("store", store);
-        if (instructions != null) {
-            parameters.put("instructions", instructions);
-        }
-        if (additionalArguments != null && !additionalArguments.isEmpty()) {
-            parameters.put("additional_kwargs", additionalArguments);
-        }
-        return parameters;
+    private OpenAIResponsesModelSetup(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAIResponsesSetupConfiguration configuration) {
+        super(descriptor, resourceContext, configuration);
+        this.model = configuration.model();
     }
 }

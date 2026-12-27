@@ -17,20 +17,20 @@
 #################################################################################
 from typing import Any, Dict, List
 
-from pydantic import BaseModel, field_serializer, model_validator
+from pydantic import BaseModel, Field, field_serializer, model_validator
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
+from flink_agents.api.hooks import HookBinding, HookTarget, ToolHookPoint
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import (
-    BASH_TOOL,
     LOAD_SKILL_TOOL,
     Skills,
 )
@@ -44,6 +44,7 @@ from flink_agents.plan.actions.decision_model_action import DECISION_MODEL_ACTIO
 from flink_agents.plan.actions.tool_call_action import TOOL_CALL_ACTION
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction, PythonFunction
+from flink_agents.plan.hook import Hook
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,
@@ -52,6 +53,7 @@ from flink_agents.plan.resource_provider import (
     ResourceProvider,
 )
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
+from flink_agents.plan.tools.bash.bash_tool import BashTool
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 BUILT_IN_ACTIONS = [
@@ -73,6 +75,9 @@ class AgentPlan(BaseModel):
         Two level mapping of resource type to resource name to resource provider.
     """
 
+    hook_bindings: list[HookBinding] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     actions: Dict[str, Action]
     resource_providers: Dict[ResourceType, Dict[str, ResourceProvider]] | None = None
     agent_name: str | None = None
@@ -171,11 +176,14 @@ class AgentPlan(BaseModel):
                 actions[action.name] = action
 
             resource_providers = {}
-            for provider in _get_resource_providers(agent, config):
+            for provider in _get_resource_providers(agent, config, plan.hook_bindings):
                 type = provider.type
                 if type not in resource_providers:
                     resource_providers[type] = {}
                 name = provider.name
+                if type == ResourceType.HOOK and name in resource_providers[type]:
+                    msg = f"Duplicate hook name: {name}"
+                    raise ValueError(msg)
                 assert name not in resource_providers[type], (
                     f"Duplicate resource name: {name}"
                 )
@@ -183,6 +191,7 @@ class AgentPlan(BaseModel):
 
             # Populate the placeholder in place so any references handed to
             # child plans during the walk above see the finished plan.
+            plan.hook_bindings.extend(agent.hook_bindings)
             plan.actions = actions
             plan.resource_providers = resource_providers
             plan.agent_name = (
@@ -192,10 +201,27 @@ class AgentPlan(BaseModel):
             from flink_agents.plan.routing.validation import validate_routing
 
             validate_routing(resource_providers)
+            if owner:
+                plan._validate_hook_bindings(plan)
+                for child in _subagent.compiled_plans():
+                    child._validate_hook_bindings(plan)
             return plan
         finally:
             if owner:
                 _subagent.end()
+
+    def _validate_hook_bindings(self, root: "AgentPlan") -> None:
+        """Check local declarations against this scope and the runtime's root cache."""
+        local = self.resource_providers or {}
+        shared = root.resource_providers or {}
+
+        for binding in self.hook_bindings:
+            for hook_name in binding.hooks:
+                if hook_name not in local.get(
+                    ResourceType.HOOK, {}
+                ) and hook_name not in shared.get(ResourceType.HOOK, {}):
+                    msg = f"Unknown hook '{hook_name}' on agent {self.agent_name}"
+                    raise ValueError(msg)
 
     def get_action_config(self, action_name: str) -> Dict[str, Any]:
         """Get config of the action.
@@ -357,66 +383,77 @@ def _check_tool_name_not_reserved(name: str) -> None:
         raise ValueError(msg)
 
 
+_RESOURCE_MARKERS = {
+    "_is_chat_model_setup": ResourceType.CHAT_MODEL,
+    "_is_chat_model_connection": ResourceType.CHAT_MODEL_CONNECTION,
+    "_is_decision_model_setup": ResourceType.DECISION_MODEL,
+    "_is_decision_model_connection": ResourceType.DECISION_MODEL_CONNECTION,
+    "_is_embedding_model_setup": ResourceType.EMBEDDING_MODEL,
+    "_is_embedding_model_connection": ResourceType.EMBEDDING_MODEL_CONNECTION,
+    "_is_vector_store": ResourceType.VECTOR_STORE,
+    "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
+    "_is_media_model_setup": ResourceType.MEDIA_MODEL,
+    "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
+    "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
+    "_is_hook": ResourceType.HOOK,
+    "_is_tool": ResourceType.TOOL,
+    "_is_prompt": ResourceType.PROMPT,
+    "_is_mcp_server": ResourceType.MCP_SERVER,
+    "_is_skills": ResourceType.SKILLS,
+}
+
+
+def _get_decorated_resource_type(member: Any) -> ResourceType | None:
+    """Find the resource marker on a member or its wrapped function."""
+    for marker, resource_type in _RESOURCE_MARKERS.items():
+        if hasattr(member, marker) or (
+            isinstance(member, staticmethod | classmethod)
+            and hasattr(member.__func__, marker)
+        ):
+            return resource_type
+    return None
+
+
 def _get_resource_providers(
-    agent: Agent, config: AgentConfiguration
+    agent: Agent, config: AgentConfiguration, hook_bindings: list[HookBinding]
 ) -> List[ResourceProvider]:
     resource_providers = []
     skills_descriptors = {}
-    # retrieve resource declared by decorator
-    for name, value in agent.__class__.__dict__.items():
-        if (
-            hasattr(value, "_is_chat_model_setup")
-            or hasattr(value, "_is_chat_model_connection")
-            or hasattr(value, "_is_decision_model_setup")
-            or hasattr(value, "_is_decision_model_connection")
-            or hasattr(value, "_is_embedding_model_setup")
-            or hasattr(value, "_is_embedding_model_connection")
-            or hasattr(value, "_is_vector_store")
-            or hasattr(value, "_is_media_model_connection")
-            or hasattr(value, "_is_media_model_setup")
-            or hasattr(value, "_is_rerank_model_connection")
-            or hasattr(value, "_is_rerank_model_setup")
-        ):
-            if isinstance(value, staticmethod):
-                value = value.__func__
+    for name, member in agent.__class__.__dict__.items():
+        resource_type = _get_decorated_resource_type(member)
+        if resource_type is None:
+            continue
 
-            if callable(value):
-                descriptor = getattr(agent, name)()
-                resource_type = next(
-                    resource_type
-                    for marker, resource_type in {
-                        "_is_chat_model_setup": ResourceType.CHAT_MODEL,
-                        "_is_chat_model_connection": ResourceType.CHAT_MODEL_CONNECTION,
-                        "_is_decision_model_setup": ResourceType.DECISION_MODEL,
-                        "_is_decision_model_connection": ResourceType.DECISION_MODEL_CONNECTION,
-                        "_is_embedding_model_setup": ResourceType.EMBEDDING_MODEL,
-                        "_is_embedding_model_connection": ResourceType.EMBEDDING_MODEL_CONNECTION,
-                        "_is_vector_store": ResourceType.VECTOR_STORE,
-                        "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
-                        "_is_media_model_setup": ResourceType.MEDIA_MODEL,
-                        "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
-                        "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
-                    }.items()
-                    if hasattr(value, marker)
-                    or hasattr(agent.__class__.__dict__[name], marker)
-                )
-                provider = (
-                    JavaResourceProvider
-                    if descriptor.language == "java"
-                    else PythonResourceProvider
-                )
-                resource_providers.append(provider.get(name, descriptor, resource_type))
+        if not isinstance(member, staticmethod):
+            msg = (
+                f"Resource declaration '{name}' requires @staticmethod. "
+                "Use add_resource() in __init__ for instance-specific resources."
+            )
+            raise TypeError(msg)
 
-        elif hasattr(value, "_is_tool"):
+        func = member.__func__
+        if resource_type == ResourceType.TOOL:
             _check_tool_name_not_reserved(name)
-            injected_args = getattr(value, "_injected_args", None)
-            if isinstance(value, staticmethod):
-                value = value.__func__
-                injected_args = injected_args or getattr(value, "_injected_args", None)
-
-            if callable(value):
-                # TODO: support other tool type.
-                tool = Tool.from_callable(func=value, injected_args=injected_args)
+            pre, post = getattr(member, "_tool_hooks", None) or getattr(
+                func, "_tool_hooks", ((), ())
+            )
+            for point, hooks in (
+                (ToolHookPoint.PRE_CALL, pre),
+                (ToolHookPoint.POST_CALL, post),
+            ):
+                if hooks:
+                    hook_bindings.append(
+                        HookBinding(
+                            target=HookTarget.tools([name]),
+                            hook_point=point,
+                            hooks=hooks,
+                        )
+                    )
+            injected_args = getattr(member, "_injected_args", None) or getattr(
+                func, "_injected_args", None
+            )
+            if callable(func):
+                tool = Tool.from_callable(func=func, injected_args=injected_args)
                 resource_providers.append(
                     PythonSerializableResourceProvider.from_resource(
                         name=name,
@@ -427,30 +464,43 @@ def _get_resource_providers(
                         ),
                     )
                 )
-        elif hasattr(value, "_is_prompt"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-            prompt = value()
+        elif resource_type == ResourceType.HOOK:
             resource_providers.append(
                 PythonSerializableResourceProvider.from_resource(
-                    name=name, resource=prompt
+                    name=name,
+                    resource=Hook(function=PythonFunction.from_callable(func)),
                 )
             )
-        elif hasattr(value, "_is_mcp_server"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-
-            descriptor = value()
-            _add_mcp_server(name, resource_providers, descriptor)
-        elif hasattr(value, "_is_skills"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-            skills_descriptors[name] = value()
+        elif resource_type == ResourceType.PROMPT:
+            resource_providers.append(
+                PythonSerializableResourceProvider.from_resource(
+                    name=name, resource=func()
+                )
+            )
+        elif resource_type == ResourceType.MCP_SERVER:
+            _add_mcp_server(name, resource_providers, func())
+        elif resource_type == ResourceType.SKILLS:
+            skills_descriptors[name] = func()
+        elif callable(func):
+            descriptor = func()
+            provider = (
+                JavaResourceProvider
+                if descriptor.language == "java"
+                else PythonResourceProvider
+            )
+            resource_providers.append(provider.get(name, descriptor, resource_type))
 
     # retrieve resource declared by add interface
     for name, prompt in agent.resources[ResourceType.PROMPT].items():
         resource_providers.append(
             PythonSerializableResourceProvider.from_resource(name=name, resource=prompt)
+        )
+
+    for name, hook in agent.resources[ResourceType.HOOK].items():
+        resource_providers.append(
+            PythonSerializableResourceProvider.from_resource(
+                name=name, resource=Hook(function=_to_plan_function(hook.func))
+            )
         )
 
     for name, tool in agent.resources[ResourceType.TOOL].items():
@@ -548,17 +598,17 @@ def _add_builtin_tools(resource_providers: List[ResourceProvider]) -> None:
     if not any(
         provider.type == ResourceType.CHAT_MODEL
         and isinstance(provider, PythonResourceProvider | JavaResourceProvider)
-        and BASH_TOOL in (provider.descriptor.arguments.get("tools") or [])
+        and BashTool.TOOL_NAME in (provider.descriptor.arguments.get("tools") or [])
         for provider in resource_providers
     ):
         return
     if not any(
-        provider.type == ResourceType.TOOL and provider.name == BASH_TOOL
+        provider.type == ResourceType.TOOL and provider.name == BashTool.TOOL_NAME
         for provider in resource_providers
     ):
         resource_providers.append(
             PythonResourceProvider.get(
-                name=BASH_TOOL,
+                name=BashTool.TOOL_NAME,
                 resource_type=ResourceType.TOOL,
                 descriptor=ResourceDescriptor(clazz=ResourceName.Tool.BASH),
             )
@@ -574,10 +624,22 @@ def _add_mcp_server(
 
     The server is not contacted here. Its tools and prompts are discovered when
     the operator starts, see ``flink_agents.runtime.mcp_resource_discovery``.
+
+    The ``mcp`` alias resolves directly to the built-in implementation for the
+    declared language, because the YAML ``type`` already fixes it, so the
+    descriptor always names a real class here.
+
+    A Java declaration is carried by a ``JavaResourceProvider`` for the Java
+    runtime, which owns its discovery; the Python runtime never provides it.
     """
-    resource_providers.append(
-        PythonResourceProvider.get(name=name, descriptor=descriptor)
-    )
+    if descriptor.language == "java":
+        resource_providers.append(
+            JavaResourceProvider.get(name, descriptor, ResourceType.MCP_SERVER)
+        )
+    else:
+        resource_providers.append(
+            PythonResourceProvider.get(name=name, descriptor=descriptor)
+        )
 
 
 SKILLS_CONFIG = "_skills_config"

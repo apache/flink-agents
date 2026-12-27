@@ -28,6 +28,7 @@ from typing import Annotated, Any, AsyncIterator, ClassVar, Dict, List, Mapping,
 from urllib.parse import urlparse
 
 import httpx
+from mcp import types as mcp_types
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
@@ -51,6 +52,10 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agents.api.tools._argument_binding import (
+    _BoundToolArguments,
+    _extract_dict_arguments,
+)
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
@@ -71,6 +76,7 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_Page = TypeVar("_Page", bound=mcp_types.PaginatedResult)
 
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_INITIAL_BACKOFF = timedelta(milliseconds=100)
@@ -85,6 +91,22 @@ _EXCEPTION_GROUP_TYPES: tuple[type[BaseException], ...] = tuple(
     )
     if cls is not None
 )
+
+
+async def _list_pages(fetch: Callable[..., Awaitable[_Page]]) -> AsyncIterator[_Page]:
+    """Follow opaque cursors within a single MCP session and retry attempt."""
+    seen: set[str] = set()
+    page = await fetch()
+    while True:
+        yield page
+        cursor = page.nextCursor
+        if cursor is None:
+            return
+        if cursor in seen:
+            msg = "MCP server returned a repeated pagination cursor"
+            raise RuntimeError(msg)
+        seen.add(cursor)
+        page = await fetch(params=mcp_types.PaginatedRequestParams(cursor=cursor))
 
 
 def _is_retryable_mcp_exception(
@@ -146,6 +168,12 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
         return ToolType.MCP
 
     @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.from_dict(args, kwargs)
+
+    @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
         """Call the MCP tool with the given arguments."""
         if self.mcp_server is None:
@@ -172,14 +200,6 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
         if self.mcp_server_name is None:
             return {}
         return {ToolExecutionMetadataKeys.MCP_SERVER: self.mcp_server_name}
-
-    @override
-    def close(self) -> None:
-        if self.mcp_server is not None:
-            try:
-                self.mcp_server.close()
-            finally:
-                self.mcp_server = None
 
 
 class MCPPrompt(Prompt):
@@ -231,14 +251,6 @@ class MCPPrompt(Prompt):
         """
         arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
-
-    @override
-    def close(self) -> None:
-        if self.mcp_server is not None:
-            try:
-                self.mcp_server.close()
-            finally:
-                self.mcp_server = None
 
 
 _AUTH_ADAPTER = TypeAdapter(AnyMCPAuth)
@@ -319,10 +331,6 @@ class MCPServerConfiguration(ResourceConfiguration):
                     raise ValueError(msg)
                 values[key] = values.pop(alias)
 
-        endpoint = values.get("endpoint")
-        if endpoint is not None and not isinstance(endpoint, str):
-            msg = "endpoint: expected a string."
-            raise ValueError(msg)
         retries = values.get("max_retries")
         # Python int() also accepts whitespace and underscores, unlike Java.
         if isinstance(retries, str) and not re.fullmatch(r"[+-]?\d+", retries):
@@ -432,7 +440,9 @@ class MCPServer(Resource, ABC):
     )
     auth: AnyMCPAuth | None = None
     max_retries: int = MCPServerConfiguration.MAX_RETRIES.get_default_value()
-    initial_backoff: timedelta = MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    initial_backoff: timedelta = (
+        MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    )
     max_backoff: timedelta = MCPServerConfiguration.MAX_BACKOFF.get_default_value()
 
     session: ClientSession = Field(default=None, exclude=True)
@@ -453,15 +463,7 @@ class MCPServer(Resource, ABC):
             for key in ("resource_context", "session", "connection_context")
             if key in arguments
         }
-        try:
-            config = MCPServerConfiguration.from_arguments(arguments)
-        except ValueError as exc:
-            # Pydantic normally attaches the entire input to model-level errors,
-            # even with hide_input_in_errors enabled for their string form.
-            raise ValidationError.from_exception_data(
-                cls.__name__,
-                [{"type": "value_error", "loc": (), "ctx": {"error": str(exc)}}],
-            ) from None
+        config = MCPServerConfiguration.from_arguments(arguments)
         return {**config._as_arguments(), **internal}
 
     @classmethod
@@ -566,7 +568,7 @@ class MCPServer(Resource, ABC):
             RuntimeError: If the MCP response marks the tool result as an error.
             ValueError: If an embedded blob resource has no media type.
         """
-        arguments = kwargs if kwargs else (args[0] if args else {})
+        arguments = _extract_dict_arguments(args, kwargs)
 
         async def _call() -> Any:
             async with self._get_session() as session:
@@ -595,14 +597,18 @@ class MCPServer(Resource, ABC):
     async def _list_tools_async(self) -> List[MCPTool]:
         """Async implementation of list_tools."""
 
-        async def _list() -> Any:
+        async def _list() -> list[mcp_types.Tool]:
             async with self._get_session() as session:
-                return await session.list_tools()
+                return [
+                    tool
+                    async for page in _list_pages(session.list_tools)
+                    for tool in page.tools
+                ]
 
-        tools_response = await self._execute_with_retry(_list, "list_tools")
+        tool_definitions = await self._execute_with_retry(_list, "list_tools")
 
         tools = []
-        for tool_data in tools_response.tools or []:
+        for tool_data in tool_definitions:
             metadata = ToolMetadata(
                 name=tool_data.name,
                 description=tool_data.description or "",
@@ -643,26 +649,26 @@ class MCPServer(Resource, ABC):
     async def _list_prompts_async(self) -> List[MCPPrompt]:
         """Async implementation of list_prompts."""
 
-        async def _list() -> Any:
+        async def _list() -> list[mcp_types.Prompt]:
             async with self._get_session() as session:
-                # Check if the server supports prompts capability
                 capabilities = session.get_server_capabilities()
                 if capabilities is None or capabilities.prompts is None:
-                    # Server does not support prompts
-                    return None
-                return await session.list_prompts()
+                    return []
+                return [
+                    prompt
+                    async for page in _list_pages(session.list_prompts)
+                    for prompt in page.prompts
+                ]
 
-        prompts_response = await self._execute_with_retry(_list, "list_prompts")
-        if prompts_response is None:
-            return []
+        prompt_definitions = await self._execute_with_retry(_list, "list_prompts")
 
         prompts = []
-        for prompt_data in prompts_response.prompts or []:
+        for prompt_data in prompt_definitions:
             prompt = MCPPrompt(
                 name=prompt_data.name,
                 title=prompt_data.title,
                 description=prompt_data.description,
-                prompt_arguments=prompt_data.arguments,
+                prompt_arguments=prompt_data.arguments or [],
                 mcp_server=self,
             )
             prompts.append(prompt)

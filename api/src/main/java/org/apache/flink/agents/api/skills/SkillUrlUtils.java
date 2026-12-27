@@ -18,7 +18,7 @@
 
 package org.apache.flink.agents.api.skills;
 
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.net.MalformedURLException;
 import java.net.URI;

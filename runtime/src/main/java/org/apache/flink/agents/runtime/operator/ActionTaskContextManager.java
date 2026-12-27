@@ -87,6 +87,7 @@ class ActionTaskContextManager implements AutoCloseable {
     private final ActionExecutionOperator<?, ?> operator;
     private final DurableExecutionManager durableExecManager;
     private final TypeSerializer<Event> eventSerializer;
+    private final boolean usesBatchStateBackend;
 
     private RunnerContextImpl runnerContext;
     private final SubgraphCallManager subgraphCalls = new SubgraphCallManager();
@@ -99,8 +100,16 @@ class ActionTaskContextManager implements AutoCloseable {
             ActionExecutionOperator<?, ?> operator,
             DurableExecutionManager durableExecManager,
             int numAsyncThreads,
-            TypeSerializer<Event> eventSerializer) {
-        this(operator, durableExecManager, numAsyncThreads, () -> {}, null, eventSerializer);
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
+        this(
+                operator,
+                durableExecManager,
+                numAsyncThreads,
+                () -> {},
+                null,
+                eventSerializer,
+                usesBatchStateBackend);
     }
 
     ActionTaskContextManager(
@@ -109,8 +118,10 @@ class ActionTaskContextManager implements AutoCloseable {
             int numAsyncThreads,
             Runnable asyncThreadCleanup,
             @Nullable ParallelExecutionLock parallelExecutionLock,
-            TypeSerializer<Event> eventSerializer) {
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
         this.eventSerializer = eventSerializer;
+        this.usesBatchStateBackend = usesBatchStateBackend;
         this.operator = operator;
         this.durableExecManager = durableExecManager;
         this.actionTaskContexts = new HashMap<>();
@@ -272,7 +283,8 @@ class ActionTaskContextManager implements AutoCloseable {
                                 resourceCache,
                                 jobIdentifier,
                                 continuationActionExecutor,
-                                eventSerializer);
+                                eventSerializer,
+                                usesBatchStateBackend);
                 if (longTermMemory != null) {
                     runnerContext.setLongTermMemory(longTermMemory);
                 }

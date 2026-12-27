@@ -17,17 +17,18 @@
  */
 package org.apache.flink.agents.plan;
 
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.Configuration;
 import org.apache.flink.agents.api.configuration.ConfigurationValueConverter;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.configuration.ConfigurationUtils;
 
 import javax.annotation.Nullable;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +52,7 @@ public class AgentConfiguration implements Configuration {
         for (Map.Entry<String, Object> entry : confData.entrySet()) {
             this.confData.put(entry.getKey(), normalizeDurationValue(entry.getValue()));
         }
-        String targetsKey = AgentConfigOptions.TRACE_LOG_TARGETS.getKey();
+        String targetsKey = TraceLogOptions.TARGETS.getKey();
         if (this.confData.containsKey(targetsKey)) {
             this.confData.put(targetsKey, traceLogTargetConfig(this.confData.get(targetsKey)));
         }
@@ -62,38 +63,13 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    public void setStr(String key, String value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setInt(String key, int value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setLong(String key, long value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setFloat(String key, float value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setDouble(String key, double value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setBool(String key, boolean value) {
+    public void setString(String key, String value) {
         confData.put(key, value);
     }
 
     @Override
     public <T> void set(ConfigOption<T> option, T value) {
-        if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
+        if (TraceLogOptions.TARGETS.equals(option)) {
             confData.put(option.getKey(), traceLogTargetConfig(value));
             return;
         }
@@ -103,7 +79,7 @@ public class AgentConfiguration implements Configuration {
         if (Duration.class.equals(option.getType())) {
             final Duration parsed;
             try {
-                parsed = DurationUtils.parse(value);
+                parsed = DurationUtils.parseValueFree(value);
             } catch (IllegalArgumentException e) {
                 throw invalidDuration(option.getKey(), e);
             }
@@ -114,51 +90,13 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    public Integer getInt(String key, Integer defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Integer::parseInt)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Long getLong(String key, Long defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Long::parseLong)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Float getFloat(String key, Float defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Float::parseFloat)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Double getDouble(String key, Double defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Double::parseDouble)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Boolean getBool(String key, Boolean defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Boolean::valueOf)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public String getStr(String key, String defaultValue) {
+    @Nullable
+    public String getString(String key, @Nullable String defaultValue) {
         return Optional.ofNullable(confData.get(key)).map(Object::toString).orElse(defaultValue);
     }
 
     @Override
+    @Nullable
     public <T> T get(ConfigOption<T> option) {
         return option.validate(readValue(option));
     }
@@ -166,7 +104,7 @@ public class AgentConfiguration implements Configuration {
     @SuppressWarnings("unchecked")
     @Nullable
     private <T> T readValue(ConfigOption<T> option) {
-        if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
+        if (TraceLogOptions.TARGETS.equals(option)) {
             return (T)
                     TraceLogTarget.parseTargets(
                             confData.getOrDefault(option.getKey(), option.getDefaultValue()));
@@ -176,7 +114,7 @@ public class AgentConfiguration implements Configuration {
             return option.getDefaultValue();
         }
 
-        Class<T> type = option.getType();
+        Class<T> type = ConfigurationValueConverter.boxedType(option.getType());
         try {
             return type.cast(
                     ConfigurationValueConverter.convert(
@@ -194,7 +132,15 @@ public class AgentConfiguration implements Configuration {
             return Boolean.parseBoolean(rawValue.toString());
         }
         if (type.isEnum()) {
-            return ConfigurationUtils.convertValue(rawValue, type);
+            try {
+                return ConfigurationUtils.convertValue(rawValue, type);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(
+                        "expected one of "
+                                + Arrays.stream(type.getEnumConstants())
+                                        .map(constant -> ((Enum<?>) constant).name())
+                                        .collect(Collectors.joining(", ", "[", "]")));
+            }
         }
         throw new ClassCastException(
                 "Unsupported type conversion from "
@@ -205,7 +151,7 @@ public class AgentConfiguration implements Configuration {
 
     private static Object normalizeDurationValue(Object value) {
         if (value instanceof Duration) {
-            return DurationUtils.format(DurationUtils.parse(value));
+            return DurationUtils.format(DurationUtils.parseValueFree(value));
         }
         return value;
     }
@@ -213,7 +159,7 @@ public class AgentConfiguration implements Configuration {
     private static IllegalArgumentException invalidDuration(
             String key, IllegalArgumentException cause) {
         return new IllegalArgumentException(
-                "Invalid duration for '" + key + "': " + cause.getMessage(), cause);
+                "Invalid duration for '" + key + "': " + cause.getMessage());
     }
 
     private static List<Map<String, Object>> traceLogTargetConfig(Object value) {

@@ -34,15 +34,14 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
-import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,7 +55,6 @@ import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConne
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.PROJECT;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.TIMEOUT;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.VERTEX_AI;
-import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.ADDITIONAL_KWARGS;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MAX_OUTPUT_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MODEL;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.TEMPERATURE;
@@ -268,10 +266,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> arguments,
             Object outputSchema) {
-        Map<String, Object> callerArgs = arguments != null ? arguments : Map.of();
-        String modelName =
-                StringValidationUtils.requireNonBlank(
-                        callerArgs.get(MODEL.getKey()), MODEL.getKey());
+        String modelName = arguments == null ? null : (String) arguments.get(MODEL.getKey());
+        if (modelName == null) {
+            throw new IllegalArgumentException("model is required for Gemini generateContent");
+        }
 
         // Gemini requires the function name in tool results. Recover it from the matching
         // assistant tool call using the shared call ID.
@@ -284,7 +282,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
                             .map(m -> GeminiChatUtils.convertToContent(m, toolCallIdToName))
                             .collect(Collectors.toList());
 
-            GenerateContentConfig config = buildConfig(messages, tools, callerArgs, outputSchema);
+            GenerateContentConfig config = buildConfig(messages, tools, arguments, outputSchema);
 
             GenerateContentResponse response =
                     client.models.generateContent(modelName, contents, config);
@@ -308,18 +306,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
                             .orElse(null),
                     null);
         } catch (IllegalArgumentException e) {
-            // Preserve the validation-error contract: surface IAE unwrapped, consistent with the
-            // constructor.
             throw e;
         } catch (Exception e) {
             throw new RuntimeException("Failed to call Gemini generateContent API.", e);
         }
-    }
-
-    // Per-call null clears the setup value. Direct connection calls have no setup defaults.
-    private static <T> T requestOption(ResourceOption<T> option, Map<String, Object> arguments) {
-        Object value = arguments.get(option.getKey());
-        return value == null ? null : ResourceConfiguration.parse(option, value);
     }
 
     // Package-visible for unit testing of the request-config assembly.
@@ -338,21 +328,21 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             builder.systemInstruction(systemInstruction);
         }
 
-        Double temperature = requestOption(TEMPERATURE, arguments);
+        Map<String, Object> extras = new HashMap<>(arguments);
+        extras.remove(MODEL.getKey());
+        Number temperature = (Number) extras.remove(TEMPERATURE.getKey());
         if (temperature != null) {
             builder.temperature(temperature.floatValue());
         }
 
-        Long maxOutputTokens = requestOption(MAX_OUTPUT_TOKENS, arguments);
+        Object maxOutputTokens = extras.remove(MAX_OUTPUT_TOKENS.getKey());
         if (maxOutputTokens != null) {
-            builder.maxOutputTokens(Math.toIntExact(maxOutputTokens));
+            builder.maxOutputTokens(
+                    Math.toIntExact(
+                            ResourceConfiguration.parse(MAX_OUTPUT_TOKENS, maxOutputTokens)));
         }
 
-        Map<String, Object> additionalKwargs = requestOption(ADDITIONAL_KWARGS, arguments);
-        if (additionalKwargs != null) {
-            GeminiSetupConfiguration.validateAdditionalKwargs(additionalKwargs);
-            applyAdditionalKwargs(builder, additionalKwargs);
-        }
+        applyAdditionalKwargs(builder, extras);
 
         if (tools != null && !tools.isEmpty()) {
             builder.tools(List.of(GeminiChatUtils.convertTools(tools)));
@@ -502,7 +492,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
                     // putAdditionalBodyProperty). Surface a warning so the user can see which key
                     // was dropped instead of silently mis-configuring sampling.
                     LOG.warn(
-                            "Ignoring additional_kwargs.{}: not recognized by the Gemini connector"
+                            "Ignoring {}: not recognized by the Gemini connector"
                                     + " (supported keys: top_k, top_p, stop_sequences).",
                             key);
                     break;

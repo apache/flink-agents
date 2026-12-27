@@ -21,7 +21,7 @@ from enum import Enum
 from typing import Annotated
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.configuration import ConfigOption, NumericRange
 from flink_agents.api.react_loop_budget import BudgetMode
 from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.trace_log import TraceLogLevel as TraceLogLevel
@@ -29,11 +29,12 @@ from flink_agents.api.trace_log import TraceLogScope as TraceLogScope
 from flink_agents.api.trace_log import TraceLogTarget
 
 
+@stable(since=V1_0_0)
 class LoggerType(Enum):
     """Built-in trace log output types.
 
     Mirrors the Java ``LoggerType`` enum so Python users can configure the
-    output via ``AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE`` without using
+    output via ``TraceLogOptions.OUTPUT_TYPE`` without using
     raw strings.
     """
 
@@ -50,226 +51,345 @@ class LoggerType(Enum):
         return None
 
 
+@stable(since=V1_0_0)
 class ConditionEvaluationFailureStrategy(Enum):
     """Behavior when evaluating an action trigger condition fails.
 
-    Mirrors Java ``ConditionEvaluationFailureStrategy``.
+    Mirrors Java ``AgentExecutionOptions.ConditionEvaluationFailureStrategy``.
     """
 
     WARN_AND_SKIP = "WARN_AND_SKIP"
     FAIL = "FAIL"
 
 
-class AgentConfigOptions:
-    """CoreOptions to manage core configuration parameters for Flink Agents.
+@stable(since=V1_0_0)
+class ActionStateStoreOptions:
+    """External action state store configuration."""
 
-    Options are declared explicitly in Python and must stay aligned with the
-    Java ``AgentConfigOptions`` class.
-    """
-
-    TRACE_LOG_OUTPUT_TYPE = ConfigOption(
-        key="trace-log.output-type",
-        config_type=LoggerType,
-        default=LoggerType.SLF4J,
-    )
-
-    CONDITION_EVALUATION_FAILURE_STRATEGY = ConfigOption(
-        key="action.trigger-condition.evaluate-failure-strategy",
-        config_type=ConditionEvaluationFailureStrategy,
-        default=ConditionEvaluationFailureStrategy.WARN_AND_SKIP,
-    )
-
-    TRACE_LOG_OUTPUT_BASE_DIR = ConfigOption(
-        key="trace-log.base-dir",
+    BACKEND = ConfigOption(
+        key="action-state-store.backend",
         config_type=str,
         default=None,
-    )
-
-    TRACE_LOG_OUTPUT_PRETTY_PRINT = ConfigOption(
-        key="trace-log.pretty-print",
-        config_type=bool,
-        default=False,
-    )
-
-    ACTION_STATE_STORE_BACKEND = ConfigOption(
-        key="actionStateStoreBackend",
-        config_type=str,
-        default=None,
+        description=(
+            "Action State Store backend. Use kafka or fluss (case-insensitive). "
+            "When unset, no external Action State Store is enabled. An unknown "
+            "backend fails initialization."
+        ),
     )
 
     KAFKA_BOOTSTRAP_SERVERS = ConfigOption(
-        key="kafkaBootstrapServers",
+        key="action-state-store.kafka.bootstrap-servers",
         config_type=str,
         default="localhost:9092",
+        description="Bootstrap servers for the Kafka Action State Store.",
     )
 
-    KAFKA_ACTION_STATE_TOPIC = ConfigOption(
-        key="kafkaActionStateTopic",
+    KAFKA_TOPIC = ConfigOption(
+        key="action-state-store.kafka.topic",
         config_type=str,
         default=None,
+        description=(
+            "Topic storing Action state. Required when action-state-store.backend is "
+            "kafka."
+        ),
     )
 
-    KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS = ConfigOption(
-        key="kafkaActionStateTopicNumPartitions",
+    KAFKA_NUM_PARTITIONS = ConfigOption(
+        key="action-state-store.kafka.num-partitions",
         config_type=int,
         default=64,
+        description=(
+            "Partition count for a new Kafka data topic. Use -1 for the broker "
+            "default or a positive integer. Does not change an existing topic."
+        ),
     )
 
-    KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR = ConfigOption(
-        key="kafkaActionStateTopicReplicationFactor",
+    KAFKA_REPLICATION_FACTOR = ConfigOption(
+        key="action-state-store.kafka.replication-factor",
         config_type=int,
         default=1,
+        description=(
+            "Replication factor for a new data topic. Use -1 for the broker "
+            "default or 1 to 32767. Creating a cleanup control topic requires a "
+            "positive value. Does not change an existing topic."
+        ),
     )
 
-    KAFKA_ACTION_STATE_TOMBSTONE_ENABLED = ConfigOption(
-        key="kafkaActionStateTombstoneEnabled",
+    KAFKA_TOMBSTONE_ENABLED = ConfigOption(
+        key="action-state-store.kafka.tombstone-enabled",
         config_type=bool,
         default=False,
+        description=(
+            "Write deletion markers for execution records covered by completed "
+            "checkpoints. Enabling this may cause completed Actions to run again "
+            "when restoring older checkpoints or savepoints. Mutually exclusive "
+            "with action-state-store.kafka.cleanup-control-topic."
+        ),
     )
 
-    KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC = ConfigOption(
-        key="kafkaActionStateCleanupControlTopic",
+    KAFKA_CLEANUP_CONTROL_TOPIC = ConfigOption(
+        key="action-state-store.kafka.cleanup-control-topic",
         config_type=str,
         default=None,
+        description=(
+            "Separate topic containing committed checkpoint-aligned cleanup "
+            "boundaries. When configured, recovery rejects points requiring data "
+            "below the boundary. Mutually exclusive with "
+            "action-state-store.kafka.tombstone-enabled=true. Use a compacted "
+            "topic with one partition, distinct from the data topic."
+        ),
     )
 
     FLUSS_BOOTSTRAP_SERVERS = ConfigOption(
-        key="flussBootstrapServers",
+        key="action-state-store.fluss.bootstrap-servers",
         config_type=str,
         default="localhost:9123",
+        description="Bootstrap servers for the Fluss Action State Store.",
     )
 
-    FLUSS_ACTION_STATE_DATABASE = ConfigOption(
-        key="flussActionStateDatabase",
+    FLUSS_DATABASE = ConfigOption(
+        key="action-state-store.fluss.database",
         config_type=str,
         default="flink_agents",
+        description="Database containing the Action State Store table.",
     )
 
-    FLUSS_ACTION_STATE_TABLE = ConfigOption(
-        key="flussActionStateTable",
+    FLUSS_TABLE = ConfigOption(
+        key="action-state-store.fluss.table",
         config_type=str,
         default=None,
+        description=(
+            "Append-only log table storing Action state. Required when "
+            "action-state-store.backend is fluss."
+        ),
     )
 
-    FLUSS_ACTION_STATE_TABLE_BUCKETS = ConfigOption(
-        key="flussActionStateTableBuckets",
+    FLUSS_NUM_BUCKETS = ConfigOption(
+        key="action-state-store.fluss.num-buckets",
         config_type=int,
         default=64,
+        description=(
+            "Positive number of buckets when creating the table. Does not change "
+            "an existing table."
+        ),
+        constraint=NumericRange.at_least(1),
     )
 
     FLUSS_SECURITY_PROTOCOL = ConfigOption(
-        key="flussSecurityProtocol",
+        key="action-state-store.fluss.security-protocol",
         config_type=str,
         default="PLAINTEXT",
+        description=(
+            "Fluss client authentication protocol: PLAINTEXT (no authentication) or SASL "
+            "(SASL/PLAIN authentication), case-insensitive."
+        ),
     )
 
     FLUSS_SASL_MECHANISM = ConfigOption(
-        key="flussSaslMechanism",
+        key="action-state-store.fluss.sasl.mechanism",
         config_type=str,
         default="PLAIN",
+        description=(
+            "SASL mechanism used when action-state-store.fluss.security-protocol is SASL. "
+            "Use PLAIN for SASL/PLAIN authentication."
+        ),
     )
 
     FLUSS_SASL_JAAS_CONFIG = ConfigOption(
-        key="flussSaslJaasConfig",
+        key="action-state-store.fluss.sasl.jaas-config",
         config_type=str,
         default=None,
+        description=(
+            "JAAS configuration for Fluss SASL authentication. Takes precedence over "
+            "action-state-store.fluss.sasl.username and "
+            "action-state-store.fluss.sasl.password."
+        ),
     )
 
     FLUSS_SASL_USERNAME = ConfigOption(
-        key="flussSaslUsername",
+        key="action-state-store.fluss.sasl.username",
         config_type=str,
         default=None,
+        description=(
+            "Username for SASL/PLAIN authentication. Set together with "
+            "action-state-store.fluss.sasl.password when "
+            "action-state-store.fluss.sasl.jaas-config is unset."
+        ),
     )
 
     FLUSS_SASL_PASSWORD = ConfigOption(
-        key="flussSaslPassword",
+        key="action-state-store.fluss.sasl.password",
         config_type=str,
         default=None,
+        description=(
+            "Password for SASL/PLAIN authentication. Set together with "
+            "action-state-store.fluss.sasl.username when "
+            "action-state-store.fluss.sasl.jaas-config is unset."
+        ),
     )
 
-    JOB_IDENTIFIER = ConfigOption(
-        key="job-identifier",
+
+@stable(since=V1_0_0)
+class TraceLogOptions:
+    """Trace log output, target selection and attribute limits."""
+
+    OUTPUT_TYPE = ConfigOption(
+        key="trace-log.output-type",
+        config_type=LoggerType,
+        default=LoggerType.SLF4J,
+        description=(
+            "Trace Log destination. SLF4J uses the Trace Log logger. FILE writes "
+            "one file per operator subtask. A nonblank trace-log.base-dir selects "
+            "FILE."
+        ),
+    )
+
+    BASE_DIR = ConfigOption(
+        key="trace-log.base-dir",
         config_type=str,
         default=None,
+        description=(
+            "Directory for Trace Log files. A nonblank value selects FILE, "
+            "overriding trace-log.output-type. When unset or blank, file output uses "
+            "${java.io.tmpdir}/flink-agents."
+        ),
     )
 
-    # Targets may be TraceLogTarget objects or maps with scope: EVENT_ONLY/ALL,
-    # a category selector (e.g. {event: OrderCreated}), or entityType and optional
-    # entityName. Names match exactly, except "com.foo.*",
-    # which also matches "com.foo" and its descendants. Level is OFF (do not
-    # record), STANDARD (truncate attributes), or VERBOSE (full attributes).
-    # Matching order: exact name, matching namespace prefixes longest to shortest,
-    # entity type, then ALL. EVENT_ONLY aliases the Event type scope. The first
-    # explicit level applies; omitted level inherits from the next matching
-    # scope. A match without any explicit level uses STANDARD; no match records
-    # nothing. Explicit OFF stops inheritance; a more specific explicit STANDARD
-    # or VERBOSE can enable recording. Target order does not affect the result.
-    # Duplicate scopes (including EVENT_ONLY and its Event type alias) merge
-    # omitted with explicit level and accept identical explicit levels;
-    # differing explicit levels for the same scope are rejected at startup.
-    # Omitting targets defaults to EVENT_ONLY at STANDARD. An explicit list
-    # replaces that default; an empty list selects none.
-    TRACE_LOG_TARGETS = ConfigOption(
+    PRETTY_PRINT = ConfigOption(
+        key="trace-log.pretty-print",
+        config_type=bool,
+        default=False,
+        description=(
+            "Write multiline JSON when true, or compact single-line JSON when false. "
+            "Applies to both output types."
+        ),
+    )
+
+    TARGETS = ConfigOption(
         key="trace-log.targets",
         config_type=list,
         default=[TraceLogTarget.events(TraceLogLevel.STANDARD)],
+        description=(
+            "Select Trace Log entities and their recording levels. Each target "
+            "requires scope and may specify level. Defaults to events at STANDARD "
+            "level. An explicit list replaces the default. An empty list disables "
+            "recording."
+        ),
     )
 
-    TRACE_LOG_MAX_STRING_LENGTH = ConfigOption(
+    MAX_STRING_LENGTH = ConfigOption(
         key="trace-log.standard.max-string-length",
         config_type=int,
         default=2000,
+        description=(
+            "Maximum characters retained in each attribute string at STANDARD level. A "
+            "non-positive value disables this limit. No effect at VERBOSE."
+        ),
     )
 
-    TRACE_LOG_MAX_ARRAY_ELEMENTS = ConfigOption(
+    MAX_ARRAY_ELEMENTS = ConfigOption(
         key="trace-log.standard.max-array-elements",
         config_type=int,
         default=20,
+        description=(
+            "Maximum elements retained in each attribute array at STANDARD level. A "
+            "non-positive value disables this limit. No effect at VERBOSE."
+        ),
     )
 
-    TRACE_LOG_MAX_DEPTH = ConfigOption(
+    MAX_DEPTH = ConfigOption(
         key="trace-log.standard.max-depth",
         config_type=int,
         default=5,
+        description=(
+            "Nesting depth at which attribute objects are summarized at STANDARD level. A "
+            "non-positive value disables this limit. No effect at VERBOSE."
+        ),
     )
 
-    EVENT_LISTENERS = ConfigOption(
-        key="event-listeners",
-        config_type=list,
-        default=None,
-    )
 
-
+@experimental(since=V1_0_0)
 class MemoryEventOptions:
-    """Options controlling memory observation events.
-
-    Per-op resolution: sub-key explicit -> master switch explicit -> built-in default
-    (writes and long-term ops on; short-term/sensory reads off)
-    """
+    """Memory observation events. An operation setting overrides the master switch."""
 
     MEMORY_GENERATE_EVENT = ConfigOption(
-        key="memory.generate-event", config_type=bool, default=None
+        key="memory.generate-event",
+        config_type=bool,
+        default=None,
+        description=(
+            "Fallback value for operation-specific memory-event switches that are unset."
+        ),
     )
+
     SHORT_TERM_WRITE = ConfigOption(
-        key="memory.generate-event.short-term-write", config_type=bool, default=None
+        key="memory.generate-event.short-term-write",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing short-term memory writes. Overrides "
+            "memory.generate-event. If both are unset, defaults to on."
+        ),
     )
+
     SHORT_TERM_READ = ConfigOption(
-        key="memory.generate-event.short-term-read", config_type=bool, default=None
+        key="memory.generate-event.short-term-read",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing short-term memory reads. Overrides "
+            "memory.generate-event. If both are unset, defaults to off."
+        ),
     )
+
     SENSORY_WRITE = ConfigOption(
-        key="memory.generate-event.sensory-write", config_type=bool, default=None
+        key="memory.generate-event.sensory-write",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing sensory memory writes. Overrides "
+            "memory.generate-event. If both are unset, defaults to on."
+        ),
     )
+
     SENSORY_READ = ConfigOption(
-        key="memory.generate-event.sensory-read", config_type=bool, default=None
+        key="memory.generate-event.sensory-read",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing sensory memory reads. Overrides "
+            "memory.generate-event. If both are unset, defaults to off."
+        ),
     )
+
     LONG_TERM_UPDATE = ConfigOption(
-        key="memory.generate-event.long-term-update", config_type=bool, default=None
+        key="memory.generate-event.long-term-update",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing long-term memory additions, updates, deletions, and "
+            "memory-set deletion. Overrides memory.generate-event. If both are unset, "
+            "defaults to on."
+        ),
     )
+
     LONG_TERM_GET = ConfigOption(
-        key="memory.generate-event.long-term-get", config_type=bool, default=None
+        key="memory.generate-event.long-term-get",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing long-term memory reads. Overrides "
+            "memory.generate-event. If both are unset, defaults to on."
+        ),
     )
+
     LONG_TERM_SEARCH = ConfigOption(
-        key="memory.generate-event.long-term-search", config_type=bool, default=None
+        key="memory.generate-event.long-term-search",
+        config_type=bool,
+        default=None,
+        description=(
+            "Emit Events describing long-term memory searches. Overrides "
+            "memory.generate-event. If both are unset, defaults to on."
+        ),
     )
 
 
@@ -277,34 +397,84 @@ class MemoryEventOptions:
 class AgentExecutionOptions:
     """Execution options for Flink Agents."""
 
+    CONDITION_EVALUATION_FAILURE_STRATEGY = ConfigOption(
+        key="action.trigger-condition.evaluate-failure-strategy",
+        config_type=ConditionEvaluationFailureStrategy,
+        default=ConditionEvaluationFailureStrategy.WARN_AND_SKIP,
+        description=(
+            "Behavior when evaluating a trigger condition for an Event fails. "
+            "WARN_AND_SKIP logs a warning and treats the condition as false. FAIL "
+            "fails the Flink task. Initialization failures are not affected."
+        ),
+    )
+
+    JOB_IDENTIFIER = ConfigOption(
+        key="job-identifier",
+        config_type=str,
+        default=None,
+        description=(
+            "Stable job identifier used to scope Mem0 long-term memory. Keep an "
+            "explicit value unchanged across restores. If unset, the initial "
+            "Flink JobID is stored in operator state and reused when restoring a "
+            "checkpoint or savepoint."
+        ),
+    )
+
+    EVENT_LISTENERS: Annotated[
+        ConfigOption[list[str]], Experimental(in_progress=True)
+    ] = ConfigOption(
+        key="event-listeners",
+        config_type=list,
+        default=None,
+        description=(
+            "Fully qualified Java EventListener class names. Each class must "
+            "provide a public no-argument constructor. Python listener "
+            "implementations are not supported."
+        ),
+    )
+
     # Execution capacity.
 
     NUM_ASYNC_THREADS = ConfigOption(
         key="num-async-threads",
         config_type=int,
         default=os.cpu_count() * 2,
+        description=(
+            "Controls the thread capacity for asynchronous execution per Agent "
+            "operator subtask. Must be positive. Increasing this value may improve "
+            "throughput for concurrent external calls, at the cost of higher "
+            "resource usage and load on external services. Use "
+            "max-in-flight-input-records to limit unfinished inputs and "
+            "async.batch.parallelism to limit concurrent calls within a batch."
+        ),
     )
 
-    # Maximum number of input records that may be in flight concurrently on
-    # each operator subtask, including records queued behind another record
-    # for the same key. Must be positive. At the cap, admission waits until an
-    # in-flight record retires.
     MAX_IN_FLIGHT_INPUT_RECORDS = ConfigOption(
         key="max-in-flight-input-records",
         config_type=int,
         default=100,
+        description=(
+            "Maximum unfinished input records per Agent operator subtask, including "
+            "records queued for a busy key. Must be positive. At the limit, the "
+            "operator waits for an input record to finish before admitting another, "
+            "applying backpressure upstream."
+        ),
     )
 
-    # Experimental fallback switch for the Java JDK<21 parallel execution engine.
-    # Only consulted for pure-Java agents without coroutine support; plans
-    # containing Python actions never use the parallel engine regardless of
-    # this value.
     PARALLEL_EXECUTION_ENABLED: Annotated[
         ConfigOption[bool], Experimental(since=V1_0_0)
     ] = ConfigOption(
         key="parallel-execution.enabled",
         config_type=bool,
         default=True,
+        description=(
+            "Enable the parallel engine for eligible plans with only Java Actions "
+            "when continuation-based execution is unavailable. Setting this to "
+            "false selects serial execution. Ignored by the continuation engine and "
+            "plans containing Python Actions. On JDK 11 to 20, Java ctx.chat and "
+            "internal sub-agent calls need this engine, and an internal child with "
+            "a non-Java Action fails the job when the operator opens."
+        ),
     )
 
     # Built-in call execution.
@@ -313,73 +483,112 @@ class AgentExecutionOptions:
         key="chat.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable durable async execution for built-in Chat model calls, "
+            "including routing judge calls. Setting this to false selects "
+            "synchronous execution."
+        ),
     )
 
-    DECISION_ASYNC = ConfigOption(
-        key="decision.async",
-        config_type=bool,
-        default=True,
+    DECISION_ASYNC: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
+        ConfigOption(
+            key="decision.async",
+            config_type=bool,
+            default=True,
+            description=(
+                "Enable durable async execution for built-in Decision Model calls. "
+                "Setting this to false selects synchronous execution."
+            ),
+        )
     )
 
     TOOL_CALL_ASYNC = ConfigOption(
         key="tool-call.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable asynchronous tool execution in the built-in Tool Call Action. "
+            "With false, tool calls execute sequentially."
+        ),
     )
 
     RAG_ASYNC = ConfigOption(
         key="rag.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable durable async execution for vector-store queries made by the "
+            "built-in context retrieval Action. Setting this to false selects "
+            "synchronous execution."
+        ),
     )
 
     # Model retries.
 
-    # Maximum framework retries after the initial Chat or Decision Model call,
-    # including routing judge calls. Non-positive values disable retries.
     # Model SDK retries are configured separately.
     MODEL_MAX_RETRIES = ConfigOption(
         key="model.max-retries",
         config_type=int,
         default=0,
+        description=(
+            "Maximum retries after the initial attempt of a built-in Chat or "
+            "Decision Model call, including routing judge calls. Non-positive "
+            "values disable retries."
+        ),
     )
 
-    # Initial retry wait, doubled for each subsequent retry. Truncated to
-    # milliseconds; non-positive values and values below 1 ms do not wait.
     MODEL_RETRY_WAIT_INTERVAL = ConfigOption(
         key="model.retry-wait-interval",
         config_type=timedelta,
         default=timedelta(seconds=1),
+        description=(
+            "Initial wait between retries controlled by model.max-retries, doubled "
+            "for each subsequent retry. Truncated to milliseconds. Non-positive "
+            "values and values below 1 ms retry without waiting."
+        ),
     )
 
     # Async batches.
 
-    # Maximum in-flight calls per ctx.gather batch, including ordinary, durable,
-    # and built-in tool calls. The shared num-async-threads pool also limits actual
-    # concurrency. Values of 1 or less run calls serially. Lower this limit to
-    # leave capacity for other calls on the subtask.
+    # Lower this limit to leave capacity in the shared num-async-threads pool
+    # for other calls on the same subtask.
     ASYNC_BATCH_PARALLELISM = ConfigOption(
         key="async.batch.parallelism",
         config_type=int,
         default=os.cpu_count() or 1,
+        description=(
+            "Maximum concurrent calls in a ctx.gather(...) or built-in tool-call "
+            "batch. Values of 1 or less run calls sequentially. Available worker "
+            "threads may further limit concurrency."
+        ),
     )
 
-    # Overall timeout for one ctx.gather batch, with microsecond precision.
-    # Non-positive values disable it. Completed results are retained; unfinished
-    # calls receive timeout failures. Running callbacks cannot be interrupted
-    # and their external effects cannot be undone.
+    # The timeout has microsecond precision. Completed results are retained.
+    # Unfinished calls receive timeout failures, but running callbacks can
+    # still produce external effects.
     ASYNC_BATCH_TIMEOUT = ConfigOption(
         key="async.batch.timeout",
         config_type=timedelta,
         default=timedelta(milliseconds=-1),
+        description=(
+            "Overall timeout for a ctx.gather(...) batch. Zero or negative values "
+            "disable it. A timeout does not guarantee that running calls stop."
+        ),
     )
 
     # Lifecycle events.
 
-    AGENT_RUN_BEGIN_EVENT: Annotated[
-        ConfigOption[bool], Experimental(since=V1_0_0)
-    ] = ConfigOption(
-        key="agent-run.begin-event", config_type=bool, default=False
+    AGENT_RUN_BEGIN_EVENT: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
+        ConfigOption(
+            key="agent-run.begin-event",
+            config_type=bool,
+            default=False,
+            description=(
+                "Emit an AgentRunBeginEvent with a short-term memory value snapshot "
+                "before running the Actions triggered by each input. Independent of "
+                "memory.generate-event."
+            ),
+        )
     )
 
 
@@ -391,22 +600,36 @@ class ReActLoopBudgetOptions:
         key="react-loop.budget.max-turns",
         config_type=int,
         default=None,
+        description="Maximum turns per chat request. Must be positive. Unlimited if unset.",
     )
 
     LOOP_MAX_TOKENS = ConfigOption(
         key="react-loop.budget.max-tokens",
         config_type=int,
         default=None,
+        description=(
+            "Cumulative reported input and output tokens of the loop. "
+            "Must be positive. Unlimited if unset."
+        ),
     )
 
     LOOP_MAX_TIME = ConfigOption(
         key="react-loop.budget.max-time",
         config_type=timedelta,
         default=None,
+        description=(
+            "Elapsed time since loop start, including recovery downtime (e.g. 60 "
+            "s). Must be a positive whole number of milliseconds. Unlimited if "
+            "unset."
+        ),
     )
 
     LOOP_BUDGET_MODE = ConfigOption(
         key="react-loop.budget.mode",
         config_type=BudgetMode,
         default=BudgetMode.SOFT,
+        description=(
+            "The soft mode allows one extra turn with tools disabled. The hard mode "
+            "returns a failed chat response."
+        ),
     )

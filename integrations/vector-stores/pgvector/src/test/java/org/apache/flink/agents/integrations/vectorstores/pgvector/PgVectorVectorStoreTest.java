@@ -23,8 +23,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
-import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
-import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.junit.jupiter.api.Assertions;
@@ -44,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
@@ -58,41 +57,47 @@ public class PgVectorVectorStoreTest {
     private static final ResourceContext NOOP =
             TestResourceContexts.fromGetResource((a, b) -> null);
     private static final String LIVE = "PGVECTOR_URI";
+    // Credentials embedded in the JDBC URL never surface through the store kwargs.
+    private static final String JDBC_URL =
+            "jdbc:postgresql://db:5433/agents?user=original&password=old&connectTimeout=4&loginTimeout=5&socketTimeout=6";
+    private static final Map<String, Object> JDBC_OPTIONS =
+            Map.ofEntries(
+                    entry("uri", JDBC_URL),
+                    entry("username", "user"),
+                    entry("password", "new"),
+                    // Timeouts are connection settings and stay out of the store kwargs.
+                    entry("connect_timeout_s", "3"),
+                    entry("socket_timeout_s", 0));
+
+    @Test
+    void testDefaults() {
+        var store = newStore(Map.of());
+        assertThat(store.getDefaultCollection()).isEqualTo("flink_agents_pgvector_collection");
+        assertThat(store.getStoreKwargs())
+                .isEqualTo(Map.of("metric_type", "COSINE", "iterative_scan", "RELAXED_ORDER"));
+        var source = new PgVectorVectorStoreConfiguration(Map.of()).createDataSource();
+        assertThat(source.getServerNames()).containsExactly("localhost");
+        assertThat(source.getPortNumbers()).containsExactly(5432);
+        assertThat(source.getDatabaseName()).isEqualTo("postgres");
+    }
 
     @Test
     void testConstructorAndStoreKwargs() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                        .addInitialArgument("embedding_model", "embeddingModel")
-                        .addInitialArgument("uri", "jdbc:postgresql://db:5432/agents")
-                        .addInitialArgument("username", "user")
-                        .addInitialArgument("password", "secret")
-                        .addInitialArgument("schema", "rag")
-                        .addInitialArgument("collection", "test_collection")
-                        .addInitialArgument("dims", 5)
-                        .addInitialArgument("metric_type", "ip")
-                        .addInitialArgument("index_type", "ivfflat")
-                        .addInitialArgument("index_params", Map.of("lists", 100))
-                        .addInitialArgument("create_extension", false)
-                        .addInitialArgument("iterative_scan", "strict_order")
-                        .build();
-        PgVectorVectorStore store = new PgVectorVectorStore(desc, NOOP);
-        Map<String, Object> kwargs = store.getStoreKwargs();
-        assertThat(store).isInstanceOf(BaseVectorStore.class);
-        assertThat(store).isInstanceOf(CollectionManageableVectorStore.class);
-        assertThat(kwargs)
-                .containsEntry("uri", "jdbc:postgresql://db:5432/agents")
-                .containsEntry("schema", "rag")
-                .containsEntry("collection", "test_collection")
-                .containsEntry("index", "test_collection")
-                .containsEntry("dims", 5)
-                .containsEntry("metric_type", "IP")
-                .containsEntry("index_type", "IVFFLAT")
-                .containsEntry("index_params", Map.of("lists", 100L))
-                .containsEntry("create_extension", false)
-                .containsEntry("iterative_scan", "STRICT_ORDER");
+        var options = new HashMap<>(JDBC_OPTIONS);
+        options.put("collection", "test_collection");
+        options.put("metric_type", "ip");
+        options.put("index_params", Map.of("m", 16));
+        options.put("iterative_scan", "strict_order");
+        var store = newStore(options);
+        assertThat(store.getDefaultCollection()).isEqualTo("test_collection");
         // Credentials never travel with the store kwargs.
-        assertThat(kwargs).doesNotContainKeys("username", "password");
+        assertThat(store.getStoreKwargs())
+                .isEqualTo(Map.of("metric_type", "IP", "iterative_scan", "STRICT_ORDER"));
+    }
+
+    @Test
+    void testClosedStoreRejectsReads() {
+        var store = newStore(Map.of());
         store.close();
         // A closed store does not quietly reopen a connection.
         assertThatThrownBy(() -> store.get(List.of("x"), null, null, null, Map.of()))
@@ -101,185 +106,96 @@ public class PgVectorVectorStoreTest {
     }
 
     @Test
-    void testDefaultsAndAliases() {
-        PgVectorVectorStore store =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("index", "aliased")
-                                .build(),
-                        NOOP);
-        assertThat(store.getStoreKwargs())
-                .containsEntry("uri", PgVectorVectorStore.DEFAULT_URI)
-                .containsEntry("schema", PgVectorVectorStore.DEFAULT_SCHEMA)
-                .containsEntry("collection", "aliased")
-                .containsEntry("dims", PgVectorVectorStore.DEFAULT_DIMENSION)
-                .containsEntry("metric_type", "COSINE")
-                .containsEntry("index_type", "HNSW")
-                .containsEntry("index_params", Map.of())
-                .containsEntry("create_extension", true)
-                .containsEntry("iterative_scan", "RELAXED_ORDER");
+    void testDataSourceOverrides() {
+        var defaults =
+                new PgVectorVectorStoreConfiguration(Map.of("uri", JDBC_URL)).createDataSource();
+        assertThat(defaults.getDatabaseName()).isEqualTo("agents");
+        assertThat(defaults.getServerNames()).containsExactly("db");
+        assertThat(defaults.getPortNumbers()).containsExactly(5433);
+        assertThat(defaults.getUser()).isEqualTo("original");
+        assertThat(defaults.getPassword()).isEqualTo("old");
+        assertThat(defaults.getConnectTimeout()).isEqualTo(4);
+        assertThat(defaults.getLoginTimeout()).isEqualTo(5);
+        assertThat(defaults.getSocketTimeout()).isEqualTo(6);
 
-        PgVectorVectorStore hostStore =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("host", "db.internal")
-                                .addInitialArgument("port", 6543)
-                                .addInitialArgument("database", "agents")
-                                .build(),
-                        NOOP);
-        assertThat(hostStore.getStoreKwargs())
-                .containsEntry("uri", "jdbc:postgresql://db.internal:6543/agents")
-                .containsEntry("collection", PgVectorVectorStore.DEFAULT_COLLECTION);
-
-        // port/database are honoured without an explicit host.
-        PgVectorVectorStore portStore =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("port", 6543)
-                                .addInitialArgument("database", "agents")
-                                .build(),
-                        NOOP);
-        assertThat(portStore.getStoreKwargs())
-                .containsEntry("uri", "jdbc:postgresql://localhost:6543/agents");
-
-        // Credentials embedded in the JDBC URL never surface through the store kwargs.
-        PgVectorVectorStore credentialStore =
-                newStore(
-                        "uri",
-                        "jdbc:postgresql://db/agents?user=svc&password=s3cret&ssl=true"
-                                + "&sslkey=k.pk8&sslpassword=hunter2");
-        assertThat(credentialStore.getStoreKwargs())
-                .containsEntry("uri", "jdbc:postgresql://db/agents?ssl=true&sslkey=k.pk8")
-                .doesNotContainKeys("username", "password");
-        assertThat(credentialStore.getStoreKwargs().toString())
-                .doesNotContain("s3cret")
-                .doesNotContain("hunter2");
-        assertThat(PgVectorVectorStore.stripCredentials("jdbc:postgresql://db/agents?password=x"))
-                .isEqualTo("jdbc:postgresql://db/agents");
+        var explicit = new PgVectorVectorStoreConfiguration(JDBC_OPTIONS).createDataSource();
+        assertThat(explicit.getUser()).isEqualTo("user");
+        assertThat(explicit.getPassword()).isEqualTo("new");
+        assertThat(explicit.getConnectTimeout()).isEqualTo(3);
+        assertThat(explicit.getLoginTimeout()).isEqualTo(3);
+        assertThat(explicit.getSocketTimeout()).isZero();
     }
 
     @Test
     void testArgumentValidation() {
-        assertThatThrownBy(() -> newStore("collection", "docs; DROP TABLE x"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("collection");
-        assertThatThrownBy(() -> newStore("vector_field", "embedding\""))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("vector_field");
-        assertThatThrownBy(() -> newStore("dims", 0))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("dims");
-        assertThatThrownBy(() -> newStore("dims", "abc"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("dims");
-        assertThatThrownBy(() -> newStore("dims", 768.5))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("dims");
-        assertThatThrownBy(() -> newStore("dims", 3_000_000_000L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("dims");
-        assertThat(newStore("dims", 768.0).getStoreKwargs()).containsEntry("dims", 768);
-        assertThatThrownBy(() -> newStore("metric_type", "DOT"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("metric_type");
-        assertThatThrownBy(() -> newStore("index_type", "FLAT"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index_type");
-        assertThatThrownBy(() -> newStore("create_extension", "yes"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("create_extension");
-        assertThat(newStore("create_extension", " FALSE ").getStoreKwargs())
-                .containsEntry("create_extension", false);
-        assertThatThrownBy(() -> newStore("index_params", Map.of("m", "16.5")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index_params");
-        assertThatThrownBy(() -> newStore("index_params", Map.of("m", "16); DROP TABLE x")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index_params");
-        assertThatThrownBy(() -> newStore("index_params", "m=16"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index_params");
-        assertThatThrownBy(() -> newStore("uri", "postgresql://svc:S3cret@localhost/postgres"))
+        assertInvalid("embedding_model", " ");
+        assertInvalid("collection", "docs; DROP TABLE x");
+        assertInvalid("collection", "t".repeat(64));
+        assertInvalid("content_field", "id");
+        assertInvalid("metadata_field", "embedding");
+        assertInvalid("vector_field", "embedding\"");
+        // Indexed columns must leave room for a unique index name on any table.
+        assertInvalid(
+                "vector_field", "v".repeat(PgVectorVectorStore.MAX_INDEXED_COLUMN_LENGTH + 1));
+        assertInvalid("dims", 0);
+        assertInvalid("index_type", "FLAT");
+        assertInvalid("index_params", Map.of("m", "16); DROP TABLE x"));
+        assertInvalid("index_params", Map.of("m", 16.5));
+        assertInvalid("index_params", Map.of(1, 16));
+        assertInvalid("index_params", Map.of("m", Double.MAX_VALUE));
+        assertInvalid("index_params", "m=16");
+        assertInvalid("connect_timeout_s", -1);
+        assertInvalid("socket_timeout_s", -1);
+        assertThatThrownBy(
+                        () -> newStore(Map.of("uri", "postgresql://svc:S3cret@localhost/postgres")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("jdbc:postgresql:")
-                .hasMessageContaining("//***@localhost")
-                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("S3cret"));
-        assertThat(PgVectorVectorStore.redactUri("jdbc:postgresql://db/x?password=p&ssl=true"))
-                .isEqualTo("jdbc:postgresql://db/x?ssl=true");
+                .hasMessageNotContaining("S3cret");
         // pgjdbc's short and socket forms are accepted as given.
-        assertThat(newStore("uri", "jdbc:postgresql:agents").getStoreKwargs())
-                .containsEntry("uri", "jdbc:postgresql:agents");
-        assertThat(
-                        newStore("uri", "jdbc:postgresql:///agents?host=/var/run/postgresql")
-                                .getStoreKwargs())
-                .containsEntry("uri", "jdbc:postgresql:///agents?host=/var/run/postgresql");
-        assertThatThrownBy(() -> newStore("collection", "t".repeat(64)))
+        newStore(Map.of("uri", "jdbc:postgresql:agents"));
+        newStore(Map.of("uri", "jdbc:postgresql:///agents?host=/var/run/postgresql"));
+    }
+
+    private static void assertInvalid(String key, Object value) {
+        assertThatThrownBy(() -> newStore(Collections.singletonMap(key, value)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("63 characters");
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    void testTableOverrides() {
+        // Wide vectors are fine without an index; integral floats normalize to integers.
+        Map<String, Object> params = new HashMap<>(Map.of("m", 16.0));
+        var config =
+                new PgVectorVectorStoreConfiguration(
+                        Map.of("dims", 3072, "index_type", "NONE", "index_params", params));
+        params.clear();
+        assertThat(config.indexParams(Map.of("index_params", Map.of("lists", 4))))
+                .isEqualTo(Map.of("lists", 4L));
+        assertThat(config.indexParams(Map.of())).isEqualTo(Map.of("m", 16L));
+
         // Wide vectors are only rejected when a table with an index would actually be created
         // (checked live below); the constructor and the schema check accept them.
-        assertThat(newStore("dims", 3072).getStoreKwargs()).containsEntry("dims", 3072);
-        assertThatThrownBy(() -> newStore("connect_timeout_s", -1))
+        var store = newStore(Map.of("dims", 3072));
+        Map<String, Object> nullDims = Collections.singletonMap("dims", null);
+        assertThatThrownBy(() -> store.createCollectionIfNotExists("docs", nullDims))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("connect_timeout_s");
-        assertThatThrownBy(() -> newStore("socket_timeout_s", "soon"))
+                .hasMessageContaining("dims");
+        Map<String, Object> invalidMetric = Map.of("metric_type", "DOT");
+        assertThatThrownBy(
+                        () -> store.queryEmbedding(new float[] {1}, 1, null, null, invalidMetric))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("socket_timeout_s");
-        assertThatThrownBy(() -> newStore("index_params", Map.of("m", 16.5)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("must be an integer");
-        assertThatThrownBy(() -> newStore("iterative_scan", "fast"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("iterative_scan");
+                .hasMessageContaining("metric_type");
+    }
+
+    @Test
+    void testVersionComparison() {
         assertThat(PgVectorVectorStore.isAtLeast("0.8.6", new int[] {0, 8})).isTrue();
         assertThat(PgVectorVectorStore.isAtLeast("v0.8.1", new int[] {0, 8})).isTrue();
         assertThat(PgVectorVectorStore.isAtLeast("0.8", new int[] {0, 8})).isTrue();
         assertThat(PgVectorVectorStore.isAtLeast("1.0.0", new int[] {0, 8})).isTrue();
         assertThat(PgVectorVectorStore.isAtLeast("0.7.4", new int[] {0, 8})).isFalse();
         assertThat(PgVectorVectorStore.isAtLeast(null, new int[] {0, 8})).isFalse();
-        assertThatThrownBy(
-                        () ->
-                                new PgVectorVectorStore(
-                                        ResourceDescriptor.Builder.newBuilder(
-                                                        PgVectorVectorStore.class.getName())
-                                                .addInitialArgument("uri", "jdbc:postgresql://a/db")
-                                                .addInitialArgument("host", "b")
-                                                .build(),
-                                        NOOP))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("uri and host");
-        assertThatThrownBy(() -> newStore("port", 0))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("port");
-        // Indexed columns must leave room for a unique index name on any table.
-        int maxColumn = PgVectorVectorStore.MAX_INDEXED_COLUMN_LENGTH;
-        assertThatThrownBy(() -> newStore("vector_field", "v".repeat(maxColumn + 1)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index name");
-        assertThat(
-                        PgVectorVectorStore.indexName(
-                                        "t".repeat(63),
-                                        newStore("vector_field", "v".repeat(maxColumn))
-                                                .getStoreKwargs()
-                                                .get("vector_field")
-                                                .toString())
-                                .length())
-                .isLessThanOrEqualTo(63);
-        // Wide vectors are fine without an index; integral floats normalize to integers.
-        // Timeouts are connection settings and stay out of the store kwargs.
-        PgVectorVectorStore wide =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("dims", 3072)
-                                .addInitialArgument("index_type", "NONE")
-                                .addInitialArgument("index_params", Map.of("m", 16.0))
-                                .addInitialArgument("connect_timeout_s", 3)
-                                .addInitialArgument("socket_timeout_s", 30)
-                                .build(),
-                        NOOP);
-        assertThat(wide.getStoreKwargs())
-                .containsEntry("index_params", Map.of("m", 16L))
-                .doesNotContainKeys("connect_timeout_s", "socket_timeout_s");
     }
 
     @Test
@@ -299,7 +215,7 @@ public class PgVectorVectorStoreTest {
 
     @Test
     void testFiltersCompileToContainmentJson() {
-        PgVectorVectorStore store = newStore("collection", "docs");
+        var store = newStore(Map.of("collection", "docs"));
         assertThat(store.filtersToJson(null)).isNull();
         assertThat(store.filtersToJson(Map.of())).isNull();
         assertThat(store.filtersToJson(Map.of("category", "docs")))
@@ -341,13 +257,7 @@ public class PgVectorVectorStoreTest {
      */
     @Test
     void testSearchSqlReSortsTheMaterializedCteWithPlusZero() {
-        PgVectorVectorStore store =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("embedding_model", "embeddingModel")
-                                .addInitialArgument("collection", "docs")
-                                .build(),
-                        NOOP);
+        var store = newStore(Map.of());
         assertThat(store.searchSql("docs", PgVectorVectorStore.MetricType.COSINE, true))
                 .isEqualTo(
                         "WITH hits AS MATERIALIZED (SELECT \"id\", \"content\", \"metadata\","
@@ -360,27 +270,12 @@ public class PgVectorVectorStoreTest {
                 .contains("<->")
                 .endsWith("ORDER BY \"distance\" + 0");
         // The alias never collides with a configured column.
-        PgVectorVectorStore clashing =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("embedding_model", "embeddingModel")
-                                .addInitialArgument("collection", "docs")
-                                .addInitialArgument("content_field", "distance")
-                                .build(),
-                        NOOP);
+        var clashing = newStore(Map.of("content_field", "distance"));
         assertThat(clashing.searchSql("docs", PgVectorVectorStore.MetricType.COSINE, false))
                 .contains("AS \"distance_\"")
                 .endsWith("ORDER BY \"distance_\" + 0");
         // ... and keeps stepping while the candidate is taken, so no two CTE columns share a name.
-        PgVectorVectorStore twice =
-                new PgVectorVectorStore(
-                        ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                                .addInitialArgument("embedding_model", "embeddingModel")
-                                .addInitialArgument("collection", "docs")
-                                .addInitialArgument("id_field", "distance")
-                                .addInitialArgument("content_field", "distance_")
-                                .build(),
-                        NOOP);
+        var twice = newStore(Map.of("id_field", "distance", "content_field", "distance_"));
         assertThat(twice.searchSql("docs", PgVectorVectorStore.MetricType.COSINE, false))
                 .contains("AS \"distance__\"")
                 .endsWith("ORDER BY \"distance__\" + 0");
@@ -483,30 +378,29 @@ public class PgVectorVectorStoreTest {
     @EnabledIfEnvironmentVariable(named = LIVE, matches = ".+")
     void testCreateCollectionHonoursIndexArguments() throws Exception {
         String collection = collectionName("index_args");
-        PgVectorVectorStore store = openStore(collection);
+        var desc =
+                liveDescriptor(System.getenv(LIVE))
+                        .addInitialArgument("metric_type", "IP")
+                        .addInitialArgument("index_params", Map.of("m", 12))
+                        .build();
+        var store = new PgVectorVectorStore(desc, NOOP);
+        String other = collectionName("index_defaults");
         try {
+            store.open();
             store.createCollectionIfNotExists(
                     collection,
                     Map.of(
+                            "dims", "5",
                             "metric_type", "L2",
                             "index_type", "IVFFLAT",
                             "index_params", Map.of("lists", 4)));
-            assertThat(indexes(collection))
-                    .containsEntry(
-                            PgVectorVectorStore.indexName(collection, "embedding"),
-                            "ivfflat/vector_l2_ops");
-            try (Connection connection = adminConnection();
-                    Statement statement = connection.createStatement();
-                    ResultSet rows =
-                            statement.executeQuery(
-                                    "SELECT indexdef FROM pg_indexes WHERE indexname = '"
-                                            + PgVectorVectorStore.indexName(collection, "embedding")
-                                            + "'")) {
-                Assertions.assertTrue(rows.next(), "vector index should exist");
-                assertThat(rows.getString(1)).contains("lists='4'");
-            }
+            assertVectorIndex(collection, 5, "ivfflat/vector_l2_ops", "lists=4");
+
+            store.createCollectionIfNotExists(other, Map.of());
+            assertVectorIndex(other, 768, "hnsw/vector_ip_ops", "m=12");
         } finally {
             dropCollectionQuietly(store, collection);
+            dropCollectionQuietly(store, other);
             store.close();
         }
     }
@@ -1120,25 +1014,22 @@ public class PgVectorVectorStoreTest {
 
     // ---- helpers
 
-    private static PgVectorVectorStore newStore(String key, Object value) {
+    private static PgVectorVectorStore newStore(Map<String, Object> args) {
         return new PgVectorVectorStore(
-                ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
-                        .addInitialArgument(key, value)
-                        .build(),
-                NOOP);
+                new ResourceDescriptor(PgVectorVectorStore.class.getName(), args), NOOP);
     }
 
-    private static ResourceDescriptor descriptor(String collection) {
-        return descriptor(collection, System.getenv(LIVE));
+    private static ResourceDescriptor.Builder liveDescriptor(String uri) {
+        return ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
+                .addInitialArgument("uri", uri)
+                .addInitialArgument("username", envOr("PGVECTOR_USERNAME", "postgres"))
+                .addInitialArgument("password", envOr("PGVECTOR_PASSWORD", "postgres"));
     }
 
     /** The live store descriptor over {@code collection} (5 dimensions) on {@code uri}. */
     private static ResourceDescriptor descriptor(String collection, String uri) {
-        return ResourceDescriptor.Builder.newBuilder(PgVectorVectorStore.class.getName())
+        return liveDescriptor(uri)
                 .addInitialArgument("embedding_model", "embeddingModel")
-                .addInitialArgument("uri", uri)
-                .addInitialArgument("username", envOr("PGVECTOR_USERNAME", "postgres"))
-                .addInitialArgument("password", envOr("PGVECTOR_PASSWORD", "postgres"))
                 .addInitialArgument("collection", collection)
                 .addInitialArgument("dims", 5)
                 .build();
@@ -1165,10 +1056,30 @@ public class PgVectorVectorStoreTest {
     private static PgVectorVectorStore openStore(String collection) throws Exception {
         PgVectorVectorStore store =
                 new PgVectorVectorStore(
-                        descriptor(collection),
+                        descriptor(collection, System.getenv(LIVE)),
                         TestResourceContexts.fromGetResource(PgVectorVectorStoreTest::getResource));
         store.open();
         return store;
+    }
+
+    private static void assertVectorIndex(String table, int dims, String indexType, String option)
+            throws Exception {
+        String name = PgVectorVectorStore.indexName(table, "embedding");
+        assertThat(indexes(table)).containsEntry(name, indexType);
+        try (Connection connection = adminConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement(
+                                "SELECT a.atttypmod, c.reloptions FROM pg_index i"
+                                        + " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]"
+                                        + " JOIN pg_class c ON c.oid = i.indexrelid"
+                                        + " WHERE i.indexrelid = ?::regclass")) {
+            statement.setString(1, "public." + name);
+            try (ResultSet rows = statement.executeQuery()) {
+                assertThat(rows.next()).as("vector index on %s", table).isTrue();
+                assertThat(rows.getInt(1)).isEqualTo(dims);
+                assertThat((String[]) rows.getArray(2).getArray()).containsExactly(option);
+            }
+        }
     }
 
     /**

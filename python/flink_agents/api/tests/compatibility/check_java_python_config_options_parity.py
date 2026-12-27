@@ -34,15 +34,22 @@ from py4j.java_collections import JavaList, JavaMap
 from py4j.java_gateway import JavaObject
 from py4j.protocol import Py4JJavaError
 
-from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
+from flink_agents.api.configuration import (
+    AllowedValues,
+    ConfigOption,
+    NonBlank,
+    NumericRange,
+)
 from flink_agents.api.core_options import (
-    AgentConfigOptions,
+    ActionStateStoreOptions,
     AgentExecutionOptions,
     MemoryEventOptions,
     ReActLoopBudgetOptions,
     TraceLogLevel,
+    TraceLogOptions,
     TraceLogScope,
 )
+from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
 from flink_agents.api.memory.short_term_memory import (
     ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
@@ -172,7 +179,7 @@ def assert_python_option_matches_java(
 ) -> None:
     """Compare option metadata, including requiredness and structured constraints."""
     python_config_type = python_option.get_type()
-    java_type_name = java_option.getTypeName()
+    java_type_name = java_option.getType().getTypeName()
 
     assert python_option.get_key() == java_option.getKey(), (
         f"{option_name}: key mismatch "
@@ -184,7 +191,7 @@ def assert_python_option_matches_java(
     )
 
     python_default = python_option.get_default_value()
-    if python_option.get_key() == AgentConfigOptions.TRACE_LOG_TARGETS.get_key():
+    if python_option.get_key() == TraceLogOptions.TARGETS.get_key():
         python_default = _serialize_targets(python_default)
     java_default = normalize_java_default(
         java_option.getDefaultValue(),
@@ -527,6 +534,19 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
     with _expect_option_error(Py4JJavaError, "required"):
         api.ConfigOption.builder("required", integer).required().defaultValue(1).build()
 
+    string = jvm.java.lang.Class.forName("java.lang.String")
+    option = ConfigOption("name", str, constraint=NonBlank())
+    java_option = (
+        api.ConfigOption.builder("name", string).constraint(api.NonBlank()).build()
+    )
+    assert_python_option_matches_java("name", option, java_option)
+    assert option.validate("  x  ") == java_option.validate("  x  ") == "  x  "
+    for blank in ("", " \t\n", "\u3000"):
+        with _expect_option_error(ValueError, "name"):
+            option.validate(blank)
+        with _expect_option_error(Py4JJavaError, "name"):
+            java_option.validate(blank)
+
     java_level = jvm.org.apache.flink.agents.api.logger.TraceLogLevel
     levels = jvm.java.util.HashSet()
     levels.add(java_level.STANDARD)
@@ -562,8 +582,13 @@ def main() -> None:
 
     jvm = get_gateway().jvm
     class_loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
-    java_agent_config_options = class_loader.loadClass(
-        "org.apache.flink.agents.api.configuration.AgentConfigOptions"
+    java_action_state_options = class_loader.loadClass(
+        "org.apache.flink.agents.api.configuration.ActionStateStoreOptions"
+    )
+    assert_options_class_matches_java(
+        TraceLogOptions,
+        class_loader.loadClass("org.apache.flink.agents.api.logger.TraceLogOptions"),
+        jvm,
     )
     java_agent_execution_options = class_loader.loadClass(
         "org.apache.flink.agents.api.agents.AgentExecutionOptions"
@@ -576,7 +601,7 @@ def main() -> None:
     )
 
     assert_options_class_matches_java(
-        AgentConfigOptions, java_agent_config_options, jvm
+        ActionStateStoreOptions, java_action_state_options, jvm
     )
     assert_options_class_matches_java(
         AgentExecutionOptions, java_agent_execution_options, jvm
@@ -596,6 +621,13 @@ def main() -> None:
         ShortTermMemoryOptions,
         class_loader.loadClass(
             "org.apache.flink.agents.api.memory.ShortTermMemoryOptions"
+        ),
+        jvm,
+    )
+    assert_options_class_matches_java(
+        LongTermMemoryOptions.Mem0,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.memory.LongTermMemoryOptions$Mem0"
         ),
         jvm,
     )

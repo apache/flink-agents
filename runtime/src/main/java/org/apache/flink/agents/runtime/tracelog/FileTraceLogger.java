@@ -21,8 +21,8 @@ package org.apache.flink.agents.runtime.tracelog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
@@ -118,11 +118,11 @@ public class FileTraceLogger implements TraceLogger {
                                         TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY,
                                         Collections.emptyMap());
 
-        String baseLogDir =
-                (String)
-                        agentConfig.getOrDefault(
-                                AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey(),
-                                DEFAULT_BASE_LOG_DIR);
+        String baseLogDir = (String) agentConfig.get(TraceLogOptions.BASE_DIR.getKey());
+        // A blank directory counts as unset, as in TraceLogWriter's output type selection.
+        if (baseLogDir == null || baseLogDir.trim().isEmpty()) {
+            baseLogDir = DEFAULT_BASE_LOG_DIR;
+        }
         String logFilePath = generateSubTaskLogFilePath(params, baseLogDir);
         // Create base directory if it doesn't exist
         Path logPath = Paths.get(logFilePath).getParent();
@@ -134,25 +134,23 @@ public class FileTraceLogger implements TraceLogger {
                 new PrintWriter(
                         new BufferedWriter(
                                 new FileWriter(logFilePath, StandardCharsets.UTF_8, true)));
-        prettyPrint =
-                new AgentConfiguration(agentConfig)
-                        .get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT);
+        prettyPrint = new AgentConfiguration(agentConfig).get(TraceLogOptions.PRETTY_PRINT);
 
         int maxStringLength =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getDefaultValue());
+                        TraceLogOptions.MAX_STRING_LENGTH.getKey(),
+                        TraceLogOptions.MAX_STRING_LENGTH.getDefaultValue());
         int maxArrayElements =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_ARRAY_ELEMENTS.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_ARRAY_ELEMENTS.getDefaultValue());
+                        TraceLogOptions.MAX_ARRAY_ELEMENTS.getKey(),
+                        TraceLogOptions.MAX_ARRAY_ELEMENTS.getDefaultValue());
         int maxDepth =
                 getIntFromConfig(
                         agentConfig,
-                        AgentConfigOptions.TRACE_LOG_MAX_DEPTH.getKey(),
-                        AgentConfigOptions.TRACE_LOG_MAX_DEPTH.getDefaultValue());
+                        TraceLogOptions.MAX_DEPTH.getKey(),
+                        TraceLogOptions.MAX_DEPTH.getDefaultValue());
         this.truncator = new JsonTruncator(maxStringLength, maxArrayElements, maxDepth);
     }
 

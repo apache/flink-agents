@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
@@ -49,6 +50,7 @@ import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -286,7 +288,11 @@ class BedrockEmbeddingModelTest {
                         "    clazz: bedrock",
                         "    type: java",
                         "    connection: bedrock_conn",
-                        "    dimensions: 512",
+                        "    dimensions: 768",
+                        "    model: ' '",
+                        "    additional_kwargs:",
+                        "      model: null",
+                        "      dimensions: '512'",
                         ""));
         Map<ResourceType, Map<String, Object>> shared =
                 YamlLoader.buildAgents(valid).getSharedResources();
@@ -310,8 +316,7 @@ class BedrockEmbeddingModelTest {
                                 shared.get(ResourceType.EMBEDDING_MODEL).get("bedrock_embed"),
                         NOOP);
         assertThat(setup.getParameters())
-                .containsEntry("model", "amazon.titan-embed-text-v2:0")
-                .containsEntry("dimensions", 512);
+                .isEqualTo(Map.of("model", "amazon.titan-embed-text-v2:0", "dimensions", 512));
 
         Path typo = dir.resolve("typo.yaml");
         Files.writeString(
@@ -376,6 +381,7 @@ class BedrockEmbeddingModelTest {
         return Stream.of(
                 Arguments.of("dimensions", 300),
                 Arguments.of("dimensions", 0),
+                Arguments.of("dimensions", 4294967808L),
                 Arguments.of("connection", " "),
                 Arguments.of("dimension", 256));
     }
@@ -395,8 +401,35 @@ class BedrockEmbeddingModelTest {
                 .hasMessageContaining(key);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"normalize", "inputText", "embeddingTypes", "dimension"})
+    void unsupportedOptionsAreRejectedAtSetupAndCallTime(String key) throws Exception {
+        Map<String, Object> unsupported = Map.of(key, "ignored-before");
+        var descriptor =
+                new ResourceDescriptor(
+                        BedrockEmbeddingModelSetup.class.getName(),
+                        Map.of("connection", "conn", "additional_kwargs", unsupported));
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(descriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key)
+                .hasMessageNotContaining("ignored-before");
+
+        var connection = mock(BaseEmbeddingModelConnection.class);
+        var setup =
+                new BedrockEmbeddingModelSetup(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelSetup.class.getName(),
+                                Map.of("connection", "conn")),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        assertThatThrownBy(() -> setup.embed("query", unsupported))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+        verifyNoInteractions(connection);
+    }
+
     @Test
-    @DisplayName("Setup dimensions reach the request body")
+    @DisplayName("The setup validates dimensions before dispatch and applies them to one call")
     void testSetupDimensionsReachRequest() throws Exception {
         BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
         when(client.invokeModel(any(InvokeModelRequest.class)))
@@ -412,15 +445,55 @@ class BedrockEmbeddingModelTest {
                     new BedrockEmbeddingModelSetup(
                             new ResourceDescriptor(
                                     BedrockEmbeddingModelSetup.class.getName(),
-                                    Map.of("connection", "conn", "dimensions", 256)),
+                                    Map.of(
+                                            "connection",
+                                            "conn",
+                                            "dimensions",
+                                            1024,
+                                            "additional_kwargs",
+                                            Map.of("dimensions", 256))),
                             TestResourceContexts.fromGetResource((a, b) -> conn));
             setup.open();
+            assertThatThrownBy(() -> setup.embed("invalid", Map.of("dimensions", 768)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("dimensions");
+            assertThatThrownBy(() -> setup.embed(List.of(), Map.of("additional_kwargs", Map.of())))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("additional_kwargs");
+            assertThatThrownBy(
+                            () ->
+                                    conn.embed(
+                                            "invalid",
+                                            Map.of("model", setup.getModel(), "dimensions", 512.5)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("dimensions");
+            verifyNoInteractions(client);
+            setup.embed("query", Map.of("dimensions", 512L));
+            setup.embed("clear", Collections.singletonMap("dimensions", null));
             setup.embed("text");
+            conn.embed("direct", Map.of("model", setup.getModel(), "dimensions", 1024L));
 
             ArgumentCaptor<InvokeModelRequest> request =
                     ArgumentCaptor.forClass(InvokeModelRequest.class);
-            verify(client).invokeModel(request.capture());
-            assertThat(request.getValue().body().asUtf8String()).contains("\"dimensions\":256");
+            verify(client, times(4)).invokeModel(request.capture());
+            List<InvokeModelRequest> requests = request.getAllValues();
+            ObjectMapper mapper = new ObjectMapper();
+            assertThat(mapper.readTree(requests.get(0).body().asUtf8String()))
+                    .isEqualTo(
+                            mapper.readTree(
+                                    "{\"inputText\":\"query\",\"normalize\":true,\"dimensions\":512}"));
+            assertThat(mapper.readTree(requests.get(1).body().asUtf8String()).has("dimensions"))
+                    .isFalse();
+            assertThat(
+                            mapper.readTree(requests.get(2).body().asUtf8String())
+                                    .get("dimensions")
+                                    .intValue())
+                    .isEqualTo(256);
+            assertThat(
+                            mapper.readTree(requests.get(3).body().asUtf8String())
+                                    .get("dimensions")
+                                    .intValue())
+                    .isEqualTo(1024);
         } finally {
             conn.close();
         }
@@ -468,16 +541,16 @@ class BedrockEmbeddingModelTest {
 
         assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Embedding model setup model must not be blank.");
+                .hasMessage("model: value must not be blank");
     }
 
     @Test
-    @DisplayName("Setup rejects a non-string model rather than converting it")
-    void testSetupNonStringModelRejected() {
+    @DisplayName("Setup rejects a numeric model ID")
+    void testSetupRejectsNumericModelId() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
                         .addInitialArgument("connection", "conn")
-                        .addInitialArgument("model", 1)
+                        .addInitialArgument("model", 123)
                         .build();
 
         assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
@@ -579,17 +652,20 @@ class BedrockEmbeddingModelTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
+                setup.embed("third", Map.of("model", "456"));
             }
             ArgumentCaptor<InvokeModelRequest> requests =
                     ArgumentCaptor.forClass(InvokeModelRequest.class);
-            verify(client, times(4)).invokeModel(requests.capture());
+            verify(client, times(6)).invokeModel(requests.capture());
             assertThat(requests.getAllValues())
                     .extracting(InvokeModelRequest::modelId)
                     .containsExactly(
                             "amazon.titan-embed-text-v2:0",
                             "override-model",
+                            "456",
                             " custom-model ",
-                            "override-model");
+                            "override-model",
+                            "456");
         } finally {
             conn.close();
         }
@@ -621,7 +697,7 @@ class BedrockEmbeddingModelTest {
                         .hasMessageContaining("non-empty 'model'");
                 assertThatThrownBy(() -> setup.embed("one", params))
                         .isInstanceOf(IllegalArgumentException.class)
-                        .hasMessageContaining("non-empty 'model'");
+                        .hasMessageContaining("model");
             }
             assertThatThrownBy(() -> conn.embed("one", Map.of()))
                     .isInstanceOf(IllegalArgumentException.class)

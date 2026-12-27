@@ -28,6 +28,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.react_loop_budget import ReActLoopBudget
 from flink_agents.api.stability import Experimental, experimental, stable
 
@@ -52,7 +53,7 @@ class ChatRequestEvent(Event):
         to messages or prompt arguments. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_chat_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ChatRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("model", str),
@@ -192,7 +193,7 @@ class ChatResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_chat_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ChatResponseEvent
     SUCCESS: ClassVar[str] = "SUCCESS"
     FAILED: ClassVar[str] = "FAILED"
 
@@ -206,12 +207,12 @@ class ChatResponseEvent(Event):
     _MODEL_ROUTING: ClassVar[str] = "model_routing"
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
-        BuiltInAttribute.required_untyped(_REQUEST_ID),
+        BuiltInAttribute.required_uuid(_REQUEST_ID),
         BuiltInAttribute.required_untyped(_STATUS),
         BuiltInAttribute.optional_untyped(_RESPONSE),
         BuiltInAttribute.optional_untyped(_ERROR),
-        BuiltInAttribute.optional(_RETRY_COUNT, int),
-        BuiltInAttribute.optional(_TOTAL_RETRY_WAIT_MS, int),
+        BuiltInAttribute.required(_RETRY_COUNT, int),
+        BuiltInAttribute.required(_TOTAL_RETRY_WAIT_MS, int),
         BuiltInAttribute.optional_untyped(_STRUCTURED_OUTPUT),
         BuiltInAttribute.optional(_MODEL_ROUTING, dict),
         BuiltInAttribute.optional("user_context", dict),
@@ -350,8 +351,8 @@ class ChatResponseEvent(Event):
             status=attributes[cls._STATUS],
             response=response,
             error=attributes.get(cls._ERROR),
-            retry_count=attributes.get(cls._RETRY_COUNT, 0),
-            total_retry_wait_ms=attributes.get(cls._TOTAL_RETRY_WAIT_MS, 0),
+            retry_count=attributes[cls._RETRY_COUNT],
+            total_retry_wait_ms=attributes[cls._TOTAL_RETRY_WAIT_MS],
             user_context=attributes.get("user_context"),
             structured_output=attributes.get(cls._STRUCTURED_OUTPUT),
             routing_metadata=attributes.get(cls._MODEL_ROUTING),

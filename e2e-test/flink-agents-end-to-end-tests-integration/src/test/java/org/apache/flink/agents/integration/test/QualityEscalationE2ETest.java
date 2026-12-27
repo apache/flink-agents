@@ -21,11 +21,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.configuration.Configuration;
@@ -125,20 +125,16 @@ public class QualityEscalationE2ETest {
                                     .set(
                                             AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
                                             Duration.ZERO);
+                            agentsEnv.getConfig().set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
                             agentsEnv
                                     .getConfig()
-                                    .set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-                            agentsEnv
-                                    .getConfig()
-                                    .set(
-                                            AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR,
-                                            traceDir.toString());
+                                    .set(TraceLogOptions.BASE_DIR, traceDir.toString());
                             // The default targets record events only; tool executions are
                             // entities of their own and are needed for the gating check.
                             agentsEnv
                                     .getConfig()
                                     .set(
-                                            AgentConfigOptions.TRACE_LOG_TARGETS,
+                                            TraceLogOptions.TARGETS,
                                             List.of(TraceLogTarget.all(TraceLogLevel.STANDARD)));
                         },
                         "hello there",

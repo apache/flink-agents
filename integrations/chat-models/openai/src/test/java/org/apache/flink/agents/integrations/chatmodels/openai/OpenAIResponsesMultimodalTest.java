@@ -171,18 +171,15 @@ class OpenAIResponsesMultimodalTest {
     @Test
     @DisplayName("A text-only tool result is sent as before, as one string")
     void testTextOnlyToolResultIsUnchanged() {
-        assertThat(wire(toolResult(false, TextBlock.of("4"), TextBlock.of("2"))).toString())
-                .isEqualTo(
-                        "{\"call_id\":\"call-1\",\"output\":\"42\","
-                                + "\"type\":\"function_call_output\"}");
-        assertThat(wire(toolResult(false)).toString())
-                .isEqualTo(
-                        "{\"call_id\":\"call-1\",\"output\":\"\","
-                                + "\"type\":\"function_call_output\"}");
-        assertThat(wire(toolResult(true, TextBlock.of("Not found"))).toString())
-                .isEqualTo(
-                        "{\"call_id\":\"call-1\",\"output\":\"Not found\","
-                                + "\"type\":\"function_call_output\"}");
+        assertThat(wire(toolResult(false, TextBlock.of("4"), TextBlock.of("2"))))
+                .isEqualTo(textToolOutput("42"));
+        assertThat(wire(toolResult(false))).isEqualTo(textToolOutput(""));
+        assertThat(wire(toolResult(true, TextBlock.of("Not found"))))
+                .isEqualTo(textToolOutput("Not found"));
+    }
+
+    private static JsonNode textToolOutput(String output) {
+        return json(Map.of("call_id", "call-1", "output", output, "type", "function_call_output"));
     }
 
     @Test
@@ -344,7 +341,6 @@ class OpenAIResponsesMultimodalTest {
                 ResourceDescriptor.Builder.newBuilder(
                                 OpenAIResponsesModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         OpenAIResponsesModelConnection connection =
                 new OpenAIResponsesModelConnection(

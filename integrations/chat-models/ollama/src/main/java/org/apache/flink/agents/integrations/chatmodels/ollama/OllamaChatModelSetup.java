@@ -22,8 +22,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.Map;
-
 /**
  * A chat model integration for Ollama powered by the ollama4j client.
  *
@@ -51,8 +49,6 @@ import java.util.Map;
  */
 public class OllamaChatModelSetup extends BaseChatModelSetup {
 
-    private final OllamaSetupConfiguration configuration;
-
     public OllamaChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(
                 descriptor,
@@ -65,12 +61,6 @@ public class OllamaChatModelSetup extends BaseChatModelSetup {
             ResourceContext resourceContext,
             OllamaSetupConfiguration configuration) {
         super(descriptor, resourceContext, configuration);
-        this.configuration = configuration;
         this.model = configuration.get(OllamaSetupConfiguration.MODEL);
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        return configuration.modelParameters();
     }
 }

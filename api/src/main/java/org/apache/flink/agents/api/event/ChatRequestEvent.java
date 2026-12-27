@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
@@ -46,7 +47,7 @@ import java.util.UUID;
 @Stable(since = ApiVersions.V1_0_0)
 public class ChatRequestEvent extends Event {
 
-    public static final String EVENT_TYPE = "_chat_request_event";
+    public static final String EVENT_TYPE = EventType.ChatRequestEvent;
 
     private static final String CONTEXT_MANAGEMENT = "context_management";
 
@@ -171,7 +172,7 @@ public class ChatRequestEvent extends Event {
      *
      * @return this event
      */
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Experimental(inProgress = true)
     public ChatRequestEvent withContextManagement(@Nullable ContextManagementPolicy policy) {
         if (policy == null) {
             getAttributes().remove(CONTEXT_MANAGEMENT);
@@ -231,7 +232,7 @@ public class ChatRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Experimental(inProgress = true)
     public ContextManagementPolicy getContextManagement() {
         return (ContextManagementPolicy) getAttr(CONTEXT_MANAGEMENT);
     }

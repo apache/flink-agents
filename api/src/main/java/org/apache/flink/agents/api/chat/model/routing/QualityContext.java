@@ -23,7 +23,9 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.tools.Tool;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -46,6 +48,10 @@ public final class QualityContext {
     private final ChatResult response;
     private final List<Tool> tools;
 
+    /**
+     * Takes read-only snapshots of the lists and prompt arguments. Tool instances and values nested
+     * in prompt arguments remain shared.
+     */
     public QualityContext(
             UUID requestId,
             String router,
@@ -60,14 +66,12 @@ public final class QualityContext {
         this.router = Objects.requireNonNull(router, "router");
         this.candidate = Objects.requireNonNull(candidate, "candidate");
         this.tierIndex = tierIndex;
-        this.tiers = Collections.unmodifiableList(List.copyOf(tiers));
-        this.messages = Collections.unmodifiableList(List.copyOf(messages));
+        this.tiers = new ArrayList<>(List.copyOf(tiers));
+        this.messages = new ArrayList<>(List.copyOf(messages));
         this.promptArgs =
-                promptArgs == null
-                        ? Collections.emptyMap()
-                        : Collections.unmodifiableMap(promptArgs);
+                promptArgs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(promptArgs);
         this.response = Objects.requireNonNull(response, "response");
-        this.tools = tools == null ? Collections.emptyList() : Collections.unmodifiableList(tools);
+        this.tools = tools == null ? new ArrayList<>() : new ArrayList<>(tools);
     }
 
     /** The initial request id of the routed request. */
@@ -92,7 +96,7 @@ public final class QualityContext {
 
     /** The declared escalation tiers, cheapest first. */
     public List<String> getTiers() {
-        return tiers;
+        return Collections.unmodifiableList(tiers);
     }
 
     /**
@@ -101,12 +105,12 @@ public final class QualityContext {
      * is rendered on the Python side, so this is the conversation as sent.
      */
     public List<ChatMessage> getMessages() {
-        return messages;
+        return Collections.unmodifiableList(messages);
     }
 
     /** The request's prompt arguments. */
     public Map<String, Object> getPromptArgs() {
-        return promptArgs;
+        return Collections.unmodifiableMap(promptArgs);
     }
 
     /** The candidate's response for this round: text, tool calls, or both. */
@@ -116,7 +120,7 @@ public final class QualityContext {
 
     /** The tools bound to the candidate, in declaration order; empty when it has none. */
     public List<Tool> getTools() {
-        return tools;
+        return Collections.unmodifiableList(tools);
     }
 
     /** The text of the last user message, or an empty string when there is none. */

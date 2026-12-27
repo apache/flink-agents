@@ -34,7 +34,6 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.runtime.CompileUtils;
@@ -60,7 +59,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -171,11 +169,7 @@ public class FrameworkFaultBridgeTest {
                 FrameworkFaultBridgeTest.class.getMethod(
                         "receiveChild", Event.class, RunnerContext.class));
         AgentConfiguration agentConfig = new AgentConfiguration();
-        AgentPlan compiled = new AgentPlan(parent, agentConfig);
-        Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
-        // This test drives tool requests directly, without an LLM's chat continuation.
-        actions.remove("chat_model_action");
-        AgentPlan plan = new AgentPlan(actions, compiled.getResourceProviders(), agentConfig);
+        AgentPlan plan = new AgentPlan(parent, agentConfig);
         List<Object> outputs = new ArrayList<>();
         try (CloseableIterator<Object> results =
                 CompileUtils.connectToAgent(env.fromData(framework), value -> 0L, plan)

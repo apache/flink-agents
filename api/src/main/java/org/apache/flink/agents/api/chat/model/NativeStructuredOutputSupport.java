@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * A connection's answer about applying the provider's native structured-output API to one request.
  *
@@ -25,6 +28,7 @@ package org.apache.flink.agents.api.chat.model;
  *     java.util.Map)
  * @see StructuredOutputStrategy#resolvesToNative(NativeStructuredOutputSupport)
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum NativeStructuredOutputSupport {
     /**
      * No request this connection builds from these inputs can carry the schema. Binding: no policy

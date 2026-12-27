@@ -63,14 +63,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
@@ -306,6 +309,77 @@ class WatsonxChatModelConnectionTest {
     }
 
     @Test
+    void validatesScopeAndCredentialsAfterResolvingEnvironment() {
+        ResourceDescriptor desc = descriptor("https://example.com", "key", "project");
+        assertThatThrownBy(
+                        () ->
+                                new WatsonxChatModelConnection(
+                                        desc, NOOP, Map.of("WATSONX_SPACE_ID", "space")::get))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("project_id")
+                .hasMessageContaining("space_id");
+        assertThatThrownBy(
+                        () ->
+                                new WatsonxChatModelConnection(
+                                        desc, NOOP, Map.of("WATSONX_TOKEN", "token")::get))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("api_key")
+                .hasMessageContaining("token");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"url", "iam_url"})
+    void rejectsEmptyEndpointAfterTrimming(String option) {
+        ResourceDescriptor desc = descriptor("https://example.com", "key", "project");
+        desc.getInitialArguments().put(option, " / ");
+        assertThatThrownBy(() -> new WatsonxChatModelConnection(desc, NOOP, NO_ENVIRONMENT))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(option);
+    }
+
+    @Test
+    void validationErrorsNeverEchoValuesOrCauses() {
+        String secret = "{{SECRET_9wm2k7pd}}";
+        ResourceDescriptor base = descriptor("https://example.com", "test-key", "test-project");
+        for (Map.Entry<String, Object> invalid :
+                List.<Map.Entry<String, Object>>of(
+                        Map.entry("request_timeout", secret),
+                        Map.entry("max_retries", secret),
+                        Map.entry("max_retry", secret),
+                        Map.entry("api_version", List.of(secret)))) {
+            Map<String, Object> args = new HashMap<>(base.getInitialArguments());
+            args.put(invalid.getKey(), invalid.getValue());
+            Throwable error =
+                    catchThrowable(
+                            () ->
+                                    new WatsonxChatModelConnection(
+                                            new ResourceDescriptor(
+                                                    WatsonxChatModelConnection.class.getName(),
+                                                    args),
+                                            NOOP,
+                                            NO_ENVIRONMENT));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey())
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
+        }
+    }
+
+    @Test
+    void rejectsUnknownConnectionOptions() {
+        ResourceDescriptor desc = descriptor("https://example.com", "key", "project");
+        desc.getInitialArguments().put("max_retry", 0);
+        assertThatThrownBy(() -> new WatsonxChatModelConnection(desc, NOOP, NO_ENVIRONMENT))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_retry");
+    }
+
+    @Test
     @DisplayName("Request timeout accepts durations and rejects invalid values")
     void testRequestTimeoutValidation() throws Exception {
         for (Object value : List.of(Duration.ofNanos(1500000), "1500 us", "PT0.0015S", 1500)) {
@@ -367,7 +441,7 @@ class WatsonxChatModelConnectionTest {
     @DisplayName("max_retries must be a non-negative integer")
     void testMaxRetriesValidation() {
         for (Number invalidMaxRetries :
-                new Number[] {-1, 0.9, Double.NaN, Double.POSITIVE_INFINITY}) {
+                new Number[] {-1, 0.9, 2147483648L, Double.NaN, Double.POSITIVE_INFINITY}) {
             ResourceDescriptor invalid =
                     ResourceDescriptor.Builder.newBuilder(
                                     WatsonxChatModelConnection.class.getName())
@@ -441,19 +515,17 @@ class WatsonxChatModelConnectionTest {
                                 MODEL,
                                 "temperature",
                                 0.5,
-                                "max_tokens",
+                                "max_completion_tokens",
                                 256,
                                 "top_p",
                                 0.5,
                                 "extract_reasoning",
-                                true,
-                                "additional_kwargs",
-                                Map.of("top_p", 0.9)),
+                                true),
                         null);
 
         assertThat(payload.get("model_id").asText()).isEqualTo(MODEL);
         assertThat(payload.get("temperature").asDouble()).isEqualTo(0.5);
-        assertThat(payload.get("max_tokens").asInt()).isEqualTo(256);
+        assertThat(payload.get("max_completion_tokens").asInt()).isEqualTo(256);
         assertThat(payload.get("top_p").asDouble()).isEqualTo(0.5);
         assertThat(payload.get("messages")).hasSize(1);
         // framework control params must not leak into the request
@@ -461,28 +533,10 @@ class WatsonxChatModelConnectionTest {
         assertThat(payload.has("extract_reasoning")).isFalse();
         assertThat(payload.has("tools")).isFalse();
 
-        assertThatThrownBy(
-                        () ->
-                                payloadFor(
-                                        Map.of(
-                                                "model",
-                                                MODEL,
-                                                "additional_kwargs",
-                                                Map.of("temperature", 5.0)),
-                                        null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("additional_kwargs")
-                .hasMessageContaining("temperature");
-
-        for (String requestOwnedField :
-                List.of("model_id", "messages", "tools", "project_id", "space_id")) {
-            assertThatThrownBy(
-                            () ->
-                                    payloadFor(
-                                            Map.of("model", MODEL, requestOwnedField, "override"),
-                                            null))
+        for (String key : List.of("model_id", "project_id", "space_id")) {
+            assertThatThrownBy(() -> payloadFor(Map.of("model", MODEL, key, "override"), null))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(requestOwnedField);
+                    .hasMessageContaining(key);
         }
     }
 
@@ -704,6 +758,113 @@ class WatsonxChatModelConnectionTest {
     }
 
     @Test
+    void overridesApplyToOneRequestAndInvalidValuesNeverReachHttp() throws Exception {
+        HttpServer server = startServer();
+        List<JsonNode> requests = new CopyOnWriteArrayList<>();
+        server.createContext(
+                "/ml/v1/text/chat",
+                exchange -> {
+                    requests.add(MAPPER.readTree(exchange.getRequestBody()));
+                    sendJson(exchange, 200, CHAT_RESPONSE);
+                });
+        try {
+            WatsonxChatModelConnection connection =
+                    new WatsonxChatModelConnection(
+                            ResourceDescriptor.Builder.newBuilder(
+                                            WatsonxChatModelConnection.class.getName())
+                                    .addInitialArgument("project_id", "explicit")
+                                    .build(),
+                            NOOP,
+                            Map.of(
+                                            "WATSONX_URL",
+                                            baseUrl(server),
+                                            "WATSONX_TOKEN",
+                                            "token",
+                                            "WATSONX_PROJECT_ID",
+                                            "environment")
+                                    ::get);
+            Map<String, Object> extras =
+                    Map.ofEntries(
+                            entry("max_completion_tokens", "0"),
+                            entry("top_p", 0.8),
+                            entry("seed", 7),
+                            entry("metadata", Map.of("setup", 1)));
+            WatsonxChatModelSetup setup =
+                    new WatsonxChatModelSetup(
+                            ResourceDescriptor.Builder.newBuilder(
+                                            WatsonxChatModelSetup.class.getName())
+                                    .addInitialArgument("connection", "conn")
+                                    .addInitialArgument("max_completion_tokens", -1)
+                                    .addInitialArgument("additional_kwargs", extras)
+                                    .build(),
+                            TestResourceContexts.fromGetResource((name, type) -> connection));
+            setup.open();
+            List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "Hello!"));
+            Map<String, Object> overrides = new HashMap<>();
+            overrides.put("model", MODEL);
+            overrides.put("max_completion_tokens", "25");
+            overrides.put("temperature", "0");
+            overrides.put("metadata", Map.of("call", 2));
+            setup.chat(messages, Map.of(), overrides);
+            overrides.remove("model");
+            overrides.put("max_tokens", 10);
+            overrides.put("temperature", null);
+            overrides.put("max_completion_tokens", null);
+            setup.chat(messages, List.of(), overrides, null);
+            setup.chat(messages, List.of(), null, null);
+
+            JsonNode first = requests.get(0);
+            assertThat(first.path("project_id").asText()).isEqualTo("explicit");
+            assertThat(first.path("model_id").textValue()).isEqualTo(MODEL);
+            assertThat(first.path("max_completion_tokens").isInt()).isTrue();
+            assertThat(first.path("max_completion_tokens").intValue()).isEqualTo(25);
+            assertThat(first.path("temperature").isNumber()).isTrue();
+            assertThat(first.path("temperature").doubleValue()).isZero();
+            assertThat(first.path("seed").intValue()).isEqualTo(7);
+            assertThat(first.path("metadata")).isEqualTo(MAPPER.valueToTree(Map.of("call", 2)));
+
+            JsonNode cleared = requests.get(1);
+            assertThat(cleared.has("max_completion_tokens")).isFalse();
+            assertThat(cleared.path("max_tokens").intValue()).isEqualTo(10);
+            assertThat(cleared.has("temperature")).isFalse();
+
+            JsonNode restored = requests.get(2);
+            assertThat(restored.path("max_completion_tokens").isInt()).isTrue();
+            assertThat(restored.path("max_completion_tokens").intValue()).isZero();
+            assertThat(restored.path("top_p").doubleValue()).isEqualTo(0.8);
+            assertThat(restored.has("temperature")).isFalse();
+            assertThat(restored.has("max_tokens")).isFalse();
+            assertThat(restored.has("additional_kwargs")).isFalse();
+            assertThat(restored.path("metadata")).isEqualTo(MAPPER.valueToTree(Map.of("setup", 1)));
+
+            for (Map.Entry<String, ?> invalid :
+                    List.of(
+                            entry("temperature", 2.1),
+                            entry("max_completion_tokens", 2147483648L),
+                            entry("messages", List.of(Map.of("role", "user", "content", "other"))),
+                            entry("tools", List.of(Map.of("type", "function"))),
+                            entry("output_schema", Map.of("type", "object")),
+                            entry("model", " "),
+                            entry("additional_kwargs", Map.of()))) {
+                Map<String, Object> params = Map.of(invalid.getKey(), invalid.getValue());
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), params, null))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining(invalid.getKey());
+            }
+            for (String option : List.of("model", "extract_reasoning")) {
+                overrides.clear();
+                overrides.put(option, null);
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), overrides, null))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining(option);
+            }
+            assertThat(requests).hasSize(3);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     @DisplayName("Retryable response is retried while a client error is not")
     void testRetryLoop() throws Exception {
         HttpServer server = startServer();
@@ -719,6 +880,13 @@ class WatsonxChatModelConnectionTest {
                 });
 
         try {
+            WatsonxChatModelConnection noRetries =
+                    new WatsonxChatModelConnection(
+                            stubDescriptor(baseUrl(server), false, 0), NOOP, NO_ENVIRONMENT);
+            assertThatThrownBy(() -> chat(noRetries)).hasMessageContaining("status 503");
+            assertThat(chatRequests).hasValue(1);
+            chatRequests.set(0);
+
             WatsonxChatModelConnection retryingConnection =
                     new WatsonxChatModelConnection(
                             stubDescriptor(baseUrl(server), false, 1), NOOP, NO_ENVIRONMENT);
@@ -1066,8 +1234,16 @@ class WatsonxChatModelConnectionTest {
     }
 
     private static Map<String, Object> callerFormatInAdditionalKwargs() {
-        return Map.of(
-                "model", MODEL, "additional_kwargs", Map.of("response_format", CALLER_FORMAT));
+        return new WatsonxChatModelSetup(
+                        ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                                .addInitialArgument("connection", "conn")
+                                .addInitialArgument("model", MODEL)
+                                .addInitialArgument(
+                                        "additional_kwargs",
+                                        Map.of("response_format", CALLER_FORMAT))
+                                .build(),
+                        NOOP)
+                .getParameters();
     }
 
     @ParameterizedTest(name = "{0}")

@@ -21,10 +21,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.azure.AzureOpenAIServiceVersion;
-import com.openai.azure.AzureUrlPathMode;
 import com.openai.azure.credential.AzureApiKeyCredential;
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonValue;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
@@ -38,23 +36,34 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_VERSION;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_QUERY;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.TIMEOUT;
+
 /**
  * Chat model integration for Azure OpenAI Service. Built on the openai-java SDK using its built-in
  * Azure support ({@link AzureOpenAIServiceVersion}, {@link AzureApiKeyCredential}).
+ *
+ * <p>Direct callers of {@code chat} supply a flat map of provider parameters. Use {@link
+ * AzureOpenAIChatModelSetup} for setup defaults and per-call overrides.
  *
  * <p>Required connection arguments:
  *
@@ -70,10 +79,13 @@ import java.util.regex.Pattern;
  * <p>Optional connection arguments:
  *
  * <ul>
- *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
- *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
- *   <li><b>max_retries</b> (Number): retry attempts on failure; must be non-negative, otherwise
- *       ignored (SDK default applies)
+ *   <li><b>default_headers</b>: HTTP headers for every request. The SDK sets {@code api-key}.
+ *   <li><b>default_query</b>: query parameters for every request. Use {@code api_version} for the
+ *       Azure API version.
+ *   <li><b>timeout</b>: request timeout up to 2147483647 ms (default 60 seconds). Unitless integers
+ *       are milliseconds. Zero disables timeouts.
+ *   <li><b>max_retries</b>: number of retries after the first attempt (default 3). Zero disables
+ *       retries.
  *   <li><b>azure_url_path_mode</b> (String): one of {@code "AUTO"}, {@code "LEGACY"}, or {@code
  *       "UNIFIED"} (default {@code "AUTO"}). Controls how the SDK constructs Azure OpenAI request
  *       URLs. In {@code AUTO} mode the SDK only treats the endpoint as Azure when its hostname
@@ -99,13 +111,8 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
 
     private static final ObjectMapper mapper = new ObjectMapper();
 
-    private static final Set<String> RESERVED_KWARG_KEYS =
-            Set.of(
-                    "model",
-                    "model_of_azure_deployment",
-                    "temperature",
-                    "max_completion_tokens",
-                    "logprobs");
+    private static final Set<String> REQUEST_OWNED_PARAMS =
+            Set.of("messages", "tools", "output_schema", "additional_kwargs");
 
     // Models that both have documented json_schema strict Structured Outputs support and are served
     // on the Chat Completions API, which is the API this connection calls. The set is that
@@ -154,50 +161,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
 
     public AzureOpenAIChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
+        this(
+                descriptor,
+                resourceContext,
+                new AzureOpenAIConnectionConfiguration(descriptor.getInitialArguments()));
+    }
+
+    AzureOpenAIChatModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            AzureOpenAIConnectionConfiguration configuration) {
         super(descriptor, resourceContext);
-
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        String apiVersion = descriptor.getArgument("api_version");
-        if (apiVersion == null || apiVersion.isBlank()) {
-            throw new IllegalArgumentException("api_version should not be null or empty.");
-        }
-        this.apiVersion = apiVersion;
-
-        String azureEndpoint = descriptor.getArgument("azure_endpoint");
-        if (azureEndpoint == null || azureEndpoint.isBlank()) {
-            throw new IllegalArgumentException("azure_endpoint should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder clientBuilder =
-                OpenAIOkHttpClient.builder()
-                        .baseUrl(azureEndpoint)
-                        .credential(AzureApiKeyCredential.create(apiKey))
-                        .azureServiceVersion(AzureOpenAIServiceVersion.fromString(apiVersion));
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        clientBuilder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        clientBuilder.maxRetries(this.maxRetries);
-
-        String azureUrlPathMode = descriptor.getArgument("azure_url_path_mode");
-        if (azureUrlPathMode != null && !azureUrlPathMode.isBlank()) {
-            try {
-                clientBuilder.azureUrlPathMode(
-                        AzureUrlPathMode.valueOf(azureUrlPathMode.trim().toUpperCase()));
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        "azure_url_path_mode must be one of AUTO, LEGACY, or UNIFIED; got: "
-                                + azureUrlPathMode,
-                        e);
-            }
-        }
-
-        this.client = clientBuilder.build();
+        this.apiVersion = configuration.get(API_VERSION);
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(MAX_RETRIES);
+        this.client = configuration.createClient();
     }
 
     // visible for testing
@@ -292,12 +270,9 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
      * OutputSchema}, or any other form, has none. And the configured api-version has to reach the
      * structured-output floor, which is a property of this connection rather than of the request.
      *
-     * <p>A {@code true} answer is about those two conditions alone, and is not a promise that a
-     * request gets built. A caller-supplied {@code response_format} in {@code additional_kwargs} is
-     * deliberately not a condition here: the native branch sets the format and a later check raises
-     * on that conflict rather than skipping, so a request the structured-output query reports
-     * feasible can still be met with an exception. Reporting the conflict infeasible instead would
-     * turn a documented error into a silently unconstrained request.
+     * <p>A caller-supplied {@code response_format} does not affect feasibility. The request builder
+     * rejects a conflicting format when applying a native schema, so the caller sees the conflict
+     * instead of silently losing the schema.
      *
      * <p>Neither the tools nor the parameters are read: this connection sends a native schema
      * alongside bound tools, and the parameter that would matter is the model backing the
@@ -339,9 +314,8 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
      * ChatResult#getFinishReason()}, including values outside the documented set, and the entry is
      * absent when the provider reports none.
      *
-     * @throws IllegalArgumentException if the schema is applied natively while {@code
-     *     additional_kwargs} also carries a {@code response_format}, since the two would otherwise
-     *     compete on the same request
+     * @throws IllegalArgumentException if the schema is applied natively and the caller supplies a
+     *     non-null {@code response_format}
      */
     @Override
     public ChatResult chat(
@@ -359,7 +333,11 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         ChatCompletionCreateParams params =
                 buildRequest(messages, tools, modelParams, outputSchema);
-        return toResponse(client.chat().completions().create(params), modelParams);
+        return toResponse(
+                client.chat()
+                        .completions()
+                        .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams)),
+                modelParams);
     }
 
     // Package-private so response handling can be asserted against a constructed completion without
@@ -373,20 +351,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         String modelOfAzureDeployment =
                 modelParams != null ? (String) modelParams.get("model_of_azure_deployment") : null;
 
-        ChatCompletion.Choice choice = completion.choices().get(0);
+        ChatCompletion.Choice choice = completion.choicesOrThrow().get(0);
         ChatMessage response =
-                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.message());
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.messageOrThrow());
 
         return new ChatResult(
                 response,
                 modelOfAzureDeployment,
-                completion.id(),
+                completion.idOrThrow(),
                 completion
                         .usage()
                         .map(
                                 usage ->
                                         new TokenUsage(
-                                                usage.promptTokens(), usage.completionTokens()))
+                                                usage.promptTokensOrThrow(),
+                                                usage.completionTokensOrThrow()))
                         .orElse(null),
                 choice._finishReason().asKnown().map(reason -> reason.asString()).orElse(null),
                 null);
@@ -402,10 +381,13 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         Map<String, Object> mutableArgs =
                 rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
 
-        String azureDeployment = (String) mutableArgs.remove("model");
-        if (azureDeployment == null || azureDeployment.isBlank()) {
-            throw new IllegalArgumentException("model is required for Azure OpenAI API calls");
+        for (String key : REQUEST_OWNED_PARAMS) {
+            if (mutableArgs.containsKey(key)) {
+                throw new IllegalArgumentException("Model parameters must not contain " + key);
+            }
         }
+        String azureDeployment =
+                StringValidationUtils.requireNonBlank(mutableArgs.remove("model"), "model");
         // Read by the structured-output query and the token metrics, never sent to the provider.
         mutableArgs.remove("model_of_azure_deployment");
 
@@ -424,57 +406,49 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         // The feasibility check is shared with the structured-output query rather than restated,
         // so the branch applies whenever the query answers other than INFEASIBLE. Model capability
         // is not asked: a caller that hands this connection a schema has already chosen to send it.
-        String nativeSchemaName = null;
         if (canApplyNativeStructuredOutput(outputSchema, tools, rawModelParams)) {
             Class<?> schemaClass = (Class<?>) outputSchema;
-            builder.responseFormat(OpenAIChatCompletionsUtils.toNativeResponseFormat(schemaClass));
-            nativeSchemaName = schemaClass.getSimpleName();
-        }
-
-        Object temperature = mutableArgs.remove("temperature");
-        if (temperature instanceof Number) {
-            builder.temperature(((Number) temperature).doubleValue());
-        }
-
-        Object maxCompletionTokens = mutableArgs.remove("max_completion_tokens");
-        if (maxCompletionTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
-        }
-
-        Object logprobs = mutableArgs.remove("logprobs");
-        if (Boolean.TRUE.equals(logprobs)) {
-            builder.logprobs(true);
-        }
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) mutableArgs.remove("additional_kwargs");
-        if (additionalKwargs != null) {
-            Set<String> collisions = new HashSet<>(additionalKwargs.keySet());
-            collisions.retainAll(RESERVED_KWARG_KEYS);
-            if (!collisions.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs must not contain reserved typed fields: "
-                                + collisions
-                                + ". Set these via the corresponding Setup field instead.");
-            }
-            // Only the branch that actually sent a schema may reject the caller's own
-            // response_format; every path that skipped it leaves the value untouched.
-            if (nativeSchemaName != null && additionalKwargs.containsKey("response_format")) {
+            if (mutableArgs.remove("response_format") != null) {
                 throw new IllegalArgumentException(
                         "The "
-                                + nativeSchemaName
-                                + " output schema is sent as response_format on deployment '"
-                                + azureDeployment
-                                + "', so response_format must not also be set in additional_kwargs."
-                                + " Remove that value, or omit the output schema to set"
-                                + " response_format directly.");
+                                + schemaClass.getSimpleName()
+                                + " output schema is sent as response_format. Remove the caller's"
+                                + " response_format or omit the output schema.");
             }
-            for (Map.Entry<String, Object> entry : additionalKwargs.entrySet()) {
-                builder.putAdditionalBodyProperty(entry.getKey(), toJsonValue(entry.getValue()));
-            }
+            builder.responseFormat(OpenAIChatCompletionsUtils.toNativeResponseFormat(schemaClass));
         }
 
+        if (mutableArgs.containsKey("temperature")) {
+            Number temperature = (Number) mutableArgs.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
+        }
+
+        String limitKey = MAX_COMPLETION_TOKENS.getKey();
+        if (mutableArgs.containsKey(limitKey)) {
+            Integer limit =
+                    ResourceConfiguration.parse(
+                            MAX_COMPLETION_TOKENS, mutableArgs.remove(limitKey));
+            builder.maxCompletionTokens(limit == null ? null : limit.longValue());
+        }
+
+        mutableArgs.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(
+                        EXTRA_HEADERS, mutableArgs.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, mutableArgs.remove(EXTRA_QUERY.getKey()));
+
+        if (headers != null) {
+            AzureOpenAIConnectionConfiguration.validateHeaders(EXTRA_HEADERS.getKey(), headers);
+            headers.forEach(builder::putAdditionalHeader);
+        }
+        if (query != null) {
+            AzureOpenAIConnectionConfiguration.validateQuery(EXTRA_QUERY.getKey(), query);
+            query.forEach(builder::putAdditionalQueryParam);
+        }
+
+        mutableArgs.forEach(
+                (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));
         return builder.build();
     }
 

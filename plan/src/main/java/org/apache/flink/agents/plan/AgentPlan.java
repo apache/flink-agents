@@ -45,6 +45,9 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
+import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -60,6 +63,7 @@ import org.apache.flink.agents.plan.actions.ChatModelAction;
 import org.apache.flink.agents.plan.actions.ContextRetrievalAction;
 import org.apache.flink.agents.plan.actions.DecisionModelAction;
 import org.apache.flink.agents.plan.actions.ToolCallAction;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
@@ -70,6 +74,7 @@ import org.apache.flink.agents.plan.subagent.InternalSubagentCompilationHelper;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -104,11 +109,19 @@ public class AgentPlan implements Serializable {
     private static final ObjectMapper MAPPER = JacksonMapperFactory.builder().build();
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
-    private static final String JAVA_MCP_SERVER_CLASS_NAME =
+
+    /** Built-in MCP server implementations, private so the public ResourceName API stays stable. */
+    private static final String BUILT_IN_JAVA_MCP_SERVER =
             "org.apache.flink.agents.integrations.mcp.MCPServer";
+
+    private static final String BUILT_IN_PYTHON_MCP_SERVER =
+            "flink_agents.integrations.mcp.mcp.MCPServer";
 
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
+
+    /** Ordered hook bindings declared in this scope. */
+    private List<HookBinding> hookBindings = new ArrayList<>();
 
     /** Two-level mapping of resource type to resource name to resource provider. */
     private Map<ResourceType, Map<String, ResourceProvider>> resourceProviders;
@@ -152,6 +165,16 @@ public class AgentPlan implements Serializable {
         validateRoutingStrategies();
     }
 
+    public AgentPlan(
+            Map<String, Action> actions,
+            Map<ResourceType, Map<String, ResourceProvider>> providers,
+            AgentConfiguration config,
+            String agentName,
+            List<HookBinding> bindings) {
+        this(actions, providers, config, agentName);
+        this.hookBindings = List.copyOf(bindings);
+    }
+
     /**
      * Constructor that creates an AgentPlan from an Agent instance by scanning for all types of
      * annotations.
@@ -178,15 +201,26 @@ public class AgentPlan implements Serializable {
         try {
             extractActionsFromAgent(agent);
             extractResourceProvidersFromAgent(agent);
+            hookBindings.addAll(agent.getHookBindings());
             addBuiltInTools();
+            this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(actions));
+            this.agentName = agentName != null ? agentName : defaultAgentName(agent);
+            validateRoutingStrategies();
+            if (owner) {
+                validateHookBindings(this);
+                for (AgentPlan child : InternalSubagentCompilationHelper.compiledPlans()) {
+                    child.validateHookBindings(this);
+                }
+            }
         } finally {
             if (owner) {
                 InternalSubagentCompilationHelper.end();
             }
         }
-        this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(actions));
-        this.agentName = agentName != null ? agentName : defaultAgentName(agent);
-        validateRoutingStrategies();
+    }
+
+    public List<HookBinding> getHookBindings() {
+        return Collections.unmodifiableList(hookBindings);
     }
 
     public Map<String, Action> getActions() {
@@ -219,14 +253,15 @@ public class AgentPlan implements Serializable {
 
     private void writeObject(ObjectOutputStream out) throws IOException {
         String serializedStr = MAPPER.writeValueAsString(this);
-        out.writeUTF(serializedStr);
+        out.writeObject(serializedStr);
     }
 
     private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-        String serializedStr = in.readUTF();
+        String serializedStr = (String) in.readObject();
         AgentPlan agentPlan = MAPPER.readValue(serializedStr, AgentPlan.class);
         this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(agentPlan.getActions()));
         this.resourceProviders = agentPlan.getResourceProviders();
+        this.hookBindings = agentPlan.getHookBindings();
         this.agentName = agentPlan.getAgentName();
         this.config = agentPlan.getConfig();
     }
@@ -451,12 +486,54 @@ public class AgentPlan implements Serializable {
         String name = method.getName();
 
         ResourceDescriptor descriptor = (ResourceDescriptor) method.invoke(null);
+        Map<String, Object> arguments = descriptor.getInitialArguments();
         descriptor =
                 new ResourceDescriptor(
                         descriptor.getModule(),
-                        JAVA_MCP_SERVER_CLASS_NAME,
-                        new HashMap<>(descriptor.getInitialArguments()));
+                        BUILT_IN_JAVA_MCP_SERVER,
+                        // Copied, so the plan does not share one mutable map with the
+                        // declaration, and null stays null: a declaration that carries no
+                        // argument map keeps carrying none.
+                        arguments == null ? null : new HashMap<>(arguments));
         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
+    }
+
+    /**
+     * Fails fast when a declaration names the built-in Java MCP server on a JDK older than 17: the
+     * built-in implementation is only built for Java 17+. Custom fully-qualified implementations
+     * pass through and own their own compatibility.
+     */
+    private void checkBuiltInJavaMCPServerJdk(ResourceDescriptor descriptor) {
+        if (!BUILT_IN_JAVA_MCP_SERVER.equals(descriptor.getClazz())) {
+            return;
+        }
+        int javaVersion = Runtime.version().feature();
+        if (javaVersion < 17) {
+            throw new UnsupportedOperationException(
+                    "Java version is less than 17, please use python MCP server.");
+        }
+    }
+
+    /**
+     * Names the built-in Java implementation for a declaration that carried the {@link
+     * ResourceName#MCP_SERVER} placeholder instead of a class.
+     *
+     * <p>A {@code @MCPServer} method is resolved by {@link #extractJavaMCPServer(Method)}, but a
+     * resource added through {@code Agent.addResource} reaches the plan with the placeholder still
+     * in place, and a provider loads the class the descriptor names. Custom fully-qualified
+     * implementations pass through unchanged.
+     */
+    private static ResourceDescriptor resolveBuiltInJavaMCPServer(ResourceDescriptor descriptor) {
+        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
+            return descriptor;
+        }
+        Map<String, Object> arguments = descriptor.getInitialArguments();
+        return new ResourceDescriptor(
+                descriptor.getModule(),
+                BUILT_IN_JAVA_MCP_SERVER,
+                // Copied, so the plan does not share one mutable map with the declaration, and
+                // null stays null: a declaration that carries no argument map keeps carrying none.
+                arguments == null ? null : new HashMap<>(arguments));
     }
 
     private void extractResourceProvidersFromAgent(Agent agent) throws Exception {
@@ -482,6 +559,7 @@ public class AgentPlan implements Serializable {
 
                 try {
                     registerTool(resourceName, field.get(agent));
+                    bindToolHooks(resourceName, field.getAnnotation(Tool.class));
                 } catch (IllegalAccessException e) {
                     throw new Exception(errMsg, e);
                 }
@@ -493,6 +571,12 @@ public class AgentPlan implements Serializable {
             if (method.isAnnotationPresent(Tool.class)
                     && Modifier.isStatic(method.getModifiers())) {
                 extractTool(method);
+                bindToolHooks(method.getName(), method.getAnnotation(Tool.class));
+            } else if (method.isAnnotationPresent(
+                    org.apache.flink.agents.api.annotation.Hook.class)) {
+                addResourceProvider(
+                        JavaSerializableResourceProvider.createResourceProvider(
+                                method.getName(), ResourceType.HOOK, Hook.fromMethod(method)));
             } else if (method.isAnnotationPresent(Prompt.class)) {
                 String promptName = method.getName();
                 SerializableResource prompt = (SerializableResource) method.invoke(null);
@@ -536,33 +620,41 @@ public class AgentPlan implements Serializable {
                 }
                 annotationSkills.put(method.getName(), (Skills) value);
             } else if (method.isAnnotationPresent(MCPServer.class)) {
-                // Check the MCPServer annotation version to determine which version to use.
-                MCPServer MCPServerAnnotation = method.getAnnotation(MCPServer.class);
-                String lang = MCPServerAnnotation.lang();
+                String lang = method.getAnnotation(MCPServer.class).lang();
                 int javaVersion = Runtime.version().feature();
-
                 if (lang.equalsIgnoreCase("auto")) {
                     lang = javaVersion >= 17 ? "java" : "python";
-                } else if (lang.equalsIgnoreCase("java") && javaVersion < 17) {
-                    throw new UnsupportedOperationException(
-                            "Java version is less than 17, please use python MCP server.");
                 }
 
                 if (lang.equalsIgnoreCase("java")) {
+                    if (javaVersion < 17) {
+                        throw new UnsupportedOperationException(
+                                "Java version is less than 17, please use python MCP server.");
+                    }
                     extractJavaMCPServer(method);
-                } else {
+                } else if (lang.equalsIgnoreCase("python")) {
                     LOG.warn(
                             "Using the Python MCP server with cross-language support. The Java version is "
                                     + javaVersion);
                     extractResource(
                             ResourceType.MCP_SERVER,
                             method,
-                            desc ->
-                                    new PythonResourceDescriptor(
-                                            "flink_agents.integrations.mcp.mcp",
-                                            "MCPServer",
-                                            new HashMap<>(desc.getInitialArguments())),
+                            descriptor -> {
+                                PythonResourceDescriptor.Builder builder =
+                                        PythonResourceDescriptor.Builder.newBuilder(
+                                                BUILT_IN_PYTHON_MCP_SERVER);
+                                Map<String, Object> arguments = descriptor.getInitialArguments();
+                                if (arguments != null) {
+                                    arguments.forEach(builder::addInitialArgument);
+                                }
+                                return builder.build();
+                            },
                             true);
+                } else {
+                    throw new IllegalArgumentException(
+                            String.format(
+                                    "Unsupported @MCPServer language '%s' on method '%s'. Expected auto, java, or python.",
+                                    lang, method.getName()));
                 }
             }
         }
@@ -577,11 +669,16 @@ public class AgentPlan implements Serializable {
             ResourceType type = entry.getKey();
             if (type == PROMPT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
-                    JavaSerializableResourceProvider provider =
+                    addResourceProvider(
                             JavaSerializableResourceProvider.createResourceProvider(
-                                    kv.getKey(), PROMPT, (SerializableResource) kv.getValue());
-
-                    addResourceProvider(provider);
+                                    kv.getKey(), PROMPT, (SerializableResource) kv.getValue()));
+                }
+            } else if (type == ResourceType.HOOK) {
+                for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
+                    var hook = (org.apache.flink.agents.api.hooks.Hook) kv.getValue();
+                    addResourceProvider(
+                            JavaSerializableResourceProvider.createResourceProvider(
+                                    kv.getKey(), type, new Hook(toPlanFunction(hook.getFunc()))));
                 }
             } else if (type == TOOL) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
@@ -602,14 +699,14 @@ public class AgentPlan implements Serializable {
                     String name = kv.getKey();
                     ResourceDescriptor descriptor =
                             requireResourceDescriptor(name, type, kv.getValue());
-                    if (!isPythonResource(descriptor)) {
-                        throw new UnsupportedOperationException(
-                                "Adding a Java MCP server via Agent.addResource is not supported."
-                                        + " Declare it with a @MCPServer-annotated static method on"
-                                        + " your Agent class so its tools and prompts can be"
-                                        + " discovered.");
+                    if (isPythonResource(descriptor)) {
+                        addResourceProvider(
+                                new PythonResourceProvider(name, MCP_SERVER, descriptor));
+                    } else {
+                        descriptor = resolveBuiltInJavaMCPServer(descriptor);
+                        checkBuiltInJavaMCPServerJdk(descriptor);
+                        addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
                     }
-                    addResourceProvider(new PythonResourceProvider(name, MCP_SERVER, descriptor));
                 }
             } else if (type == ResourceType.AGENT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
@@ -643,15 +740,15 @@ public class AgentPlan implements Serializable {
                         .anyMatch(
                                 descriptor -> {
                                     List<String> tools = descriptor.getArgument("tools");
-                                    return tools != null && tools.contains(Skills.BASH_TOOL);
+                                    return tools != null && tools.contains(BashTool.TOOL_NAME);
                                 });
         if (!needsBash) {
             return;
         }
-        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(Skills.BASH_TOOL)) {
+        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(BashTool.TOOL_NAME)) {
             addResourceProvider(
                     new JavaResourceProvider(
-                            Skills.BASH_TOOL,
+                            BashTool.TOOL_NAME,
                             TOOL,
                             new ResourceDescriptor(ResourceName.Tool.BASH, Map.of())));
         }
@@ -706,6 +803,12 @@ public class AgentPlan implements Serializable {
 
     /** Adds a resource provider to the resourceProviders map. */
     private void addResourceProvider(ResourceProvider provider) {
+        if (provider.getType() == ResourceType.HOOK
+                && resourceProviders
+                        .getOrDefault(ResourceType.HOOK, Map.of())
+                        .containsKey(provider.getName())) {
+            throw new IllegalArgumentException("Duplicate hook name: " + provider.getName());
+        }
         checkNoRouterModelNameClash(provider);
         checkToolNameNotReserved(provider);
         resourceProviders
@@ -754,6 +857,38 @@ public class AgentPlan implements Serializable {
                             provider.getName(),
                             ResourceType.CHAT_MODEL,
                             ResourceType.MODEL_ROUTER));
+        }
+    }
+
+    private void bindToolHooks(String name, Tool declaration) {
+        if (declaration.preHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            HookTarget.tools(List.of(name)),
+                            ToolHookPoint.PRE_CALL,
+                            List.of(declaration.preHooks())));
+        }
+        if (declaration.postHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            HookTarget.tools(List.of(name)),
+                            ToolHookPoint.POST_CALL,
+                            List.of(declaration.postHooks())));
+        }
+    }
+
+    /** Validate against the root resources also visible to each internal sub-agent. */
+    private void validateHookBindings(AgentPlan root) {
+        for (HookBinding binding : hookBindings) {
+            for (String hook : binding.getHooks()) {
+                if (!resourceProviders.getOrDefault(ResourceType.HOOK, Map.of()).containsKey(hook)
+                        && !root.resourceProviders
+                                .getOrDefault(ResourceType.HOOK, Map.of())
+                                .containsKey(hook)) {
+                    throw new IllegalArgumentException(
+                            "Unknown hook '" + hook + "' on agent " + agentName);
+                }
+            }
         }
     }
 
@@ -807,9 +942,7 @@ public class AgentPlan implements Serializable {
             if (descriptor == null) {
                 continue;
             }
-            if (descriptor.getInitialArguments() == null) {
-                // The router resource reads its arguments without checks of its own, so a
-                // descriptor with none has to fail here, named, rather than per routed request.
+            if (descriptor.getInitialArguments().isEmpty()) {
                 throw new IllegalArgumentException(
                         String.format(
                                 "Model router '%s' declares no arguments; it needs at least '%s'.",
@@ -1024,9 +1157,7 @@ public class AgentPlan implements Serializable {
         // setups do), so absence is not an error.
         ResourceDescriptor setupDescriptor = descriptorOf(setupProvider);
         Object connection =
-                setupDescriptor == null || setupDescriptor.getInitialArguments() == null
-                        ? null
-                        : setupDescriptor.getArgument("connection");
+                setupDescriptor == null ? null : setupDescriptor.getArgument("connection");
         if (connection != null && !(connection instanceof String)) {
             throw new IllegalArgumentException(
                     String.format(
@@ -1050,10 +1181,7 @@ public class AgentPlan implements Serializable {
                                 decisionModel, routerName, connection));
             }
         }
-        Object model =
-                setupDescriptor == null || setupDescriptor.getInitialArguments() == null
-                        ? null
-                        : setupDescriptor.getArgument("model");
+        Object model = setupDescriptor == null ? null : setupDescriptor.getArgument("model");
         if (model != null && (!(model instanceof String) || ((String) model).isBlank())) {
             throw new IllegalArgumentException(
                     String.format(
@@ -1134,7 +1262,7 @@ public class AgentPlan implements Serializable {
         // Python-backed setups (declared with PythonResourceDescriptor) carry the
         // same 'prompt'/'tools'/'skills' arguments, so both descriptors are checked.
         ResourceDescriptor judgeDescriptor = descriptorOf(judgeProvider);
-        if (judgeDescriptor == null || judgeDescriptor.getInitialArguments() == null) {
+        if (judgeDescriptor == null) {
             return;
         }
         for (String binding : new String[] {"prompt", "tools", "skills"}) {

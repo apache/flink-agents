@@ -60,6 +60,7 @@ def test_batch_embeds_only_missing_vectors_in_order(operation: str) -> None:
     model = Mock(spec=BaseEmbeddingModelSetup)
     model.embed.return_value = EmbeddingResult([[1.0], [3.0]])
     store = _Store(embedding_model=model)
+    store.open()
     documents = [
         Document(content="first", id="1"),
         Document(content="second", id="2", embedding=[2.0]),

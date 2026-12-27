@@ -26,6 +26,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,11 +40,13 @@ import static org.mockito.Mockito.mock;
 class BaseChatModelSetupConfigurationTest {
     public static class ProviderConfiguration extends BaseChatModelSetupConfiguration {
         public static final String RESOURCE_NAME = "test-setup";
+        public static final ResourceOption<String> MODEL =
+                ResourceOption.builder("model", String.class).defaultValue("default").build();
         public static final ResourceOption<Double> TEMPERATURE =
                 ResourceOption.builder("temperature", Double.class).defaultValue(0.5).build();
 
         private ProviderConfiguration(Map<String, Object> arguments) {
-            super(arguments);
+            super(arguments, List.of(MODEL, TEMPERATURE));
         }
 
         public static ProviderConfiguration fromArguments(Map<String, Object> arguments) {
@@ -58,11 +62,114 @@ class BaseChatModelSetupConfigurationTest {
         Setup(BaseChatModelSetupConfiguration configuration, ResourceContext context) {
             super(new ResourceDescriptor("test", Map.of()), context, configuration);
         }
+    }
 
-        @Override
-        public Map<String, Object> getParameters() {
-            return Map.of();
+    @Test
+    void separatesSetupOptionsFromFlatOverrides() {
+        Map<String, Object> extras = Map.of("temperature", "0.7", "seed", 7);
+        var config =
+                ProviderConfiguration.fromArguments(
+                        Map.of(
+                                "connection",
+                                "server",
+                                "temperature",
+                                "bad",
+                                "additional_kwargs",
+                                extras));
+        assertThat(config.get(ProviderConfiguration.TEMPERATURE)).isEqualTo(0.7);
+        assertThat(config.get(ProviderConfiguration.ADDITIONAL_KWARGS))
+                .isEqualTo(Map.of("seed", 7));
+        assertThat(extras).containsEntry("temperature", "0.7");
+        assertThat(config.parseParameters(Map.of("seed", 8))).isEqualTo(Map.of("seed", 8));
+        assertThat(config.parseParameters(Map.of("temperature", "0")))
+                .containsEntry("temperature", 0.0);
+        assertThatThrownBy(
+                        () -> config.parseParameters(Collections.singletonMap("temperature", null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("temperature");
+    }
+
+    @Test
+    void returnsFreshParametersForEachCall() {
+        Map<String, Object> extras = new HashMap<>(Map.of("seed", 7));
+        var config =
+                ProviderConfiguration.fromArguments(
+                        Map.of("connection", "server", "additional_kwargs", extras));
+        var setup = new Setup(config, null);
+        extras.clear();
+        setup.getParameters().clear();
+        assertThat(setup.getParameters())
+                .isEqualTo(Map.of("model", "default", "temperature", 0.5, "seed", 7));
+    }
+
+    @Test
+    void rejectsNumericModelAtSetupAndPerCall() {
+        assertThatThrownBy(
+                        () ->
+                                ProviderConfiguration.fromArguments(
+                                        Map.of("connection", "server", "model", 42)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+        var config =
+                ProviderConfiguration.fromArguments(Map.of("connection", "server", "model", "42"));
+        assertThatThrownBy(() -> config.parseParameters(Map.of("model", 7)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+    }
+
+    @Test
+    void validatesOnlyTheEffectiveModelAfterMergingExtras() {
+        Map<String, Object> arguments = new HashMap<>(Map.of("connection", "server", "model", 42));
+        arguments.put("additional_kwargs", Map.of("model", "0042"));
+        var config = ProviderConfiguration.fromArguments(arguments);
+        assertThat(config.get(ProviderConfiguration.MODEL)).isEqualTo("0042");
+
+        arguments.put("model", "valid");
+        arguments.put("additional_kwargs", Map.of("model", 42));
+        assertThatThrownBy(() -> ProviderConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+    }
+
+    @Test
+    void rejectsInvalidAdditionalKwargs() {
+        for (Object extras :
+                Arrays.asList(
+                        null, "bad", Map.of(1, "value"), Map.of("additional_kwargs", Map.of()))) {
+            Map<String, Object> args = new HashMap<>(Map.of("connection", "server"));
+            args.put("additional_kwargs", extras);
+            assertThatThrownBy(() -> ProviderConfiguration.fromArguments(args))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("additional_kwargs");
         }
+    }
+
+    @Test
+    void rejectsAdditionalKwargsAtCallTime() {
+        var config = ProviderConfiguration.fromArguments(Map.of("connection", "server"));
+        var setup = new Setup(config, null);
+        setup.connection = mock(BaseChatModelConnection.class);
+        for (Object extras : Arrays.asList(null, Map.of(), Map.of("seed", 7))) {
+            Map<String, Object> overrides = Collections.singletonMap("additional_kwargs", extras);
+            assertThatThrownBy(() -> setup.chat(List.of(), List.of(), overrides, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("additional_kwargs");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"messages", "tools", "output_schema"})
+    void rejectsChatArgumentsInExtrasAndOverrides(String key) {
+        Map<String, Object> params = Collections.singletonMap(key, null);
+        Map<String, Object> arguments = Map.of("connection", "server", "additional_kwargs", params);
+        assertThatThrownBy(() -> ProviderConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+
+        var config = ProviderConfiguration.fromArguments(Map.of("connection", "server"));
+        assertThatThrownBy(() -> config.parseParameters(params))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
     }
 
     @Test
@@ -114,12 +221,14 @@ class BaseChatModelSetupConfigurationTest {
         Map<String, Object> arguments = new HashMap<>();
         arguments.put("connection", "server");
         arguments.put("temperature", 0.7);
+        arguments.put("additional_kwargs", null);
+        Map<String, Object> original = new HashMap<>(arguments);
         Setup setup = new Setup(arguments);
         assertThat(setup.connectionName).isEqualTo("server");
         assertThat(setup.model).isNull();
         assertThat(setup.structuredOutputStrategy).isEqualTo(StructuredOutputStrategy.AUTO);
         assertThat(setup.toolNames).isEmpty();
-        assertThat(arguments).isEqualTo(Map.of("connection", "server", "temperature", 0.7));
+        assertThat(arguments).isEqualTo(original);
     }
 
     @Test
@@ -242,9 +351,9 @@ class BaseChatModelSetupConfigurationTest {
         Map<String, Object> arguments = Map.of("connection", blank);
         assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("connection must not be blank");
+                .hasMessageContaining("connection: value must not be blank");
         assertThatThrownBy(() -> new Setup(arguments))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("connection must not be blank");
+                .hasMessageContaining("connection: value must not be blank");
     }
 }

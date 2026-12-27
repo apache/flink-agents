@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.chat.contextmanagement;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -43,6 +44,7 @@ import java.util.Objects;
  * 8000}}, and {@code {}} for {@link #disabled()}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@Experimental(inProgress = true)
 public final class ContextManagementPolicy {
 
     /** The smallest accepted limit. It leaves room for the marker of a cut and text around it. */

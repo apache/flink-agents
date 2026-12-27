@@ -15,6 +15,9 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+import json
+from typing import get_args, get_type_hints
+
 import pytest
 
 from flink_agents.api.events.chat_event import (
@@ -35,21 +38,172 @@ from flink_agents.api.events.tool_event import (
     ToolResponseEvent,
 )
 from flink_agents.api.resource import ResourceName, ResourceType
+from flink_agents.api.stability import Deprecated, Experimental, Stable
+from flink_agents.api.yaml import aliases
 from flink_agents.api.yaml.aliases import (
     CLAZZ_ALIASES,
     EVENT_ALIASES,
+    _Alias,
     resolve_clazz,
     resolve_event_type,
 )
+from flink_agents.api.yaml.specs import export
 
 
-def _is_router_placeholder(resource_type: ResourceType, alias: str) -> bool:
-    """Whether the entry is the router alias, the one that is not a class path.
+def test_alias_lifecycle_is_scoped_to_each_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chat = ResourceType.CHAT_MODEL
+    connection = ResourceType.CHAT_MODEL_CONNECTION
+    definitions = {
+        chat: {
+            "python": {
+                "sample": _Alias(
+                    "sample.Setup",
+                    Stable(since="1.0.0"),
+                    Deprecated(since="1.2.0"),
+                    replacement="new_sample",
+                ),
+                "legacy": "sample.Legacy",
+            },
+            "java": {"sample": _Alias("org.Setup", Experimental(since="1.1.0"))},
+        },
+        connection: {
+            "python": {
+                "sample": _Alias("sample.Connection", Experimental(in_progress=True))
+            },
+            "java": {"legacy": "org.Legacy"},
+        },
+        ResourceType.VECTOR_STORE: {"python": {"legacy": "sample.Store"}},
+    }
+    monkeypatch.setattr(aliases, "_CLAZZ_ALIAS_DEFINITIONS", definitions)
+    monkeypatch.setattr(aliases, "CLAZZ_ALIASES", aliases._alias_targets())
+    assert resolve_clazz("sample", chat) == "sample.Setup"
+    assert resolve_clazz("sample", chat, "java") == "org.Setup"
+    assert resolve_clazz("sample", connection) == "sample.Connection"
+    assert resolve_clazz("legacy", chat) == "sample.Legacy"
 
-    A model router declaration carries a placeholder in both languages; the plan
-    names the router resource.
+    assert json.loads(export())["x-clazz-aliases"] == {
+        "chat_model": {
+            "python": {
+                "sample": {
+                    "x-stability": "stable",
+                    "x-since": "1.0.0",
+                    "deprecated": True,
+                    "x-deprecated-since": "1.2.0",
+                    "x-replacement": "new_sample",
+                }
+            },
+            "java": {"sample": {"x-stability": "experimental", "x-since": "1.1.0"}},
+        },
+        "chat_model_connection": {
+            "python": {"sample": {"x-stability": "experimental", "x-in-progress": True}}
+        },
+    }
+
+
+def test_azure_openai_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    for resource in ("chat_model_connection", "chat_model"):
+        for language in ("python", "java"):
+            assert metadata[resource][language]["azure_openai"] == {
+                "x-stability": "stable",
+                "x-since": "1.0.0",
+            }
+
+
+def test_opensearch_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["opensearch"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
+    }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
+
+
+def test_chroma_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["python"]["chroma"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
+    }
+    hints = get_type_hints(ResourceName.VectorStore, include_extras=True)
+    assert get_args(hints["CHROMA_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
+
+
+def test_s3_vectors_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["s3_vectors"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
+    }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["S3_VECTORS_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("stability", "deprecated", "message"),
+    [
+        (Stable(since=""), None, "requires x-since"),
+        (Experimental(), None, "requires x-since"),
+        (Experimental(in_progress="false"), None, "x-in-progress"),
+        (Experimental(since="1.0.0", in_progress=0), None, "x-in-progress"),
+        (Experimental(since="1.0.0", in_progress=True), None, "must omit x-since"),
+        (Experimental(since="1.0.0"), Deprecated(since="1.1.0"), "only a stable"),
+        (Stable(since="1.0.0"), Deprecated(since=""), "requires x-deprecated-since"),
+    ],
+)
+def test_invalid_alias_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    stability: Stable | Experimental,
+    deprecated: Deprecated | None,
+    message: str,
+) -> None:
+    entry = _Alias("sample.Setup", stability, deprecated)
+    monkeypatch.setattr(
+        aliases,
+        "_CLAZZ_ALIAS_DEFINITIONS",
+        {ResourceType.CHAT_MODEL: {"java": {"sample": entry}}},
+    )
+    with pytest.raises(ValueError, match=message) as error:
+        export()
+    assert str(error.value).startswith("x-clazz-aliases.chat_model.java.sample: ")
+
+
+def test_invalid_event_alias_reports_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        aliases,
+        "_EVENT_ALIAS_DEFINITIONS",
+        {"start": _Alias("sample.Event", Experimental())},
+    )
+    with pytest.raises(ValueError, match=r"x-event-aliases\.start: .*requires x-since"):
+        export()
+
+
+def _is_plan_named_placeholder(
+    resource_type: ResourceType, lang: str, alias: str
+) -> bool:
+    """Whether the entry resolves to a declaration placeholder, not a class path.
+
+    Only the model router declaration carries a placeholder; the plan names the
+    built-in implementation class when it builds the providers. The ``mcp`` alias
+    resolves directly to the built-in implementation, because ``type`` already
+    fixes the language.
     """
-    return (resource_type, alias) == (ResourceType.MODEL_ROUTER, "router")
+    return (resource_type, lang, alias) in {
+        (ResourceType.MODEL_ROUTER, "python", "router"),
+        (ResourceType.MODEL_ROUTER, "java", "router"),
+    }
 
 
 def test_event_aliases_map_to_real_event_types() -> None:
@@ -89,7 +243,7 @@ def test_clazz_aliases_are_strings_with_dots() -> None:
             for alias, fqn in bucket.items():
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
-                if _is_router_placeholder(resource_type, alias):
+                if _is_plan_named_placeholder(resource_type, lang, alias):
                     assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn, (
@@ -108,10 +262,16 @@ def test_resolve_clazz_replaces_alias_per_resource_type() -> None:
     assert embed_conn.endswith("OllamaEmbeddingModelConnection")
 
 
-def test_resolve_clazz_replaces_mcp_alias() -> None:
+def test_resolve_clazz_resolves_mcp_alias_per_language() -> None:
+    # `type` fixes the language, so each bucket names the built-in implementation
+    # for its language directly.
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER)
         == "flink_agents.integrations.mcp.mcp.MCPServer"
+    )
+    assert (
+        resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
     )
 
 
@@ -148,7 +308,7 @@ def test_clazz_aliases_have_per_language_buckets() -> None:
             for alias, fqn in bucket.items():
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
-                if _is_router_placeholder(resource_type, alias):
+                if _is_plan_named_placeholder(resource_type, lang, alias):
                     assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn

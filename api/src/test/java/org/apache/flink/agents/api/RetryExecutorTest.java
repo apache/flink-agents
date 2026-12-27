@@ -201,42 +201,27 @@ class RetryExecutorTest {
     }
 
     @Test
-    @DisplayName("InterruptedException stops retry")
-    void testInterruptedExceptionStopsRetry() throws Exception {
-        RetryExecutor executor =
-                RetryExecutor.builder()
-                        .maxRetries(3)
-                        .initialBackoffMs(1000) // Long backoff
-                        .build();
-
+    @DisplayName("Interrupted backoff stops retries and restores the interrupt flag")
+    void testInterruptedExceptionStopsRetry() {
+        RetryExecutor executor = RetryExecutor.withDefaults();
         AtomicInteger attempts = new AtomicInteger(0);
         Callable<String> operation =
                 () -> {
-                    int attempt = attempts.incrementAndGet();
-                    if (attempt == 1) {
-                        throw new SocketTimeoutException("Timeout");
-                    }
-                    return "success";
+                    attempts.incrementAndGet();
+                    // Enter backoff already interrupted, regardless of the random sleep duration.
+                    Thread.currentThread().interrupt();
+                    throw new SocketTimeoutException("Timeout");
                 };
 
-        Thread testThread =
-                new Thread(
-                        () -> {
-                            try {
-                                executor.execute(operation, "testOperation");
-                            } catch (Exception e) {
-                                // Expected
-                            }
-                        });
-
-        testThread.start();
-        Thread.sleep(50);
-        testThread.interrupt();
-        testThread.join(2000);
-
-        assertThat(testThread.isAlive()).isFalse();
-        // The thread should have been interrupted before exhausting all retries
-        assertThat(attempts.get()).isLessThanOrEqualTo(3);
+        try {
+            assertThatThrownBy(() -> executor.execute(operation, "testOperation"))
+                    .isInstanceOf(RuntimeException.class)
+                    .hasCauseInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(attempts.get()).isEqualTo(1);
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test

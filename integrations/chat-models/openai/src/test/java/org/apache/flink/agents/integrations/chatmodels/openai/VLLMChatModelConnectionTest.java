@@ -50,8 +50,6 @@ class VLLMChatModelConnectionTest {
     @Test
     @DisplayName("Constructor succeeds with no arguments: api_key and api_base_url are defaulted")
     void testConstructorNoArguments() {
-        // The parent OpenAI connection throws when api_key is missing, so a successful
-        // construction here proves the vLLM defaults were injected.
         ResourceDescriptor desc = connectionDescriptor().build();
         VLLMChatModelConnection conn = new VLLMChatModelConnection(desc, NOOP);
         assertThat(conn).isInstanceOf(OpenAICompletionsConnection.class);
@@ -65,13 +63,7 @@ class VLLMChatModelConnectionTest {
                         .addInitialArgument("api_key", "")
                         .addInitialArgument("api_base_url", " ")
                         .build();
-        // Pin the substituted values, not just the absence of an exception: a blank
-        // api_base_url would make the parent silently build against the SDK's default
-        // endpoint rather than throw, so doesNotThrowAnyException() alone cannot catch a
-        // lost isBlank() branch.
-        assertThat(VLLMChatModelConnection.withVLLMDefaults(desc).getInitialArguments())
-                .containsEntry("api_key", VLLMChatModelConnection.DEFAULT_VLLM_API_KEY)
-                .containsEntry("api_base_url", VLLMChatModelConnection.DEFAULT_VLLM_API_BASE_URL);
+        assertDefaults(desc);
         assertThatCode(() -> new VLLMChatModelConnection(desc, NOOP)).doesNotThrowAnyException();
     }
 
@@ -89,21 +81,27 @@ class VLLMChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("withVLLMDefaults preserves explicit values and injects defaults only when absent")
-    void testWithVLLMDefaultsPreservesExplicitValues() {
-        ResourceDescriptor explicit =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "secret-key")
-                        .addInitialArgument("api_base_url", "http://vllm-host:8000/v1")
-                        .build();
-        assertThat(VLLMChatModelConnection.withVLLMDefaults(explicit).getInitialArguments())
-                .containsEntry("api_key", "secret-key")
-                .containsEntry("api_base_url", "http://vllm-host:8000/v1");
+    @DisplayName("Parsed options preserve explicit credentials and fill in missing values")
+    void testCredentialDefaults() {
+        VLLMConnectionConfiguration explicit =
+                new VLLMConnectionConfiguration(
+                        Map.of(
+                                "api_key",
+                                "secret-key",
+                                "api_base_url",
+                                "http://vllm-host:8000/v1"));
+        assertThat(explicit.get(VLLMConnectionConfiguration.API_KEY)).isEqualTo("secret-key");
+        assertThat(explicit.get(VLLMConnectionConfiguration.API_BASE_URL))
+                .isEqualTo("http://vllm-host:8000/v1");
+        assertDefaults(connectionDescriptor().build());
+    }
 
-        ResourceDescriptor empty = connectionDescriptor().build();
-        assertThat(VLLMChatModelConnection.withVLLMDefaults(empty).getInitialArguments())
-                .containsEntry("api_key", VLLMChatModelConnection.DEFAULT_VLLM_API_KEY)
-                .containsEntry("api_base_url", VLLMChatModelConnection.DEFAULT_VLLM_API_BASE_URL);
+    private static void assertDefaults(ResourceDescriptor descriptor) {
+        VLLMConnectionConfiguration config =
+                new VLLMConnectionConfiguration(descriptor.getInitialArguments());
+        assertThat(config.get(VLLMConnectionConfiguration.API_KEY)).isEqualTo("EMPTY");
+        assertThat(config.get(VLLMConnectionConfiguration.API_BASE_URL))
+                .isEqualTo("http://localhost:8000/v1");
     }
 
     /** A representative POJO output schema. */

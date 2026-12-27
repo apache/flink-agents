@@ -118,35 +118,6 @@ public class OpenSearchVectorStoreTest {
         }
     }
 
-    @Test
-    @DisplayName("Constructor with custom max_bulk_mb")
-    void testConstructorCustomBulkSize() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(OpenSearchVectorStore.class.getName())
-                        .addInitialArgument("embedding_model", "emb")
-                        .addInitialArgument(
-                                "endpoint", "https://example.aoss.us-east-1.amazonaws.com")
-                        .addInitialArgument("index", "test-index")
-                        .addInitialArgument("max_bulk_mb", 10)
-                        .build();
-        OpenSearchVectorStore store = new OpenSearchVectorStore(desc, NOOP);
-        assertThat(store.getStoreKwargs()).containsEntry("index", "test-index");
-    }
-
-    @Test
-    @DisplayName("Basic auth requires username and password")
-    void testBasicAuthRequiresCredentials() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(OpenSearchVectorStore.class.getName())
-                        .addInitialArgument("embedding_model", "emb")
-                        .addInitialArgument("endpoint", "https://example.com")
-                        .addInitialArgument("index", "test")
-                        .addInitialArgument("auth", "basic")
-                        .build();
-        Assertions.assertThrows(
-                IllegalArgumentException.class, () -> new OpenSearchVectorStore(desc, NOOP));
-    }
-
     // --- Integration tests (require real OpenSearch) ---
 
     private static BaseVectorStore store;
@@ -161,7 +132,7 @@ public class OpenSearchVectorStoreTest {
     }
 
     @BeforeAll
-    static void initialize() {
+    static void initialize() throws Exception {
         String endpoint = System.getenv("OPENSEARCH_ENDPOINT");
         if (endpoint == null) return;
         String auth = System.getenv().getOrDefault("OPENSEARCH_AUTH", "iam");
@@ -187,6 +158,7 @@ public class OpenSearchVectorStoreTest {
                         builder.build(),
                         TestResourceContexts.fromGetResource(
                                 OpenSearchVectorStoreTest::getResource));
+        store.open();
     }
 
     @Test

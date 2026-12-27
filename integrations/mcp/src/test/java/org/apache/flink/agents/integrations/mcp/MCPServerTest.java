@@ -19,12 +19,13 @@
 package org.apache.flink.agents.integrations.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
 import org.junit.jupiter.api.condition.JRE;
 
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +43,10 @@ import java.util.Map;
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Tests for {@link MCPServer}. */
 class MCPServerTest {
@@ -64,7 +70,8 @@ class MCPServerTest {
         assertThat(restored.getMaxBackoffMs()).isEqualTo(5000);
         for (Object value : List.of(timeout, "1500 us", "PT0.0015S")) {
             ResourceDescriptor descriptor =
-                    ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                    ResourceDescriptor.Builder.newBuilder(
+                                    "org.apache.flink.agents.integrations.mcp.MCPServer")
                             .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                             .addInitialArgument("timeout", value)
                             .build();
@@ -142,7 +149,8 @@ class MCPServerTest {
     @DisplayName("Read timeout from ResourceDescriptor")
     void testTimeoutFromResourceDescriptor() {
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(
+                                "org.apache.flink.agents.integrations.mcp.MCPServer")
                         .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                         .addInitialArgument("timeout", Duration.ofSeconds(60))
                         .build();
@@ -325,6 +333,19 @@ class MCPServerTest {
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
+    void closingToolsAndPromptsLeavesTheirSharedServerOpen() throws Exception {
+        MCPServer server = mock(MCPServer.class);
+        MCPTool tool = new MCPTool(new ToolMetadata("add", "Add numbers", "{}"), server);
+        MCPPrompt prompt = new MCPPrompt("ask_sum", "Ask for a sum", Map.of(), server);
+
+        tool.close();
+        prompt.close();
+
+        verify(server, never()).close();
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
     @DisplayName("Close server gracefully")
     void testClose() {
         MCPServer server = new MCPServer(DEFAULT_ENDPOINT);
@@ -363,11 +384,18 @@ class MCPServerTest {
     @Test
     @DisabledOnJre(JRE.JAVA_11)
     @DisplayName("listPrompts returns empty list when server does not support prompts")
-    void testListPromptsReturnsEmptyWhenNotSupported() {
+    void testListPromptsReturnsEmptyWhenNotSupported() throws Exception {
         MCPServer server = MCPServer.builder(DEFAULT_ENDPOINT).build();
+        // Inject a client that declares no prompt capability, so supportsPrompts() is false
+        // without connecting to a real endpoint. The test must not depend on localhost:8000.
+        McpSyncClient client = mock(McpSyncClient.class);
+        when(client.getServerCapabilities()).thenReturn(null);
+        Field clientField = MCPServer.class.getDeclaredField("client");
+        clientField.setAccessible(true);
+        clientField.set(server, client);
 
-        List<MCPPrompt> prompts = server.listPrompts();
-        assertThat(prompts).isEmpty();
+        assertThat(server.supportsPrompts()).isFalse();
+        assertThat(server.listPrompts()).isEmpty();
     }
 
     @Test

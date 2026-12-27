@@ -48,7 +48,7 @@ public class YamlToolParameterInjectionIntegrationTest {
 
         AgentsExecutionEnvironment agentsEnv =
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        agentsEnv.getConfig().setStr("tenant_id", "tenant-yaml");
+        agentsEnv.getConfig().setString("tenant_id", "tenant-yaml");
         agentsEnv.loadYaml(yamlFixture("yaml_tool_parameter_injection_agent.yaml"));
 
         DataStream<Object> outputStream =

@@ -37,7 +37,7 @@ from typesafe_sdk import SystemOneResponse as TypeSafeSystemOneResponse
 from typing_extensions import Self, override
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.decision_models import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
@@ -59,7 +59,6 @@ from flink_agents.api.stability import experimental
 from flink_agents.integrations.decision_models.decision_model_utils import (
     create_result,
     prepare_request_params,
-    validate_connection_arguments,
 )
 
 _RETRY_POLICY = TypeAdapter(RetryPolicy)
@@ -163,6 +162,7 @@ class TypeSafeDecisionConnectionConfiguration(ResourceConfiguration):
         "base_url",
         str,
         default="https://api.typesafe.ai",
+        constraint=NonBlank(),
         description="System One API root without /v1/systemone.",
     )
     TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
@@ -171,11 +171,6 @@ class TypeSafeDecisionConnectionConfiguration(ResourceConfiguration):
         constraint=NumericRange.greater_than(0.0),
         description="HTTP timeout in seconds. Omit for the SDK default.",
     )
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate credentials and the API root before applying client defaults."""
-        validate_connection_arguments(arguments)
-        super().__init__(arguments)
 
 
 @experimental(since=V1_0_0)

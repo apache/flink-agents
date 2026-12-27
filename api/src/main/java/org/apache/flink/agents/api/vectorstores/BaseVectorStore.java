@@ -19,6 +19,8 @@
 package org.apache.flink.agents.api.vectorstores;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
@@ -80,8 +82,24 @@ public abstract class BaseVectorStore extends Resource {
     private @Nullable BaseEmbeddingModelSetup embeddingModel;
 
     public BaseVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.embeddingModelName = descriptor.getArgument("embedding_model");
+        this(
+                BaseVectorStoreConfiguration.extractCommonConfiguration(
+                        descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    /** Use the provider's parsed options and resolve the embedding model during {@link #open()}. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    protected BaseVectorStore(
+            BaseVectorStoreConfiguration configuration, ResourceContext resourceContext) {
+        this.resourceContext = resourceContext;
+        this.embeddingModelName = configuration.get(BaseVectorStoreConfiguration.EMBEDDING_MODEL);
+    }
+
+    /** Returns the model resolved by this store, or null when no model is configured. */
+    @Internal
+    public @Nullable BaseEmbeddingModelSetup getEmbeddingModel() {
+        return embeddingModel;
     }
 
     /**
@@ -173,7 +191,7 @@ public abstract class BaseVectorStore extends Resource {
      */
     public VectorStoreQueryResult query(VectorStoreQuery query) {
         final float[] queryEmbedding =
-                getEmbeddingModel().embed(query.getQueryText()).getEmbeddings();
+                requireEmbeddingModel().embed(query.getQueryText()).getEmbeddings();
 
         final List<Document> documents =
                 this.queryEmbedding(
@@ -338,7 +356,7 @@ public abstract class BaseVectorStore extends Resource {
             return;
         }
 
-        List<float[]> embeddings = getEmbeddingModel().embed(texts).getEmbeddings();
+        List<float[]> embeddings = requireEmbeddingModel().embed(texts).getEmbeddings();
         if (embeddings.size() != pending.size()) {
             throw new IllegalStateException(
                     "Expected "
@@ -355,12 +373,12 @@ public abstract class BaseVectorStore extends Resource {
         }
     }
 
-    private BaseEmbeddingModelSetup getEmbeddingModel() {
+    private BaseEmbeddingModelSetup requireEmbeddingModel() {
         if (embeddingModel == null) {
             throw new IllegalStateException(
-                    "No embedding model configured on this vector store. "
-                            + "Pass `embedding_model=` at construction or supply pre-computed vectors "
-                            + "in the Documents / VectorStoreQuery before calling this method.");
+                    "No embedding model configured. Set `embedding_model` for text queries and "
+                            + "documents without embeddings. For precomputed query vectors, "
+                            + "use queryEmbedding().");
         }
         return embeddingModel;
     }

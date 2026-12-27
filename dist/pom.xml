@@ -55,6 +55,13 @@ under the License.
                 <artifactId>checker-qual</artifactId>
                 <version>3.49.3</version>
             </dependency>
+            <!-- OpenAI requests 2.4.21 and Anthropic requests 1.9.0 at the same depth.
+                 Keep the bundled version independent of dependency order. -->
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-reflect</artifactId>
+                <version>2.4.21</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -187,6 +194,17 @@ under the License.
                                 <exclude>META-INF/org/apache/logging/log4j/**</exclude>
                                 <exclude>META-INF/services/org.apache.logging.log4j.*</exclude>
                                 <exclude>META-INF/licenses/LICENSE.slf4j*</exclude>
+                            </excludes>
+                        </filter>
+                        <!-- fluss-client embeds an unrelocated RocksDB JNI build. Flink Agents only
+                             uses Fluss log tables, which never load it, while a copy in the
+                             distribution jar shadows the RocksDB that Flink's state backend
+                             ships in flink-dist for every job on the cluster. -->
+                        <filter>
+                            <artifact>org.apache.fluss:fluss-client</artifact>
+                            <excludes>
+                                <exclude>org/rocksdb/**</exclude>
+                                <exclude>librocksdbjni*</exclude>
                             </excludes>
                         </filter>
                     </filters>

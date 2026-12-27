@@ -19,16 +19,17 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.yaml.Language;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ToolSpecTest {
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @Test
     void minimalPythonTool() throws Exception {
@@ -75,8 +76,7 @@ class ToolSpecTest {
                         ToolSpec.class);
         assertThat(spec.getInjectedArgs())
                 .containsExactlyEntriesOf(
-                        java.util.Map.of(
-                                "tenant_id", ToolParameterInjection.fromConfig("tenant.id")));
+                        Map.of("tenant_id", ToolParameterInjection.fromConfig("tenant.id")));
     }
 
     @Test
@@ -91,7 +91,7 @@ class ToolSpecTest {
                         ToolSpec.class);
         assertThat(spec.getInjectedArgs())
                 .containsExactlyEntriesOf(
-                        java.util.Map.of(
+                        Map.of(
                                 "tenant_id",
                                 ToolParameterInjection.fromSensoryMemory("request.tenant_id")));
     }

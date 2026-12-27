@@ -21,96 +21,61 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
 import java.util.Map;
 
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.MODEL;
+
 /**
- * Embedding model setup for the OpenAI Embeddings API.
+ * An embedding model setup for the OpenAI Embeddings API or an OpenAI-compatible server.
  *
- * <p>Arguments mirror the Python {@code OpenAIEmbeddingModelSetup}: {@code connection} and {@code
- * model} (required), {@code encoding_format} (default {@code "float"}, or {@code "base64"}), {@code
- * dimensions} (text-embedding-3 models only), {@code user}, and {@code additional_kwargs}, a map of
- * extra request body properties sent with every request whose keys may not repeat the typed request
- * fields. Blank string arguments are treated as absent. Per-call parameters override these entry by
- * entry, so a per-call {@code additional_kwargs} map replaces the setup's map rather than merging
- * with it.
+ * <p>Parameters are declared in {@link OpenAIEmbeddingSetupConfiguration}:
+ *
+ * <ul>
+ *   <li><b>connection</b> (required): name of the OpenAIEmbeddingModelConnection resource
+ *   <li><b>model</b> (required): non-blank embedding model name, such as {@code
+ *       text-embedding-3-small}
+ *   <li><b>encoding_format</b> (optional): {@code "float"} or {@code "base64"}; base64 responses
+ *       are decoded (default: float)
+ *   <li><b>dimensions</b> (optional): number of dimensions of the output embeddings, at least 1;
+ *       only text-embedding-3 and later models support it; omitted uses the model default
+ *   <li><b>extra_headers</b> (optional): request headers that override matching connection defaults
+ *   <li><b>extra_query</b> (optional): additional URL query parameters
+ *   <li><b>timeout</b> (optional): override the connection timeout, or use zero to disable timeouts
+ *   <li><b>additional_kwargs</b> (optional): overrides for named parameters and extra request body
+ *       fields such as {@code user}. Null extra fields are omitted.
+ * </ul>
+ *
+ * <p>Unknown top-level setup parameters are rejected. Pass flat overrides to {@code embed}, for
+ * example {@code Map.of("user", "batch")}. Each override replaces just that field for one call. A
+ * null {@code dimensions} or extra omits it from the request. {@code additional_kwargs} is allowed
+ * only at initialization. The input always comes from {@code embed}.
  */
 public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
 
-    static final String DEFAULT_ENCODING_FORMAT = "float";
-    static final String CONNECTION = "connection";
-
-    private final String encodingFormat;
-    private final Integer dimensions;
-    private final String user;
-    private final Map<String, Object> additionalKwargs;
-
+    /**
+     * Creates a setup from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown, missing, or has an invalid value,
+     *     including an {@code additional_kwargs} value that cannot be sent as JSON
+     */
     public OpenAIEmbeddingModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        // Fail fast at construction; the connection re-applies the same rules per call so that
-        // per-call overrides are validated identically.
-        super(validate(descriptor), resourceContext);
-        this.encodingFormat =
-                OpenAIEmbeddingModelConnection.parseEncodingFormat(
-                        descriptor.getArgument(OpenAIEmbeddingModelConnection.ENCODING_FORMAT));
-        this.dimensions =
-                OpenAIEmbeddingModelConnection.parseDimensions(
-                        descriptor.getArgument(OpenAIEmbeddingModelConnection.DIMENSIONS));
-        this.user =
-                OpenAIEmbeddingModelConnection.blankToNull(
-                        OpenAIEmbeddingModelConnection.requireString(
-                                descriptor.getArgument(OpenAIEmbeddingModelConnection.USER),
-                                OpenAIEmbeddingModelConnection.USER));
-        this.additionalKwargs =
-                OpenAIEmbeddingModelConnection.parseAdditionalKwargs(
-                        descriptor.getArgument(OpenAIEmbeddingModelConnection.ADDITIONAL_KWARGS));
-        // Values are sent as JSON on every request; probe the conversion here so a value the SDK
-        // cannot
+        this(
+                OpenAIEmbeddingSetupConfiguration.fromArguments(descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    private OpenAIEmbeddingModelSetup(
+            OpenAIEmbeddingSetupConfiguration configuration, ResourceContext resourceContext) {
+        super(configuration, resourceContext);
+        this.model = configuration.get(MODEL);
+        // Values are sent as JSON on every request; convert them here so a value the SDK cannot
         // serialize fails at construction rather than on the first embed call.
-        for (Map.Entry<String, Object> entry : additionalKwargs.entrySet()) {
+        for (Map.Entry<String, Object> entry : configuration.get(ADDITIONAL_KWARGS).entrySet()) {
             if (entry.getValue() != null) {
                 OpenAIEmbeddingModelConnection.toJsonValue(entry.getKey(), entry.getValue());
             }
         }
-    }
-
-    /**
-     * Validates {@code connection} and {@code model} before {@link BaseEmbeddingModelSetup} casts
-     * them to Strings, so a missing or non-string value fails here with a named error instead of a
-     * {@link ClassCastException} or a lookup failure at {@code open()}. A blank {@code model} is
-     * left to {@link BaseEmbeddingModelSetup}, which rejects it the same way for every provider.
-     */
-    private static ResourceDescriptor validate(ResourceDescriptor descriptor) {
-        Object connection = descriptor.getArgument(CONNECTION);
-        String name = OpenAIEmbeddingModelConnection.requireString(connection, CONNECTION);
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException(
-                    "OpenAI embedding requires a non-empty 'connection' on the embedding model setup.");
-        }
-        Object model = descriptor.getArgument(OpenAIEmbeddingModelConnection.MODEL);
-        boolean blank = model instanceof String && ((String) model).isBlank();
-        if (!blank) {
-            OpenAIEmbeddingModelConnection.parseModel(model);
-        }
-        return descriptor;
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = new HashMap<>();
-        parameters.put(OpenAIEmbeddingModelConnection.MODEL, model);
-        parameters.put(OpenAIEmbeddingModelConnection.ENCODING_FORMAT, encodingFormat);
-        if (dimensions != null) {
-            parameters.put(OpenAIEmbeddingModelConnection.DIMENSIONS, dimensions);
-        }
-        if (user != null) {
-            parameters.put(OpenAIEmbeddingModelConnection.USER, user);
-        }
-        if (!additionalKwargs.isEmpty()) {
-            parameters.put(
-                    OpenAIEmbeddingModelConnection.ADDITIONAL_KWARGS,
-                    new HashMap<>(additionalKwargs));
-        }
-        return parameters;
     }
 }

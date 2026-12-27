@@ -15,12 +15,14 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-from typing import Any, Dict, Literal, Sequence, get_args
+from collections.abc import Mapping
+from typing import Annotated, Any, ClassVar, Dict, Literal, Sequence, get_args
 from urllib.parse import urlsplit
 
 from dashscope.resources.embeddings import Embedding
 from pydantic import Field
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     Base64Source,
     DataContentBlock,
@@ -31,15 +33,28 @@ from flink_agents.api.chat_message import (
     UrlSource,
     VideoBlock,
 )
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
+    BaseEmbeddingModelSetupConfiguration,
     EmbeddingContent,
     EmbeddingResult,
     EmbeddingTokenUsage,
     _text_embedding_input,
 )
-from flink_agents.integrations.common.dashscope.configuration import DEFAULT_MAX_RETRIES
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
+from flink_agents.integrations.common.dashscope.configuration import (
+    API_KEY_OPTION,
+    BASE_URL_OPTION,
+    DEFAULT_MAX_RETRIES,
+    MAX_RETRIES_OPTION,
+    REGION_OPTION,
+    WORKSPACE_OPTION,
+)
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
     DashScopeTimeout,
@@ -51,7 +66,9 @@ from flink_agents.integrations.common.dashscope.utils import (
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MODEL = "text-embedding-v4"
 DEFAULT_MULTIMODAL_MODEL = "qwen3-vl-embedding"
+_UNSET = object()
 _DashScopeApiType = Literal["text", "multimodal"]
+_DEFAULT_API_TYPE = "text"
 _TEXT_PARAMETERS = ("text_type", "dimension", "output_type", "instruct")
 _MULTIMODAL_PARAMETERS = (
     "dimension",
@@ -62,6 +79,15 @@ _MULTIMODAL_PARAMETERS = (
     "res_level",
     "max_video_frames",
 )
+
+
+def _check_text_type(api_type: str | None, text_type: str | None) -> None:
+    if api_type == "multimodal" and text_type is not None:
+        msg = (
+            "text_type is not supported with api_type='multimodal'. "
+            "Remove text_type or set api_type='text'."
+        )
+        raise ValueError(msg)
 
 
 def _encode_embedding_content(content: str | DataContentBlock) -> dict[str, str]:
@@ -130,6 +156,26 @@ def _token_count(value: int | float | str | None) -> int | None:
     return value if isinstance(value, int) and value >= 0 else None
 
 
+@stable(since=V1_0_0)
+class DashScopeEmbeddingConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for ``DashScopeEmbeddingModelConnection``."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = API_KEY_OPTION
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        DEFAULT_TIMEOUT,
+        constraint=NumericRange.greater_than(0.0),
+        description="HTTP request timeout in seconds.",
+    )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = MAX_RETRIES_OPTION
+    REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
+    WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
+    BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
+
+
 class DashScopeEmbeddingModelConnection(
     DashScopeClientMixin, BaseEmbeddingModelConnection
 ):
@@ -137,15 +183,29 @@ class DashScopeEmbeddingModelConnection(
 
     Visit https://dashscope.console.aliyun.com/ to get your API key.
 
+    Parameters are declared in ``DashScopeEmbeddingConnectionConfiguration``.
+    Unknown parameters are rejected.
+
     Attributes:
     ----------
     api_key : str
-        DashScope API key for authentication.
+        DashScope API key for authentication. Defaults to ``DASHSCOPE_API_KEY``.
     timeout : float
-        The timeout for making http request to DashScope API server.
+        Timeout in seconds for each HTTP request; greater than 0 (default: 30).
     max_retries : int
         Maximum SDK retries per request. Defaults to zero.
+    region : str | None
+        DashScope gateway region. The SDK resolves it when omitted.
+    workspace : str | None
+        Bailian workspace ID.
+    base_url : str | None
+        Custom HTTP API root overriding the gateway URL; must not be blank. Must not
+        contain credentials, because it may appear in logs and error messages.
     """
+
+    _configuration: ClassVar[type[DashScopeEmbeddingConnectionConfiguration]] = (
+        DashScopeEmbeddingConnectionConfiguration
+    )
 
     timeout: DashScopeTimeout = DEFAULT_TIMEOUT
 
@@ -157,9 +217,8 @@ class DashScopeEmbeddingModelConnection(
         **kwargs: Any,
     ) -> None:
         """Create a connection with the configured timeout and SDK retry limit."""
-        super().__init__(
-            api_key=api_key, timeout=timeout, max_retries=max_retries, **kwargs
-        )
+        kwargs.update(api_key=api_key, timeout=timeout, max_retries=max_retries)
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
@@ -167,9 +226,11 @@ class DashScopeEmbeddingModelConnection(
         """Generate embeddings and return DashScope token usage when available.
 
         The ``model`` keyword argument must be a non-blank string.
-        Default models are supplied by the setup.
+        Default models are supplied by the setup. A call that changes ``api_type``
+        must also pass a ``model`` for that API. Model parameters such as ``dimension``
+        are sent without the setup's checks.
         """
-        api_type = kwargs.pop("api_type", "text")
+        api_type = kwargs.pop("api_type", _DEFAULT_API_TYPE)
         if api_type not in get_args(_DashScopeApiType):
             msg = "DashScope embedding api_type must be 'text' or 'multimodal'"
             raise ValueError(msg)
@@ -252,42 +313,130 @@ class DashScopeEmbeddingModelConnection(
         )
 
 
+@stable(since=V1_0_0)
+class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
+    """Initialization parameters for ``DashScopeEmbeddingModelSetup``.
+
+    Entries of ``additional_kwargs`` named like a model parameter override it before
+    validation. An omitted or ``None`` ``model`` uses the default for ``api_type``.
+    """
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.DASHSCOPE_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        DEFAULT_MODEL,
+        constraint=NonBlank(),
+        description=(
+            "DashScope embedding model name. Null uses the default, which is"
+            f" {DEFAULT_MULTIMODAL_MODEL} for api_type='multimodal'."
+        ),
+    )
+    API_TYPE: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "api_type",
+            str,
+            _DEFAULT_API_TYPE,
+            constraint=AllowedValues(get_args(_DashScopeApiType)),
+            description="Select the text or multimodal embedding API.",
+        )
+    )
+    TEXT_TYPE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "text_type",
+        str,
+        constraint=AllowedValues(("query", "document")),
+        description='Input type for the text API: "query" or "document".',
+    )
+    DIMENSION: ClassVar[ResourceOption[int]] = ResourceOption(
+        "dimension",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Number of dimensions of the output vectors.",
+    )
+    INSTRUCT: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "instruct",
+            str,
+            description=(
+                "Task instruction for queries. The text API ignores it unless"
+                " text_type is 'query'."
+            ),
+        )
+    )
+
+    OPTIONS = ("model", "api_type", "text_type", "dimension", "instruct")
+
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = super()._apply_additional_kwargs(arguments)
+        if merged.get("api_type") == "multimodal":
+            merged.setdefault("model", DEFAULT_MULTIMODAL_MODEL)
+        return merged
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate the effective parameters after applying overrides.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        super().__init__(arguments)
+        _check_text_type(self.get(self.API_TYPE), self.get(self.TEXT_TYPE))
+
+
 class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
     """The settings for DashScope embedding model.
+
+    Parameters are declared in ``DashScopeEmbeddingSetupConfiguration``.
+    Unknown parameters are rejected.
 
     Attributes:
     ----------
     connection : str
-        Name of the referenced connection. (Inherited from BaseEmbeddingModelSetup)
+        Required non-blank name of the referenced connection.
     model : str
-        Name of the embedding model to use. (Inherited from BaseEmbeddingModelSetup)
+        Name of the embedding model to use. Defaults to ``text-embedding-v4`` for
+        the text API and ``qwen3-vl-embedding`` for the multimodal API.
     api_type : Literal["text", "multimodal"]
-        Select the DashScope text or multimodal embedding API.
+        Select the DashScope text or multimodal embedding API (default: text).
     text_type : str | None
-        The type of input text. Optional values: "query" or "document".
-        Used to optimize embeddings for different use cases on the text API.
+        The type of input text, "query" or "document". Used to optimize embeddings
+        for different use cases; rejected with the multimodal API.
     dimension : int | None
-        The number of dimensions for the output embedding vector.
+        The number of dimensions for the output embedding vector; greater than 0.
         Only supported in certain models (e.g., text-embedding-v3 and later).
+    instruct : str | None
+        Task instruction that helps the model understand a query. The text API
+        ignores it unless ``text_type`` is "query".
     additional_kwargs : Dict[str, Any]
-        Additional parameters for the selected DashScope embedding API.
+        Setup-only extras for the selected API, overriding named parameters
+        before validation. Pass per-call overrides directly to ``embed``. When
+        switching to multimodal, clear an inherited ``text_type`` with ``None``.
     """
 
+    _setup_configuration: ClassVar[type[DashScopeEmbeddingSetupConfiguration]] = (
+        DashScopeEmbeddingSetupConfiguration
+    )
+
+    model: str = Field(
+        default=DashScopeEmbeddingSetupConfiguration.MODEL.get_default_value(),
+        description=DashScopeEmbeddingSetupConfiguration.MODEL.get_description(),
+    )
     api_type: _DashScopeApiType = Field(
-        default="text",
-        description="The DashScope embedding API to call.",
+        default=DashScopeEmbeddingSetupConfiguration.API_TYPE.get_default_value(),
+        description=DashScopeEmbeddingSetupConfiguration.API_TYPE.get_description(),
     )
     text_type: str | None = Field(
-        default=None,
-        description='The type of input text. Optional values: "query" or "document".',
+        default=DashScopeEmbeddingSetupConfiguration.TEXT_TYPE.get_default_value(),
+        description=DashScopeEmbeddingSetupConfiguration.TEXT_TYPE.get_description(),
     )
     dimension: int | None = Field(
-        default=None,
-        description="The number of dimensions for the output embedding vector.",
+        default=DashScopeEmbeddingSetupConfiguration.DIMENSION.get_default_value(),
+        description=DashScopeEmbeddingSetupConfiguration.DIMENSION.get_description(),
     )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Additional parameters for the selected DashScope embedding API.",
+    instruct: str | None = Field(
+        default=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_default_value(),
+        description=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_description(),
     )
 
     def __init__(
@@ -295,42 +444,31 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         *,
         connection: str,
         model: str | None = None,
-        api_type: _DashScopeApiType = "text",
+        api_type: _DashScopeApiType = _DEFAULT_API_TYPE,
         text_type: str | None = None,
         dimension: int | None = None,
-        additional_kwargs: Dict[str, Any] | None = None,
+        instruct: str | None = None,
+        additional_kwargs: Dict[str, Any] | object = _UNSET,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        if model is None:
-            model = (
-                DEFAULT_MULTIMODAL_MODEL if api_type == "multimodal" else DEFAULT_MODEL
-            )
+        """Create a setup from its declared initialization parameters.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        if additional_kwargs is not _UNSET:
+            kwargs["additional_kwargs"] = additional_kwargs
         super().__init__(
             connection=connection,
             model=model,
             api_type=api_type,
             text_type=text_type,
             dimension=dimension,
-            additional_kwargs=additional_kwargs or {},
+            instruct=instruct,
             **kwargs,
         )
 
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return DashScope embedding model configuration."""
-        base_kwargs: Dict[str, Any] = {
-            "model": self.model,
-            "api_type": self.api_type,
-        }
-
-        if self.text_type is not None:
-            base_kwargs["text_type"] = self.text_type
-
-        if self.dimension is not None:
-            base_kwargs["dimension"] = self.dimension
-
-        return {
-            **base_kwargs,
-            **self.additional_kwargs,
-        }
+    def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
+        parameters = super()._resolve_parameters(overrides)
+        _check_text_type(parameters["api_type"], parameters.get("text_type"))
+        return parameters

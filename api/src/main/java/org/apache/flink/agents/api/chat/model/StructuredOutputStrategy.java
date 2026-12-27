@@ -18,6 +18,10 @@
 
 package org.apache.flink.agents.api.chat.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 import java.util.Locale;
 import java.util.Objects;
 
@@ -29,6 +33,7 @@ import java.util.Objects;
  * BaseChatModelConnection#supportsNativeStructuredOutput(Object, java.util.List, java.util.Map)}.
  * {@link #resolvesToNative(NativeStructuredOutputSupport)} combines the two.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum StructuredOutputStrategy {
     /**
      * Use the provider's native structured-output API when the effective model is known to honor
@@ -97,6 +102,7 @@ public enum StructuredOutputStrategy {
      * @throws IllegalArgumentException if {@code value} is neither null, a {@code
      *     StructuredOutputStrategy}, nor the name of one
      */
+    @Internal
     public static StructuredOutputStrategy fromArgument(
             Object value, StructuredOutputStrategy defaultValue) {
         if (value == null) {
@@ -109,16 +115,9 @@ public enum StructuredOutputStrategy {
             try {
                 return valueOf(((String) value).toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        String.format(
-                                "Unknown structured output strategy '%s'. Expected one of: AUTO, NATIVE, PROMPT.",
-                                value),
-                        e);
+                throw new IllegalArgumentException("expected one of [AUTO, NATIVE, PROMPT]");
             }
         }
-        throw new IllegalArgumentException(
-                String.format(
-                        "Unsupported structured output strategy type '%s'. Expected a StructuredOutputStrategy or its name.",
-                        value.getClass().getName()));
+        throw new IllegalArgumentException("expected a StructuredOutputStrategy or its name");
     }
 }

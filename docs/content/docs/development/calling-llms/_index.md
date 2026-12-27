@@ -31,3 +31,4 @@ under the License.
 - [MCP]({{< ref "docs/development/calling-llms/mcp" >}})
 - [Skills]({{< ref "docs/development/calling-llms/skills" >}})
 - [Context Management]({{< ref "docs/development/calling-llms/context_management" >}})
+- [Hooks]({{< ref "docs/development/calling-llms/hooks" >}})

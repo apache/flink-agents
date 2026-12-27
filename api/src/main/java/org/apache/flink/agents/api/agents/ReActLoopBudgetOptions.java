@@ -30,14 +30,28 @@ public final class ReActLoopBudgetOptions {
     private ReActLoopBudgetOptions() {}
 
     public static final ConfigOption<Integer> LOOP_MAX_TURNS =
-            new ConfigOption<>("react-loop.budget.max-turns", Integer.class, null);
+            ConfigOption.builder("react-loop.budget.max-turns", Integer.class)
+                    .description(
+                            "Maximum turns per chat request. Must be positive. Unlimited if unset.")
+                    .build();
     public static final ConfigOption<Long> LOOP_MAX_TOKENS =
-            new ConfigOption<>("react-loop.budget.max-tokens", Long.class, null);
+            ConfigOption.builder("react-loop.budget.max-tokens", Long.class)
+                    .description(
+                            "Cumulative reported input and output tokens of the loop. "
+                                    + "Must be positive. Unlimited if unset.")
+                    .build();
     public static final ConfigOption<Duration> LOOP_MAX_TIME =
-            new ConfigOption<>("react-loop.budget.max-time", Duration.class, null);
+            ConfigOption.builder("react-loop.budget.max-time", Duration.class)
+                    .description(
+                            "Elapsed time since loop start, including recovery downtime (e.g. 60 "
+                                    + "s). Must be a positive whole number of milliseconds. Unlimited if "
+                                    + "unset.")
+                    .build();
     public static final ConfigOption<ReActLoopBudget.BudgetMode> LOOP_BUDGET_MODE =
-            new ConfigOption<>(
-                    "react-loop.budget.mode",
-                    ReActLoopBudget.BudgetMode.class,
-                    ReActLoopBudget.BudgetMode.SOFT);
+            ConfigOption.builder("react-loop.budget.mode", ReActLoopBudget.BudgetMode.class)
+                    .defaultValue(ReActLoopBudget.BudgetMode.SOFT)
+                    .description(
+                            "The soft mode allows one extra turn with tools disabled. The hard mode "
+                                    + "returns a failed chat response.")
+                    .build();
 }

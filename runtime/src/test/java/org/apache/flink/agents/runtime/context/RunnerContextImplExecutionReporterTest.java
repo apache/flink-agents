@@ -55,7 +55,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(records::add));
 
         // A terminal report does not need an earlier creation or start report.
@@ -100,7 +101,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         TraceContext actionContext = switchToChatModelAction(runnerContext, List.of(records::add));
 
         Map<String, Object> metadata = new LinkedHashMap<>(Map.of("temperature", 0.7));
@@ -166,7 +168,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         TraceContext actionContext = switchToChatModelAction(runnerContext, List.of(records::add));
 
         runnerContext.reportExecutionFailedAt(
@@ -207,7 +210,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(records::add));
 
         runnerContext.reportExecutionStartedAt(
@@ -263,7 +267,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(records::add));
 
         assertThatCode(
@@ -332,7 +337,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(first::add, thrower, last::add));
 
         assertThatCode(
@@ -381,7 +387,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         runnerContext.switchActionContext(
                 "chat_model_action",
                 null,
@@ -419,7 +426,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(records::add));
 
         String metadata = "{\"toolCallId\":\"call-1\",\"toolType\":\"function\"}";
@@ -482,7 +490,8 @@ class RunnerContextImplExecutionReporterTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         switchToChatModelAction(runnerContext, List.of(records::add));
 
         runnerContext.reportExecutionStartedJson(

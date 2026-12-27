@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
+from decimal import Decimal
 from typing import Any, ClassVar, Type
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ import pytest
 from pydantic import Field, ValidationError
 from pydantic_core import PydanticSerializationError
 from pyflink.common import Row
+from pyflink.common.time import Instant
 
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.memory_object import MemoryType
@@ -149,6 +151,23 @@ def test_event_json_serialization_with_row() -> None:
     json_str = event.model_dump_json()
     assert "test" in json_str
     assert "Row" in json_str
+
+
+def test_row_json_only_tags_values_that_need_type_information() -> None:
+    plain = Row("1.20", [0, 42])
+    payload = json.loads(OutputEvent(output=plain).model_dump_json())
+    assert payload["attributes"]["output"] == {"type": "Row", "values": list(plain)}
+    assert Event.from_json(json.dumps(payload)).output == plain
+
+    mixed = Row("1.20", Decimal("1.20"), [0, 42], Instant(0, 42))
+    encoded = OutputEvent(output=mixed).model_dump_json()
+    assert json.loads(encoded)["attributes"]["output"] == {
+        "type": "Row",
+        "values": ["1.20", "1.20", [0, 42], [0, 42]],
+        "value_types": {"1": "BigDecimal", "3": "Instant"},
+    }
+    assert Event.from_json(encoded).output == mixed
+    assert mixed[3] == Instant(0, 42)
 
 
 def test_efficient_row_serialization_with_fallback() -> None:

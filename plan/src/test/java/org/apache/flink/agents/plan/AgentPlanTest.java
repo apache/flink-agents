@@ -32,6 +32,7 @@ import org.apache.flink.agents.api.annotation.RerankModelSetup;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -43,6 +44,7 @@ import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.util.InstantiationUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,9 +57,28 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Test for {@link AgentPlan} constructor that takes an Agent. */
 public class AgentPlanTest {
+
+    @Test
+    void largePromptSurvivesPlanSerialization() throws Exception {
+        // Fewer than 65,535 characters, but more than 65,535 modified UTF-8 bytes.
+        String text = "订单".repeat(12000) + "{id}";
+        Agent agent =
+                new TestAgent()
+                        .addResource("instructions", ResourceType.PROMPT, Prompt.fromText(text));
+
+        AgentPlan restored = InstantiationUtil.clone(new AgentPlan(agent));
+        Prompt prompt =
+                (Prompt)
+                        restored.getResourceProviders()
+                                .get(ResourceType.PROMPT)
+                                .get("instructions")
+                                .provide(null);
+        assertThat(prompt.formatString(Map.of("id", "42"))).isEqualTo("订单".repeat(12000) + "42");
+    }
 
     /** Test event class for testing. */
     public static class TestEvent extends Event {
@@ -724,24 +745,71 @@ public class AgentPlanTest {
                 .isEqualTo("DashScopeRerankModelSetup");
     }
 
-    /** Test agent with explicit Python MCP server declaration. */
-    public static class TestAgentWithPythonMCPServer extends Agent {
-        @MCPServer(lang = "python")
-        public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
-                    .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                    .addInitialArgument("timeout", Duration.ofSeconds(30))
-                    .build();
+    private static ResourceDescriptor mcpServerDescriptor() {
+        return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                .addInitialArgument("timeout", Duration.ofSeconds(30))
+                .build();
+    }
+
+    /** Test agent with automatic and explicit MCP server language selection. */
+    public static class AgentWithMCPServers extends Agent {
+        @MCPServer
+        public static ResourceDescriptor automatic() {
+            return mcpServerDescriptor();
+        }
+
+        @MCPServer(lang = "PyThOn")
+        public static ResourceDescriptor pythonServer() {
+            return mcpServerDescriptor();
         }
     }
 
     @Test
-    public void testPythonMCPServerUsesPythonResourceProviderAtCompileTime() throws Exception {
-        AgentPlan plan = new AgentPlan(new TestAgentWithPythonMCPServer());
+    public void testMCPServerLanguageSelection() throws Exception {
+        AgentPlan plan = new AgentPlan(new AgentWithMCPServers());
+        Map<String, ResourceProvider> servers =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER);
+        assertThat(servers.get("pythonServer")).isInstanceOf(PythonResourceProvider.class);
+        assertThat(servers.get("automatic"))
+                .isInstanceOf(
+                        Runtime.version().feature() >= 17
+                                ? JavaResourceProvider.class
+                                : PythonResourceProvider.class);
+    }
 
-        ResourceProvider provider =
-                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("testMcpServer");
-        assertThat(provider).isInstanceOf(PythonResourceProvider.class);
+    public static class AgentWithJavaMCPServer extends Agent {
+        @MCPServer(lang = "JAVA")
+        public static ResourceDescriptor javaServer() {
+            return mcpServerDescriptor();
+        }
+    }
+
+    @Test
+    public void testExplicitJavaMCPServerRequiresJava17() throws Exception {
+        Agent agent = new AgentWithJavaMCPServer();
+        if (Runtime.version().feature() < 17) {
+            assertThatThrownBy(() -> new AgentPlan(agent))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        } else {
+            AgentPlan plan = new AgentPlan(agent);
+            assertThat(plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("javaServer"))
+                    .isInstanceOf(JavaResourceProvider.class);
+        }
+    }
+
+    public static class AgentWithInvalidMCPServerLanguage extends Agent {
+        @MCPServer(lang = "jvaa")
+        public static ResourceDescriptor invalidServer() {
+            throw new AssertionError("Invalid language must be rejected before invocation");
+        }
+    }
+
+    @Test
+    public void testRejectsInvalidMCPServerLanguage() {
+        assertThatThrownBy(() -> new AgentPlan(new AgentWithInvalidMCPServerLanguage()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContainingAll("invalidServer", "jvaa", "auto", "java", "python");
     }
 
     @Test
@@ -771,17 +839,93 @@ public class AgentPlanTest {
     }
 
     @Test
-    public void testAddResourceMCPServerRejectedWithGuidance() {
+    public void testYamlJavaMCPServerUsesJavaResourceProvider(@TempDir Path tmp) throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: yamlJavaMcpServer\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8000/mcp\n");
+        Agent agent = YamlLoader.buildAgents(file).getAgents().get("a");
+
+        AgentPlan plan = new AgentPlan(agent);
+
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("yamlJavaMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
+    }
+
+    /** Test agent declaring the built-in MCP server the way existing user code does. */
+    public static class TestAgentWithPlaceholderMCPServer extends Agent {
+        @MCPServer
+        public static ResourceDescriptor testMcpServer() {
+            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                    .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                    .build();
+        }
+    }
+
+    @Test
+    public void testAnnotationPlaceholderResolvesToBuiltInJavaMCPServer() throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
+        AgentPlan plan = new AgentPlan(new TestAgentWithPlaceholderMCPServer());
+
+        // The annotation defaults to lang = "auto", so the placeholder the declaration named is
+        // resolved to the implementation the plan chose for this JDK.
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("testMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
+    }
+
+    @Test
+    public void testAddResourcePlaceholderMCPServerIsCarried() throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
         Agent agent = new Agent();
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder("dummy.MCPServer")
-                        .addInitialArgument("endpoint", "http://127.0.0.1:0/mcp")
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
 
-        UnsupportedOperationException ex =
-                Assertions.assertThrows(
-                        UnsupportedOperationException.class, () -> new AgentPlan(agent));
-        assertThat(ex.getMessage()).contains("@MCPServer");
+        AgentPlan plan = new AgentPlan(agent);
+
+        // A provider loads the class the descriptor names, so the plan resolves the placeholder
+        // before it creates one.
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
+    }
+
+    @Test
+    public void testAddResourcePlaceholderMCPServerKeepsTheJdkGuard() {
+        assumeTrue(
+                Runtime.version().feature() < 17,
+                "the built-in Java MCP server guard only rejects below JDK 17");
+        Agent agent = new Agent();
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                        .build();
+        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
+
+        // The placeholder names the built-in server, so it carries the same JDK requirement as
+        // a declaration that spelled the implementation out.
+        assertThatThrownBy(() -> new AgentPlan(agent))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("Java version is less than 17");
     }
 }

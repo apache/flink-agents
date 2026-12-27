@@ -18,17 +18,20 @@
 
 package org.apache.flink.agents.api.annotation;
 
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Annotation to mark a field as a chat model resource that should be managed by the agent plan.
+ * Declares an agent-managed chat model connection under the annotated method's name.
  *
- * <p>Fields annotated with @ChatModel will be scanned during agent plan creation and corresponding
- * resource providers will be created to manage the chat model instances.
+ * <p>The annotated method must be public and static, take no arguments, and return a {@link
+ * ResourceDescriptor} for a Java or Python resource.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target({ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ChatModelConnection {}

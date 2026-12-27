@@ -232,6 +232,22 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
   a Java runtime, so this also applies between two Python Actions.
 - **Replay from an ActionStateStore:** persisted Events are restored from JSON.
   Application-defined payload objects may become `Map` values even in a Java-only Agent.
+  A Java Action's `OutputEvent.output` and `ChatResponseEvent.structured_output` keep
+  their original types, so with an ActionStateStore these values must be serializable by
+  Flink's Kryo serializer.
+
+### Built-in Event attributes
+
+Use the built-in constructors or factories to populate default values before
+serialization. When reading JSON, both Java and Python require `max_results` on
+`ContextRetrievalRequestEvent` and both `retry_count` and `total_retry_wait_ms`
+on successful and failed `ChatResponseEvent` and `DecisionResponseEvent` payloads.
+Omitting any of these fields causes reconstruction to fail, even when the
+constructor would use the default limit of 3 or zero retries and wait time.
+
+If you pass previously serialized Java `ToolResponseEvent` payloads to
+`Event.fromJson` or `Event.from_json`, remove the legacy `timestamp` attribute.
+Both readers reject unknown attributes. The event's source timestamp is separate.
 
 ### Restoring Typed Values
 

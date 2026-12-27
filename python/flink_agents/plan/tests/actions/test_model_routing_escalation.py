@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel, ConfigDict
+from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
@@ -253,7 +254,12 @@ def test_decision_signal_judges_answers_but_not_tool_requests():
     decision.decide.assert_not_called()
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     assert decision.decide.call_count == 1
@@ -298,7 +304,12 @@ def test_unknown_tool_and_repeated_round_escalate():
     run(ctx)
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     reason = events[-1].attributes["model_routing"]["escalations"][0]["reason"]
@@ -357,6 +368,26 @@ def test_unshapeable_answer_is_a_structural_rejection():
     assert models["small"].chat.call_count == 1
 
 
+@pytest.mark.parametrize(
+    ("field_type", "invalid", "valid", "expected"),
+    [
+        (Types.LONG(), '"7"', "7", 7),
+        (Types.STRING(), r'"\ud800"', '"ok"', "ok"),
+    ],
+)
+def test_incompatible_row_field_escalates_before_the_response_is_emitted(
+    field_type, invalid, valid, expected
+):
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result('{"value":' + invalid + "}")
+    models["big"].chat.return_value = result('{"value":' + valid + "}")
+    run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([field_type], ["value"])))
+    response = events[-1]
+    assert response.structured_output.value == expected
+    assert response.routing_metadata["escalations"][0]["signal"] == "structural"
+    assert models["small"].chat.call_count == models["big"].chat.call_count == 1
+
+
 def test_native_schema_finalizes_a_gated_answer():
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
     models["small"].will_apply_native_structured_output.return_value = True
@@ -401,7 +432,12 @@ def test_cap_counts_hops_from_earlier_rounds():
     assert isinstance(events[-1], ToolRequestEvent)
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     # The initial round used the one hop, so the tool round accepts big's answer.
@@ -493,7 +529,12 @@ def test_tool_continuation_skips_the_failed_middle_tier():
     run(ctx)
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     models["big"].chat.assert_called_once()

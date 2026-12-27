@@ -28,10 +28,7 @@ from flink_agents.integrations.common.dashscope.utils import create_client
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.exceptions import is_cancellation
 from flink_agents.plan.resource_provider import PythonResourceProvider
-from flink_agents.runtime.durable_execution import (
-    durable_identity_for_call,
-    with_durable_id,
-)
+from flink_agents.runtime.durable_execution import durable_identity_for_call
 from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
 from flink_agents.runtime.resource_cache import ResourceCache
 from flink_agents.runtime.tests.test_durable_exception import (
@@ -133,10 +130,12 @@ class _Clock:
         self.now += seconds
 
 
-def _execute(ctx: FlinkRunnerContext, asynchronous: bool, func: Any, *args: Any) -> Any:
+def _execute(
+    ctx: FlinkRunnerContext, asynchronous: bool, func: Any, *args: Any, **kwargs: Any
+) -> Any:
     if asynchronous:
-        return _run_async(ctx.durable_execute_async(func, *args))
-    return ctx.durable_execute(func, *args)
+        return _run_async(ctx.durable_execute_async(func, *args, **kwargs))
+    return ctx.durable_execute(func, *args, **kwargs)
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -163,7 +162,7 @@ def test_interrupted_wait_replays_the_submitted_job(
     try:
         job = _execute(ctx, asynchronous, submit_job)
         with pytest.raises(RuntimeError) as raised:
-            _execute(ctx, asynchronous, wait_job, job)
+            _execute(ctx, asynchronous, wait_job, job, durable_id=f"wait:{job.job_id}")
     finally:
         _close_runner_context(ctx)
         cache.close()
@@ -191,7 +190,13 @@ def test_interrupted_wait_replays_the_submitted_job(
     ctx = _create_runner_context(store)
     try:
         recovered = _execute(ctx, asynchronous, submit_job)
-        result = _execute(ctx, asynchronous, wait_job, recovered)
+        result = _execute(
+            ctx,
+            asynchronous,
+            wait_job,
+            recovered,
+            durable_id=f"wait:{recovered.job_id}",
+        )
     finally:
         _close_runner_context(ctx)
         cache.close()
@@ -273,7 +278,9 @@ def test_named_media_model_setup_replays_submitted_job(
     try:
         job = _execute(ctx, asynchronous, promo.submit, "a cat")
         with pytest.raises(RuntimeError) as raised:
-            _execute(ctx, asynchronous, promo.wait, job)
+            _execute(
+                ctx, asynchronous, promo.wait, job, durable_id=f"wait:{job.job_id}"
+            )
     finally:
         _close_runner_context(ctx)
         cache.close()
@@ -288,7 +295,13 @@ def test_named_media_model_setup_replays_submitted_job(
     ctx = _create_runner_context(store)
     try:
         recovered_job = _execute(ctx, asynchronous, recovered_promo.submit, "a cat")
-        result = _execute(ctx, asynchronous, recovered_promo.wait, recovered_job)
+        result = _execute(
+            ctx,
+            asynchronous,
+            recovered_promo.wait,
+            recovered_job,
+            durable_id=f"wait:{recovered_job.job_id}",
+        )
     finally:
         _close_runner_context(ctx)
         cache.close()
@@ -303,6 +316,4 @@ def test_named_media_model_setup_replays_submitted_job(
     assert submit_id != durable_identity_for_call(
         recovered_promo.submit, ("a dog",), {}
     )
-    assert submit_id != durable_identity_for_call(recovered_promo.wait, (job,), {})
-    explicit = with_durable_id(recovered_promo.submit, "custom-submit-id")
-    assert durable_identity_for_call(explicit, ("a cat",), {}) == "custom-submit-id"
+    assert store.call_results[1].function_id == f"wait:{job.job_id}"

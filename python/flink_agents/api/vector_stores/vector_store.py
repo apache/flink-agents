@@ -17,16 +17,20 @@
 ################################################################################
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any, Dict, List, TypeVar, cast
+from typing import Any, ClassVar, Dict, List, TypeVar, cast
 
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self, override
 
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.stability import internal, stable
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental, internal, stable
 
 
 @stable(since=V1_0_0)
@@ -166,6 +170,18 @@ class VectorStoreQueryResult(BaseModel):
         return f"QueryResult: {len(self.documents)} documents"
 
 
+@experimental(since=V1_0_0)
+class BaseVectorStoreConfiguration(ResourceConfiguration):
+    """Shared vector store options."""
+
+    EMBEDDING_MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "embedding_model",
+        str,
+        constraint=NonBlank(),
+        description="Embedding model for text queries and documents without vectors.",
+    )
+
+
 @stable(since=V1_0_0)
 class BaseVectorStore(Resource, ABC):
     """Base abstract class for vector store.
@@ -201,23 +217,23 @@ class BaseVectorStore(Resource, ABC):
 
     embedding_model: str | BaseEmbeddingModelSetup | None = Field(
         default=None,
-        description=(
-            "The embedding model to use for auto-embedding inside "
-            ":meth:`add` / :meth:`update` (when a document has no "
-            "``embedding``) and :meth:`query` (when the query has no "
-            "``query_embedding``). Optional — leave unset when callers "
-            "always provide pre-computed vectors (e.g. the Mem0 "
-            "integration)."
-        ),
+        description=BaseVectorStoreConfiguration.EMBEDDING_MODEL.get_description(),
     )
-    collection: str | None = Field(
-        default=None,
-        description=(
-            "Default collection this store operates on when a caller does "
-            "not specify one. Implementations may override the default "
-            "value; ``None`` means the backend's own fallback applies."
-        ),
-    )
+
+    _store_configuration: ClassVar[type[BaseVectorStoreConfiguration] | None] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_store_options(cls, values: Any) -> Any:
+        config = cls._store_configuration
+        if config is None or not isinstance(values, Mapping):
+            return values
+        # Python callers may supply an already bound model instead of a resource name.
+        key = config.EMBEDDING_MODEL.get_key()
+        bound = isinstance(values.get(key), BaseEmbeddingModelSetup)
+        return config._parse_resource_arguments(
+            values, passthrough_fields=(key,) if bound else ()
+        )
 
     @classmethod
     @override
@@ -236,7 +252,7 @@ class BaseVectorStore(Resource, ABC):
 
     @override
     def open(self) -> None:
-        if self.embedding_model is not None:
+        if isinstance(self.embedding_model, str):
             self.embedding_model = cast(
                 "BaseEmbeddingModelSetup",
                 self.resource_context.get_resource(
@@ -250,9 +266,7 @@ class BaseVectorStore(Resource, ABC):
             if self.embedding_model is None:
                 err_msg = (
                     "No embedding model configured on this vector store. "
-                    "Pass ``embedding_model=`` at construction or supply "
-                    "pre-computed vectors in the Documents / "
-                    "VectorStoreQuery before calling this method."
+                    "Set embedding_model for text queries and documents without vectors."
                 )
             else:
                 err_msg = (
@@ -485,6 +499,12 @@ class BaseVectorStore(Resource, ABC):
 @stable(since=V1_0_0)
 class CollectionManageableVectorStore(BaseVectorStore, ABC):
     """Base abstract class for vector store which support collection management."""
+
+    @property
+    @experimental(since=V1_0_0)
+    def default_collection(self) -> str | None:
+        """Return the default collection for document operations, if any."""
+        return None
 
     @abstractmethod
     def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:

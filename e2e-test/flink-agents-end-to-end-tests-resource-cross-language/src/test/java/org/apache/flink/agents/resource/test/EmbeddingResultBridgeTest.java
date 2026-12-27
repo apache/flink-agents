@@ -26,26 +26,35 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup;
 import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Exercises both embedding bridges without a model server. */
 public class EmbeddingResultBridgeTest {
@@ -53,19 +62,114 @@ public class EmbeddingResultBridgeTest {
             new ResourceDescriptor(
                     "fixture", Map.of("connection", "connection", "model", "fixture"));
 
-    @Test
-    void preservesShapeAndOptionalUsageForConnectionsAndSetups() throws Exception {
+    private static PythonInterpreterConfig interpreterConfig() {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
             root = root.getParent();
         }
         assertThat(root).isNotNull();
-        PythonInterpreterConfig config =
-                PythonInterpreterConfig.newBuilder()
-                        .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
-                        .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
-                        .addPythonPaths(root.resolve("python").toString())
-                        .build();
+        return PythonInterpreterConfig.newBuilder()
+                .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
+                .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
+                .addPythonPaths(root.resolve("python").toString())
+                .build();
+    }
+
+    @ParameterizedTest(name = "inherited store, Python parent model = {0}")
+    @ValueSource(booleans = {false, true})
+    void inheritedStoreKeepsItsEmbeddingModel(boolean pythonParent) throws Exception {
+        var type = ResourceType.VECTOR_STORE;
+        var descriptor =
+                new ResourceDescriptor(
+                        ResourceName.VectorStore.MILVUS_VECTOR_STORE,
+                        Map.of("embedding_model", "emb"));
+        var store = new JavaResourceProvider("docs", type, descriptor);
+        var loader = getClass().getClassLoader();
+        var config = interpreterConfig();
+        try (var manager =
+                        new PythonInterpreterManager(
+                                new PythonInterpreter(config),
+                                () -> new PythonInterpreter(config));
+                var parent = new ResourceCache(Map.of(type, Map.of("docs", store)));
+                var child = new ResourceCache(Map.of(), loader, parent);
+                var adapter =
+                        new PythonResourceAdapterImpl(
+                                child.getResourceContext(),
+                                manager,
+                                new JavaResourceAdapter(child.getResourceContext(), loader))) {
+            adapter.open();
+            manager.exec(
+                    "from flink_agents.runtime.tests import embedding_result_bridge as bridge");
+            manager.exec("python_model = bridge.create_model(True)");
+            var pythonModel =
+                    new PythonEmbeddingModelSetup(
+                            adapter, (PyObject) manager.get("python_model"), DESCRIPTOR, null);
+            var javaModel =
+                    new OllamaEmbeddingModelSetup(
+                            DESCRIPTOR,
+                            TestResourceContexts.fromGetResource(
+                                    (name, kind) -> new ModelNameConnection()));
+            javaModel.open();
+            parent.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? pythonModel : javaModel);
+            child.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? javaModel : pythonModel);
+
+            try (PyObject wrapped = (PyObject) adapter.getResource("docs", type.getValue())) {
+                manager.set("store", wrapped);
+                manager.exec("uses_python = store.embedding_model is python_model");
+                assertThat(manager.get("uses_python")).isEqualTo(pythonParent);
+                manager.exec("vector = store.embedding_model.embed('abc').embeddings");
+                // Python embeds the text length. Java embeds the model name length.
+                int expected = pythonParent ? "abc".length() : javaModel.getModel().length();
+                assertThat(manager.get("vector")).isEqualTo(List.of((double) expected));
+            }
+        }
+    }
+
+    @Test
+    void bedrockConvertsPythonDimensionsBeforeDispatch() throws Exception {
+        List<Object> dimensions = new ArrayList<>();
+        var connection =
+                new BaseEmbeddingModelConnection(DESCRIPTOR, null) {
+                    @Override
+                    public EmbeddingResult<List<float[]>> embed(
+                            List<? extends DataContentBlock> blocks,
+                            Map<String, Object> parameters) {
+                        dimensions.add(parameters.get("dimensions"));
+                        return new EmbeddingResult<>(List.of(new float[] {1}), null);
+                    }
+                };
+        var setup =
+                new BedrockEmbeddingModelSetup(
+                        new ResourceDescriptor(
+                                ResourceName.EmbeddingModel.BEDROCK_SETUP,
+                                Map.of("connection", "conn", "dimensions", 1024)),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        try (var interpreter = new PythonInterpreter(interpreterConfig())) {
+            interpreter.exec(
+                    "from flink_agents.runtime.tests import embedding_result_bridge as bridge");
+            interpreter.set("resource", setup);
+            interpreter.set("adapter", new JavaResourceAdapter(null, getClass().getClassLoader()));
+            interpreter.exec("bedrock = bridge.wrap_java_setup(resource, adapter)");
+            interpreter.exec("assert bedrock.model == 'amazon.titan-embed-text-v2:0'");
+            interpreter.exec("bedrock.embed('query', dimensions=512)");
+            assertThat(dimensions).containsExactly(512);
+            interpreter.exec("bedrock.embed(['clear'], dimensions=None)");
+            assertThatThrownBy(() -> interpreter.exec("bedrock.embed('bad', dimensions=768)"))
+                    .hasMessageContaining("dimensions");
+            assertThatThrownBy(
+                            () ->
+                                    interpreter.exec(
+                                            "bedrock.embed('overflow', dimensions=4294967808)"))
+                    .hasMessageContaining("dimensions");
+            interpreter.exec("bedrock.embed('default')");
+        }
+        assertThat(dimensions).containsExactly(512, null, 1024);
+    }
+
+    @Test
+    void preservesShapeAndOptionalUsageForConnectionsAndSetups() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
         try (PythonInterpreterManager manager =
                 new PythonInterpreterManager(interpreter, () -> new PythonInterpreter(config))) {

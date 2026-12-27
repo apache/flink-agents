@@ -78,6 +78,7 @@ class SearchRankingAgent(Agent):
             top_n=1,
             return_documents=True,
             model_parameters={"fps": 0.1},
+            durable_id=f"rerank:{question.id}",
         )
         if not result.results:
             return

@@ -203,14 +203,14 @@ class ReActAgent(Agent):
             keeping only the first occurrence of each name. ``None`` or an empty
             sequence adds nothing, so the descriptor is used exactly as given.
 
-            With a :class:`Skills` object, its sources are registered on the agent
-            and recorded as a marker on the chat model descriptor; the skill names
-            are resolved from those sources at runtime and appended to any
-            explicitly named skills. A single ``Skills`` may declare several
-            sources, so the object is not limited to one source. To combine
-            sources declared in separate objects, gather them into one ``Skills``,
-            declare further ``@skills`` methods, or register them on the agent with
-            ``add_resource``. An empty ``Skills`` adds nothing.
+            With a :class:`Skills` object, the agent registers its sources.
+            At runtime the model appends the names discovered in those sources
+            after any explicitly configured names. Use :meth:`Skills.combine`
+            to pass sources of different kinds. An empty ``Skills`` adds nothing.
+
+            For skills available only from sources registered separately with
+            ``@skills`` or ``add_resource``, specify their names in the chat model
+            descriptor's ``skills`` argument.
 
             In both forms the descriptor itself is never modified, and only skill
             names are combined; the ``bash`` tool's command policy, such as

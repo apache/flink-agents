@@ -36,6 +36,7 @@ import java.lang.annotation.Target;
  * type's classification and lifecycle metadata; an explicit marker replaces that whole
  * classification. Subclasses and overriding methods do not inherit this annotation.
  */
+@Internal
 @Documented
 @Target({ElementType.TYPE, ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD})
 @Retention(RetentionPolicy.RUNTIME)

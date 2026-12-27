@@ -40,6 +40,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mockConstruction;
 
 /** Checks numeric timeouts through declarations and SDK request configuration. */
@@ -149,6 +150,18 @@ class OllamaTimeoutConfigurationTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("timeout");
         }
+    }
+
+    @Test
+    void invalidTimeoutNeverEchoesValueOrCause() {
+        String secret = "{{SECRET_6hc1s3gb}}";
+        Throwable error =
+                catchThrowable(() -> new OllamaChatModelConnection(descriptor(secret), null));
+        assertThat(error)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("timeout")
+                .hasMessageNotContaining(secret)
+                .hasNoCause();
     }
 
     @Test

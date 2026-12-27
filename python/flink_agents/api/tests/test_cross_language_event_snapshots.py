@@ -71,6 +71,7 @@ _SNAPSHOT_DIR = _REPO_ROOT / "e2e-test" / "cross-language-event-snapshots"
 
 _FIXED_EVENT_ID = UUID("00000000-0000-0000-0000-000000000001")
 _FIXED_REQUEST_ID = UUID("00000000-0000-0000-0000-000000000002")
+_FIXED_CHAT_REQUEST_ID = UUID("00000000-0000-0000-0000-000000000003")
 _FIXED_TOOL_CALL_ID = "call_aaaa"
 _FIXED_TOOL_CALL_ID_NUMERIC = "call_bbbb"
 _FIXED_TOOL_CALL_ID_BOOL = "call_cccc"
@@ -452,11 +453,13 @@ def test_python_can_deserialize_chat_response_event_with_context_from_java_snaps
 # ── ToolRequestEvent ────────────────────────────────────────────────────
 
 
-def _build_tool_request_event() -> ToolRequestEvent:
+def _build_tool_request_event(chat_request_id: UUID | None = None) -> ToolRequestEvent:
     tool_call = ToolCallBlock(
         call_id=_FIXED_TOOL_CALL_ID, name="echo", input={"value": "ping"}
     )
-    event = ToolRequestEvent(model="test-model", tool_calls=[tool_call])
+    event = ToolRequestEvent(
+        model="test-model", tool_calls=[tool_call], chat_request_id=chat_request_id
+    )
     return _force_id(event, _FIXED_EVENT_ID)
 
 
@@ -475,8 +478,37 @@ def test_tool_request_event_python_snapshot_is_stable() -> None:
 def test_python_can_deserialize_tool_request_event_from_java_snapshot() -> None:
     base = _read_java_snapshot("tool_request_event.json")
     typed = ToolRequestEvent.from_event(base)
+    assert "chat_request_id" not in base.attributes
+    assert typed.chat_request_id is None
     assert typed.model == "test-model"
     assert len(typed.tool_calls) == 1
+    assert typed.tool_calls[0].call_id == _FIXED_TOOL_CALL_ID
+
+
+def test_regenerate_tool_request_event_with_chat_request_id_python_snapshot() -> None:
+    if not _regenerate_enabled():
+        pytest.skip("Set REGENERATE_SNAPSHOTS=1 to refresh.")
+    _write_python_snapshot(
+        "tool_request_event_with_chat_request_id.json",
+        _build_tool_request_event(_FIXED_CHAT_REQUEST_ID),
+    )
+
+
+def test_tool_request_event_with_chat_request_id_python_snapshot_is_stable() -> None:
+    _assert_python_snapshot_stable(
+        "tool_request_event_with_chat_request_id.json",
+        _build_tool_request_event(_FIXED_CHAT_REQUEST_ID),
+    )
+
+
+def test_python_can_deserialize_tool_request_event_with_chat_request_id_from_java() -> (
+    None
+):
+    typed = ToolRequestEvent.from_event(
+        _read_java_snapshot("tool_request_event_with_chat_request_id.json")
+    )
+    assert typed.chat_request_id == _FIXED_CHAT_REQUEST_ID
+    assert isinstance(typed.chat_request_id, UUID)
     assert typed.tool_calls[0].call_id == _FIXED_TOOL_CALL_ID
 
 
@@ -521,6 +553,8 @@ def test_python_can_deserialize_java_tool_response_event_status_fields() -> None
     base = _read_java_snapshot("tool_response_event.json")
     typed = ToolResponseEvent.from_event(base)
 
+    assert "chat_request_id" not in base.attributes
+    assert typed.chat_request_id is None
     assert typed.request_id == _FIXED_REQUEST_ID
     assert typed.success[_FIXED_TOOL_CALL_ID] is True
     assert typed.error == {}
@@ -530,6 +564,43 @@ def test_python_can_deserialize_java_tool_response_event_status_fields() -> None
     assert response_value.get_text() == "pong"
 
     assert "timestamp" not in typed.attributes
+
+
+def _build_tool_response_event_with_chat_request_id() -> ToolResponseEvent:
+    event = ToolResponseEvent(
+        request_id=_FIXED_REQUEST_ID,
+        responses={_FIXED_TOOL_CALL_ID: "pong"},
+        chat_request_id=_FIXED_CHAT_REQUEST_ID,
+    )
+    return _force_id(event, _FIXED_EVENT_ID)
+
+
+def test_regenerate_tool_response_event_with_chat_request_id_python_snapshot() -> None:
+    if not _regenerate_enabled():
+        pytest.skip("Set REGENERATE_SNAPSHOTS=1 to refresh.")
+    _write_python_snapshot(
+        "tool_response_event_with_chat_request_id.json",
+        _build_tool_response_event_with_chat_request_id(),
+    )
+
+
+def test_tool_response_event_with_chat_request_id_python_snapshot_is_stable() -> None:
+    _assert_python_snapshot_stable(
+        "tool_response_event_with_chat_request_id.json",
+        _build_tool_response_event_with_chat_request_id(),
+    )
+
+
+def test_python_can_deserialize_tool_response_event_with_chat_request_id_from_java() -> (
+    None
+):
+    typed = ToolResponseEvent.from_event(
+        _read_java_snapshot("tool_response_event_with_chat_request_id.json")
+    )
+    assert typed.chat_request_id == _FIXED_CHAT_REQUEST_ID
+    assert isinstance(typed.chat_request_id, UUID)
+    assert typed.request_id == _FIXED_REQUEST_ID
+    assert typed.responses[_FIXED_TOOL_CALL_ID].get_text() == "pong"
 
 
 # ── ContextRetrievalRequestEvent ────────────────────────────────────────

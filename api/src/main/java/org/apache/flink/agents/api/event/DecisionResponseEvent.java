@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.decision.DecisionResult;
@@ -38,7 +39,7 @@ import java.util.UUID;
 @Experimental(since = ApiVersions.V1_0_0)
 public class DecisionResponseEvent extends Event {
 
-    public static final String EVENT_TYPE = "_decision_response_event";
+    public static final String EVENT_TYPE = EventType.DecisionResponseEvent;
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
 
@@ -51,12 +52,12 @@ public class DecisionResponseEvent extends Event {
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
-                    BuiltInAttribute.requiredUntyped(REQUEST_ID),
+                    BuiltInAttribute.requiredUuid(REQUEST_ID),
                     BuiltInAttribute.requiredUntyped(STATUS),
                     BuiltInAttribute.optionalUntyped(RESPONSE),
                     BuiltInAttribute.optionalUntyped(ERROR),
-                    BuiltInAttribute.optional(RETRY_COUNT, Number.class),
-                    BuiltInAttribute.optional(TOTAL_RETRY_WAIT_MS, Number.class),
+                    BuiltInAttribute.required(RETRY_COUNT, Number.class),
+                    BuiltInAttribute.required(TOTAL_RETRY_WAIT_MS, Number.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -93,9 +94,8 @@ public class DecisionResponseEvent extends Event {
      * Reconstructs a typed DecisionResponseEvent from a base Event, deserializing nested types.
      *
      * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
-     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
-     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
-     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
+     * required and no attribute outside the schema is allowed. The constructor checks that a
+     * successful response has a result and a failed response has an error.
      *
      * @param event the base event containing decision response data in attributes
      * @return a typed DecisionResponseEvent
@@ -202,8 +202,6 @@ public class DecisionResponseEvent extends Event {
             throw new IllegalArgumentException("request_id must be a UUID");
         }
         validate(attributes.get(STATUS), attributes.get(RESPONSE), attributes.get(ERROR));
-        attributes.putIfAbsent(RETRY_COUNT, 0);
-        attributes.putIfAbsent(TOTAL_RETRY_WAIT_MS, 0L);
         Object wait = attributes.get(TOTAL_RETRY_WAIT_MS);
         if (wait instanceof Number && !(wait instanceof Long)) {
             attributes.put(TOTAL_RETRY_WAIT_MS, ((Number) wait).longValue());

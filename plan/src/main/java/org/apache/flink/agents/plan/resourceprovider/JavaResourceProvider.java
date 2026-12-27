@@ -64,9 +64,7 @@ public class JavaResourceProvider extends ResourceProvider {
             throws Exception {
         String module = descriptor.getModule();
         String key =
-                module == null || module.isEmpty()
-                        ? descriptor.getClazz()
-                        : module + "." + descriptor.getClazz();
+                module.isEmpty() ? descriptor.getClazz() : module + "." + descriptor.getClazz();
         String implementation = BUILT_IN_TOOLS.get(key);
         if (implementation == null) {
             throw new UnsupportedOperationException(

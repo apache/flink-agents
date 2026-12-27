@@ -19,6 +19,7 @@ package org.apache.flink.agents.plan.resource.python;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
+import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.junit.jupiter.api.Test;
@@ -80,6 +81,24 @@ class PythonMCPResourceTest {
         verify(toolObject).close();
         verify(promptObject).close();
         verify(serverObject).close();
+    }
+
+    @Test
+    void discoveredPromptUsesTheSamePythonInstanceForNamingFormattingAndMetrics() throws Exception {
+        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+        PyObject promptObject = mock(PyObject.class);
+        FlinkAgentsMetricGroup metrics = mock(FlinkAgentsMetricGroup.class);
+        when(promptObject.getAttr("name")).thenReturn("greeting");
+        when(adapter.callMethod(promptObject, "format_string", Map.of("name", "Bob")))
+                .thenReturn("Hello, Bob!");
+
+        PythonMCPPrompt prompt = new PythonMCPPrompt(adapter, promptObject);
+        prompt.setMetricGroup(metrics);
+
+        assertThat(prompt.getName()).isEqualTo("greeting");
+        assertThat(prompt.formatString(Map.of("name", "Bob"))).isEqualTo("Hello, Bob!");
+        verify(adapter).setMetricGroup(promptObject, metrics);
+        prompt.close();
     }
 
     @Test

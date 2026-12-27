@@ -30,7 +30,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from flink_agents.api import events
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import ChatMessage, MessageRole, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decision_models import (
     DecisionRequest,
@@ -388,6 +388,8 @@ def _valid_attributes_by_type() -> dict:
             "request_id": _REQUEST_ID,
             "status": ChatResponseEvent.FAILED,
             "error": "boom",
+            "retry_count": 0,
+            "total_retry_wait_ms": 0,
         },
         DecisionRequestEvent.EVENT_TYPE: {
             "model": "decision",
@@ -402,6 +404,8 @@ def _valid_attributes_by_type() -> dict:
             "request_id": _REQUEST_ID,
             "status": DecisionResponseEvent.FAILED,
             "error": "boom",
+            "retry_count": 0,
+            "total_retry_wait_ms": 0,
         },
         ToolRequestEvent.EVENT_TYPE: {"model": "test-model", "tool_calls": []},
         ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": {}},
@@ -431,6 +435,35 @@ def _event_json(type_name: str, attributes: dict) -> str:
     return json.dumps(
         {"id": str(_FIXED_ID), "type": type_name, "attributes": attributes}
     )
+
+
+@pytest.mark.parametrize(
+    ("type_name", "field"),
+    [
+        (ContextRetrievalRequestEvent.EVENT_TYPE, "max_results"),
+        (ChatResponseEvent.EVENT_TYPE, "retry_count"),
+        (ChatResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+        (DecisionResponseEvent.EVENT_TYPE, "retry_count"),
+        (DecisionResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+    ],
+)
+def test_from_json_requires_constructor_defaults(type_name: str, field: str) -> None:
+    """Dropping one constructor-supplied field makes the payload malformed."""
+    attributes = _valid_attributes_by_type()[type_name]
+    del attributes[field]
+    with pytest.raises(ValueError, match=type_name) as exc:
+        Event.from_json(_event_json(type_name, attributes))
+    assert f"Missing required attribute '{field}'" in str(exc.value.__cause__)
+
+
+def test_tool_response_rejects_timestamp_on_restore() -> None:
+    """Tool responses share one schema across Java and Python."""
+    attributes = _valid_attributes_by_type()[ToolResponseEvent.EVENT_TYPE]
+    attributes["timestamp"] = 123
+    with pytest.raises(ValueError, match="Unknown attribute"):
+        ToolResponseEvent.from_event(
+            Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
+        )
 
 
 def test_valid_attributes_cover_every_registered_type() -> None:
@@ -511,16 +544,29 @@ def test_from_json_rejects_tool_request_with_non_dict_tool_call_element() -> Non
         )
 
 
-def test_from_json_rejects_tool_response_with_non_uuid_request_id() -> None:
-    """A ``request_id`` that is not a UUID or UUID string is rejected."""
-    with pytest.raises(
-        ValueError,
-        match="Malformed built-in event of type '_tool_response_event'",
-    ):
-        Event.from_json(
-            '{"type": "_tool_response_event", '
-            '"attributes": {"request_id": "not-a-uuid", "responses": {}}}'
-        )
+@pytest.mark.parametrize(
+    "type_name",
+    [
+        name
+        for name, attrs in _valid_attributes_by_type().items()
+        if "request_id" in attrs
+    ],
+)
+def test_from_json_rejects_noncanonical_request_id(type_name: str) -> None:
+    attributes = _valid_attributes_by_type()[type_name]
+    attributes["request_id"] = "0123456789abcdef0123456789abcdef"
+    with pytest.raises(ValueError, match=type_name) as raised:
+        Event.from_json(_event_json(type_name, attributes))
+    assert "request_id" in str(raised.value.__cause__)
+    assert "canonical UUID" in str(raised.value.__cause__)
+
+
+def test_direct_tool_request_round_trip_without_model() -> None:
+    call = ToolCallBlock(call_id="c", name="echo", input={})
+    restored = Event.from_json(ToolRequestEvent([call]).model_dump_json())
+    assert restored.tool_calls == [call]
+    assert restored.model is None
+    assert "model" not in restored.attributes
 
 
 def test_from_json_rejects_context_retrieval_request_with_non_int_max_results() -> None:
@@ -534,3 +580,70 @@ def test_from_json_rejects_context_retrieval_request_with_non_int_max_results() 
             '"attributes": {"query": "q", "vector_store": "vs", '
             '"max_results": "many"}}'
         )
+
+
+# ── Optional chat_request_id on the tool events ──────────────────────────
+
+
+def _tool_event_json(type_name: str, chat_request_id: object) -> str:
+    attributes: dict[str, object] = (
+        {"model": "m", "tool_calls": []}
+        if type_name == EventType.ToolRequestEvent
+        else {"request_id": str(uuid4()), "responses": {}}
+    )
+    attributes["chat_request_id"] = chat_request_id
+    return json.dumps({"type": type_name, "attributes": attributes})
+
+
+@pytest.mark.parametrize(
+    "type_name", [EventType.ToolRequestEvent, EventType.ToolResponseEvent]
+)
+@pytest.mark.parametrize(
+    "bad", ["bad", "", 5, "1-2-3-4-5", "0123456789abcdef0123456789abcdef"]
+)
+def test_from_json_rejects_tool_events_with_malformed_chat_request_id(
+    type_name: str, bad: object
+) -> None:
+    """A chat_request_id that is neither a UUID nor a UUID string is rejected."""
+    with pytest.raises(
+        ValueError, match=f"Malformed built-in event of type '{type_name}'"
+    ) as raised:
+        Event.from_json(_tool_event_json(type_name, bad))
+    assert "chat_request_id" in str(raised.value.__cause__)
+
+
+@pytest.mark.parametrize(
+    "type_name", [EventType.ToolRequestEvent, EventType.ToolResponseEvent]
+)
+def test_from_json_treats_a_null_chat_request_id_as_absent(type_name: str) -> None:
+    event = Event.from_json(_tool_event_json(type_name, None))
+    assert event.chat_request_id is None
+    assert "chat_request_id" not in event.attributes
+
+
+def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
+    chat_request_id = uuid4()
+    request = ToolRequestEvent(model="m", tool_calls=[])
+    response = ToolResponseEvent(request_id=request.id, responses={})
+    for event in (request, response):
+        assert event.chat_request_id is None
+        assert "chat_request_id" not in event.attributes
+        assert (
+            "chat_request_id" not in json.loads(event.model_dump_json())["attributes"]
+        )
+
+    request = ToolRequestEvent(
+        model="m", tool_calls=[], chat_request_id=chat_request_id
+    )
+    response = ToolResponseEvent(
+        request_id=request.id, responses={}, chat_request_id=chat_request_id
+    )
+    for event in (request, response):
+        restored = Event.from_json(event.model_dump_json())
+        assert type(restored) is type(event)
+        # A string on the wire, a UUID for the reader.
+        assert json.loads(event.model_dump_json())["attributes"]["chat_request_id"] == (
+            str(chat_request_id)
+        )
+        assert restored.chat_request_id == chat_request_id
+        assert isinstance(restored.chat_request_id, UUID)

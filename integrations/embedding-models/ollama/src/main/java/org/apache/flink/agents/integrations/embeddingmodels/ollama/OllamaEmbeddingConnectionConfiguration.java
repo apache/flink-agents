@@ -38,7 +38,7 @@ public final class OllamaEmbeddingConnectionConfiguration extends ResourceConfig
                     .build();
 
     private OllamaEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
-        super(validateArguments(arguments));
+        super(arguments);
         if (get(HOST).isEmpty()) {
             throw new IllegalArgumentException(HOST.getKey() + ": expected a non-empty URL");
         }
@@ -46,14 +46,5 @@ public final class OllamaEmbeddingConnectionConfiguration extends ResourceConfig
 
     static OllamaEmbeddingConnectionConfiguration fromArguments(Map<String, Object> arguments) {
         return new OllamaEmbeddingConnectionConfiguration(arguments == null ? Map.of() : arguments);
-    }
-
-    private static Map<String, Object> validateArguments(Map<String, Object> arguments) {
-        // ResourceConfiguration converts values to strings; a host is a URL, not a number.
-        Object host = arguments.get(HOST.getKey());
-        if (host != null && !(host instanceof String)) {
-            throw new IllegalArgumentException(HOST.getKey() + ": expected a string");
-        }
-        return arguments;
     }
 }

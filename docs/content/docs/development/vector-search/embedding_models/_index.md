@@ -54,8 +54,7 @@ for the Declaration API, programmatic API, YAML, and registration scopes.
 ### Resource Declaration
 
 The following examples use the Declaration API with Python decorators and Java
-annotations. Provider-specific connection and setup options are described in
-[Built-in Embedding Model Providers]({{< ref "docs/development/vector-search/embedding_models/providers" >}}).
+annotations.
 
 #### Declare an embedding model connection
 
@@ -87,12 +86,7 @@ public static ResourceDescriptor embeddingModelConnection() {
 #### Declare an embedding model setup
 
 The **`@embedding_model_setup`** decorator/ **`@EmbeddingModelSetup`** annotation marks a method that creates an embedding model setup.
-This references an embedding model connection and adds embed-specific configuration like model and dimensions.
-An empty or whitespace-only `model` is rejected when the setup is created.
-
-Configure `model` on the setup. You can omit it if the provider supplies a default;
-see [Built-in Embedding Model Providers]({{< ref "docs/development/vector-search/embedding_models/providers" >}})
-for details.
+Each setup references a registered connection by name.
 
 {{< tabs "Declare an embedding model setup" >}}
 
@@ -116,6 +110,52 @@ public static ResourceDescriptor embeddingModelSetup() {
 
 {{< /tabs >}}
 
+### Parameter Configuration
+
+Configure access to the service on the **connection** and request defaults on
+the **setup**. Multiple setups can share a connection while using different
+models or output dimensions.
+
+| Resource | What to configure | OpenAI examples |
+|---|---|---|
+| Connection | Credentials, endpoint, and client settings | `api_key`, `base_url`, `timeout`, `max_retries` |
+| Setup | The registered connection name, model, and default request parameters | `connection`, `model`, `dimensions`, `encoding_format` |
+
+Use a non-blank string for `model`. You can omit it if the provider supplies a
+default. See [Built-in Embedding Model Providers]({{< ref "docs/development/vector-search/embedding_models/providers" >}})
+for the options each provider supports.
+
+#### Pass provider-specific parameters
+
+Use `additional_kwargs` when the provider supports a request parameter that
+Flink Agents does not expose as a named setup option. For example, to include
+the OpenAI `user` field in embedding requests, add it to the setup descriptor.
+
+- **Python** — `additional_kwargs={"user": "indexer"}`
+- **Java** — `.addInitialArgument("additional_kwargs", Map.of("user", "indexer"))`
+
+The OpenAI connection sends `"user": "indexer"` as a top-level field in the
+request body. The `additional_kwargs` key itself stays out of the request.
+
+#### Override setup defaults
+
+If a key in `additional_kwargs` also matches a named setup option, its value
+takes precedence before validation. For example, an OpenAI setup with
+`dimensions=1024` and `additional_kwargs={"dimensions": 512}` uses 512 dimensions
+by default.
+
+To change a parameter for one request, pass it directly to `embed`.
+
+| Python | Java | Dimensions |
+|---|---|---|
+| `setup.embed("first")` | `setup.embed("first")` | 512 |
+| `setup.embed("second", dimensions=256)` | `setup.embed("second", Map.of("dimensions", 256))` | 256 |
+| `setup.embed("third")` | `setup.embed("third")` | 512 |
+
+Omitted parameters keep their setup values. An explicit `None` or `null` clears
+a nullable option. A map replaces the entire previous map. The setup rejects
+`additional_kwargs` in an `embed` call, even if the map is empty or null.
+
 ### Usage Example
 
 Here's how to define and use embedding models in your agent:
@@ -133,7 +173,7 @@ class MyAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OPENAI_CONNECTION,
             api_key="your-api-key-here",
             base_url="https://api.openai.com/v1",
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
@@ -293,45 +333,106 @@ provider converts its supported block types directly and rejects unsupported one
 
 ### BaseEmbeddingModelSetup
 
-The setup class acts as a high-level configuration interface that defines which connection to use and how to configure the embedding model.
+The setup selects a registered connection and supplies the parameters for each
+`embed` request.
+
+#### Declare request options
+
+Extend `BaseEmbeddingModelSetupConfiguration` to declare the parameters your
+connection accepts. In this example, `model` is required and `dimensions` is
+optional.
 
 {{< tabs "Custom Embedding Setup" >}}
 
 {{< tab "Python" >}}
-```python
-class MyEmbeddingSetup(BaseEmbeddingModelSetup):
-    # Add your custom configuration fields here
 
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        # Return model-specific configuration passed to embed()
-        # This dictionary is passed as **kwargs to the embed() method
-        return {"model": self.model, ...}
+List the option keys in `OPTIONS` and set `_setup_configuration` on the setup.
+Each key needs a matching setup field. The base class already defines `model`.
+
+```python
+from flink_agents.api.configuration import NonBlank
+from flink_agents.api.embedding_models.embedding_model import (
+    BaseEmbeddingModelSetup,
+    BaseEmbeddingModelSetupConfiguration,
+)
+from flink_agents.api.resource_option import ResourceOption
+
+
+class MySetupConfig(BaseEmbeddingModelSetupConfiguration):
+    RESOURCE_NAME = f"{__name__}.MyEmbeddingSetup"
+    MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
+    DIMENSIONS = ResourceOption("dimensions", int)
+    OPTIONS = ("model", "dimensions")
+
+
+class MyEmbeddingSetup(BaseEmbeddingModelSetup):
+    _setup_configuration = MySetupConfig
+    dimensions: int | None = None
 ```
+
 {{< /tab >}}
 
 {{< tab "Java" >}}
+
+Pass the declared options to the configuration constructor. Pass the parsed
+configuration to the setup's superclass and set `model` from that configuration.
+
 ```java
+import org.apache.flink.agents.api.configuration.NonBlank;
+import org.apache.flink.agents.api.configuration.ResourceOption;
+import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
+import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+
+import java.util.List;
+import java.util.Map;
+
+class MySetupConfig extends BaseEmbeddingModelSetupConfiguration {
+    public static final String RESOURCE_NAME = MyEmbeddingSetup.class.getName();
+    public static final ResourceOption<String> MODEL =
+            ResourceOption.builder("model", String.class)
+                    .required()
+                    .constraint(new NonBlank())
+                    .build();
+    public static final ResourceOption<Integer> DIMENSIONS =
+            ResourceOption.builder("dimensions", Integer.class).build();
+
+    MySetupConfig(Map<String, Object> arguments) {
+        super(arguments, List.of(MODEL, DIMENSIONS));
+    }
+}
+
 public class MyEmbeddingSetup extends BaseEmbeddingModelSetup {
-
-    @Override
-    public Map<String, Object> getParameters() {
-        // Return model-specific configuration passed to embed()
-        // This dictionary is passed as parameters to the embed() method
-        Map<String, Object> parameters = new HashMap<>();
-
-        if (model != null) {
-            parameters.put("model", model);
-        }
-        ...
-
-        return parameters;
+    public MyEmbeddingSetup(ResourceDescriptor descriptor, ResourceContext context) {
+        this(new MySetupConfig(descriptor.getInitialArguments()), context);
     }
 
+    private MyEmbeddingSetup(MySetupConfig config, ResourceContext context) {
+        super(config, context);
+        this.model = config.get(MySetupConfig.MODEL);
+    }
 }
 ```
+
 {{< /tab >}}
 
 {{< /tabs >}}
 
-[Built-in Embedding Model Providers]({{< ref "docs/development/vector-search/embedding_models/providers" >}}).
+When you call `setup.embed("hello")`, the setup passes `model` to the connection.
+It also passes `dimensions` if you set it. To see which parameters the setup
+will use by default, read `setup.model_kwargs` in Python or call
+`setup.getParameters()` in Java. You can override this property or method to
+control which parameters the setup passes to the connection.
+
+#### Validation rules
+
+- **Model and connection.** Both names must be non-blank strings. Declare
+  `model` with `NonBlank` and either require it or supply a default.
+- **Request options.** Include `model` and any other declared options to forward.
+  The framework reserves `connection`, `resource_context`, `self`, `content`,
+  and `input`.
+- **Setup extras.** The base configuration already declares `additional_kwargs`.
+  Use it only at setup creation. Each provider decides which extra fields it
+  accepts. Configurations without request options reject `additional_kwargs`,
+  even as an empty map, unless the provider handles it directly.

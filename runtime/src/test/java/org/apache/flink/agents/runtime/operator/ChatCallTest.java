@@ -33,7 +33,6 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.DurableFuture;
 import org.apache.flink.agents.api.context.RunnerContext;
@@ -42,6 +41,7 @@ import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -82,8 +82,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -295,12 +298,14 @@ public class ChatCallTest {
     @Test
     void fullChatToolChatLoopWithAsyncModelAndToolExecution(@TempDir Path logDir) throws Exception {
         AgentPlan plan = plan();
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, logDir.toString());
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.all()));
-        assertThat(run(plan, "tool")).containsExactly("answer:tool");
+        plan.getConfig().set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
+        plan.getConfig().set(TraceLogOptions.BASE_DIR, logDir.toString());
+        plan.getConfig().set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.all()));
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        assertThat(run(plan, "tool", store)).containsExactly("answer:tool");
         assertThat(MODEL_CALLS.get()).isEqualTo(2);
         assertThat(TOOL_CALLS.get()).isEqualTo(1);
+        assertToolEventsMatchChatRequest(store);
 
         Map<String, JsonNode> startedActions = new LinkedHashMap<>();
         List<JsonNode> subgraphEvents = new ArrayList<>();
@@ -529,6 +534,42 @@ public class ChatCallTest {
         }
     }
 
+    private static void assertToolEventsMatchChatRequest(InMemoryActionStateStore store) {
+        List<Event> unwrapped =
+                store.getKeyedActionStates().values().stream()
+                        .flatMap(states -> states.values().stream())
+                        .flatMap(
+                                state ->
+                                        Stream.concat(
+                                                Stream.of(state.getTaskEvent()),
+                                                state.getOutputEvents().stream()))
+                        .map(
+                                event ->
+                                        event instanceof SubgraphEvent
+                                                ? ((SubgraphEvent) event).getDelegate()
+                                                : event)
+                        .collect(Collectors.toList());
+        List<ChatResponseEvent> responses =
+                unwrapped.stream()
+                        .filter(e -> ChatResponseEvent.EVENT_TYPE.equals(e.getType()))
+                        .map(ChatResponseEvent::fromEvent)
+                        .collect(Collectors.toList());
+        assertThat(responses).hasSize(1);
+        UUID chatRequestId = responses.get(0).getRequestId();
+        assertThat(
+                        unwrapped.stream()
+                                .filter(e -> ToolRequestEvent.EVENT_TYPE.equals(e.getType()))
+                                .map(e -> ToolRequestEvent.fromEvent(e).getChatRequestId()))
+                .isNotEmpty()
+                .containsOnly(chatRequestId);
+        assertThat(
+                        unwrapped.stream()
+                                .filter(e -> ToolResponseEvent.EVENT_TYPE.equals(e.getType()))
+                                .map(e -> ToolResponseEvent.fromEvent(e).getChatRequestId()))
+                .isNotEmpty()
+                .containsOnly(chatRequestId);
+    }
+
     private static boolean hasCompletedToolAction(InMemoryActionStateStore store) {
         return store.getKeyedActionStates().values().stream()
                 .flatMap(states -> states.values().stream())
@@ -609,11 +650,13 @@ public class ChatCallTest {
     }
 
     private static List<Object> run(AgentPlan plan, String input) throws Exception {
+        return run(plan, input, null);
+    }
+
+    private static List<Object> run(AgentPlan plan, String input, InMemoryActionStateStore store)
+            throws Exception {
         try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
-                new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ActionExecutionOperatorFactory<>(plan, true),
-                        (KeySelector<String, String>) value -> value,
-                        TypeInformation.of(String.class))) {
+                harness(plan, store)) {
             harness.open();
             harness.processElement(new StreamRecord<>(input));
             ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();

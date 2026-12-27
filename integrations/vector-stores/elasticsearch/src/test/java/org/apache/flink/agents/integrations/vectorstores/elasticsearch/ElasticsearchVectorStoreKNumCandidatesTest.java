@@ -66,6 +66,16 @@ class ElasticsearchVectorStoreKNumCandidatesTest {
     }
 
     @Test
+    void usesIndexAsDefaultCollection() throws Exception {
+        ElasticsearchVectorStore store = store(7, 20);
+        try {
+            assertThat(store.getDefaultCollection()).isEqualTo("idx");
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void exposesStoreLevelKUnderTheKeyQueryReads() {
         assertThat(store(7, 20).getStoreKwargs()).containsEntry("k", 7);
     }

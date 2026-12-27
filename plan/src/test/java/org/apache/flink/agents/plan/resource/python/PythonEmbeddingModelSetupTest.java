@@ -25,6 +25,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import pemja.core.object.PyObject;
@@ -96,15 +98,16 @@ public class PythonEmbeddingModelSetupTest {
         assertThat(result).isEmpty();
     }
 
-    @Test
-    void testOpenUsesModelResolvedByPython() {
+    @ParameterizedTest
+    @ValueSource(strings = {"model-a", " "})
+    void testOpenUsesModelResolvedByPython(String rawModel) {
         when(mockDescriptor.getInitialArguments())
                 .thenReturn(
                         Map.of(
                                 "connection",
                                 "test",
                                 "model",
-                                "model-a",
+                                rawModel,
                                 "additional_kwargs",
                                 Map.of("model", "model-b")));
         when(mockAdapter.invoke("python_java_utils.get_model_name", mockEmbeddingModelSetup))

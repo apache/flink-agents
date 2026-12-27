@@ -49,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Tests for {@link BedrockChatModelSetup}. */
@@ -79,6 +80,7 @@ class BedrockChatModelSetupTest {
             ConverseRequest defaults =
                     connection.buildRequest(messages, null, setup(Map.of()).getParameters(), null);
             assertThat(defaults.inferenceConfig()).isNull();
+            assertThat(defaults.additionalModelRequestFields()).isNull();
 
             ConverseRequest limited =
                     connection.buildRequest(
@@ -101,7 +103,7 @@ class BedrockChatModelSetupTest {
     static Stream<Arguments> invalidSetupArguments() {
         return Stream.of(
                 Arguments.of("connection", " "),
-                Arguments.of("model", 123),
+                Arguments.of("model", " "),
                 Arguments.of("temperature", -0.01),
                 Arguments.of("temperature", 1.01),
                 Arguments.of("temperature", Double.NaN),
@@ -140,8 +142,14 @@ class BedrockChatModelSetupTest {
                         "    type: java",
                         "    connection: aws",
                         "    model: test-model",
-                        "    temperature: 0",
-                        "    max_tokens: '128'"));
+                        "    temperature: -1",
+                        "    max_tokens: '128'",
+                        "    additional_kwargs:",
+                        "      temperature: 0",
+                        "      top_p: 0.8",
+                        "      stop_sequences: [END]",
+                        "      top_k: 20",
+                        "      thinking: {type: enabled, budget_tokens: 64}"));
         Map<ResourceType, Map<String, Object>> resources =
                 YamlLoader.buildAgents(yaml).getSharedResources();
         ResourceDescriptor connectionDescriptor =
@@ -163,6 +171,18 @@ class BedrockChatModelSetupTest {
             assertThat(request.modelId()).isEqualTo(setup.getModel()).isEqualTo("test-model");
             assertThat(request.inferenceConfig().temperature()).isZero();
             assertThat(request.inferenceConfig().maxTokens()).isEqualTo(128);
+            assertThat(request.inferenceConfig().topP()).isEqualTo(0.8f);
+            assertThat(request.inferenceConfig().stopSequences()).containsExactly("END");
+            assertThat(request.additionalModelRequestFields().asMap())
+                    .containsOnlyKeys("top_k", "thinking");
+            assertThat(
+                            request.additionalModelRequestFields()
+                                    .asMap()
+                                    .get("thinking")
+                                    .asMap()
+                                    .get("type")
+                                    .asString())
+                    .isEqualTo("enabled");
         } finally {
             connection.close();
         }
@@ -192,13 +212,16 @@ class BedrockChatModelSetupTest {
                                         1.0,
                                         "max_tokens",
                                         16,
+                                        "additional_kwargs",
+                                        Map.of("top_k", 20),
                                         "skills_sources",
                                         List.of())),
                         context);
         setup.open();
         Map<String, Object> overrides = new HashMap<>();
         overrides.put("model", "override");
-        overrides.put("max_tokens", 32L);
+        overrides.put("max_tokens", "32");
+        overrides.put("top_k", 40);
         overrides.put("temperature", null);
         assertThatThrownBy(
                         () -> setup.chat(List.of(ChatMessage.user("hello")), Map.of(), overrides))
@@ -208,8 +231,54 @@ class BedrockChatModelSetupTest {
         assertThat(request.getValue().modelId()).isEqualTo("override");
         assertThat(request.getValue().inferenceConfig().temperature()).isNull();
         assertThat(request.getValue().inferenceConfig().maxTokens()).isEqualTo(32);
+        assertThat(
+                        request.getValue()
+                                .additionalModelRequestFields()
+                                .asMap()
+                                .get("top_k")
+                                .asNumber()
+                                .intValue())
+                .isEqualTo(40);
         assertThat(setup.getParameters())
-                .isEqualTo(Map.of("model", "original", "temperature", 1.0, "max_tokens", 16));
+                .isEqualTo(
+                        Map.of(
+                                "model",
+                                "original",
+                                "temperature",
+                                1.0,
+                                "max_tokens",
+                                16,
+                                "top_k",
+                                20));
+    }
+
+    @Test
+    void validatesOnlyEffectiveOptionsBeforeCallingTheConnection() throws Exception {
+        var connection = mock(BedrockChatModelConnection.class);
+        var setup =
+                new BedrockChatModelSetup(
+                        new ResourceDescriptor(
+                                ResourceName.ChatModel.BEDROCK_SETUP,
+                                Map.of(
+                                        "connection",
+                                        "conn",
+                                        "model",
+                                        " ",
+                                        "additional_kwargs",
+                                        Map.of("model", "amazon.nova-lite-v1:0"))),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        assertThat(setup.getModel()).isEqualTo("amazon.nova-lite-v1:0");
+        setup.open();
+        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of("temperature", -1), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("temperature");
+        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of("max_tokens", 0), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_tokens");
+        verifyNoInteractions(connection);
+        assertThatThrownBy(() -> setup(Map.of("additional_kwargs", Map.of("temperature", 2))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("temperature");
     }
 
     @ParameterizedTest
@@ -225,7 +294,7 @@ class BedrockChatModelSetupTest {
         assertThatThrownBy(() -> new BedrockChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("model")
-                .hasMessageContaining("non-blank");
+                .hasMessageContaining("must not be blank");
     }
 
     @Test

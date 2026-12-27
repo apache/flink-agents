@@ -18,19 +18,15 @@
 
 package org.apache.flink.agents.api.resource;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.Serializable;
 
-/**
- * Abstract class for resources that are serializable.
- *
- * <p>This class ensures that extending resources can be properly serialized.
- */
+/** Base class for resources that can be registered as instances and serialized into the plan. */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class SerializableResource extends Resource implements Serializable {
-
-    private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * Bind the {@link ResourceContext} to this resource. A serializable resource is registered as
@@ -43,21 +39,5 @@ public abstract class SerializableResource extends Resource implements Serializa
     @Internal
     public void setResourceContext(ResourceContext resourceContext) {
         this.resourceContext = resourceContext;
-    }
-
-    /**
-     * Validates that the resource is JSON serializable.
-     *
-     * @return a validated instance of {@link SerializableResource}
-     * @throws IllegalArgumentException if the resource is not serializable
-     */
-    public SerializableResource validateSerializable() {
-        try {
-            objectMapper.writeValueAsString(this);
-            return this;
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Resource is not serializable: " + e.getMessage(), e);
-        }
     }
 }

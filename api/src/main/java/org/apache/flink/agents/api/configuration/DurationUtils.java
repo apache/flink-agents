@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.Internal;
+
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
@@ -44,6 +46,7 @@ import java.util.Map;
  * unitless value that is not microsecond-aligned is rejected the same way. This parser does not
  * truncate to a coarser unit.
  */
+@Internal
 public final class DurationUtils {
 
     private static final String EXPECTED_DURATION_TEXT =
@@ -73,21 +76,34 @@ public final class DurationUtils {
      * parsed from their string representation.
      */
     public static Duration parse(Object value) {
+        return parse(value, true);
+    }
+
+    /**
+     * Parses a duration like {@link #parse(Object)} but never includes the supplied value or an
+     * unrecognized unit in the error message. Used for framework configuration validation.
+     */
+    @Internal
+    public static Duration parseValueFree(Object value) {
+        return parse(value, false);
+    }
+
+    private static Duration parse(Object value, boolean includeValue) {
         if (value instanceof Duration) {
-            return requireMicrosecondAligned((Duration) value, value.toString());
+            return requireMicrosecondAligned((Duration) value, value.toString(), includeValue);
         }
         if (value == null) {
-            throw invalid("null", EXPECTED_DURATION_TEXT);
+            throw invalid("null", EXPECTED_DURATION_TEXT, includeValue);
         }
         String text = value.toString();
         String trimmed = text.trim();
         if (trimmed.isEmpty()) {
-            throw invalid(text, EXPECTED_DURATION_TEXT);
+            throw invalid(text, EXPECTED_DURATION_TEXT, includeValue);
         }
         if (startsWithMagnitude(trimmed)) {
-            return parseLabeled(trimmed, text);
+            return parseLabeled(trimmed, text, includeValue);
         }
-        return parseIso8601(trimmed, text);
+        return parseIso8601(trimmed, text, includeValue);
     }
 
     /** Returns whether the text starts with digits, optionally preceded by {@code -} and spaces. */
@@ -102,7 +118,7 @@ public final class DurationUtils {
         return index < trimmed.length() && isDigit(trimmed.charAt(index));
     }
 
-    private static Duration parseLabeled(String trimmed, String original) {
+    private static Duration parseLabeled(String trimmed, String original, boolean includeValue) {
         boolean negative = false;
         int index = 0;
         if (trimmed.charAt(0) == '-') {
@@ -122,7 +138,8 @@ public final class DurationUtils {
             throw invalid(
                     original,
                     "expected an integer with an optional unit, for example '1500 ms' or '1500';"
-                            + " use ISO-8601 for fractional seconds, for example 'PT1.5S'");
+                            + " use ISO-8601 for fractional seconds, for example 'PT1.5S'",
+                    includeValue);
         }
         final ChronoUnit unit;
         if (unitLabel.isEmpty()) {
@@ -132,9 +149,12 @@ public final class DurationUtils {
             if (unit == null) {
                 throw invalid(
                         original,
-                        "time unit '"
-                                + unitLabel
-                                + "' is not recognized. Use ns, us, ms, s, min, h, or d");
+                        includeValue
+                                ? "time unit '"
+                                        + unitLabel
+                                        + "' is not recognized. Use ns, us, ms, s, min, h, or d"
+                                : "time unit is not recognized. Use ns, us, ms, s, min, h, or d",
+                        includeValue);
             }
         }
 
@@ -142,11 +162,11 @@ public final class DurationUtils {
         try {
             magnitude = new BigInteger(number);
         } catch (NumberFormatException e) {
-            throw invalid(original, "the number cannot be represented as an integer");
+            throw invalid(original, "the number cannot be represented as an integer", includeValue);
         }
         BigInteger nanos = magnitude.multiply(BigInteger.valueOf(unit.getDuration().toNanos()));
         if (nanos.mod(NANOS_PER_MICRO).signum() != 0) {
-            throw invalid(original, "durations finer than 1 us are not supported");
+            throw invalid(original, "durations finer than 1 us are not supported", includeValue);
         }
         if (negative) {
             nanos = nanos.negate();
@@ -154,23 +174,23 @@ public final class DurationUtils {
         try {
             return durationFromNanos(nanos);
         } catch (ArithmeticException e) {
-            throw invalid(original, "the value overflows a duration");
+            throw invalid(original, "the value overflows a duration", includeValue);
         }
     }
 
     /** Parses text that does not start with a numeric magnitude as an ISO-8601 duration. */
-    private static Duration parseIso8601(String trimmed, String original) {
+    private static Duration parseIso8601(String trimmed, String original, boolean includeValue) {
         final Duration parsed;
         try {
             parsed = Duration.parse(trimmed);
         } catch (DateTimeParseException e) {
             String detail = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.US);
             if (detail.contains("overflow")) {
-                throw invalid(original, "the value overflows a duration");
+                throw invalid(original, "the value overflows a duration", includeValue);
             }
-            throw invalid(original, EXPECTED_DURATION_TEXT);
+            throw invalid(original, EXPECTED_DURATION_TEXT, includeValue);
         }
-        return requireMicrosecondAligned(parsed, original);
+        return requireMicrosecondAligned(parsed, original, includeValue);
     }
 
     /**
@@ -210,9 +230,10 @@ public final class DurationUtils {
         return duration.toNanos();
     }
 
-    private static Duration requireMicrosecondAligned(Duration duration, String rendered) {
+    private static Duration requireMicrosecondAligned(
+            Duration duration, String rendered, boolean includeValue) {
         if (Math.floorMod(duration.getNano(), 1_000) != 0) {
-            throw invalid(rendered, "durations finer than 1 us are not supported");
+            throw invalid(rendered, "durations finer than 1 us are not supported", includeValue);
         }
         return duration;
     }
@@ -232,8 +253,14 @@ public final class DurationUtils {
         return character >= '0' && character <= '9';
     }
 
-    private static IllegalArgumentException invalid(String value, String reason) {
-        return new IllegalArgumentException("Invalid duration '" + value + "': " + reason + ".");
+    private static IllegalArgumentException invalid(
+            String value, String reason, boolean includeValue) {
+        if (includeValue) {
+            return new IllegalArgumentException(
+                    "Invalid duration '" + value + "': " + reason + ".");
+        }
+        String message = reason.startsWith("expected ") ? reason : "expected a duration: " + reason;
+        return new IllegalArgumentException(message);
     }
 
     private static Map<String, ChronoUnit> units() {

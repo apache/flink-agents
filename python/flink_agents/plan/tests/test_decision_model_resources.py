@@ -33,39 +33,38 @@ from flink_agents.plan.resource_provider import PythonResourceProvider
 
 
 class DecisionAgent(Agent):
-    def __init__(self, model: str) -> None:
-        super().__init__()
-        self._model = model
-
     @decision_model_connection
-    def connection(self) -> ResourceDescriptor:
+    @staticmethod
+    def connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.DecisionModel.TYPESAFE_CONNECTION,
             api_key="test-key",
         )
 
     @decision_model_setup
-    def decision(self) -> ResourceDescriptor:
+    @staticmethod
+    def decision() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.DecisionModel.TYPESAFE_SETUP,
             connection="connection",
-            model=self._model,
+            model="test-model",
         )
 
 
 @pytest.mark.parametrize("declaration", ["decorators", "programmatic"])
 def test_decision_resources_survive_plan_round_trip(declaration: str) -> None:
-    declared = DecisionAgent(model="test-model")
     if declaration == "decorators":
-        agent = declared
+        agent = DecisionAgent()
     else:
         agent = Agent()
         agent.add_resource(
             "connection",
             ResourceType.DECISION_MODEL_CONNECTION,
-            declared.connection(),
+            DecisionAgent.connection(),
         )
-        agent.add_resource("decision", ResourceType.DECISION_MODEL, declared.decision())
+        agent.add_resource(
+            "decision", ResourceType.DECISION_MODEL, DecisionAgent.decision()
+        )
 
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
     restored = AgentPlan.model_validate_json(plan.model_dump_json())

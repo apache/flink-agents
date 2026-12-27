@@ -27,7 +27,6 @@ import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporterBuilder;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
-import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.ConfigurationValueConverter;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -399,16 +398,7 @@ public class TraceLogOTelExporter implements AutoCloseable {
         if (value instanceof String && ((String) value).trim().isEmpty()) {
             throw new IllegalArgumentException(option.getKey() + ": expected a non-blank value");
         }
-        try {
-            return option.validate(value);
-        } catch (IllegalArgumentException e) {
-            String allowed =
-                    option.getConstraint() instanceof AllowedValues
-                            ? " " + ((AllowedValues<?>) option.getConstraint()).getValues()
-                            : "";
-            throw new IllegalArgumentException(
-                    e.getMessage() + allowed + ", got '" + value + "'", e);
-        }
+        return option.validate(value);
     }
 
     /** Creates the OTLP exporter; an unset endpoint keeps the SDK default for the protocol. */
@@ -427,8 +417,10 @@ public class TraceLogOTelExporter implements AutoCloseable {
             }
             return builder.build();
         } catch (IllegalArgumentException e) {
-            // The SDK rejects endpoints that are not http or https URLs.
-            throw new IllegalArgumentException(ENDPOINT.getKey() + ": " + e.getMessage(), e);
+            // The SDK rejects endpoints that are not http or https URLs. Do not include its
+            // message or chain it, because both can echo the endpoint value.
+            throw new IllegalArgumentException(
+                    ENDPOINT.getKey() + ": expected an http or https URL");
         }
     }
 
@@ -496,14 +488,7 @@ public class TraceLogOTelExporter implements AutoCloseable {
         try {
             value = ConfigurationValueConverter.convert(text, option.getType(), (raw, type) -> raw);
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(
-                    option.getKey()
-                            + ": expected "
-                            + option.getType().getSimpleName()
-                            + ", got '"
-                            + text
-                            + "'",
-                    e);
+            throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage());
         }
         builder.set(option, option.getType().cast(value));
     }

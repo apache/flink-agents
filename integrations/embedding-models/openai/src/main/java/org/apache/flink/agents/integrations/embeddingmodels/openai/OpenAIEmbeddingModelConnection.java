@@ -22,12 +22,14 @@ import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonField;
 import com.openai.core.JsonString;
 import com.openai.core.JsonValue;
+import com.openai.core.RequestOptions;
 import com.openai.core.Timeout;
 import com.openai.models.embeddings.CreateEmbeddingResponse;
 import com.openai.models.embeddings.Embedding;
 import com.openai.models.embeddings.EmbeddingCreateParams;
 import com.openai.models.embeddings.EmbeddingValue;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agents.api.embedding.model.EmbeddingModelUtils;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
@@ -35,71 +37,86 @@ import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
+
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.DIMENSIONS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.EXTRA_QUERY;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.TIMEOUT;
 
 /**
- * Embedding model connection backed by the OpenAI Embeddings API.
+ * Embedding model connection backed by the OpenAI Embeddings API or an OpenAI-compatible server.
  *
- * <p>Argument names mirror the Python {@code OpenAIEmbeddingModelConnection}:
+ * <p>Connection parameters are declared in {@link OpenAIEmbeddingConnectionConfiguration}:
  *
  * <ul>
- *   <li>{@code api_key} (required): OpenAI API key.
- *   <li>{@code base_url}: API base URL, default {@code https://api.openai.com/v1}.
- *   <li>{@code request_timeout}: per-attempt request timeout (default: 30 seconds); zero disables
- *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
- *   <li>{@code max_retries}: SDK retry count for failed requests, default {@code 3}.
- *   <li>{@code organization}, {@code project}: optional OpenAI organization and project IDs.
+ *   <li><b>api_key</b> (required): non-blank OpenAI API key; for an OpenAI-compatible server
+ *       without authentication, pass a placeholder such as {@code "unused"}
+ *   <li><b>base_url</b> (optional): non-blank base URL of the API (default: {@code
+ *       https://api.openai.com/v1}). Passed to the OpenAI SDK without validation; an invalid URL
+ *       fails when the connection is created or the first request is made. Must not contain
+ *       credentials or other sensitive information, because it may appear in logs and error
+ *       messages
+ *   <li><b>timeout</b> (optional): timeout for each request attempt, applied to connecting,
+ *       reading, writing, and the whole request; a {@link Duration}, a duration string such as
+ *       {@code "30 s"}, or an integer number of milliseconds, from 0 to {@code Integer.MAX_VALUE}
+ *       milliseconds and rounded up to whole milliseconds; 0 disables timeouts (default: 30 s)
+ *   <li><b>max_retries</b> (optional): retries after a failed request attempt, at least 0 (default:
+ *       3)
+ *   <li><b>default_query</b> (optional): URL query parameters for every request. {@code
+ *       extra_query} overrides matching keys.
+ *   <li><b>default_headers</b> (optional): map of extra HTTP headers sent with every request, such
+ *       as {@code OpenAI-Organization} and {@code OpenAI-Project}, or headers an OpenAI-compatible
+ *       gateway needs. Names and values must be strings; HTTP rules for them are left to the SDK.
+ *       Our validation errors never show header values; omitted sends no extra headers
  * </ul>
  *
- * <p>Per-request parameters come from {@link OpenAIEmbeddingModelSetup#getParameters()} merged with
- * any per-call parameters: {@code model} (required), {@code encoding_format} ({@code "float"} or
- * {@code "base64"}), {@code dimensions}, {@code user}, and {@code additional_kwargs}, a map whose
- * entries are sent as extra request body properties. Its keys must not collide with the typed
- * request fields ({@code model}, {@code input}, {@code encoding_format}, {@code dimensions}, {@code
- * user}); entries with a {@code null} value are omitted. Blank strings are treated as absent, and
- * other per-call keys are ignored. A batch of texts is sent as one request and the embeddings are
- * returned in input order. Token usage reported by the API is surfaced through {@link #embed};
- * servers that omit it yield a {@code null} usage.
+ * <p>Unknown parameters are rejected, naming the parameter but not its value.
  */
 public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection {
 
-    static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
-    static final int DEFAULT_REQUEST_TIMEOUT_SECONDS = 30;
-    static final int DEFAULT_MAX_RETRIES = 3;
-
-    static final String MODEL = "model";
-    static final String ENCODING_FORMAT = "encoding_format";
-    static final String DIMENSIONS = "dimensions";
-    static final String USER = "user";
-    /** Setup parameter carrying extra request body properties. */
-    static final String ADDITIONAL_KWARGS = "additional_kwargs";
-
-    static final Set<String> ENCODING_FORMATS = Set.of("float", "base64");
-    /**
-     * Request fields owned by the typed builder calls; {@code additional_kwargs} may not set them.
-     */
-    static final Set<String> RESERVED_ADDITIONAL_KWARGS =
-            Set.of(MODEL, "input", ENCODING_FORMAT, DIMENSIONS, USER);
+    private static final Set<String> CONNECTION_KEYS =
+            Set.of(
+                    OpenAIEmbeddingConnectionConfiguration.API_KEY.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.BASE_URL.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY.getKey());
 
     private final OpenAIClient client;
 
+    /**
+     * Creates a connection from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown, missing, or has an invalid value
+     */
     public OpenAIEmbeddingModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
+        this(
+                descriptor,
+                resourceContext,
+                OpenAIEmbeddingConnectionConfiguration.fromArguments(
+                        descriptor.getInitialArguments()));
+    }
+
+    private OpenAIEmbeddingModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAIEmbeddingConnectionConfiguration config) {
         super(descriptor, resourceContext);
-        this.client = ClientConfig.parse(descriptor).buildClient();
+        this.client = buildClient(config);
     }
 
     // visible for testing
@@ -109,229 +126,72 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         this.client = client;
     }
 
-    /** The parsed connection arguments; tests assert on them through {@link #parse}. */
-    static final class ClientConfig {
-        final String apiKey;
-        final String baseUrl;
-        final Duration requestTimeout;
-        final int maxRetries;
-        final String organization;
-        final String project;
-
-        private ClientConfig(
-                String apiKey,
-                String baseUrl,
-                Duration requestTimeout,
-                int maxRetries,
-                String organization,
-                String project) {
-            this.apiKey = apiKey;
-            this.baseUrl = baseUrl;
-            this.requestTimeout = requestTimeout;
-            this.maxRetries = maxRetries;
-            this.organization = organization;
-            this.project = project;
+    private static OpenAIClient buildClient(OpenAIEmbeddingConnectionConfiguration config) {
+        OpenAIOkHttpClient.Builder builder =
+                new OpenAIOkHttpClient.Builder()
+                        .apiKey(config.get(OpenAIEmbeddingConnectionConfiguration.API_KEY))
+                        .baseUrl(config.get(OpenAIEmbeddingConnectionConfiguration.BASE_URL))
+                        .timeout(
+                                toSdkTimeout(
+                                        config.get(OpenAIEmbeddingConnectionConfiguration.TIMEOUT)))
+                        .maxRetries(config.get(OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES));
+        Map<String, String> headers =
+                config.get(OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS);
+        if (headers != null) {
+            headers.forEach(builder::putHeader);
         }
-
-        /** Blank string arguments are treated as absent. */
-        static ClientConfig parse(ResourceDescriptor descriptor) {
-            String apiKey = requireString(descriptor.getArgument("api_key"), "api_key");
-            if (apiKey == null || apiKey.isBlank()) {
-                throw new IllegalArgumentException("api_key should not be null or empty.");
-            }
-            String baseUrl = requireString(descriptor.getArgument("base_url"), "base_url");
-            return new ClientConfig(
-                    apiKey,
-                    baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl,
-                    parseRequestTimeout(descriptor),
-                    parseMaxRetries(descriptor.getArgument("max_retries")),
-                    blankToNull(
-                            requireString(descriptor.getArgument("organization"), "organization")),
-                    blankToNull(requireString(descriptor.getArgument("project"), "project")));
+        Map<String, String> query =
+                config.get(OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY);
+        if (query != null) {
+            query.forEach(builder::putQueryParam);
         }
-
-        OpenAIClient buildClient() {
-            OpenAIOkHttpClient.Builder builder =
-                    new OpenAIOkHttpClient.Builder()
-                            .apiKey(apiKey)
-                            .baseUrl(baseUrl)
-                            .timeout(
-                                    Timeout.builder()
-                                            .connect(requestTimeout)
-                                            .read(requestTimeout)
-                                            .write(requestTimeout)
-                                            .request(requestTimeout)
-                                            .build())
-                            .maxRetries(maxRetries);
-            if (organization != null) {
-                builder.organization(organization);
-            }
-            if (project != null) {
-                builder.project(project);
-            }
-            return builder.build();
-        }
+        return builder.build();
     }
 
-    /** Blank string arguments are treated as absent. */
-    static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value;
-    }
-
-    /** Resolves the request timeout and rounds positive values up to SDK milliseconds. */
-    static Duration parseRequestTimeout(ResourceDescriptor descriptor) {
-        Duration duration =
-                descriptor.getDurationArgument(
-                        "request_timeout", Duration.ofSeconds(DEFAULT_REQUEST_TIMEOUT_SECONDS));
-        if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
-            throw new IllegalArgumentException(
-                    "request_timeout must be between Duration.ZERO and "
-                            + "Duration.ofMillis(Integer.MAX_VALUE), got: "
-                            + duration);
-        }
+    /** Rounds a sub-millisecond remainder up, since the SDK applies whole milliseconds. */
+    private static Timeout toSdkTimeout(Duration duration) {
         long millis = duration.toMillis();
         if (duration.getNano() % 1_000_000 != 0) {
             millis++;
         }
-        return Duration.ofMillis(millis);
-    }
-
-    static int parseMaxRetries(Object raw) {
-        if (raw == null) {
-            return DEFAULT_MAX_RETRIES;
-        }
-        BigDecimal value = toBigDecimal(raw, "max_retries");
-        try {
-            BigInteger retries = value.toBigIntegerExact();
-            if (retries.signum() < 0
-                    || retries.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException(
-                        "max_retries must be a non-negative integer, got: " + raw);
-            }
-            return retries.intValueExact();
-        } catch (ArithmeticException e) {
-            throw new IllegalArgumentException(
-                    "max_retries must be a non-negative integer, got: " + raw, e);
-        }
-    }
-
-    private static BigDecimal toBigDecimal(Object raw, String argumentName) {
-        if (!(raw instanceof Number)) {
-            throw new IllegalArgumentException(argumentName + " must be a number, got: " + raw);
-        }
-        Number number = (Number) raw;
-        if ((number instanceof Double || number instanceof Float)
-                && !Double.isFinite(number.doubleValue())) {
-            throw new IllegalArgumentException(argumentName + " must be finite, got: " + raw);
-        }
-        try {
-            return new BigDecimal(number.toString());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a finite number, got: " + raw, e);
-        }
-    }
-
-    // ---- request parameter parsing, shared by the setup (fail fast) and buildParams (per call)
-
-    static String requireString(Object value, String argumentName) {
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a string, got: " + value.getClass().getSimpleName());
-        }
-        return (String) value;
-    }
-
-    static String parseModel(Object value) {
-        String model = requireString(value, MODEL);
-        if (model == null || model.isBlank()) {
-            throw new IllegalArgumentException(
-                    "OpenAI embedding requires a non-empty 'model' (setup or per-call parameter).");
-        }
-        return model;
-    }
-
-    static String parseEncodingFormat(Object value) {
-        String format = requireString(value, ENCODING_FORMAT);
-        if (format == null || format.isBlank()) {
-            return OpenAIEmbeddingModelSetup.DEFAULT_ENCODING_FORMAT;
-        }
-        if (!ENCODING_FORMATS.contains(format)) {
-            throw new IllegalArgumentException(
-                    ENCODING_FORMAT + " must be one of " + ENCODING_FORMATS + ", got: " + format);
-        }
-        return format;
-    }
-
-    static Integer parseDimensions(Object value) {
-        if (value == null) {
-            return null;
-        }
-        BigDecimal number = toBigDecimal(value, DIMENSIONS);
-        try {
-            BigInteger dims = number.toBigIntegerExact();
-            if (dims.signum() <= 0 || dims.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException(
-                        DIMENSIONS + " must be a positive integer, got: " + value);
-            }
-            return dims.intValueExact();
-        } catch (ArithmeticException e) {
-            throw new IllegalArgumentException(
-                    DIMENSIONS + " must be a positive integer, got: " + value, e);
-        }
-    }
-
-    static Map<String, Object> parseAdditionalKwargs(Object value) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        if (value == null) {
-            return result;
-        }
-        if (!(value instanceof Map)) {
-            throw new IllegalArgumentException(
-                    ADDITIONAL_KWARGS + " must be a map, got: " + value.getClass().getSimpleName());
-        }
-        Set<String> collisions = null;
-        for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
-            if (entry.getKey() == null || entry.getKey().toString().isBlank()) {
-                throw new IllegalArgumentException(ADDITIONAL_KWARGS + " contains an empty key.");
-            }
-            String key = entry.getKey().toString();
-            if (RESERVED_ADDITIONAL_KWARGS.contains(key)) {
-                if (collisions == null) {
-                    collisions = new TreeSet<>();
-                }
-                collisions.add(key);
-            }
-            result.put(key, entry.getValue());
-        }
-        if (collisions != null) {
-            throw new IllegalArgumentException(
-                    ADDITIONAL_KWARGS
-                            + " must not contain the typed request fields "
-                            + collisions
-                            + "; set them through the corresponding setup argument instead.");
-        }
-        return result;
+        Duration timeout = Duration.ofMillis(millis);
+        return Timeout.builder()
+                .connect(timeout)
+                .read(timeout)
+                .write(timeout)
+                .request(timeout)
+                .build();
     }
 
     /**
      * {@inheritDoc}
      *
-     * <p>The parameters must include a non-blank string named {@code model}.
+     * <p>The setup validates and resolves its parameters, including per-call overrides, before
+     * calling this method. A direct caller supplies resolved parameters: {@code model}, {@code
+     * encoding_format} ({@code "float"} when null or omitted; base64 responses are decoded), {@code
+     * dimensions} (an integer; null or omitted sends none), HTTP options, and extra request body
+     * properties such as {@code user}. Null extras are omitted. Value rules are left to the SDK and
+     * OpenAI. An empty batch returns no embeddings without a request.
+     *
+     * @throws IllegalArgumentException if a parameter cannot be converted for the request, or an
+     *     input override or connection option is supplied
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         List<String> texts =
                 EmbeddingModelUtils.requireTextInputs(blocks, "OpenAIEmbeddingModelConnection");
-        // Validate the parameters even for an empty batch so a bad per-call override is not
-        // deferred to the first non-empty batch (the Python connection validates first too).
-        EmbeddingCreateParams params =
-                buildParams(texts, parameters == null ? Collections.emptyMap() : parameters);
+        Map<String, Object> request = parameters == null ? Collections.emptyMap() : parameters;
+        EmbeddingCreateParams params = buildParams(texts, request);
         if (texts.isEmpty()) {
             return new EmbeddingResult<>(new ArrayList<>(), null);
         }
-        CreateEmbeddingResponse response = client.embeddings().create(params);
+        Duration timeout = ResourceConfiguration.parse(TIMEOUT, request.get(TIMEOUT.getKey()));
+        RequestOptions options =
+                timeout == null
+                        ? RequestOptions.none()
+                        : RequestOptions.builder().timeout(toSdkTimeout(timeout)).build();
+        CreateEmbeddingResponse response = client.embeddings().create(params, options);
 
         // A compatible server may answer 200 without `data`; the count check below reports it
         // instead of the SDK's required-field exception.
@@ -435,44 +295,72 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         return EmbeddingModelUtils.toFloatArray(value.asFloats());
     }
 
-    /**
-     * Converts an {@code additional_kwargs} value, naming the key if the SDK cannot serialize it.
-     */
+    /** Converts an extra body value, naming only its key if the SDK cannot serialize it. */
     static JsonValue toJsonValue(String key, Object value) {
         try {
             return JsonValue.from(value);
         } catch (RuntimeException e) {
+            // Do not chain the conversion failure: its message can contain the value.
             throw new IllegalArgumentException(
-                    ADDITIONAL_KWARGS
-                            + " value for key '"
-                            + key
-                            + "' cannot be sent as JSON: "
-                            + e.getMessage(),
-                    e);
+                    "OpenAI embedding value for key '" + key + "' cannot be sent as JSON");
+        }
+    }
+
+    static void rejectConnectionOptions(Map<String, Object> parameters) {
+        for (String key : CONNECTION_KEYS) {
+            if (parameters.containsKey(key)) {
+                throw new IllegalArgumentException(
+                        key + ": set this option on the OpenAI embedding connection only");
+            }
         }
     }
 
     static EmbeddingCreateParams buildParams(List<String> texts, Map<String, Object> parameters) {
+        if (parameters.containsKey("input")) {
+            throw new IllegalArgumentException("input is set by embed() and cannot be overridden");
+        }
+        rejectConnectionOptions(parameters);
+        Map<String, Object> extras = new HashMap<>(parameters);
         EmbeddingCreateParams.Builder builder =
-                EmbeddingCreateParams.builder()
-                        .model(parseModel(parameters.get(MODEL)))
-                        .inputOfArrayOfStrings(texts)
-                        .encodingFormat(
-                                EmbeddingCreateParams.EncodingFormat.of(
-                                        parseEncodingFormat(parameters.get(ENCODING_FORMAT))));
-        Integer dimensions = parseDimensions(parameters.get(DIMENSIONS));
+                EmbeddingCreateParams.builder().inputOfArrayOfStrings(texts);
+        extras.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(EXTRA_HEADERS, extras.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, extras.remove(EXTRA_QUERY.getKey()));
+        if (headers != null) {
+            headers.forEach(builder::putAdditionalHeader);
+        }
+        if (query != null) {
+            query.forEach(builder::putAdditionalQueryParam);
+        }
+        Object model = extras.remove(MODEL.getKey());
+        if (model != null) {
+            builder.model(model.toString());
+        }
+        Object encodingFormat = extras.remove(ENCODING_FORMAT.getKey());
+        builder.encodingFormat(
+                EmbeddingCreateParams.EncodingFormat.of(
+                        encodingFormat == null
+                                ? ENCODING_FORMAT.getDefaultValue()
+                                : encodingFormat.toString()));
+        Object dimensions = extras.remove(DIMENSIONS.getKey());
         if (dimensions != null) {
-            builder.dimensions(dimensions);
+            if (!(dimensions instanceof Integer
+                    || dimensions instanceof Long
+                    || dimensions instanceof Short
+                    || dimensions instanceof Byte)) {
+                throw new IllegalArgumentException(DIMENSIONS.getKey() + ": expected an integer");
+            }
+            builder.dimensions(((Number) dimensions).longValue());
         }
-        String user = requireString(parameters.get(USER), USER);
-        if (user != null && !user.isBlank()) {
-            builder.user(user);
-        }
-        for (Map.Entry<String, Object> entry :
-                parseAdditionalKwargs(parameters.get(ADDITIONAL_KWARGS)).entrySet()) {
+        for (Map.Entry<?, ?> entry : extras.entrySet()) {
+            if (!(entry.getKey() instanceof String)) {
+                throw new IllegalArgumentException("Embedding parameters: expected string keys");
+            }
             if (entry.getValue() != null) {
-                builder.putAdditionalBodyProperty(
-                        entry.getKey(), toJsonValue(entry.getKey(), entry.getValue()));
+                String key = (String) entry.getKey();
+                builder.putAdditionalBodyProperty(key, toJsonValue(key, entry.getValue()));
             }
         }
         return builder.build();

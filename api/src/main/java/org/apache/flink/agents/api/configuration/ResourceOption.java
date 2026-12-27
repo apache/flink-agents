@@ -17,9 +17,13 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 /** A typed initialization parameter of a Resource. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ResourceOption<T> extends ConfigOption<T> {
 
     private ResourceOption(

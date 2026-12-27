@@ -182,9 +182,9 @@ def split_request_options(
         options["timeout"] = (
             default_timeout if timeout is None else _TIMEOUT.validate_python(timeout)
         )
-    except ValueError as exc:
+    except ValueError:
         msg = "timeout must be a positive, finite number of seconds."
-        raise ValueError(msg) from exc
+        raise ValueError(msg) from None
     return options
 
 

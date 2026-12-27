@@ -178,14 +178,12 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                 return RetryMode.LEGACY;
             default:
                 throw new IllegalArgumentException(
-                        RETRY_MODE.getKey() + ": unsupported retry mode " + retryMode);
+                        RETRY_MODE.getKey() + ": expected one of [standard, adaptive, legacy]");
         }
     }
 
     private EmbeddingResult<float[]> embedText(
-            String text, String model, Map<String, Object> parameters) {
-        Integer dimensions = (Integer) parameters.get("dimensions");
-
+            String text, String model, @Nullable Long dimensions) {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("inputText", text);
         if (dimensions != null) {
@@ -226,8 +224,8 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     /**
      * {@inheritDoc}
      *
-     * <p>The parameters must include a non-blank string named {@code model}. Default models are
-     * supplied by the setup.
+     * <p>Direct callers supply a non-blank {@code model} and optional integral {@code dimensions}.
+     * The setup supplies defaults and validates the supported Titan dimensions.
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(
@@ -240,11 +238,20 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                     "Bedrock embedding requires a non-empty 'model' in the call parameters.");
         }
         String model = (String) value;
+        Object size = parameters.get("dimensions");
+        if (size != null
+                && !(size instanceof Integer
+                        || size instanceof Long
+                        || size instanceof Short
+                        || size instanceof Byte)) {
+            throw new IllegalArgumentException("dimensions: expected an integer");
+        }
+        Long dimensions = size == null ? null : ((Number) size).longValue();
         if (texts.size() <= 1) {
             List<float[]> results = new ArrayList<>(texts.size());
             EmbeddingTokenUsage totalUsage = null;
             for (String text : texts) {
-                EmbeddingResult<float[]> result = embedText(text, model, parameters);
+                EmbeddingResult<float[]> result = embedText(text, model, dimensions);
                 results.add(result.getEmbeddings());
                 totalUsage = mergeUsage(totalUsage, result.getTokenUsage());
             }
@@ -256,7 +263,7 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                         .map(
                                 text ->
                                         CompletableFuture.supplyAsync(
-                                                () -> embedText(text, model, parameters),
+                                                () -> embedText(text, model, dimensions),
                                                 embedPool))
                         .toArray(CompletableFuture[]::new);
         CompletableFuture.allOf(futures).join();

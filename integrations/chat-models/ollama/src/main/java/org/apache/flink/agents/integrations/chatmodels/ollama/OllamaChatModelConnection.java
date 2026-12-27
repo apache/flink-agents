@@ -133,6 +133,10 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      * function/tool specification that Ollama understands, and each tool is properly formatted for
      * Ollama API integration.
      *
+     * <p>Of each parameter's schema, only the "type", "description" and "enum" keywords are sent.
+     * Ollama4j's {@link Tools.Property} has no field for the others, such as the "items" of an
+     * array parameter.
+     *
      * @param tools List of Flink Agent tools to be converted to Ollama tools
      * @return List of Ollama compatible tool specifications
      * @throws RuntimeException if schema parsing or conversion fails
@@ -169,6 +173,7 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                             Tools.Property.builder()
                                     .type(type)
                                     .description(description)
+                                    .enumValues(ollamaEnum(paramSchema.get("enum")))
                                     .required(required.contains(paramName))
                                     .build());
                 }
@@ -211,6 +216,29 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
             }
         }
         return "null";
+    }
+
+    /**
+     * Ollama4j takes enum values as strings. A {@code null} value, which the enum of a nullable
+     * tool parameter ends with, is left out, as that parameter's {@code "null"} type is not sent
+     * either. An enum with a value of any other type is not sent at all, because sending that value
+     * as a string would change the schema.
+     *
+     * @return the values to send, or null to send no enum
+     */
+    private static List<String> ollamaEnum(Object enumValues) {
+        if (!(enumValues instanceof List)) {
+            return null;
+        }
+        final List<String> values = new ArrayList<>();
+        for (Object value : (List<?>) enumValues) {
+            if (value instanceof String) {
+                values.add((String) value);
+            } else if (value != null) {
+                return null;
+            }
+        }
+        return values.isEmpty() ? null : values;
     }
 
     /**

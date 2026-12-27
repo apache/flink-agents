@@ -47,9 +47,8 @@ In Flink Agents, vector stores are essential for:
 
 ## How to use
 
-For semantic search, register a `VECTOR_STORE` Resource and the embedding model it
-uses, then query the store with structured queries. The store's `embedding_model`
-setting refers to the embedding model setup's registered Resource name. See
+For text queries, set `embedding_model` to the nonblank name of a registered embedding model setup.
+Java callers with precomputed vectors can omit `embedding_model` and use `queryEmbedding()`. See
 [Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
 for registration methods and scopes.
 
@@ -174,12 +173,16 @@ VectorStoreQueryResult result = vectorStore.query(query);
 
 ### Manage collections
 
-For vector stores that implement `CollectionManageableVectorStore`, you can create or delete collections during agent execution:
+For stores that implement `CollectionManageableVectorStore`, use `default_collection`
+in Python or `getDefaultCollection()` in Java to read the default for document
+operations. Stores without a default return `None` or `null`, respectively.
+Creating and deleting collections requires an explicit name.
+
 * `create_collection_if_not_exists` / `createCollectionIfNotExists`: Create the collection if it doesn't already exist; no-op otherwise. Backend-specific options (e.g. Chroma's `metadata`, Pinecone's `dimension` / `metric`) can be passed via `**kwargs` / `kwargs`. Unknown keys are ignored.
 * `delete_collection` / `deleteCollection`: Delete a collection by name.
 
 {{< hint info >}}
-Collection-level operations are only supported for vector stores that implement `CollectionManageableVectorStore`. Among the built-in providers, Chroma (Python), Mem0 (Python), Elasticsearch (Java), OpenSearch (Java), Milvus (Java), and pgvector (Java) implement this interface.
+Cross-language wrappers implement `CollectionManageableVectorStore` only when the underlying store does. Among the built-in providers, Chroma (Python), Mem0 (Python), Elasticsearch (Java), OpenSearch (Java), Milvus (Java), and pgvector (Java) implement this interface.
 {{< /hint >}}
 
 {{< tabs "Collection level operations" >}}
@@ -675,6 +678,10 @@ class MyVectorStore(BaseVectorStore):
 
 {{< tab "Java" >}}
 
+The example below uses the descriptor constructor to validate `embedding_model`.
+To validate provider options too, extend `BaseVectorStoreConfiguration` and pass
+the parsed configuration to `super(config, resourceContext)` as Milvus does.
+
 ```java
 public class MyVectorStore extends BaseVectorStore {
 
@@ -686,11 +693,7 @@ public class MyVectorStore extends BaseVectorStore {
 
     @Override
     public Map<String, Object> getStoreKwargs() {
-        // Return vector store-specific configuration
-        // These parameters are merged with query-specific parameters
-        Map<String, Object> kwargs = new HashMap<>();
-        kwargs.put("index", "my_index");
-        return kwargs;
+        return Map.of();
     }
 
     /**

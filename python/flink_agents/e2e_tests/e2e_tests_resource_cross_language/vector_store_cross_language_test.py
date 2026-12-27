@@ -66,9 +66,7 @@ def test_vector_store_integration(
     monkeypatch.setenv("OLLAMA_EMBEDDING_MODEL", OLLAMA_MODEL)
     monkeypatch.setenv("EMBEDDING_TYPE", embedding_type)
     monkeypatch.setenv("VECTOR_STORE_BACKEND", backend)
-    suffix = uuid.uuid4().hex
-    monkeypatch.setenv("VECTOR_STORE_COLLECTION", f"my_documents_{suffix}")
-    monkeypatch.setenv("VECTOR_STORE_TEST_COLLECTION", f"test_collection_{suffix}")
+    monkeypatch.setenv("VECTOR_STORE_COLLECTION", f"my_documents_{uuid.uuid4().hex}")
 
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_runtime_mode(RuntimeExecutionMode.STREAMING)

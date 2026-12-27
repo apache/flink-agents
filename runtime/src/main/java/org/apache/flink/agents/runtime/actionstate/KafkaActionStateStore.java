@@ -41,6 +41,8 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
@@ -56,16 +58,17 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_NUM_PARTITIONS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG;
 import static org.apache.kafka.clients.consumer.ConsumerConfig.CLIENT_ID_CONFIG;
 import static org.apache.kafka.clients.consumer.ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG;
@@ -85,6 +88,8 @@ public class KafkaActionStateStore implements ActionStateStore {
 
     private static final Duration CONSUMER_POLL_TIMEOUT = Duration.ofMillis(1000);
     private static final Duration REBUILD_PROGRESS_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration TOPIC_PROPAGATION_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TOPIC_PROPAGATION_RETRY_INTERVAL = Duration.ofMillis(200);
     private static final Logger LOG = LoggerFactory.getLogger(KafkaActionStateStore.class);
     // A cold AdminClient's first metadata round-trip routinely exceeds 100ms even against a
     // local broker; 100ms made store initialization fail nondeterministically at startup.
@@ -149,7 +154,7 @@ public class KafkaActionStateStore implements ActionStateStore {
         this.topicMetadata = testTopicMetadata(consumer, topic);
         this.latestStateOffsets = new HashMap<>();
         this.agentConfiguration = agentConfiguration;
-        this.tombstoneEnabled = agentConfiguration.get(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED);
+        this.tombstoneEnabled = agentConfiguration.get(KAFKA_TOMBSTONE_ENABLED);
         this.keyEncoder = Preconditions.checkNotNull(keyEncoder, "keyEncoder cannot be null");
         Preconditions.checkArgument(
                 cleanupCoordinator == null || !this.tombstoneEnabled,
@@ -169,9 +174,8 @@ public class KafkaActionStateStore implements ActionStateStore {
         this.actionStates = new ActionStateCache();
         this.latestStateOffsets = new HashMap<>();
         this.agentConfiguration = agentConfiguration;
-        this.tombstoneEnabled = agentConfiguration.get(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED);
-        String cleanupControlTopic =
-                agentConfiguration.get(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC);
+        this.tombstoneEnabled = agentConfiguration.get(KAFKA_TOMBSTONE_ENABLED);
+        String cleanupControlTopic = agentConfiguration.get(KAFKA_CLEANUP_CONTROL_TOPIC);
         Preconditions.checkArgument(
                 cleanupControlTopic == null || !cleanupControlTopic.trim().isEmpty(),
                 "Kafka action-state cleanup control topic must not be blank");
@@ -180,13 +184,14 @@ public class KafkaActionStateStore implements ActionStateStore {
                 "Per-key Kafka tombstones cannot be enabled with checkpoint-aligned cleanup");
         this.topic =
                 Preconditions.checkNotNull(
-                        agentConfiguration.get(KAFKA_ACTION_STATE_TOPIC),
+                        agentConfiguration.get(KAFKA_TOPIC),
                         "Kafka action state topic must be configured");
         // create the topic if not exists
         maybeCreateTopic();
         this.topicMetadataLoader = this::loadTopicMetadata;
         try {
-            this.topicMetadata = topicMetadataLoader.load();
+            this.topicMetadata =
+                    loadInitialTopicMetadata(topicMetadataLoader, TOPIC_PROPAGATION_TIMEOUT);
         } catch (Exception e) {
             throw new RuntimeException("Failed to load Kafka topic metadata for " + topic, e);
         }
@@ -503,7 +508,7 @@ public class KafkaActionStateStore implements ActionStateStore {
 
         // Send tombstones to Kafka so log compaction can reclaim storage; opt-in because
         // tombstones break replay when restoring a checkpoint/savepoint older than the prune
-        // (see KAFKA_ACTION_STATE_TOMBSTONE_ENABLED). Send failures surface asynchronously,
+        // (see KAFKA_TOMBSTONE_ENABLED). Send failures surface asynchronously,
         // so report them via callback; the records then persist until manual cleanup.
         if (tombstoneEnabled && producer != null && !keysToPrune.isEmpty()) {
             try {
@@ -642,6 +647,24 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
     }
 
+    @VisibleForTesting
+    static KafkaTopicMetadata loadInitialTopicMetadata(TopicMetadataLoader loader, Duration timeout)
+            throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            try {
+                return loader.load();
+            } catch (ExecutionException e) {
+                // The topic was just listed or created, but a broker may not know about it yet.
+                if (!(e.getCause() instanceof UnknownTopicOrPartitionException)
+                        || System.nanoTime() >= deadline) {
+                    throw e;
+                }
+            }
+            Thread.sleep(TOPIC_PROPAGATION_RETRY_INTERVAL.toMillis());
+        }
+    }
+
     private KafkaTopicMetadata loadTopicMetadata() throws Exception {
         try (AdminClient adminClient = AdminClient.create(createCommonKafkaConfig())) {
             DescribeTopicsResult result = adminClient.describeTopics(List.of(topic));
@@ -668,6 +691,16 @@ public class KafkaActionStateStore implements ActionStateStore {
         return new KafkaTopicMetadata("test-topic-id:" + topic, partitions);
     }
 
+    static short dataTopicReplicationFactor(int value) {
+        Preconditions.checkArgument(
+                value == -1 || (value > 0 && value <= Short.MAX_VALUE),
+                "%s must be -1 or between 1 and %s, but was %s",
+                KAFKA_REPLICATION_FACTOR.getKey(),
+                Short.MAX_VALUE,
+                value);
+        return (short) value;
+    }
+
     private void maybeCreateTopic() {
         try (AdminClient adminClient = AdminClient.create(createCommonKafkaConfig())) {
             ListTopicsResult topics = adminClient.listTopics();
@@ -677,10 +710,9 @@ public class KafkaActionStateStore implements ActionStateStore {
                 NewTopic newTopic =
                         new NewTopic(
                                 topic,
-                                agentConfiguration.get(KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS),
-                                agentConfiguration
-                                        .get(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR)
-                                        .shortValue());
+                                agentConfiguration.get(KAFKA_NUM_PARTITIONS),
+                                dataTopicReplicationFactor(
+                                        agentConfiguration.get(KAFKA_REPLICATION_FACTOR)));
                 // Keep compaction, enable explicit prefix deletion, and disable Kafka's independent
                 // time- and size-based deletion so retained recovery points remain available.
                 newTopic.configs(
@@ -688,14 +720,28 @@ public class KafkaActionStateStore implements ActionStateStore {
                                 "cleanup.policy", "compact,delete",
                                 "retention.ms", "-1",
                                 "retention.bytes", "-1"));
-                adminClient.createTopics(List.of(newTopic)).all().get();
-                LOG.info("Created Kafka topic: {}", topic);
+                createTopic(adminClient, newTopic);
             } else {
                 LOG.info("Kafka topic {} already exists", topic);
             }
         } catch (Exception e) {
             LOG.error("Failed to create or verify Kafka topic: {}", topic, e);
             throw new RuntimeException("Failed to create or verify Kafka topic", e);
+        }
+    }
+
+    @VisibleForTesting
+    static void createTopic(AdminClient adminClient, NewTopic newTopic) throws Exception {
+        try {
+            adminClient.createTopics(List.of(newTopic)).all().get();
+            LOG.info("Created Kafka topic: {}", newTopic.name());
+        } catch (ExecutionException e) {
+            // Every parallel subtask opens its own store, so another one may create the topic
+            // first.
+            if (!(e.getCause() instanceof TopicExistsException)) {
+                throw e;
+            }
+            LOG.info("Kafka topic {} was created concurrently", newTopic.name());
         }
     }
 
@@ -769,7 +815,7 @@ public class KafkaActionStateStore implements ActionStateStore {
     }
 
     @FunctionalInterface
-    private interface TopicMetadataLoader {
+    interface TopicMetadataLoader {
         KafkaTopicMetadata load() throws Exception;
     }
 

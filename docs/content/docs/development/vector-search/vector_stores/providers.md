@@ -42,7 +42,7 @@ Java's `getByFilters(filters)` requests up to 100 documents. The following defau
 | Amazon S3 Vectors | Requires explicit IDs. |
 | Chroma and Mem0 | The Java bridge omits `limit`, so the Python provider defaults to 100. |
 | Elasticsearch | Uses `limit` from `extraArgs` if present, otherwise requests up to 10,000 documents. |
-| Milvus | Uses `max_get_limit`, which defaults to 10,000. |
+| Milvus | Requests up to 10,000 documents. |
 | PostgreSQL pgvector | Returns all matching rows. |
 
 ### Amazon OpenSearch
@@ -71,18 +71,22 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | Required | Reference to embedding model resource name |
-| `endpoint` | String | Required | OpenSearch endpoint URL (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
-| `index` | String | Required | Default index name for document operations |
+| `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
+| `endpoint` | String | Required | HTTP(S) endpoint URL with an optional path prefix (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
+| `index` | String | Required | Single index or alias name to use when the caller omits the collection. Wildcards, comma-separated lists and characters that are not valid in a URI path are rejected |
 | `service_type` | String | `"serverless"` | OpenSearch flavor: `"serverless"` (AOSS) or `"domain"` (OpenSearch Service) |
-| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth is supported on Service domains only |
-| `username` | String | None | Username for basic authentication (required if `auth=basic`) |
-| `password` | String | None | Password for basic authentication (required if `auth=basic`) |
+| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth requires `service_type` `"domain"` |
+| `username` | String | None | Username for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
+| `password` | String | None | Password for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
 | `vector_field` | String | `"embedding"` | Name of the KNN vector field in the index |
 | `content_field` | String | `"content"` | Name of the text content field in the index |
-| `region` | String | `"us-east-1"` | AWS region |
-| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index |
-| `max_bulk_mb` | int | `5` | Maximum bulk payload size in MB |
+| `region` | String | `"us-east-1"` | AWS region used to sign IAM requests |
+| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
+| `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
+
+**Collections.** Explicit collection names follow the same validation rules as `index` and are used unchanged.
+
+**Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 
 {{< /tab >}}
 
@@ -186,20 +190,24 @@ Amazon S3 Vectors does **not** implement `CollectionManageableVectorStore`, so i
 
 #### S3VectorsVectorStore Parameters
 
-{{< tabs "S3VectorsVectorStore Parameters" >}}
-
-{{< tab "Java" >}}
-
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | Required | Reference to embedding model resource name |
-| `vector_bucket` | String | Required | S3 Vectors bucket name |
-| `vector_index` | String | Required | S3 Vectors index name within the bucket |
-| `region` | String | `"us-east-1"` | AWS region |
+| `embedding_model` | str | None | Model resource for text queries and documents without embeddings |
+| `vector_bucket` | str | Required | S3 Vectors vector bucket name. Must not be blank |
+| `vector_index` | str | Required | Vector index used when a call names no collection. Must not be blank |
+| `region` | str | AWS SDK default | AWS region of the S3 Vectors endpoint. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata; if none of them sets a region, creating the store fails. Must not be blank |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the AWS SDK determines the maximum number of attempts. Must be at least 0 |
+| `retry_mode` | str | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
 
-{{< /tab >}}
+Unknown parameters are rejected when the store is created. Credentials come only from the AWS
+SDK default credentials chain.
 
-{{< /tabs >}}
+A call's collection selects another vector index in the same bucket for that call only. A query
+returns at most `limit` results; `limit` is the only result count, and the store ignores extra
+request arguments.
+
+The AWS SDK retries failed requests, including PutVectors throttling, according to its retry
+mode. For heavy bulk writes, raise `max_retries` or set `retry_mode` to `adaptive`.
 
 #### Usage Example
 
@@ -261,17 +269,19 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | str | Required | Reference to embedding model method name |
-| `persist_directory` | str | None | Directory for persistent storage. If None, uses in-memory client |
-| `host` | str | None | Host for ChromaDB server connection |
-| `port` | int | `8000` | Port for ChromaDB server connection |
-| `api_key` | str | None | API key for Chroma Cloud connection |
-| `client_settings` | Settings | None | ChromaDB client settings for advanced configuration |
+| `embedding_model` | str | `None` | Model resource name for text queries and documents without vectors |
+| `persist_directory` | str | `None` | Directory for persistent storage. Mutually exclusive with `host` and `api_key` |
+| `host` | str | `None` | Host for ChromaDB server connection. Mutually exclusive with `persist_directory` and `api_key` |
+| `port` | int | `8000` | Port for ChromaDB server connection (`1`–`65535`). Requires `host` to be set |
+| `api_key` | str | `None` | API key for Chroma Cloud connection. Mutually exclusive with `persist_directory` and `host` |
+| `client_settings` | dict | `None` | Dict of `chromadb.config.Settings` fields used to build a fresh `Settings` instance per client in all modes |
 | `tenant` | str | `"default_tenant"` | ChromaDB tenant for multi-tenancy support |
 | `database` | str | `"default_database"` | ChromaDB database name |
-| `collection` | str | `"flink_agents_chroma_collection"` | Name of the ChromaDB collection to use |
-| `collection_metadata` | dict | `{}` | Metadata for the collection (applied only when the read / write paths auto-create it) |
-| `auto_create_collection` | bool | `True` | Whether read / write paths auto-create the collection when it's missing |
+| `collection` | str | `"flink_agents_chroma_collection"` | Default collection used when a caller does not specify one |
+| `collection_metadata` | dict | `{}` | Metadata applied when the store automatically creates a collection |
+| `auto_create_collection` | bool | `True` | Whether `add()` and `query()` create a missing collection |
+
+Specify at most one of `persist_directory`, `host`, or `api_key`; omitting all three selects in-memory mode.
 
 #### Usage Example
 
@@ -282,7 +292,6 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 ```python
 class MyAgent(Agent):
 
-    # Embedding model setup (required for vector store)
     @embedding_model_connection
     @staticmethod
     def openai_connection() -> ResourceDescriptor:
@@ -297,7 +306,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OPENAI_SETUP,
             connection="openai_connection",
-          model="your-embedding-model-here"
+            model="your-embedding-model-here"
         )
 
     # Vector store setup
@@ -395,7 +404,7 @@ The Elasticsearch integration currently has a Java implementation only. To use E
 
 | Parameter         | Type | Default                   | Description                                                        |
 |-------------------|------|---------------------------|--------------------------------------------------------------------|
-| `embedding_model` | str  | Required                  | Reference to embedding model resource name                         |
+| `embedding_model` | str  | None                      | Model resource for text queries and documents without embeddings   |
 | `index`           | str  | None                      | Default target Elasticsearch index name                            |
 | `vector_field`    | str  | `"_vector"`               | Name of the dense vector field used for KNN                        |
 | `dims`            | int  | `768`                     | Vector dimensionality                                              |
@@ -465,9 +474,9 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | str | Required | Reference to embedding model resource name |
+| `embedding_model` | str | `None` | Model resource name for text queries and documents without vectors. |
 | `provider` | str | Required | Mem0 vector store provider name (e.g. `"chroma"`, `"qdrant"`, `"pgvector"`, `"milvus"`) |
-| `provider_config` | dict | `{}` | Provider-specific config dict passed to Mem0's `VectorStoreFactory` (e.g. host, port, credentials). `collection_name` is injected automatically and need not be set |
+| `provider_config` | dict | `{}` | Provider settings, such as `embedding_model_dims` for Qdrant. The selected collection overrides `collection_name` (`table_name` for Baidu). |
 | `collection` | str | `"flink_agents_mem0_vs"` | Default collection used when a caller does not specify one |
 
 #### Usage Example
@@ -479,7 +488,6 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 ```python
 class MyAgent(Agent):
 
-    # Embedding model setup (required for vector store)
     @embedding_model_connection
     @staticmethod
     def openai_connection() -> ResourceDescriptor:
@@ -518,56 +526,44 @@ class MyAgent(Agent):
 
 ### Milvus
 
-[Milvus](https://milvus.io/) is an open-source vector database designed for high-dimensional vector search at scale.
-
-{{< hint info >}}
-The Milvus integration currently has a Java implementation only. To use Milvus from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
-{{< /hint >}}
-
-#### Prerequisites
-
-1. A Milvus server.
+Use `MilvusVectorStore` to search a [Milvus](https://milvus.io/) collection from a Java agent.
+Python agents can use the same store through [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
 
 #### MilvusVectorStore Parameters
 
-| Parameter                   | Type | Default                              | Description                                                                 |
-|-----------------------------|------|--------------------------------------|-----------------------------------------------------------------------------|
-| `embedding_model`           | str  | Required                             | Reference to embedding model resource name                                  |
-| `collection`                | str  | `"flink_agents_milvus_collection"`   | Default target Milvus collection name                                       |
-| `collection_name`           | str  | None                                 | Alias for `collection`                                                       |
-| `index`                     | str  | None                                 | Alias for `collection`, mainly for cross-provider compatibility              |
-| `id_field`                  | str  | `"id"`                               | Name of the primary key field                                                |
-| `content_field`             | str  | `"content"`                          | Name of the field storing document content                                   |
-| `metadata_field`            | str  | `"metadata"`                         | Name of the JSON field storing document metadata                             |
-| `vector_field`              | str  | `"embedding"`                        | Name of the FloatVector field used for vector search                         |
-| `dims`                      | int  | `768`                                | Vector dimensionality                                                        |
-| `id_max_length`             | int  | `65535`                              | Maximum length for the VarChar primary key field                             |
-| `content_max_length`        | int  | `65535`                              | Maximum length for the VarChar content field                                 |
-| `metric_type`               | str  | `"COSINE"`                           | Milvus metric type used by vector search                                     |
-| `index_type`                | str  | `"AUTOINDEX"`                        | Milvus vector index type                                                     |
-| `index_params`              | map  | `{}`                                 | Extra vector index parameters passed to Milvus                               |
-| `metadata_index_keys`       | list | `user_id`, `agent_id`, `run_id`, `actor_id`, `category` | Additional metadata JSON keys indexed with path indexes |
-| `metadata_index_cast_types` | map  | Default keys use `"VARCHAR"`         | Per-metadata-key JSON path index cast type overrides                         |
-| `num_shards`                | int  | `1`                                  | Number of Milvus shards for newly created collections                        |
-| `consistency_level`         | str  | `"BOUNDED"`                          | Milvus consistency level for collection creation, query, and search          |
-| `max_get_limit`             | int  | `10000`                              | Maximum number of documents returned by `get` when no limit is specified     |
-| `load_timeout_ms`           | long | `120000`                             | Timeout for loading collections                                              |
-| `uri`                       | str  | `"http://localhost:19530"`           | Milvus endpoint                                                              |
-| `host`                      | str  | `"localhost"`                        | Milvus host used when `uri` is not set                                       |
-| `port`                      | int  | `19530`                              | Milvus port used when `uri` is not set                                       |
-| `db_name`                   | str  | None                                 | Milvus database name                                                         |
-| `token`                     | str  | None                                 | Token for Milvus authentication                                              |
-| `username`                  | str  | None                                 | Username for basic authentication                                            |
-| `password`                  | str  | None                                 | Password for basic authentication                                            |
-| `enable_precheck`           | bool | `false`                              | Whether to enable Milvus client precheck                                     |
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `uri` | str | `"http://localhost:19530"` | HTTP(S) endpoint with an optional database path, e.g. `https://example.com/catalog` |
+| `token` | str | None | Access token, mutually exclusive with `username` and `password` |
+| `username` | str | None | Username for password authentication |
+| `password` | str | None | Password for `username` |
+| `collection` | str | `"flink_agents_milvus_collection"` | Collection to use when the caller omits the name |
+| `embedding_model` | str | None | Model resource for text queries and documents without embeddings |
+| `id_field` | str | `"id"` | VarChar primary key |
+| `content_field` | str | `"content"` | VarChar document text |
+| `metadata_field` | str | `"metadata"` | JSON document metadata |
+| `vector_field` | str | `"embedding"` | FloatVector field to search |
+| `dims` | int | `768` | Vector dimension for new collections. Must match the embeddings and be at least 2. |
+| `num_shards` | int | `1` | Number of shards for a new collection |
+| `index_type` | str | `"AUTOINDEX"` | Vector index type, e.g. `IVF_FLAT` or `HNSW` |
+| `metric_type` | str | `"COSINE"` | Metric for a new index (`COSINE`, `IP` or `L2`) |
+| `index_params` | map | `{}` | Index settings such as `nlist`. Set `index_type` and `metric_type` separately. |
+| `metadata_index_cast_types` | map | `{}` | Top-level metadata keys to index and their cast types, e.g. `{price: DOUBLE}` |
+| `consistency_level` | str | `"BOUNDED"` | Read consistency. Use `STRONG` to read writes immediately. |
+| `search_params` | map | `{}` | Search defaults such as `nprobe` or `ef`, excluding `metric_type`. A query can replace the map for one call. |
 
-{{< hint info >}}
-When creating a collection, MilvusVectorStore creates a primary-key field, content field, JSON metadata field, vector field, vector index, and JSON metadata indexes. The default metadata JSON path indexes cover common filter keys such as `user_id`, `agent_id`, `run_id`, `actor_id`, and `category`; add `metadata_index_keys` for application-specific filter keys.
+**Collections.** For an existing collection, match the four field names to its schema.
+Options passed to `createCollectionIfNotExists` apply only when the store creates a collection.
+It indexes `user_id`, `agent_id`, `run_id`, `actor_id` and `category` as `VARCHAR` by default.
+Use `metadata_index_cast_types` to add keys or change their types.
 
-The default shard count is `1`. As a rough capacity-planning rule, use about one shard per 100 million vectors, and increase it for heavier write throughput.
-{{< /hint >}}
+**Search.** By default, each search looks up the index metric. If the lookup fails, Milvus chooses the metric and results have no score.
+To skip the lookup, specify the matching metric in the query. The query's `search_params.metric_type` takes precedence over its top-level `metric_type`.
+`COSINE` and `IP` return similarity scores. For `L2`, the score is `1 / (1 + squared distance)`.
 
 #### Usage Example
+
+The registered `embeddingModel` produces 1,536-dimensional vectors. This example divides a new `IVF_FLAT` index into 128 clusters (`nlist`) and searches 8 per query (`nprobe`).
 
 {{< tabs "Milvus Usage Example" >}}
 
@@ -578,13 +574,11 @@ The default shard count is `1`. As a rough capacity-planning rule, use about one
 public static ResourceDescriptor vectorStore() {
     return ResourceDescriptor.Builder.newBuilder(ResourceName.VectorStore.MILVUS_VECTOR_STORE)
             .addInitialArgument("embedding_model", "embeddingModel")
-            .addInitialArgument("uri", "http://localhost:19530")
             .addInitialArgument("collection", "my_documents")
             .addInitialArgument("dims", 1536)
-            .addInitialArgument("metric_type", "COSINE")
-            .addInitialArgument("index_type", "AUTOINDEX")
-            // Optional metadata JSON path indexes
-            // .addInitialArgument("metadata_index_keys", List.of("user_id", "agent_id", "run_id"))
+            .addInitialArgument("index_type", "IVF_FLAT")
+            .addInitialArgument("index_params", Map.of("nlist", 128))
+            .addInitialArgument("search_params", Map.of("nprobe", 8))
             .build();
 }
 ```
@@ -612,15 +606,14 @@ The pgvector integration currently has a Java implementation only. To use pgvect
 
 | Parameter          | Type | Default                                      | Description                                                                                         |
 |--------------------|------|----------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `embedding_model`  | str  | Required                                     | Reference to embedding model resource name                                                          |
+| `embedding_model`  | str  | None                                         | Model resource for text queries and documents without embeddings                                    |
 | `uri`              | str  | `"jdbc:postgresql://localhost:5432/postgres"` | JDBC URL of the database (any `jdbc:postgresql:` form pgjdbc accepts)                              |
-| `host`, `port`, `database` | str, int, str | `localhost`, `5432`, `postgres`  | Build the JDBC URL when `uri` is not set; any subset may be given                                    |
 | `username`         | str  | None                                         | Database user                                                                                        |
 | `password`         | str  | None                                         | Database password                                                                                    |
 | `connect_timeout_s` | int | driver default (`10`)                        | Seconds to wait for a TCP connection and login; when omitted, the `uri` parameters or driver defaults apply |
 | `socket_timeout_s` | int  | driver default (`0`, no limit)               | Seconds to wait for any statement reply before dropping the connection; when omitted, the `uri` parameters or driver defaults apply |
 | `schema`           | str  | `"public"`                                   | PostgreSQL schema that holds the tables                                                              |
-| `collection`       | str  | `"flink_agents_pgvector_collection"`         | Default table name; `collection_name` and `index` are accepted as aliases                            |
+| `collection`       | str  | `"flink_agents_pgvector_collection"`         | Default table name                                                                                   |
 | `id_field`         | str  | `"id"`                                       | Name of the text primary key column                                                                  |
 | `content_field`    | str  | `"content"`                                  | Name of the text column storing document content                                                     |
 | `metadata_field`   | str  | `"metadata"`                                 | Name of the `jsonb` column storing document metadata                                                 |
@@ -632,7 +625,7 @@ The pgvector integration currently has a Java implementation only. To use pgvect
 | `create_extension` | bool | `true`                                       | Run `CREATE EXTENSION IF NOT EXISTS vector` before creating a table (a no-op once installed)         |
 | `iterative_scan`   | str  | `"RELAXED_ORDER"`                            | Iterative index scan mode for similarity searches on pgvector 0.8+: `RELAXED_ORDER`, `STRICT_ORDER` (HNSW only; IVFFlat always scans in relaxed order) or `OFF` |
 
-Table, schema and column names must be plain identifiers (letters, digits and underscores, at most 63 characters); `metadata_field` and `vector_field` are limited to 48 characters so that their index names stay within PostgreSQL's 63-character limit for any table name. Collection names passed per call follow the same rule as tables. `index_params` values must be integers or plain words.
+Column names must be distinct. Table, schema and column names must be plain identifiers (letters, digits and underscores, at most 63 characters); `metadata_field` and `vector_field` are limited to 48 characters so that their index names stay within PostgreSQL's 63-character limit for any table name. Collection names passed per call follow the same rule as tables. `index_params` values must be integers or plain words.
 
 `createCollectionIfNotExists` creates the table with a text primary key, a text content column, a `jsonb` metadata column and a `vector(dims)` column, plus a GIN index on the metadata column and the configured vector index. If the table already exists it is left untouched, and a warning is logged when its vector column width or index operator class does not match the store's `dims` and `metric_type`; `PgVectorVectorStore.schemaMismatches(collection, options)` returns the same findings as a list for callers that prefer to fail fast. A view or other non-table relation occupying the name is rejected with an error. Equality filters compile to a single `jsonb` containment predicate (`metadata @> '{"key": "value"}'`), so they apply to `query`, `get` and `delete` alike and are served by the GIN index. Filter values must be scalars; nested maps and lists are rejected. `add` and `update` both write by primary key (an existing id is replaced, so a replayed batch is idempotent; `add` generates ids that are missing, `update` requires them) and write each batch in one transaction; `get` with `limit: null` returns every matching row, and `delete` with an empty id list is a no-op.
 

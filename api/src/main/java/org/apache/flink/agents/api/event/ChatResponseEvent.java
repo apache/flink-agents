@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
@@ -38,7 +39,7 @@ import java.util.UUID;
 @Stable(since = ApiVersions.V1_0_0)
 public class ChatResponseEvent extends Event {
 
-    public static final String EVENT_TYPE = "_chat_response_event";
+    public static final String EVENT_TYPE = EventType.ChatResponseEvent;
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
 
@@ -53,12 +54,12 @@ public class ChatResponseEvent extends Event {
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
-                    BuiltInAttribute.requiredUntyped(REQUEST_ID),
+                    BuiltInAttribute.requiredUuid(REQUEST_ID),
                     BuiltInAttribute.requiredUntyped(STATUS),
                     BuiltInAttribute.optionalUntyped(RESPONSE),
                     BuiltInAttribute.optionalUntyped(ERROR),
-                    BuiltInAttribute.optional(RETRY_COUNT, Number.class),
-                    BuiltInAttribute.optional(TOTAL_RETRY_WAIT_MS, Number.class),
+                    BuiltInAttribute.required(RETRY_COUNT, Number.class),
+                    BuiltInAttribute.required(TOTAL_RETRY_WAIT_MS, Number.class),
                     BuiltInAttribute.optionalUntyped(STRUCTURED_OUTPUT),
                     BuiltInAttribute.optional(MODEL_ROUTING, Map.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
@@ -96,9 +97,8 @@ public class ChatResponseEvent extends Event {
      * Reconstructs a typed ChatResponseEvent from a base Event, deserializing nested types.
      *
      * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
-     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
-     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
-     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
+     * required and no attribute outside the schema is allowed. The constructor checks that a
+     * successful response has a result and a failed response has an error.
      *
      * @param event the base event containing chat response data in attributes
      * @return a typed ChatResponseEvent

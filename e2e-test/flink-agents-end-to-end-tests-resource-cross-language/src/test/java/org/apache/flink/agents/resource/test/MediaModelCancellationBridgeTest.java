@@ -305,10 +305,7 @@ public class MediaModelCancellationBridgeTest {
         public RecordingJavaMediaConnection(
                 ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
-            Object tag =
-                    descriptor.getInitialArguments() != null
-                            ? descriptor.getInitialArguments().get("connection_tag")
-                            : null;
+            Object tag = descriptor.getArgument("connection_tag");
             this.connectionTag = tag instanceof String ? (String) tag : "recording-java";
         }
 
@@ -1039,7 +1036,8 @@ public class MediaModelCancellationBridgeTest {
                         null,
                         "test",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         Action action =
                 new Action(
                         "noop",
