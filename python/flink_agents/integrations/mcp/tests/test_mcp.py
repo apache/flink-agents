@@ -949,14 +949,17 @@ def test_error_reported_by_a_real_server_reaches_the_model(mcp_endpoint: str) ->
 
 
 def test_connection_failure_hides_the_reason_from_the_model() -> None:
-    with socket.socket() as sock:
-        # Bound but not listening, so the connection is refused.
-        sock.bind(("127.0.0.1", 0))
-        response = _lookup_tool(f"http://127.0.0.1:{sock.getsockname()[1]}/mcp").call()
+    # Not every platform refuses a connection to a closed port promptly, so the refusal
+    # is simulated below the MCP client.
+    with patch(
+        "anyio.connect_tcp", side_effect=ConnectionRefusedError("connection refused")
+    ) as connect:
+        response = _lookup_tool("http://127.0.0.1:1/mcp").call()
 
+    connect.assert_called()
     assert response == ToolResponse(
         blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
-        error_message="All connection attempts failed",
+        error_message="connection refused",
     )
 
 
