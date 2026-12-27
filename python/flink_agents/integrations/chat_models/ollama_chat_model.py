@@ -365,17 +365,22 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         # Preserve text, user images and tool calls. Reasoning is
         # stored for inspection, never flattened into assistant text or replayed.
         ollama_messages = []
+        tool_call_names: Dict[str, str] = {}
         for message in messages:
             images = _ollama_images(message)
             text = []
             calls = []
+            tool_name = None
             blocks = message.blocks
             if message.role == MessageRole.TOOL:
-                blocks = message.blocks[0].blocks
+                tool_result = message.blocks[0]
+                blocks = tool_result.blocks
+                tool_name = tool_call_names.get(tool_result.call_id)
             for block in blocks:
                 if isinstance(block, TextBlock):
                     text.append(block.text)
                 elif isinstance(block, ToolCallBlock):
+                    tool_call_names[block.call_id] = block.name
                     calls.append(
                         Message.ToolCall(
                             function=Message.ToolCall.Function(
@@ -399,6 +404,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
                 Message(
                     role=message.role.value,
                     content="".join(text),
+                    tool_name=tool_name,
                     tool_calls=calls or None,
                     images=images,
                 )

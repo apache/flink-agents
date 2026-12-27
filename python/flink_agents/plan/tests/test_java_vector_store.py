@@ -22,8 +22,12 @@ from unittest.mock import Mock
 
 import pytest
 
+from flink_agents.api.resource import JavaResourceDescriptor, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.vector_stores.vector_store import CollectionManageableVectorStore
+from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.resource.java.java_vector_store import JavaVectorStore
+from flink_agents.plan.resource_provider import JavaResourceProvider
 
 
 def _store_without_model(resource: Mock, **kwargs: Any) -> JavaVectorStore:
@@ -45,18 +49,49 @@ def test_no_model_skips_lookup(arguments: dict) -> None:
     resource.open.assert_not_called()
 
 
-def test_default_collection_comes_from_the_java_store() -> None:
-    resource = Mock()
-    resource.getDefaultCollection.return_value = "articles"
-    store = _store_without_model(resource, index="backup")
+def _provide_store(resource: Mock, *, manageable: bool) -> JavaVectorStore:
+    adapter = Mock()
+    adapter.getResource.return_value = resource
+    adapter.getVectorStoreEmbeddingModel.return_value = None
+    adapter.supportsCollectionManagement.return_value = manageable
+    provider = JavaResourceProvider.get(
+        "docs",
+        JavaResourceDescriptor(clazz="example.Store", index="backup"),
+        ResourceType.VECTOR_STORE,
+    )
+    provider.set_java_resource_adapter(adapter)
+    store = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+    assert isinstance(store, JavaVectorStore)
+    return store
 
-    assert store.default_collection == "articles"
+
+@pytest.mark.parametrize("default", ["articles", None])
+def test_management_does_not_require_a_default_collection(default: str | None) -> None:
+    resource = Mock()
+    resource.getDefaultCollection.return_value = default
+    store = _provide_store(resource, manageable=True)
+
+    assert isinstance(store, CollectionManageableVectorStore)
+    resource.getDefaultCollection.assert_not_called()
+    assert store.default_collection == default
     with pytest.raises(AttributeError):
         store.default_collection = "other"
 
+    store.create_collection_if_not_exists("docs", dims=3)
+    store.delete_collection("docs")
+    resource.createCollectionIfNotExists.assert_called_once_with("docs", {"dims": 3})
+    resource.deleteCollection.assert_called_once_with("docs")
 
-def test_store_without_collection_management_has_no_default() -> None:
-    assert _store_without_model(Mock(spec=[])).default_collection is None
+
+def test_plain_store_does_not_expose_collection_management() -> None:
+    resource = Mock(spec=["get"])
+    resource.get.return_value = []
+    store = _provide_store(resource, manageable=False)
+
+    assert not isinstance(store, CollectionManageableVectorStore)
+    assert not hasattr(store, "create_collection_if_not_exists")
+    assert not hasattr(store, "delete_collection")
+    assert store.get(ids="one") == []
 
 
 def test_ids_override_filters_and_limit() -> None:

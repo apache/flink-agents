@@ -84,7 +84,7 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 | `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
 | `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
 
-**Collections.** The store uses the configured `index` unchanged, both by default and when a caller passes that name as the collection. It converts any other collection name to a valid index name: `Team.Docs` becomes `team-docs`.
+**Collections.** Explicit collection names follow the same validation rules as `index` and are used unchanged.
 
 **Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 

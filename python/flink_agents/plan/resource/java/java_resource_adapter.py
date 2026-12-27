@@ -34,6 +34,10 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def supportsCollectionManagement(self, store: Any) -> bool:
+        """Return whether the Java store implements CollectionManageableVectorStore."""
+        ...
+
     def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
         """Return the already bound Java or Python model, or None."""
         ...

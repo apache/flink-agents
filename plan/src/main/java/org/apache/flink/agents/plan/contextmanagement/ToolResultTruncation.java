@@ -130,7 +130,12 @@ final class ToolResultTruncation {
                         text.substring(text.offsetByCodePoints(0, Math.max(tailStart - start, 0))));
             }
             if (kept.length() > 0) {
-                cut.add(new TextBlock(kept.toString()));
+                // A cut block keeps its metadata; an unchanged one is kept as it is.
+                String keptText = kept.toString();
+                cut.add(
+                        keptText.equals(text)
+                                ? block
+                                : new TextBlock(keptText, block.getMetadata()));
             }
             start = end;
         }

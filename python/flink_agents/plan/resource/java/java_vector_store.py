@@ -22,6 +22,7 @@ from typing_extensions import override
 
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStore,
     CollectionManageableVectorStore,
     Document,
     _maybe_cast_to_list,
@@ -31,7 +32,7 @@ from flink_agents.plan.resource.java.java_embedding_model import JavaEmbeddingMo
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
 
-class JavaVectorStore(CollectionManageableVectorStore):
+class JavaVectorStore(BaseVectorStore):
     """Wrap a vector store already opened by the Java resource cache."""
 
     _j_resource: Any
@@ -54,13 +55,6 @@ class JavaVectorStore(CollectionManageableVectorStore):
     def set_metric_group(self, metric_group: Any) -> None:
         super().set_metric_group(metric_group)
         self._j_resource_adapter.set_metric_group(self._j_resource, metric_group)
-
-    @property
-    @override
-    def default_collection(self) -> str | None:
-        # Java stores without collection management have no such accessor.
-        getter = getattr(self._j_resource, "getDefaultCollection", None)
-        return getter() if getter is not None else None
 
     @property
     @override
@@ -99,18 +93,6 @@ class JavaVectorStore(CollectionManageableVectorStore):
                 return
             filters = None
         self._j_resource.delete(ids, collection_name, filters, kwargs)
-
-    @override
-    def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
-        """Forward to the Java side, passing all kwargs through as a map; the Java
-        ``createCollectionIfNotExists(name, kwargs)`` ignores keys it does not
-        understand (e.g. ``metadata`` for backends that do not support it).
-        """
-        self._j_resource.createCollectionIfNotExists(name, kwargs)
-
-    @override
-    def delete_collection(self, name: str) -> None:
-        self._j_resource.deleteCollection(name)
 
     @override
     def _add_embedding(
@@ -156,6 +138,29 @@ class JavaVectorStore(CollectionManageableVectorStore):
             _to_j_document(self._j_resource_adapter, doc) for doc in documents
         ]
         self._j_resource.updateEmbedding(j_documents, collection_name, kwargs)
+
+
+class JavaCollectionManageableVectorStore(
+    JavaVectorStore, CollectionManageableVectorStore
+):
+    """Expose collection operations supported by the underlying Java store."""
+
+    @property
+    @override
+    def default_collection(self) -> str | None:
+        return self._j_resource.getDefaultCollection()
+
+    @override
+    def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
+        """Forward to the Java side, passing all kwargs through as a map; the Java
+        ``createCollectionIfNotExists(name, kwargs)`` ignores keys it does not
+        understand (e.g. ``metadata`` for backends that do not support it).
+        """
+        self._j_resource.createCollectionIfNotExists(name, kwargs)
+
+    @override
+    def delete_collection(self, name: str) -> None:
+        self._j_resource.deleteCollection(name)
 
 
 def _to_j_document(j_resource_adapter: JavaResourceAdapter, doc: Document) -> Any:
