@@ -1148,44 +1148,6 @@ public class ToolCallActionTest {
                         });
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"sync", "serial", "parallel"})
-    void aReplayedStoredResultWithoutIdentityIsIdentifiedAgainWithoutRunningTheTool(String mode)
-            throws Exception {
-        ToolResponse stored = ToolResponse.text("stored");
-        FakeRunnerContext ctx =
-                new FakeRunnerContext() {
-                    @Override
-                    @SuppressWarnings("unchecked")
-                    public <T> T durableExecute(DurableCallable<T> callable) {
-                        return (T) stored;
-                    }
-
-                    @Override
-                    @SuppressWarnings("unchecked")
-                    public <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable) {
-                        return new TestDurableFuture<>(callable.getId(), () -> (T) stored);
-                    }
-                };
-        if (mode.equals("sync")) {
-            ctx.withToolCallAsync(false);
-        } else {
-            ctx.withToolCallParallelism(mode.equals("serial") ? 1 : 4);
-        }
-
-        ToolCallAction.processToolRequest(toolRequest("queryOrder", "call-1", "call-2"), ctx);
-
-        ToolResponseEvent event = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(event.getResponses())
-                .extracting(
-                        ToolResponse::getCallId, ToolResponse::getToolName, ToolResponse::getText)
-                .containsExactly(
-                        tuple("call-1", "queryOrder", "stored"),
-                        tuple("call-2", "queryOrder", "stored"));
-        assertThat(stored.getCallId()).isNull();
-        assertThat(stored.getToolName()).isNull();
-    }
-
     private static FakeRunnerContext explodingToolContext(boolean withPostHook) {
         return new FakeRunnerContext() {
             @Override

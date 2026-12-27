@@ -920,7 +920,9 @@ def test_action_injects_parameters_before_hooks_and_reuses_durable_result(
         lambda *args, **kwargs: pytest.fail("replay re-entered tool wrapper"),
     )
     asyncio.run(process_tool_request(event, ctx))
-    assert ctx.sent_events[-1].responses[0].get_text() == "tenant-1:ABC:tag"
+    replayed = ctx.sent_events[-1].responses[0]
+    assert replayed.get_text() == "tenant-1:ABC:tag"
+    assert (replayed.call_id, replayed.tool_name) == ("call", "query_order")
 
 
 def test_yaml_declares_hooks(tmp_path) -> None:

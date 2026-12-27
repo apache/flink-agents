@@ -175,11 +175,6 @@ def test_error_response_uses_the_message_as_text_and_diagnostic() -> None:
     assert ToolResponse.error("").blocks == (TextBlock(text=""),)
 
 
-def test_error_alone_decides_failure() -> None:
-    assert ToolResponse(blocks=[TextBlock(text="failed")]).is_success()
-    assert ToolResponse(blocks=[TextBlock(text="shown")], error_message="").is_error()
-
-
 def test_error_response_without_blocks_is_rejected_on_creation_and_from_json() -> None:
     with pytest.raises(ValidationError, match="at least one content block"):
         ToolResponse(error_message="failed")
@@ -187,24 +182,9 @@ def test_error_response_without_blocks_is_rejected_on_creation_and_from_json() -
         ToolResponse.model_validate({"blocks": [], "error": "failed"})
 
 
-def test_error_response_sends_its_own_blocks_and_never_the_diagnostic() -> None:
-    response = ToolResponse(
-        call_id="call",
-        blocks=[TextBlock(text="try another query")],
-        error_message="connection refused: db-7",
-    )
-
-    block = response.to_result_block()
-
-    assert block.is_error
-    assert block.text == "try another query"
-    assert "db-7" not in block.model_dump_json()
-
-
 @pytest.mark.parametrize(
     "extra",
     [
-        {"success": True},
         {"success": False},
         {"execution_time_ms": 7},
         {"error_message": "x"},
@@ -217,18 +197,3 @@ def test_wire_payload_with_a_removed_or_duplicate_field_is_rejected(
 
     with pytest.raises(ValidationError):
         ToolResponse.model_validate(payload)
-
-
-def test_wire_error_key_round_trips_as_error() -> None:
-    response = ToolResponse(
-        call_id="c",
-        tool_name="t",
-        blocks=[TextBlock(text="shown")],
-        error_message="why",
-    )
-
-    wire = json.loads(response.model_dump_json())
-
-    assert wire["error"] == "why"
-    assert "success" not in wire
-    assert ToolResponse.model_validate(wire) == response

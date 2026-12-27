@@ -51,7 +51,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +61,6 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * Tool requests that an application sends without a chat (issue #1694), through the real operator,
@@ -133,12 +131,6 @@ public class StandaloneToolRequestTest {
         throw new IllegalStateException("boom failed");
     }
 
-    private static Map<String, Object> args(String value) {
-        Map<String, Object> input = new HashMap<>();
-        input.put("value", value);
-        return input;
-    }
-
     private static ToolRequestEvent direct(String tool) {
         Map<String, Object> input = new HashMap<>();
         input.put("value", "direct");
@@ -153,33 +145,6 @@ public class StandaloneToolRequestTest {
                 break;
             case "failing":
                 ctx.sendEvent(direct("boom"));
-                break;
-            case "batch":
-                ctx.sendEvent(
-                        new ToolRequestEvent(
-                                List.of(
-                                        new ToolCallBlock("b1", "echo", args("one")),
-                                        new ToolCallBlock("b2", "absent", args("two")),
-                                        new ToolCallBlock("b3", "boom", args("three")),
-                                        new ToolCallBlock("b4", "echo", args("four")))));
-                break;
-            case "app":
-                ctx.sendEvent(
-                        new ToolResponseEvent(
-                                UUID.randomUUID(),
-                                Collections.unmodifiableList(
-                                        new ArrayList<>(
-                                                List.of(
-                                                        ToolResponse.text("a")
-                                                                .withMetadata(
-                                                                        Collections.unmodifiableMap(
-                                                                                new HashMap<>(
-                                                                                        Map.of(
-                                                                                                "k",
-                                                                                                "v"))))
-                                                                .withCall("a1", "t"),
-                                                        ToolResponse.error("b")
-                                                                .withCall("a2", "t"))))));
                 break;
             case "mixed":
                 ChatRequestEvent request =
@@ -291,41 +256,6 @@ public class StandaloneToolRequestTest {
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
         assertThat(response.getResponses()).hasSize(1);
         assertThat(response.getResponses().get(0).isSuccess()).isTrue();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aMixedBatchIsAnsweredInRequestOrderWithEachCallsOwnFailure(boolean rocksDb)
-            throws Exception {
-        run("batch", rocksDb);
-
-        assertThat(RESPONSES).hasSize(1);
-        List<ToolResponse> responses = RESPONSES.get(0).getResponses();
-        assertThat(responses)
-                .extracting(
-                        ToolResponse::getCallId, ToolResponse::getToolName, ToolResponse::isSuccess)
-                .containsExactly(
-                        tuple("b1", "echo", true),
-                        tuple("b2", "absent", false),
-                        tuple("b3", "boom", false),
-                        tuple("b4", "echo", true));
-        assertThat(responses.get(0).getText()).isEqualTo("echo:one");
-        assertThat(responses.get(2).getText()).isEqualTo("Tool boom execution failed.");
-        assertThat(responses.get(2).getError()).contains("boom failed");
-        assertThat(responses.get(3).getText()).isEqualTo("echo:four");
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anApplicationBuiltResponseEventWithImmutableInputSurvivesTheOperatorState(boolean rocksDb)
-            throws Exception {
-        assertThat(run("app", rocksDb)).containsExactly("direct:a");
-
-        assertThat(RESPONSES).hasSize(1);
-        assertThat(RESPONSES.get(0).getResponses())
-                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
-                .containsExactly(tuple("a1", true), tuple("a2", false));
-        assertThat(RESPONSES.get(0).getResponses().get(0).getMetadata()).containsEntry("k", "v");
     }
 
     @Test

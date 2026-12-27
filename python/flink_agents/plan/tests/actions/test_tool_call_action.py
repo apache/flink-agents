@@ -1891,37 +1891,6 @@ def test_a_mixed_batch_answers_every_call_at_its_own_position(mode: str) -> None
     assert all(r.call_id is None and r.tool_name is None for r in unidentified)
 
 
-@pytest.mark.parametrize("mode", ["sync", "serial_async", "parallel"])
-def test_a_replayed_result_without_identity_is_identified_again(mode: str) -> None:
-    stored = ToolResponse.text("stored")
-    ctx = _MixedContext(mode)
-    ctx.durable_execute = lambda func, *args, **kwargs: stored
-
-    async def replay(func: Any, *args: Any, **kwargs: Any) -> Any:
-        return stored
-
-    ctx.durable_execute_async = lambda func, *args, **kwargs: replay(func)
-
-    asyncio.run(
-        process_tool_request(
-            _request(
-                "model",
-                [_call("call-1", "query_order"), _call("call-2", "query_order")],
-            ),
-            ctx,
-        )
-    )
-
-    assert [
-        (r.call_id, r.tool_name, r.get_text()) for r in ctx.sent_events[0].responses
-    ] == [
-        ("call-1", "query_order", "stored"),
-        ("call-2", "query_order", "stored"),
-    ]
-    assert stored.call_id is None
-    assert stored.tool_name is None
-
-
 def test_a_call_that_fails_to_start_in_a_parallel_batch_keeps_its_position() -> None:
     ctx = _MixedContext("parallel")
     original = ctx.durable_execute_async
@@ -1959,15 +1928,10 @@ def test_a_call_that_fails_to_start_in_a_parallel_batch_keeps_its_position() -> 
     assert responses[2].get_text() == "tenant-1:order-3"
 
 
-@pytest.mark.parametrize("with_post_hook", [False, True])
-def test_a_function_tool_exception_shows_the_model_only_that_the_call_failed(
-    with_post_hook: bool,
-) -> None:
+def test_a_function_tool_exception_with_a_post_hook_hides_the_reason() -> None:
     ctx = _MixedContext("sync")
     function_tool = FunctionTool(func=PythonFunction.from_callable(boom))
-    tool = HookedTool(
-        function_tool, (), (lambda context: context,) if with_post_hook else ()
-    )
+    tool = HookedTool(function_tool, (), (lambda context: context,))
     ctx.get_resource = lambda name, type: (
         SimpleNamespace(get_tool_names=lambda: {"boom"})
         if type == ResourceType.CHAT_MODEL

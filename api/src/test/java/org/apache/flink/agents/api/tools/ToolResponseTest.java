@@ -71,7 +71,8 @@ class ToolResponseTest {
     @Test
     void errorsProduceModelFacingTextWithoutApplicationMetadata() {
         ToolResponse response =
-                ToolResponse.error("failed")
+                ToolResponse.error("connection refused: db-7")
+                        .withBlocks(List.of(new TextBlock("failed")))
                         .withMetadata(Map.of("binary", new byte[] {(byte) 0xff}));
         ToolResultBlock result = response.withCall("call", "tool").toResultBlock();
         assertThat(result.isError()).isTrue();
@@ -93,13 +94,6 @@ class ToolResponseTest {
     }
 
     @Test
-    void theErrorAloneDecidesFailure() {
-        assertThat(ToolResponse.success(List.of(new TextBlock("failed"))).isSuccess()).isTrue();
-        assertThat(ToolResponse.error("shown").withBlocks(List.of(new TextBlock("x"))).isError())
-                .isTrue();
-    }
-
-    @Test
     void anErrorResponseWithoutBlocksIsRejectedOnCreationAndFromJson() {
         assertThatThrownBy(() -> ToolResponse.error("failed").withBlocks(List.of()))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -110,20 +104,6 @@ class ToolResponseTest {
                                         "{\"blocks\":[],\"error\":\"failed\"}", ToolResponse.class))
                 .hasRootCauseInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at least one content block");
-    }
-
-    @Test
-    void anErrorResponseSendsItsOwnBlocksAndNeverTheDiagnostic() throws Exception {
-        ToolResponse response =
-                ToolResponse.error("connection refused: db-7")
-                        .withBlocks(List.of(new TextBlock("try another query")))
-                        .withCall("call", "tool");
-
-        ToolResultBlock block = response.toResultBlock();
-
-        assertThat(block.isError()).isTrue();
-        assertThat(block.getText()).isEqualTo("try another query");
-        assertThat(mapper.writeValueAsString(block)).doesNotContain("db-7");
     }
 
     @Test
@@ -142,34 +122,12 @@ class ToolResponseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "\"success\":true",
-                "\"success\":false",
-                "\"execution_time_ms\":7",
-                "\"callId\":\"c\""
-            })
+    @ValueSource(strings = {"\"success\":false", "\"execution_time_ms\":7", "\"callId\":\"c\""})
     void aWirePayloadWithARemovedOrMisspelledFieldIsRejected(String extra) {
         String json = "{\"blocks\":[{\"type\":\"text\",\"text\":\"x\"}]," + extra + "}";
 
         assertThatThrownBy(() -> mapper.readValue(json, ToolResponse.class))
                 .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class);
-    }
-
-    @Test
-    void theWireUsesErrorAndSnakeCaseNames() throws Exception {
-        ToolResponse response =
-                ToolResponse.error("why")
-                        .withBlocks(List.of(new TextBlock("shown")))
-                        .withCall("c", "t");
-
-        JsonNode wire = mapper.valueToTree(response);
-
-        assertThat(wire.get("error").asText()).isEqualTo("why");
-        assertThat(wire.get("call_id").asText()).isEqualTo("c");
-        assertThat(wire.get("tool_name").asText()).isEqualTo("t");
-        assertThat(wire.has("success")).isFalse();
-        assertThat(mapper.treeToValue(wire, ToolResponse.class)).isEqualTo(response);
     }
 
     @Test

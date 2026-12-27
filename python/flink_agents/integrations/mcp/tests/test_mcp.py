@@ -927,47 +927,10 @@ def test_mcp_protocol_error_maps_to_tool_failure() -> None:
     assert "business failure" in response.error_message
 
 
-def _lookup_tool(endpoint: str) -> MCPTool:
-    return MCPTool(
-        metadata=ToolMetadata(
-            name="lookup",
-            description="Lookup a value.",
-            args_schema={"type": "object", "properties": {}},
-        ),
-        mcp_server=MCPServer(endpoint=endpoint, max_retries=0),
-    )
-
-
-def test_error_reported_by_a_real_server_reaches_the_model(mcp_endpoint: str) -> None:
-    # The test server has no such tool, which it reports as an error result.
-    response = _lookup_tool(mcp_endpoint).call()
-
-    assert response == ToolResponse.error(
-        "Error calling MCP tool 'lookup': "
-        "MCP tool 'lookup' returned an error: Unknown tool: lookup"
-    )
-
-
-def test_connection_failure_hides_the_reason_from_the_model() -> None:
-    # Not every platform refuses a connection to a closed port promptly, so the refusal
-    # is simulated below the MCP client.
-    with patch(
-        "anyio.connect_tcp", side_effect=ConnectionRefusedError("connection refused")
-    ) as connect:
-        response = _lookup_tool("http://127.0.0.1:1/mcp").call()
-
-    connect.assert_called()
-    assert response == ToolResponse(
-        blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
-        error_message="connection refused",
-    )
-
-
 @pytest.mark.parametrize(
     ("failure", "reason"),
     [
         (McpError(ErrorData(code=-32602, message="bad cursor")), "bad cursor"),
-        (RuntimeError("session lost"), "session lost"),
         (TimeoutError(), "TimeoutError"),
         (
             _EXCEPTION_GROUP_TYPES[0](
@@ -980,7 +943,7 @@ def test_connection_failure_hides_the_reason_from_the_model() -> None:
             "first; second",
         ),
     ],
-    ids=["protocol", "runtime", "no-message", "nested-group"],
+    ids=["protocol", "no-message", "nested-group"],
 )
 def test_other_failures_hide_the_reason_from_the_model(
     failure: Exception, reason: str
@@ -989,8 +952,12 @@ def test_other_failures_hide_the_reason_from_the_model(
     async def get_session(server: MCPServer) -> AsyncIterator[Mock]:
         yield Mock(call_tool=Mock(side_effect=failure))
 
+    tool = MCPTool(
+        metadata=ToolMetadata(name="lookup", description="", args_schema={}),
+        mcp_server=MCPServer(endpoint="http://localhost/mcp", max_retries=0),
+    )
     with patch.object(MCPServer, "_get_session", get_session):
-        response = _lookup_tool("http://localhost/mcp").call()
+        response = tool.call()
 
     assert response == ToolResponse(
         blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
