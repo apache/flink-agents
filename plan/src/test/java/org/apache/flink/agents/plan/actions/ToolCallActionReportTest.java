@@ -717,7 +717,8 @@ class ToolCallActionReportTest {
                 .thenAnswer(
                         invocation -> {
                             responseProcessingStartedAt.compareAndSet(null, Instant.now());
-                            return ToolResponse.text("ok");
+                            return ToolResponse.text("ok")
+                                    .withCall(invocation.getArgument(0), invocation.getArgument(1));
                         });
         Tool tool = mock(Tool.class, CALLS_REAL_METHODS);
         when(tool.call(any()))

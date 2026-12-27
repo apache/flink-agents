@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 from pyflink.common import Row
 
-from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decision_models import (
     DecisionRequest,
@@ -111,7 +111,7 @@ def test_each_request_and_response_round_trips_its_own_context() -> None:
         ),
         ToolResponseEvent(
             request_id=request_id,
-            responses=[ToolResponse.text("ok")],
+            responses=[ToolResponse(call_id="call-1", blocks=[TextBlock(text="ok")])],
             user_context=_CONTEXT,
         ),
         ContextRetrievalRequestEvent(

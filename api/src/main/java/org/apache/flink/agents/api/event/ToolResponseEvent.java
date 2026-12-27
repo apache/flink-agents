@@ -34,15 +34,18 @@ import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Event carrying the results of a {@link ToolRequestEvent}.
  *
  * <p>{@code responses} has exactly one entry per requested call, in request order, including calls
- * that failed before the tool ran. Each entry carries its call ID and tool name.
+ * that failed before the tool ran. Each entry carries its tool name and a non-empty call ID that is
+ * unique within the event.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
@@ -62,8 +65,7 @@ public class ToolResponseEvent extends Event {
     public ToolResponseEvent(UUID requestId, List<ToolResponse> responses) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
-        // A mutable copy, because Kryo restores collections by adding entries.
-        setAttr("responses", new ArrayList<>(List.copyOf(responses)));
+        setAttr("responses", validate(responses));
     }
 
     @JsonCreator
@@ -157,12 +159,34 @@ public class ToolResponseEvent extends Event {
         }
         List<ToolResponse> responses = new ArrayList<>();
         for (Object value : (List<?>) attributes.get("responses")) {
+            if (value instanceof Map) {
+                Object callId = ((Map<?, ?>) value).get("call_id");
+                // Jackson would convert a number to a string.
+                if (callId != null && !(callId instanceof String)) {
+                    throw new IllegalArgumentException("Tool response call_id must be a string");
+                }
+            }
             responses.add(
                     value instanceof ToolResponse
                             ? (ToolResponse) value
                             : MAPPER.convertValue(value, ToolResponse.class));
         }
-        attributes.put("responses", responses);
+        attributes.put("responses", validate(responses));
         return attributes;
+    }
+
+    private static List<ToolResponse> validate(List<ToolResponse> responses) {
+        Set<String> ids = new HashSet<>();
+        for (ToolResponse response : responses) {
+            String callId = response.getCallId();
+            if (callId == null || callId.isEmpty()) {
+                throw new IllegalArgumentException("Tool response call_id must not be empty");
+            }
+            if (!ids.add(callId)) {
+                throw new IllegalArgumentException("Duplicate tool call ID in one response event");
+            }
+        }
+        // A mutable copy, because Kryo restores collections by adding entries.
+        return new ArrayList<>(responses);
     }
 }

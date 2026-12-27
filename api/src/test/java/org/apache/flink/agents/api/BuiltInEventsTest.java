@@ -43,10 +43,12 @@ import org.apache.flink.agents.api.event.ShortTermReadEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
@@ -658,6 +660,37 @@ class BuiltInEventsTest {
         assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unknown attribute 'timestamp'");
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "{\"call_id\":\"b\"},{\"call_id\":\"b\"} | Duplicate tool call ID",
+                "{} | call_id must not be empty",
+                "{\"call_id\":\"\"} | call_id must not be empty",
+                "{\"call_id\":123} | call_id must be a string"
+            })
+    void fromJsonRejectsToolResponseWithInvalidCallIds(String responses, String reason) {
+        String json =
+                "{\"type\":\"_tool_response_event\",\"attributes\":{\"request_id\":\""
+                        + REQUEST_ID
+                        + "\",\"responses\":["
+                        + responses
+                        + "]}}";
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'")
+                .hasStackTraceContaining(reason);
+    }
+
+    @Test
+    void toolResponseRejectsDuplicateCallIdsOnConstruction() {
+        ToolResponse response = ToolResponse.text("ok").withCall("b", "lookup");
+        assertThatThrownBy(() -> new ToolResponseEvent(REQUEST_ID, List.of(response, response)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate tool call ID in one response event");
     }
 
     @Test

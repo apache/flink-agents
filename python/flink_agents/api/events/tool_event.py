@@ -138,7 +138,8 @@ class ToolResponseEvent(Event):
         The id of the request event.
     responses : List[ToolResponse]
         One response per requested call, in request order, including calls that
-        failed before the tool ran. Each carries its call ID and tool name.
+        failed before the tool ran. Each carries its tool name and a non-empty
+        call ID that is unique within the event.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
     chat_request_id : UUID | None
@@ -167,9 +168,16 @@ class ToolResponseEvent(Event):
         chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolResponseEvent."""
+        responses = [ToolResponse.model_validate(r) for r in responses]
+        if not all(r.call_id for r in responses):
+            msg = "Tool response call_id must not be empty"
+            raise ValueError(msg)
+        if len({r.call_id for r in responses}) != len(responses):
+            msg = "Duplicate tool call ID in one response event"
+            raise ValueError(msg)
         attributes: Dict[str, Any] = {
             "request_id": request_id,
-            "responses": [ToolResponse.model_validate(r) for r in responses],
+            "responses": responses,
         }
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
