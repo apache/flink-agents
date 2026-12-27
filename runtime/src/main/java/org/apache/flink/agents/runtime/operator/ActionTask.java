@@ -57,7 +57,7 @@ public abstract class ActionTask implements Serializable {
     /** Stable identifier for observations produced by this logical action execution. */
     protected String observationId;
 
-    protected final TraceContext traceContext;
+    protected TraceContext traceContext;
 
     private boolean executionStartedNotified;
     /**
@@ -176,12 +176,13 @@ public abstract class ActionTask implements Serializable {
         this.executionStartedNotified = source.executionStartedNotified;
     }
 
-    /**
-     * Returns whether listeners have been notified that this execution started.
-     *
-     * <p>This state is retained with continuation tasks and checkpoints to avoid repeating the
-     * start notification when execution resumes.
-     */
+    /** A restored task re-enters the Action body. A local continuation keeps its attempt. */
+    void restartExecution() {
+        traceContext = traceContext.restartAction(executionStartedNotified);
+        executionStartedNotified = false;
+    }
+
+    /** Returns whether listeners have been notified for this attempt. */
     boolean isExecutionStartedNotified() {
         return executionStartedNotified;
     }

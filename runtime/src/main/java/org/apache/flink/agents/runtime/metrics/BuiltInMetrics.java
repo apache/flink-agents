@@ -136,10 +136,9 @@ public class BuiltInMetrics {
                 .actionTaskDequeued(traceContext.getExecutionId(), executionStarted);
     }
 
-    public void restoreActionTask(TraceContext traceContext, boolean executionStarted) {
+    public void restoreActionTask(TraceContext traceContext) {
         restoreInputRun(traceContext);
-        restoredActionMetrics(traceContext.getEntityName())
-                .restoreActionTask(traceContext.getExecutionId(), executionStarted);
+        actionMetrics(traceContext.getEntityName()).restoreActionTask();
     }
 
     public void restoreInputRun(TraceContext traceContext) {
@@ -150,9 +149,6 @@ public class BuiltInMetrics {
         TraceContext traceContext = record.getContext();
         if (ExecutionReporter.EntityTypes.ACTION.equals(traceContext.getEntityType())) {
             actionMetrics(actionName).executionRecordObserved(record);
-            if (isTerminalExecutionRecord(record)) {
-                executionMetrics.actionExecutionTerminated(traceContext.getExecutionId());
-            }
         } else {
             executionMetrics.executionRecordObserved(actionName, record);
         }
@@ -181,18 +177,8 @@ public class BuiltInMetrics {
         return actionMetricGroups.computeIfAbsent(actionName, this::createActionMetrics);
     }
 
-    private BuiltInActionMetrics restoredActionMetrics(String actionName) {
-        return actionMetrics(actionName);
-    }
-
     private BuiltInActionMetrics createActionMetrics(String actionName) {
         return new BuiltInActionMetrics(
                 parentMetricGroup.getSubGroup("action", actionName), System::nanoTime);
-    }
-
-    private static boolean isTerminalExecutionRecord(TraceRecord record) {
-        return TraceRecord.Statuses.SUCCESS.equals(record.getStatus())
-                || TraceRecord.Statuses.FAILED.equals(record.getStatus())
-                || TraceRecord.Statuses.REUSED.equals(record.getStatus());
     }
 }

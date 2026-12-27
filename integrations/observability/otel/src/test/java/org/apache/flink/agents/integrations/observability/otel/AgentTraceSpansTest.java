@@ -21,13 +21,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -158,6 +161,55 @@ class AgentTraceSpansTest {
         assertThat(root.getEndEpochNanos())
                 .isEqualTo(
                         spans.stream().mapToLong(SpanData::getEndEpochNanos).max().orElseThrow());
+    }
+
+    private static TraceRecord runRecord(String id, String status, String time) {
+        return new TraceRecord(
+                TraceContext.forAgentRun(RUN, "order-1001", "ReActAgent", id, Map.of()),
+                time,
+                status,
+                null,
+                null,
+                "failed".equals(status) ? Map.of("errorMessage", "collect failed") : Map.of());
+    }
+
+    @Test
+    void explicitAttemptOwnsTheRootSpanAndDefinesItsBoundariesAndOutcome() {
+        List<TraceRecord> records = new ArrayList<>(sampleRun());
+        records.add(runRecord("attempt", "failed", "2026-01-15T10:31:00Z"));
+        records.add(runRecord("attempt", "started", "2026-01-15T10:29:00Z"));
+        AgentTraceSpans assembler = new AgentTraceSpans("test-service");
+        List<SpanData> spans = assembler.assemble(records);
+        assertThat(spans).hasSize(4);
+        SpanData root = spanNamed(spans, "invoke_agent ReActAgent");
+        assertThat(root.getParentSpanContext().isValid()).isFalse();
+        assertThat(root.getAttributes().get(AgentTraceSpans.FA_EXECUTION_ID)).isEqualTo("attempt");
+        assertThat(root.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(root.getStatus().getDescription()).isEqualTo("collect failed");
+        assertThat(root.getStartEpochNanos())
+                .isEqualTo(Instant.parse("2026-01-15T10:29:00Z").getEpochSecond() * 1_000_000_000L);
+        assertThat(root.getEndEpochNanos() - root.getStartEpochNanos()).isEqualTo(120_000_000_000L);
+        assertThat(spanNamed(spans, "action review").getParentSpanId()).isEqualTo(root.getSpanId());
+        Collections.reverse(records);
+        assertThat(spanShapes(assembler.assemble(records)))
+                .containsExactlyInAnyOrderElementsOf(spanShapes(spans));
+    }
+
+    @Test
+    void replayedAttemptsAreSeparateRootsOfOneTraceEvenWithAnIncompleteFirstAttempt() {
+        List<TraceRecord> records = new ArrayList<>(sampleRun());
+        records.add(runRecord("second", "success", "2026-01-15T10:30:07Z"));
+        records.add(runRecord("first", "started", "2026-01-15T10:28:00Z"));
+        records.add(runRecord("second", "started", "2026-01-15T10:29:00Z"));
+        List<SpanData> spans = new AgentTraceSpans("test-service").assemble(records);
+        assertThat(spans).hasSize(5);
+        assertThat(spans).extracting(SpanData::getTraceId).containsOnly(OTelIds.traceId(RUN));
+        assertThat(spans)
+                .filteredOn(span -> !span.getParentSpanContext().isValid())
+                .extracting(span -> span.getStatus().getStatusCode())
+                .containsExactlyInAnyOrder(StatusCode.UNSET, StatusCode.OK);
+        assertThat(spanNamed(spans, "action review").getParentSpanId())
+                .isEqualTo(OTelIds.spanId("second"));
     }
 
     @Test

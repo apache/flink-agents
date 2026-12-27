@@ -72,6 +72,7 @@ import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.subgraph.SubgraphFuture;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
+import org.apache.flink.agents.runtime.trace.ExecutionTime;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.agents.runtime.utils.IdAllocatorSource;
@@ -92,6 +93,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -169,6 +171,8 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     public static final class ExecutionReportingContext {
         private final TraceContext actionTraceContext;
         private final List<ComponentExecutionListener> listeners;
+        // This context follows the Action across yields and is discarded with it at termination.
+        private final Map<String, ExecutionTime> starts = new HashMap<>();
 
         public ExecutionReportingContext(
                 TraceContext actionTraceContext, List<ComponentExecutionListener> listeners) {
@@ -181,17 +185,28 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 String entityType,
                 String entityName,
                 Map<String, Object> entityMetadata,
-                String timestamp,
+                ExecutionTime time,
                 String status,
                 @Nullable String problemCategory,
                 Map<String, Object> attributes) {
-            return new TraceRecord(
-                    actionTraceContext.childExecution(
-                            executionId, entityType, entityName, entityMetadata),
-                    timestamp,
-                    status,
-                    problemCategory,
-                    attributes);
+            boolean terminal =
+                    TraceRecord.Statuses.SUCCESS.equals(status)
+                            || TraceRecord.Statuses.FAILED.equals(status);
+            TraceRecord record =
+                    new TraceRecord(
+                            actionTraceContext.childExecution(
+                                    executionId, entityType, entityName, entityMetadata),
+                            time.timestamp,
+                            status,
+                            problemCategory,
+                            terminal ? time.millisSince(starts.get(executionId)) : null,
+                            attributes);
+            if (TraceRecord.Statuses.STARTED.equals(status)) {
+                starts.putIfAbsent(executionId, time);
+            } else if (terminal) {
+                starts.remove(executionId);
+            }
+            return record;
         }
     }
 
@@ -859,7 +874,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                Instant.now().toString(),
+                ExecutionTime.now(),
                 TraceRecord.Statuses.CREATED,
                 null,
                 Map.of());
@@ -872,8 +887,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityName,
             Map<String, Object> entityMetadata)
             throws Exception {
-        reportExecutionStartedAt(
-                executionId, entityType, entityName, entityMetadata, Instant.now().toString());
+        reportChildExecution(
+                executionId,
+                entityType,
+                entityName,
+                entityMetadata,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.STARTED,
+                null,
+                Map.of());
     }
 
     @Override
@@ -889,7 +911,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.STARTED,
                 null,
                 Map.of());
@@ -902,8 +924,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityName,
             Map<String, Object> entityMetadata)
             throws Exception {
-        reportExecutionSucceededAt(
-                executionId, entityType, entityName, entityMetadata, Instant.now().toString());
+        reportChildExecution(
+                executionId,
+                entityType,
+                entityName,
+                entityMetadata,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.SUCCESS,
+                null,
+                Map.of());
     }
 
     @Override
@@ -919,7 +948,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.SUCCESS,
                 null,
                 Map.of());
@@ -934,14 +963,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             Throwable error,
             @Nullable String problemCategory)
             throws Exception {
-        reportExecutionFailedAt(
+        reportChildExecution(
                 executionId,
                 entityType,
                 entityName,
                 entityMetadata,
-                error,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.FAILED,
                 problemCategory,
-                Instant.now().toString());
+                TraceRecords.errorAttributes(error));
     }
 
     @Override
@@ -959,7 +989,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.FAILED,
                 problemCategory,
                 TraceRecords.errorAttributes(error));
@@ -974,7 +1004,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityType,
             String entityName,
             Map<String, Object> entityMetadata,
-            String timestamp,
+            ExecutionTime time,
             String status,
             @Nullable String problemCategory,
             Map<String, Object> attributes) {
@@ -991,7 +1021,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                             entityType,
                             entityName,
                             entityMetadata,
-                            timestamp,
+                            time,
                             status,
                             problemCategory,
                             attributes);

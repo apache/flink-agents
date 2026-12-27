@@ -28,6 +28,7 @@ import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
+import org.apache.flink.agents.runtime.trace.ExecutionTime;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 
 import javax.annotation.concurrent.NotThreadSafe;
@@ -174,7 +175,7 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
                 entityType,
                 entityName,
                 parseEntityMetadata(entityMetadataJson),
-                Instant.now().toString(),
+                ExecutionTime.now(),
                 TraceRecord.Statuses.FAILED,
                 problemCategory,
                 TraceRecords.errorAttributes(errorType, errorMessage));
@@ -195,7 +196,7 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
                 entityType,
                 entityName,
                 parseEntityMetadata(entityMetadataJson),
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.FAILED,
                 problemCategory,
                 TraceRecords.errorAttributes(errorType, errorMessage));
