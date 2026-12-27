@@ -44,6 +44,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -80,8 +81,38 @@ def _mapping(value: object, field: str) -> Mapping[str, Any]:
     return value
 
 
+def _validate_fallbacks(options: Mapping[str, Any]) -> None:
+    """Dictionary targets let LiteLLM rewrite the request during failover."""
+    for key in (
+        "fallbacks",
+        "context_window_fallbacks",
+        "content_policy_fallbacks",
+        "default_fallbacks",
+    ):
+        entries = options.get(key)
+        if entries is None:
+            continue
+        msg = f"{key} targets must be model group names."
+        if not isinstance(entries, list):
+            raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+        for entry in entries:
+            if isinstance(entry, str):
+                continue
+            if key == "default_fallbacks" or not isinstance(entry, Mapping):
+                raise ValueError(msg)
+            for targets in entry.values():
+                if not isinstance(targets, list) or not all(
+                    isinstance(target, str) for target in targets
+                ):
+                    raise ValueError(msg)
+
+
 def _validate_request_options(options: Mapping[str, Any]) -> None:
     """Check settings that can override the request or change the result type."""
+    _validate_fallbacks(options)
+    if "tools" in options:
+        msg = "Bind tools through Flink instead of LiteLLM parameters."
+        raise ValueError(msg)
     if options.keys() & _ROUTING_KEYS:
         msg = "Set routing_strategy and routing_groups in router_kwargs only."
         raise ValueError(msg)
@@ -97,18 +128,30 @@ def _validate_request_options(options: Mapping[str, Any]) -> None:
             msg = f"extra_body cannot override {sorted(overrides)}."
             raise ValueError(msg)
     dropped = options.get("additional_drop_params")
-    if dropped is not None and not isinstance(dropped, list | tuple):
-        msg = "additional_drop_params must be a list."
+    if dropped is None:
+        return
+    if not isinstance(dropped, list | tuple) or not all(
+        isinstance(path, str) for path in dropped
+    ):
+        msg = "additional_drop_params must be a list of strings."
         raise ValueError(msg)
-    if dropped and "response_format" in dropped:
-        msg = "additional_drop_params cannot remove response_format."
-        raise ValueError(msg)
+    for path in dropped:
+        # LiteLLM skips leading dots and unmatched opening brackets.
+        root = path.lstrip(".[").partition(".")[0].partition("[")[0]
+        if root in {"response_format", "tools"}:
+            msg = f"additional_drop_params cannot remove {path}."
+            raise ValueError(msg)
 
 
-def _validate_native_options(options: Mapping[str, Any], source: str) -> None:
-    if "response_format" in options or options.get("drop_params"):
-        key = "response_format" if "response_format" in options else "drop_params"
-        msg = f"Native output_schema conflicts with {key} in {source}."
+def _validate_output_options(
+    options: Mapping[str, Any], source: str, *, native: bool
+) -> None:
+    if native and "response_format" in options:
+        msg = f"Native output_schema conflicts with response_format in {source}."
+        raise ValueError(msg)
+    if options.get("drop_params"):
+        field = "Native output_schema" if native else "Bound tools"
+        msg = f"{field} conflicts with drop_params in {source}."
         raise ValueError(msg)
 
 
@@ -152,11 +195,13 @@ class LiteLLMRouterSetupConfiguration(BaseChatModelSetupConfiguration):
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.LITELLM_ROUTER_SETUP
     MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "model", str, required=True, description="Logical model group."
+        "model",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Logical model group.",
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs", dict, {}, description="Generation options for this setup."
-    )
+    OPTIONS = ("model",)
 
 
 @experimental(since=V1_0_0)
@@ -177,6 +222,7 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
     custom_strategy_class: str | None
     custom_strategy_args: dict[str, JsonValue]
     _router: "Router | None" = PrivateAttr(default=None)
+    _output_options: dict[str, dict[str, Any]] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
@@ -189,6 +235,7 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             msg = "Declare model_list on the connection, outside router_kwargs."
             raise ValueError(msg)
         _validate_strategy(self.router_kwargs)
+        _validate_fallbacks(self.router_kwargs)
         groups = self.router_kwargs.get("routing_groups", [])
         if not isinstance(groups, list):
             msg = "routing_groups must be a list."
@@ -237,6 +284,17 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             msg = "Install flink-agents[litellm] to use the LiteLLM Router."
             raise ImportError(msg) from exc
 
+        # Nested configuration is mutable. Check it again and retain the output
+        # settings used by this Router for the lifetime of the open connection.
+        self._validate_router()
+        output_options = {
+            source: {
+                key: params[key]
+                for key in ("response_format", "drop_params")
+                if key in params
+            }
+            for source, params in self._deployment_options()
+        }
         # The SDK can normalize deployment settings in place.
         options = deepcopy(self.router_kwargs)
         options.setdefault("num_retries", 0)
@@ -252,6 +310,7 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
         except Exception:
             router.retire()
             raise
+        self._output_options = deepcopy(output_options)
         self._router = router
 
     def _register_strategy(self, router: "Router", path: str) -> None:
@@ -306,14 +365,17 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             raise RuntimeError(msg)
         _validate_request_options(kwargs)
         UnsupportedContentBlockError.reject_media("LiteLLM", messages)
+        schema = native_output_model(output_schema)
+        if tools or schema is not None:
+            native = schema is not None
+            _validate_output_options(kwargs, "request parameters", native=native)
+            # LiteLLM selects the deployment and any fallbacks inside completion().
+            for source, options in self._output_options.items():
+                _validate_output_options(options, source, native=native)
+            kwargs["drop_params"] = False
         if tools:
             kwargs["tools"] = [to_openai_tool(metadata=tool.metadata) for tool in tools]
-        schema = native_output_model(output_schema)
         if schema is not None:
-            _validate_native_options(kwargs, "request parameters")
-            # LiteLLM selects the deployment and any fallbacks inside completion().
-            for source, options in self._deployment_options():
-                _validate_native_options(options, source)
             kwargs["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
@@ -323,7 +385,6 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
                     ),
                 },
             }
-            kwargs["drop_params"] = False
         response = router.completion(
             messages=convert_to_openai_messages(messages), **kwargs
         )
@@ -366,16 +427,4 @@ class LiteLLMRouterChatModelSetup(BaseChatModelSetup):
     @classmethod
     def _validate_parameters(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         _validate_request_options(value)
-        reserved = value.keys() & _REQUEST_KEYS
-        if reserved:
-            msg = (
-                f"Reserved LiteLLM parameters in additional_kwargs: {sorted(reserved)}"
-            )
-            raise ValueError(msg)
         return value
-
-    @property
-    @override
-    def model_kwargs(self) -> dict[str, Any]:
-        """Return a fresh parameter map for each call."""
-        return {"model": self.model, **self.additional_kwargs}

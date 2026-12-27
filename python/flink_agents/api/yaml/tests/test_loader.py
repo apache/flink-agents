@@ -15,6 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -403,7 +404,8 @@ agents:
     ):
         descriptor = resources[kind][name]
         restored = ResourceDescriptor.model_validate_json(descriptor.model_dump_json())
-        resource = restored.clazz(**restored.arguments)
+        module = import_module(restored.target_module)
+        resource = getattr(module, restored.target_clazz)(**restored.arguments)
         assert resource.resource_type() == kind
         if name == "pool":
             assert resource.model_list[0]["litellm_params"]["model"] == "openai/gpt-4o"

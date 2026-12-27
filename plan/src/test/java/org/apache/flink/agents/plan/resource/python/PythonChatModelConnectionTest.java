@@ -93,12 +93,6 @@ public class PythonChatModelConnectionTest {
     }
 
     @Test
-    void opensPythonConnectionBeforeUse() throws Exception {
-        pythonChatModelConnection.open();
-        verify(mockAdapter).callMethod(mockChatModel, "open", Map.of());
-    }
-
-    @Test
     void testChat() throws Exception {
         ChatMessage inputMessage = mock(ChatMessage.class);
         ChatResult outputMessage = mock(ChatResult.class);

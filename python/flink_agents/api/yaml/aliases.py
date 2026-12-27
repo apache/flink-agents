@@ -106,7 +106,8 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, _Alias]]] = {
                 ResourceName.ChatModel.DASHSCOPE_CONNECTION, Stable(since=V1_0_0)
             ),
             "litellm_router": _Alias(
-                ResourceName.ChatModel.LITELLM_ROUTER_CONNECTION, Experimental(since=V1_0_0)
+                ResourceName.ChatModel.LITELLM_ROUTER_CONNECTION,
+                Experimental(since=V1_0_0),
             ),
             "azure_openai": _Alias(
                 ResourceName.ChatModel.AZURE_OPENAI_CONNECTION, Stable(since=V1_0_0)

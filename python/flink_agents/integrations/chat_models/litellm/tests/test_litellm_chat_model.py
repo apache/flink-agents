@@ -48,14 +48,8 @@ def test_text_chat_through_router(endpoint):
     url, requests = endpoint
     connection = LiteLLMRouterChatModelConnection(
         model_list=[
-            {
-                "model_name": "primary",
-                "litellm_params": {
-                    "model": "openai/gpt-4o",
-                    "api_base": url,
-                    "api_key": "fake",
-                },
-            }
+            deployment(url, "primary", "gpt-4o"),
+            deployment(url, "backup", "gpt-4o-mini"),
         ]
     )
     config = connection.model_dump_json()
@@ -63,15 +57,15 @@ def test_text_chat_through_router(endpoint):
     context.get_resource.return_value = connection
     setup = LiteLLMRouterChatModelSetup(
         connection="pool",
-        model="primary",
+        model="backup",
         resource_context=context,
-        additional_kwargs={"temperature": 0.4},
+        additional_kwargs={"model": "primary", "temperature": 0.4},
     )
     messages = [ChatMessage.system("Be brief"), ChatMessage.user("Capital of France?")]
     connection.open()
     try:
         setup.open()
-        result = setup.chat(messages, temperature=0.2)
+        result = setup.chat(messages, model="backup", temperature=0.2)
         assert result.text == "Paris"
         assert result.model == "backend-model"
         assert result.response_id == "chatcmpl-test"
@@ -83,7 +77,7 @@ def test_text_chat_through_router(endpoint):
             {"role": "user", "content": "Capital of France?"},
         ]
         assert [r["temperature"] for r in requests] == [0.2, 0.4]
-        assert requests[0]["model"] == "gpt-4o"
+        assert [r["model"] for r in requests] == ["gpt-4o-mini", "gpt-4o"]
         assert connection.model_dump_json() == config
     finally:
         connection.close()
@@ -102,11 +96,26 @@ def test_missing_sdk(monkeypatch):
         connection.open()
 
 
-def test_setup_rejects_conflicting_model():
-    with pytest.raises(ValueError, match="Reserved LiteLLM parameters"):
-        LiteLLMRouterChatModelSetup(
-            connection="pool", model="primary", additional_kwargs={"model": "other"}
-        )
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"model": " "},
+        {"model": "primary", "additional_kwargs": {"model": " "}},
+    ],
+)
+def test_setup_rejects_blank_model(options):
+    with pytest.raises(ValueError, match="model.*must not be blank"):
+        LiteLLMRouterChatModelSetup(connection="pool", **options)
+
+
+def test_invalid_call_overrides_are_rejected_before_dispatch(endpoint, fallback_setup):
+    _, requests = endpoint
+    messages = [ChatMessage.user("hello")]
+    with pytest.raises(ValueError, match="model.*must not be blank"):
+        fallback_setup.chat(messages, model=" ")
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        fallback_setup.chat(messages, additional_kwargs={"model": "backup"})
+    assert not requests
 
 
 @pytest.mark.parametrize("route", ["fail", "retry", "exhaust"])
@@ -255,6 +264,9 @@ def test_tools_round_trip_through_backup(endpoint, fallback_setup):
     )
     messages = [ChatMessage.user("Capital of France?")]
     first = fallback_setup.chat(messages, tools=[tool])
+    primary, backup = requests
+    assert primary["tools"] == backup["tools"]
+    assert backup["tools"][0]["function"]["name"] == "capital"
     assert first.finish_reason == "tool_calls"
     (call,) = first.tool_calls
     assert (call.call_id, call.name, call.input) == (
@@ -289,6 +301,8 @@ def test_schema_through_backup(endpoint, fallback_setup):
     )
     assert Capital.model_validate_json(result.text).city == "Paris"
     primary, backup = requests
+    assert not primary.get("tools")
+    assert not backup.get("tools")
     assert primary["response_format"] == backup["response_format"]
     assert backup["response_format"]["json_schema"]["schema"]["required"] == ["city"]
 
@@ -311,6 +325,9 @@ def test_native_schema_conflict_before_dispatch(endpoint, source, option):
     )
     conn.open()
     try:
+        # Editing the descriptor cannot change the settings of the live Router.
+        conn.router_kwargs.pop("default_litellm_params", None)
+        conn.model_list[1]["litellm_params"].pop(next(iter(option)), None)
         with pytest.raises(ValueError, match=next(iter(option))):
             conn.chat(
                 [ChatMessage.user("Capital?")],
@@ -322,6 +339,63 @@ def test_native_schema_conflict_before_dispatch(endpoint, source, option):
         assert len(requests) == 1
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"response_format": {"type": "text"}},
+        {"tools": [{"type": "function", "function": {"name": "unexpected"}}]},
+        {"additional_drop_params": ["tools"]},
+    ],
+)
+def test_fallback_overrides_rejected_before_dispatch(endpoint, option):
+    url, requests = endpoint
+    with pytest.raises(ValueError, match="fallbacks"):
+        LiteLLMRouterChatModelConnection(
+            model_list=[
+                deployment(url, "primary", "gpt-4o", "fail"),
+                deployment(url, "backup", "gpt-4o-mini"),
+            ],
+            router_kwargs={"fallbacks": [{"primary": [{"model": "backup", **option}]}]},
+        )
+    assert not requests
+
+
+@pytest.mark.parametrize("source", ["defaults", "backup"])
+def test_configured_tools_rejected_before_dispatch(endpoint, source):
+    url, requests = endpoint
+    primary = deployment(url, "primary", "gpt-4o", "fail")
+    backup = deployment(url, "backup", "gpt-4o-mini")
+    options = {"fallbacks": [{"primary": ["backup"]}]}
+    tools = [{"type": "function", "function": {"name": "unexpected"}}]
+    if source == "defaults":
+        options["default_litellm_params"] = {"tools": tools}
+    else:
+        backup["litellm_params"]["tools"] = tools
+    with pytest.raises(ValueError, match="tools"):
+        LiteLLMRouterChatModelConnection(
+            model_list=[primary, backup], router_kwargs=options
+        )
+    assert not requests
+
+
+def test_revalidate_deployment_before_open(endpoint):
+    url, requests = endpoint
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[deployment(url, "primary", "gpt-4o")]
+    )
+    conn.model_list[0]["litellm_params"]["tools"] = []
+    with pytest.raises(ValueError, match="tools"):
+        conn.open()
+    assert not requests
+
+
+def test_bound_tools_reject_silent_drops(endpoint, fallback_setup):
+    _, requests = endpoint
+    with pytest.raises(ValueError, match="drop_params"):
+        fallback_setup.chat([ChatMessage.user("hi")], tools=[Mock()], drop_params=True)
+    assert not requests
 
 
 def test_overlapping_calls_and_isolated_close(endpoint):
@@ -371,6 +445,12 @@ def test_failed_open_leaves_no_strategy_callbacks(strategy):
     "option",
     [
         {"additional_drop_params": ["response_format"]},
+        {"additional_drop_params": ["response_format.json_schema"]},
+        {"additional_drop_params": ["[response_format.json_schema"]},
+        {"additional_drop_params": ["[tools"]},
+        {"additional_drop_params": ["tools"]},
+        {"additional_drop_params": ["tools[*].function.parameters"]},
+        {"fallbacks": [{"primary": [{"model": "backup", "tools": []}]}]},
         {"stream": True},
         {"extra_body": {"stream": True}},
         {"extra_body": {"response_format": {"type": "text"}}},
