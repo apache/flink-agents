@@ -29,12 +29,9 @@ import java.util.function.Predicate;
 final class BuiltInExecutionMetrics {
 
     private final FlinkAgentsMetricGroupImpl agentMetricGroup;
-    private final Map<String, ExecutionMetricRecorder> metricRecordersByEntityType;
 
-    BuiltInExecutionMetrics(
-            FlinkAgentsMetricGroupImpl agentMetricGroup, Predicate<String> isRegisteredTool) {
+    BuiltInExecutionMetrics(FlinkAgentsMetricGroupImpl agentMetricGroup) {
         this.agentMetricGroup = agentMetricGroup;
-        this.metricRecordersByEntityType = createRecorders(isRegisteredTool);
     }
 
     private static Map<String, ExecutionMetricRecorder> createRecorders(
@@ -50,10 +47,6 @@ final class BuiltInExecutionMetrics {
                 toolMetricRecorder,
                 subagentMetricRecorder.entityType(),
                 subagentMetricRecorder);
-    }
-
-    void executionRecordObserved(String actionName, TraceRecord record) {
-        executionRecordObserved(actionName, record, metricRecordersByEntityType);
     }
 
     ComponentExecutionListener createListener(

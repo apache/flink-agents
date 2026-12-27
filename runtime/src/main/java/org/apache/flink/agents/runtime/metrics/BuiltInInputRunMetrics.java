@@ -20,10 +20,9 @@ package org.apache.flink.agents.runtime.metrics;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
-
-import javax.annotation.Nullable;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -65,7 +64,7 @@ final class BuiltInInputRunMetrics {
     private final LongSupplier nanoTime;
 
     private final Map<String, Long> receivedInputNanos = new HashMap<>();
-    private final Map<String, RunTiming> activeRunTimings = new HashMap<>();
+    private final Map<String, Long> activeReceivedNanos = new HashMap<>();
     private final Set<String> activeInputRunIds = new HashSet<>();
 
     BuiltInInputRunMetrics(FlinkAgentsMetricGroupImpl metricGroup, LongSupplier nanoTime) {
@@ -91,28 +90,48 @@ final class BuiltInInputRunMetrics {
         }
     }
 
-    void inputRunStarted(Event inputEvent, TraceContext traceContext) {
-        String inputRunId = traceContext.getInputRunId();
-        if (inputRunId == null || !activeInputRunIds.add(inputRunId)) {
+    void executionRecordObserved(TraceRecord record) {
+        TraceContext context = record.getContext();
+        String executionId = context.getExecutionId();
+        if (executionId == null) {
             return;
         }
-
-        activeInputRuns.increment();
-        long startedNanos = nanoTime.getAsLong();
-        String inputEventId = eventId(inputEvent);
-        Long receivedNanos = receivedInputNanos.remove(inputEventId);
-        if (receivedNanos != null) {
-            queueLatencyHistogram.update(elapsedMillis(receivedNanos, startedNanos));
+        String status = record.getStatus();
+        if (TraceRecord.Statuses.STARTED.equals(status)) {
+            if (!activeInputRunIds.add(executionId)) {
+                return;
+            }
+            activeInputRuns.increment();
+            if (!isRecovered(context)) {
+                Object rootEventId = context.getEntityMetadata().get("rootEventId");
+                Long receivedNanos =
+                        rootEventId instanceof String
+                                ? receivedInputNanos.remove(rootEventId)
+                                : null;
+                if (receivedNanos != null) {
+                    queueLatencyHistogram.update(
+                            elapsedMillis(receivedNanos, nanoTime.getAsLong()));
+                    activeReceivedNanos.put(executionId, receivedNanos);
+                }
+            }
+        } else if (TraceRecord.Statuses.SUCCESS.equals(status)
+                || TraceRecord.Statuses.FAILED.equals(status)) {
+            if (!activeInputRunIds.remove(executionId)) {
+                return;
+            }
+            activeInputRuns.decrement();
+            Long receivedNanos = activeReceivedNanos.remove(executionId);
+            if (isRecovered(context)) {
+                return;
+            }
+            recordOutcome(TraceRecord.Statuses.FAILED.equals(status));
+            if (receivedNanos != null) {
+                latencyHistogram.update(elapsedMillis(receivedNanos, nanoTime.getAsLong()));
+            }
+            if (record.getDurationMs() != null) {
+                processingLatencyHistogram.update(record.getDurationMs().longValue());
+            }
         }
-        activeRunTimings.put(inputRunId, new RunTiming(receivedNanos, startedNanos));
-    }
-
-    void inputRunCompleted(String inputRunId) {
-        finish(inputRunId, false);
-    }
-
-    void inputRunFailed(String inputRunId) {
-        finish(inputRunId, true);
     }
 
     void pendingInputEventEnqueued() {
@@ -125,30 +144,6 @@ final class BuiltInInputRunMetrics {
 
     void restorePendingInputEvents(long count) {
         pendingInputEvents.set(count);
-    }
-
-    void restoreActiveInputRun(String inputRunId) {
-        if (inputRunId != null && activeInputRunIds.add(inputRunId)) {
-            activeInputRuns.increment();
-        }
-    }
-
-    private void finish(String inputRunId, boolean failed) {
-        if (inputRunId != null && activeInputRunIds.remove(inputRunId)) {
-            activeInputRuns.decrement();
-        }
-
-        RunTiming timing = inputRunId == null ? null : activeRunTimings.remove(inputRunId);
-        if (timing == null) {
-            return;
-        }
-
-        long terminalNanos = nanoTime.getAsLong();
-        recordOutcome(failed);
-        if (timing.receivedNanos != null) {
-            latencyHistogram.update(elapsedMillis(timing.receivedNanos, terminalNanos));
-        }
-        processingLatencyHistogram.update(elapsedMillis(timing.startedNanos, terminalNanos));
     }
 
     private void recordTerminal(boolean failed, long startNanos) {
@@ -164,21 +159,15 @@ final class BuiltInInputRunMetrics {
         }
     }
 
+    private static boolean isRecovered(TraceContext context) {
+        return Boolean.TRUE.equals(context.getEntityMetadata().get("recovered"));
+    }
+
     private static String eventId(Event event) {
         return event.getId().toString();
     }
 
     private static long elapsedMillis(long startNanos, long endNanos) {
         return TimeUnit.NANOSECONDS.toMillis(Math.max(0L, endNanos - startNanos));
-    }
-
-    private static final class RunTiming {
-        @Nullable private final Long receivedNanos;
-        private final long startedNanos;
-
-        private RunTiming(@Nullable Long receivedNanos, long startedNanos) {
-            this.receivedNanos = receivedNanos;
-            this.startedNanos = startedNanos;
-        }
     }
 }

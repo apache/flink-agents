@@ -62,11 +62,6 @@ final class BuiltInActionMetrics {
         this.nanoTime = nanoTime;
     }
 
-    /** Marks that an action has finished executing. */
-    public void markActionExecuted() {
-        numOfActionsExecutedPerSec.markEvent();
-    }
-
     void actionTaskEnqueued(String executionId, boolean executionStarted) {
         pendingActionTasks.increment();
         if (!executionStarted && !isBlank(executionId)) {
@@ -93,9 +88,16 @@ final class BuiltInActionMetrics {
     }
 
     void executionRecordObserved(TraceRecord record) {
-        if (TraceRecord.Statuses.STARTED.equals(record.getStatus())) {
+        String status = record.getStatus();
+        if (TraceRecord.Statuses.STARTED.equals(status)) {
             activeActionExecutions.increment();
-        } else if (record.getDurationMs() != null) {
+            return;
+        }
+        if (TraceRecord.Statuses.SUCCESS.equals(status)
+                || TraceRecord.Statuses.REUSED.equals(status)) {
+            numOfActionsExecutedPerSec.markEvent();
+        }
+        if (record.getDurationMs() != null) {
             activeActionExecutions.decrement();
             if (!isRecovered(record.getContext())) {
                 executionLatencyHistogram.update(record.getDurationMs().longValue());

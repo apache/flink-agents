@@ -97,21 +97,38 @@ public final class TraceContext implements Serializable {
     @Internal
     public static TraceContext forAction(
             @Nullable TraceContext sourceContext, String actionName, String triggerEventId) {
+        String parentExecutionId =
+                sourceContext != null
+                                && ExecutionReporter.EntityTypes.AGENT_RUN.equals(
+                                        sourceContext.entityType)
+                        ? sourceContext.executionId
+                        : null;
+        return forAction(sourceContext, parentExecutionId, actionName, triggerEventId);
+    }
+
+    /** Creates an Action execution under the given run attempt, linked to its triggering Event. */
+    @Internal
+    public static TraceContext forAction(
+            @Nullable TraceContext sourceContext,
+            @Nullable String parentExecutionId,
+            String actionName,
+            String triggerEventId) {
         return new TraceContext(
                 sourceContext == null ? null : sourceContext.inputRunId,
                 sourceContext == null ? null : sourceContext.businessKey,
                 sourceContext == null ? null : sourceContext.agentName,
                 UUID.randomUUID().toString(),
-                null,
+                parentExecutionId,
                 ExecutionReporter.EntityTypes.ACTION,
                 requireNonEmpty(actionName, "actionName"),
                 Collections.singletonMap(
                         "triggerEventId", requireNonEmpty(triggerEventId, "triggerEventId")));
     }
 
-    /** Starts a fresh attempt when a checkpointed Action is dispatched for replay. */
+    /** Starts a fresh attempt under the given run attempt when replaying a checkpointed Action. */
     @Internal
-    public TraceContext restartAction(boolean previouslyStarted) {
+    public TraceContext restartAction(
+            boolean previouslyStarted, @Nullable String parentExecutionId) {
         Map<String, Object> metadata = new LinkedHashMap<>(entityMetadata);
         if (previouslyStarted) {
             metadata.put("recovered", true);
@@ -122,7 +139,7 @@ public final class TraceContext implements Serializable {
                 businessKey,
                 agentName,
                 UUID.randomUUID().toString(),
-                null,
+                parentExecutionId,
                 ExecutionReporter.EntityTypes.ACTION,
                 entityName,
                 metadata);

@@ -35,14 +35,17 @@ class TraceContextTest {
         TraceContext run =
                 TraceContext.forAgentRun("run-1", "order-1", "order-agent", "attempt-1", Map.of());
         TraceContext input = TraceContext.forEvent(run, "InputEvent", "event-1", null, null);
-        TraceContext action = TraceContext.forAction(input, "create_order", "event-1");
+        TraceContext action = TraceContext.forAction(run, "create_order", "event-1");
         TraceContext output =
                 TraceContext.forEvent(action, "OrderCreated", "event-2", "event-1", "create_order");
-        TraceContext nextAction = TraceContext.forAction(output, "ship_order", "event-2");
+        TraceContext nextAction =
+                TraceContext.forAction(output, run.getExecutionId(), "ship_order", "event-2");
+        TraceContext replayedAction = action.restartAction(true, "attempt-2");
 
         assertThat(input.getInputRunId()).isEqualTo(run.getInputRunId());
         assertThat(input.getEntityMetadata()).containsOnlyKeys("eventId");
         assertThat(input.getExecutionId()).isNull();
+        assertThat(action.getParentExecutionId()).isEqualTo("attempt-1");
         assertThat(action.getEntityMetadata()).containsEntry("triggerEventId", "event-1");
         assertThat(output.getEntityType()).isEqualTo("event");
         assertThat(output.getEntityName()).isEqualTo("OrderCreated");
@@ -58,8 +61,12 @@ class TraceContextTest {
                 .doesNotContainKey("triggerEventId");
         assertThat(nextAction.getInputRunId()).isEqualTo(run.getInputRunId());
         assertThat(nextAction.getExecutionId()).isNotEqualTo(action.getExecutionId());
-        assertThat(nextAction.getParentExecutionId()).isNull();
+        assertThat(nextAction.getParentExecutionId()).isEqualTo("attempt-1");
         assertThat(nextAction.getEntityMetadata()).containsEntry("triggerEventId", "event-2");
+        assertThat(replayedAction.getParentExecutionId()).isEqualTo("attempt-2");
+        assertThat(replayedAction.getEntityMetadata())
+                .containsEntry("recovered", true)
+                .containsEntry("previousExecutionId", action.getExecutionId());
     }
 
     @Test

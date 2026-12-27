@@ -16,10 +16,11 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.trace;
+package org.apache.flink.agents.runtime.tracelog;
 
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.agents.runtime.lifecycle.TaskLifecycleListener;
 import org.apache.flink.agents.runtime.operator.ActionTask;
@@ -27,15 +28,16 @@ import org.apache.flink.annotation.Internal;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Records Action lifecycle observations. */
 @Internal
 public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
 
-    private final TraceRecordSink traceRecordSink;
+    private final Consumer<TraceRecord> traceRecordSink;
     private final Map<String, ExecutionTime> starts = new HashMap<>();
 
-    public TraceTaskLifecycleListener(TraceRecordSink traceRecordSink) {
+    public TraceTaskLifecycleListener(Consumer<TraceRecord> traceRecordSink) {
         this.traceRecordSink = traceRecordSink;
     }
 
@@ -44,12 +46,12 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
         ExecutionTime start = ExecutionTime.now();
         TraceContext context = task.getTraceContext();
         starts.put(context.getExecutionId(), start);
-        traceRecordSink.emit(TraceRecords.started(context, start.timestamp));
+        traceRecordSink.accept(TraceRecords.started(context, start.timestamp));
     }
 
     @Override
     public void onActionReused(ActionTask task) {
-        traceRecordSink.emit(TraceRecords.reused(task.getTraceContext()));
+        traceRecordSink.accept(TraceRecords.reused(task.getTraceContext()));
     }
 
     @Override
@@ -70,7 +72,7 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
             // Preparation or durable replay can fail before the Action starts.
             return;
         }
-        traceRecordSink.emit(
+        traceRecordSink.accept(
                 error == null
                         ? TraceRecords.succeeded(context, end.timestamp, end.millisSince(start))
                         : TraceRecords.failed(

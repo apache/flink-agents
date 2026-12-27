@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.trace;
+package org.apache.flink.agents.runtime.tracelog;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.trace.TraceContext;

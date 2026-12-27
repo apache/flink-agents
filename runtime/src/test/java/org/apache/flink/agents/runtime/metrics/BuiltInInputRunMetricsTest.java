@@ -21,6 +21,7 @@ package org.apache.flink.agents.runtime.metrics;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
@@ -53,13 +54,13 @@ class BuiltInInputRunMetricsTest {
     void completedRunIsSuccessfulAndLatencyIncludesQueueTime() {
         setTimeMillis(100L);
         Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = agentRun("key");
+        TraceContext inputRun = agentRun(inputEvent, false);
 
         metrics.inputEventReceived(inputEvent);
         setTimeMillis(130L);
-        metrics.inputRunStarted(inputEvent, inputRun);
+        startRun(inputRun);
         setTimeMillis(200L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
+        succeedRun(inputRun, 70.0);
 
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
                 .isEqualTo(1L);
@@ -89,50 +90,38 @@ class BuiltInInputRunMetricsTest {
 
     @Test
     void restoredRunRebuildsActiveGaugeWithoutRecordingHistoricalSamples() {
-        setTimeMillis(300L);
-        TraceContext inputRun = agentRun("key");
+        TraceContext firstRun = agentRun(new InputEvent("first"), true);
+        TraceContext secondRun = agentRun(new InputEvent("second"), true);
 
-        metrics.restoreActiveInputRun(inputRun.getInputRunId());
+        startRun(firstRun);
+        startRun(firstRun);
+        startRun(secondRun);
+        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
+
+        succeedRun(firstRun, 75.0);
+        succeedRun(firstRun, 75.0);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
+        succeedRun(secondRun, 75.0);
 
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount()).isZero();
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isZero();
         assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS).getCount()).isZero();
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-    }
-
-    @Test
-    void duplicateRestoreOrTerminalForRestoredRunDoesNotSkewActiveGauge() {
-        TraceContext firstRun = agentRun("key-1");
-        TraceContext secondRun = agentRun("key-2");
-
-        metrics.restoreActiveInputRun(firstRun.getInputRunId());
-        metrics.restoreActiveInputRun(firstRun.getInputRunId());
-        metrics.restoreActiveInputRun(secondRun.getInputRunId());
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
-
-        metrics.inputRunCompleted(firstRun.getInputRunId());
-        metrics.inputRunCompleted(firstRun.getInputRunId());
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        metrics.inputRunCompleted(secondRun.getInputRunId());
+        assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS).getCount())
+                .isZero();
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
     @Test
     void restoredPendingInputRecordsLocallyObservedOutcomeAndProcessingLatency() {
         Event inputEvent = new InputEvent("restored-pending");
-        TraceContext inputRun = agentRun("key");
+        TraceContext inputRun = agentRun(inputEvent, false);
 
         metrics.restorePendingInputEvents(1L);
         metrics.pendingInputEventDequeued();
         setTimeMillis(300L);
-        metrics.inputRunStarted(inputEvent, inputRun);
+        startRun(inputRun);
         setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
+        succeedRun(inputRun, 75.0);
 
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
                 .isEqualTo(1L);
@@ -145,25 +134,25 @@ class BuiltInInputRunMetricsTest {
     }
 
     @Test
-    void terminalFailureIsAttributedToMatchingRunForSameKey() {
+    void terminalFailureAndDuplicateNotificationsKeepGaugeAndCountersExact() {
         setTimeMillis(100L);
         Event firstInput = new InputEvent("first");
-        TraceContext firstRun = agentRun("key");
+        TraceContext firstRun = agentRun(firstInput, false);
         metrics.inputEventReceived(firstInput);
-        metrics.inputRunStarted(firstInput, firstRun);
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
+        startRun(firstRun);
 
         setTimeMillis(110L);
         Event secondInput = new InputEvent("second");
-        TraceContext secondRun = agentRun("key");
+        TraceContext secondRun = agentRun(secondInput, false);
         metrics.inputEventReceived(secondInput);
-        metrics.inputRunStarted(secondInput, secondRun);
+        startRun(secondRun);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
 
         setTimeMillis(150L);
-        metrics.inputRunCompleted(firstRun.getInputRunId());
+        succeedRun(firstRun, 50.0);
+        succeedRun(firstRun, 50.0);
         setTimeMillis(180L);
-        metrics.inputRunFailed(secondRun.getInputRunId());
+        failRun(secondRun, 70.0);
 
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
                 .isEqualTo(1L);
@@ -175,31 +164,55 @@ class BuiltInInputRunMetricsTest {
     @Test
     void pendingInputGaugeTracksQueueAndRestore() {
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isZero();
-
         metrics.pendingInputEventEnqueued();
         metrics.pendingInputEventEnqueued();
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isEqualTo(2L);
-
         metrics.pendingInputEventDequeued();
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isEqualTo(1L);
-
         metrics.restorePendingInputEvents(3L);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isEqualTo(3L);
     }
 
-    @Test
-    void duplicateTerminalNotificationDoesNotUnderflowActiveGauge() {
-        Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = agentRun("key");
-        metrics.inputEventReceived(inputEvent);
-        metrics.inputRunStarted(inputEvent, inputRun);
+    private void startRun(TraceContext run) {
+        metrics.executionRecordObserved(TraceRecords.started(run, "2026-01-01T00:00:00Z"));
+    }
 
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-        metrics.inputRunCompleted(inputRun.getInputRunId());
+    private void succeedRun(TraceContext run, double durationMs) {
+        metrics.executionRecordObserved(
+                TraceRecords.succeeded(run, "2026-01-01T00:00:01Z", durationMs));
+    }
 
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
-                .isEqualTo(1L);
+    private void failRun(TraceContext run, double durationMs) {
+        metrics.executionRecordObserved(
+                TraceRecords.failed(
+                        run,
+                        "2026-01-01T00:00:02Z",
+                        durationMs,
+                        new RuntimeException("boom"),
+                        null));
+    }
+
+    private static TraceContext agentRun(Event rootEvent, boolean recovered) {
+        Map<String, Object> metadata =
+                recovered
+                        ? Map.of(
+                                "rootEventId",
+                                rootEvent.getId().toString(),
+                                "rootEventType",
+                                rootEvent.getType(),
+                                "recovered",
+                                true)
+                        : Map.of(
+                                "rootEventId",
+                                rootEvent.getId().toString(),
+                                "rootEventType",
+                                rootEvent.getType());
+        return TraceContext.forAgentRun(
+                UUID.randomUUID().toString(),
+                "key",
+                "agent",
+                UUID.randomUUID().toString(),
+                metadata);
     }
 
     private Counter counter(String name) {
@@ -222,14 +235,5 @@ class BuiltInInputRunMetricsTest {
         Histogram histogram = histogram(name);
         assertThat(histogram.getCount()).isEqualTo(count);
         assertThat(histogram.getStatistics().getMax()).isEqualTo(max);
-    }
-
-    private static TraceContext agentRun(String businessKey) {
-        return TraceContext.forAgentRun(
-                UUID.randomUUID().toString(),
-                businessKey,
-                "agent",
-                UUID.randomUUID().toString(),
-                Map.of());
     }
 }
