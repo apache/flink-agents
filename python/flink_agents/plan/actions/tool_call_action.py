@@ -18,6 +18,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, cast
 
 from flink_agents.api.core_options import AgentExecutionOptions
@@ -92,7 +93,6 @@ class _ToolCallExecution:
     id: str
     name: str
     func: Any
-    args: tuple[Any, ...]
     kwargs: dict[str, Any]
     entity_metadata: dict[str, Any]
     occurrence: ToolCallContext
@@ -254,8 +254,9 @@ def _build_tool_call_executions(
                 trace_execution_id=trace_execution_id,
                 id=call_id,
                 name=name,
-                func=occurrence.wrap(tool.call),
-                args=(),
+                # Bind tool inputs before scheduling so names like durable_id and
+                # reconciler cannot bind RunnerContext's execution options.
+                func=partial(occurrence.wrap(tool.call), **call_kwargs),
                 kwargs=call_kwargs,
                 entity_metadata=entity_metadata,
                 occurrence=occurrence,
@@ -318,8 +319,6 @@ async def _prepare_async(execution: _ToolCallExecution, ctx: RunnerContext) -> A
         )
     return ctx.durable_execute_async(
         execution.func,
-        *execution.args,
-        **execution.kwargs,
         durable_id="tool-call:" + execution.id,
     )
 
@@ -342,8 +341,6 @@ async def _execute_sequentially(
             else:
                 response = ctx.durable_execute(
                     execution.func,
-                    *execution.args,
-                    **execution.kwargs,
                     durable_id="tool-call:" + execution.id,
                 )
             result_observed_at = datetime.now(timezone.utc)
