@@ -33,6 +33,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Base64;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Initialization parameters for {@link ElasticsearchVectorStore}. */
@@ -130,6 +131,9 @@ public final class ElasticsearchVectorStoreConfiguration extends BaseVectorStore
                     .description("API key secret. Requires api_key_id.")
                     .build();
 
+    private static final Pattern SERVICE_ALIAS =
+            Pattern.compile("([a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*)(?::([0-9]{1,5}))?");
+
     private static final Pattern INVALID_INDEX =
             Pattern.compile("^\\.{1,2}$|^[-_+]|[\\\\/*?\"<>|\\s,%#:]");
 
@@ -215,17 +219,29 @@ public final class ElasticsearchVectorStoreConfiguration extends BaseVectorStore
     private static HttpHost parseHost(String raw, String key) {
         try {
             URI uri = new URI(raw.contains("://") ? raw : "http://" + raw);
+            String host = uri.getHost();
+            int port = uri.getPort();
+            String authority = uri.getRawAuthority();
+            // URI treats service aliases like es_local as registry authorities and
+            // returns neither host nor port. Match the entire authority to exclude credentials.
+            if (host == null && authority != null && authority.contains("_")) {
+                Matcher alias = SERVICE_ALIAS.matcher(authority);
+                if (alias.matches()) {
+                    host = alias.group(1);
+                    port = alias.group(2) == null ? -1 : Integer.parseInt(alias.group(2));
+                }
+            }
             if (("http".equalsIgnoreCase(uri.getScheme())
                             || "https".equalsIgnoreCase(uri.getScheme()))
-                    && uri.getHost() != null
+                    && host != null
                     && uri.getUserInfo() == null
                     && uri.getRawQuery() == null
                     && uri.getRawFragment() == null
                     && (uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath()))
-                    && !uri.getRawAuthority().endsWith(":")
-                    && uri.getPort() != 0
-                    && uri.getPort() <= 65535) {
-                return new HttpHost(uri.getHost(), uri.getPort(), uri.getScheme());
+                    && !authority.endsWith(":")
+                    && port != 0
+                    && port <= 65535) {
+                return new HttpHost(host, port, uri.getScheme());
             }
         } catch (URISyntaxException ignored) {
             // URI exceptions include the supplied value, which may contain credentials.

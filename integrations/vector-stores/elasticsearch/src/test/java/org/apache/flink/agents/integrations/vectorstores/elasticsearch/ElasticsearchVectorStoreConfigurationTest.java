@@ -69,10 +69,59 @@ class ElasticsearchVectorStoreConfigurationTest {
                 .isFalse();
     }
 
+    @Test
+    void acceptsServiceAliasesWithUnderscores() {
+        var single =
+                new ElasticsearchVectorStoreConfiguration(Map.of("host", "http://es_local:9200"));
+        assertThat(single.httpHosts()[0].toURI()).isEqualTo("http://es_local:9200");
+        var cluster =
+                new ElasticsearchVectorStoreConfiguration(
+                        Map.of("hosts", "es_local:9200, https://es_backup:9243/"));
+        assertThat(cluster.httpHosts())
+                .extracting(host -> host.toURI())
+                .containsExactly("http://es_local:9200", "https://es_backup:9243");
+    }
+
+    @Test
+    void exposesOnlyOverridableSearchDefaults() throws Exception {
+        var store =
+                store(
+                        Map.of(
+                                "index",
+                                "docs",
+                                "dims",
+                                12,
+                                "vector_field",
+                                "values",
+                                "k",
+                                5,
+                                "num_candidates",
+                                10,
+                                "filter_query",
+                                "{\"match_all\":{}}"));
+        try {
+            assertThat(store.getStoreKwargs())
+                    .containsExactlyInAnyOrderEntriesOf(
+                            Map.of(
+                                    "k",
+                                    5,
+                                    "num_candidates",
+                                    10,
+                                    "filter_query",
+                                    "{\"match_all\":{}}"));
+        } finally {
+            store.close();
+        }
+    }
+
     static Stream<Map<String, Object>> invalidOptions() {
         return Stream.of(
                 Map.of("host", "localhost:9200", "hosts", "localhost:9201"),
                 Map.of("host", "ftp://localhost:9200"),
+                Map.of("host", "http://private-value@es_local:9200"),
+                Map.of("hosts", "es_local:9200, es_backup:70000"),
+                Map.of("host", "es_local:invalid"),
+                Map.of("host", "http://es_local:9200/path"),
                 Map.of("host", "https://private-value@localhost:9200"),
                 Map.of("hosts", "localhost:9200,"),
                 Map.of("host", "localhost:70000"),

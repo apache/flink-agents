@@ -271,20 +271,13 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     }
 
     /**
-     * Returns default store-level arguments collected from the descriptor.
-     *
-     * <p>The returned map can be merged with per-query arguments to form the complete set of
-     * parameters for a vector search operation.
-     *
-     * @return map of default store arguments such as {@code index}, {@code vector_field}, {@code
-     *     dims}, and optionally {@code k}, {@code num_candidates}, {@code filter_query}.
+     * Returns configured search defaults that callers can override per query through {@code
+     * extraArgs}: {@code k}, {@code num_candidates} and {@code filter_query}. Use the collection
+     * argument to select a different index.
      */
     @Override
     public Map<String, Object> getStoreKwargs() {
         final Map<String, Object> m = new HashMap<>();
-        m.put(INDEX.getKey(), this.index);
-        m.put(VECTOR_FIELD.getKey(), this.vectorField);
-        m.put(DIMS.getKey(), this.dims);
         if (this.k != null) {
             m.put(K.getKey(), this.k);
         }
