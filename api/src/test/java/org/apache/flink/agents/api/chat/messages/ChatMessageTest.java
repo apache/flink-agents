@@ -86,11 +86,14 @@ class ChatMessageTest {
         assertThat(message.withMetadata(metadata).getMetadata()).isSameAs(metadata);
         assertThat(new ToolCallBlock("id", "tool", metadata, metadata).getInput())
                 .isSameAs(metadata);
+        // Block metadata is a read-only copy; nested values are shared.
         assertThat(new ToolCallBlock("id", "tool", input, metadata).getMetadata())
-                .isSameAs(metadata);
-        assertThat(new ReasoningBlock("private", metadata).getMetadata()).isSameAs(metadata);
+                .isEqualTo(metadata)
+                .isNotSameAs(metadata);
+        assertThat(new ReasoningBlock("private", metadata).getMetadata().get("custom"))
+                .isSameAs(value);
         assertThat(new ToolResultBlock("id", List.of(), false, metadata).getMetadata())
-                .isSameAs(metadata);
+                .isEqualTo(metadata);
         assertThat(
                         new ChatResult(
                                         ChatMessage.assistant(List.of()),

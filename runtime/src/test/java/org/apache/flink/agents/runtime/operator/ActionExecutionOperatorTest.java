@@ -1990,7 +1990,8 @@ public class ActionExecutionOperatorTest {
                         components.durableExecManager,
                         1,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         Field executorField =
                 ActionTaskContextManager.class.getDeclaredField("continuationActionExecutor");
         executorField.setAccessible(true);

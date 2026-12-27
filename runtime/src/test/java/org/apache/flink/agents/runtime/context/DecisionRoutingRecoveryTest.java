@@ -258,7 +258,8 @@ class DecisionRoutingRecoveryTest {
                             "test-job",
                             executor,
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()));
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false);
             asyncContext.setContinuationContext(new ContinuationContext());
             context = asyncContext;
         } else {
@@ -270,7 +271,8 @@ class DecisionRoutingRecoveryTest {
                             resources,
                             "test-job",
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()));
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false);
         }
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         context.actionName = "chat_model_action";

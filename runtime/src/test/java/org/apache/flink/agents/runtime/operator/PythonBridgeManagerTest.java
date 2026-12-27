@@ -183,7 +183,8 @@ public class PythonBridgeManagerTest {
                     /* mailboxThreadChecker */ () -> {},
                     /* jobIdentifier */ "job-1",
                     /* userCodeClassLoader */ Thread.currentThread().getContextClassLoader(),
-                    TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()));
+                    TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()),
+                    /* usesBatchStateBackend */ false);
 
             // No-op contract: nothing initialized, no Pemja interpreter created.
             assertThat(bridge.isInitialized()).isFalse();
@@ -297,7 +298,8 @@ public class PythonBridgeManagerTest {
                                                 Thread.currentThread().getContextClassLoader(),
                                                 TypeInformation.of(Event.class)
                                                         .createSerializer(
-                                                                new SerializerConfigImpl())))
+                                                                new SerializerConfigImpl()),
+                                                /* usesBatchStateBackend */ false))
                         .isInstanceOf(IllegalStateException.class)
                         .hasMessage("python-bootstrap-reached");
             }

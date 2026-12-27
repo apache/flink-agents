@@ -476,7 +476,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         : this::checkMailboxThread,
                 jobIdentifier,
                 getRuntimeContext().getUserCodeClassLoader(),
-                eventSerializer);
+                eventSerializer,
+                usesBatchExecutionKeyedStateBackend);
 
         if (parallelExecutionWithoutCoroutineEnabled) {
             executionCoordinator =
@@ -514,7 +515,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         numAsyncThreads,
                         pythonBridge::releaseCurrentThreadInterpreter,
                         parallelExecutionLock,
-                        eventSerializer);
+                        eventSerializer,
+                        usesBatchExecutionKeyedStateBackend);
 
         mailboxProcessor = getMailboxProcessor();
 

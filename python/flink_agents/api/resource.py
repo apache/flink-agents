@@ -497,7 +497,9 @@ class ResourceName:
         """VectorStore resource names."""
 
         # Chroma
-        CHROMA_VECTOR_STORE = "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore"
+        CHROMA_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore"
+        )
 
         # Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant,
         # redis, ...)

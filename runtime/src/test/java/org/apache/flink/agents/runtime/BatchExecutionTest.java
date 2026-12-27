@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
@@ -40,6 +41,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -48,10 +51,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /** End-to-end coverage of batch backend key switches and ordinary backend concurrency. */
-@Timeout(60)
+// Interrupting the test thread does not end a hung job, so run each test in a separate thread.
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 public class BatchExecutionTest {
     private static final String FINISH_EVENT = "finish";
     private static volatile CountDownLatch concurrentInputs;
@@ -94,6 +99,31 @@ public class BatchExecutionTest {
         } finally {
             concurrentInputs = null;
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "registerDelayTimer, false",
+        "registerDelayTimer, true",
+        "registerDeadlineTimer, false",
+        "registerEventTimeTimer, false"
+    })
+    void rejectsTimersWithBatchBackend(String action, boolean parallel) {
+        // The batch backend fires and drops a key's timers on every key switch, which used to
+        // crash or hang the job instead of reporting that timers are unsupported.
+        assertThatThrownBy(() -> execute(createPlan(action, parallel), true, true, List.of(1L, 2L)))
+                .hasRootCauseInstanceOf(IllegalStateException.class)
+                .hasRootCauseMessage(
+                        "Timers are not supported in BATCH execution mode with the batch state "
+                                + "backend (execution.batch-state-backend.enabled). Run the job "
+                                + "in STREAMING execution mode to use timers.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void firesTimersWithoutBatchBackend(boolean parallel) throws Exception {
+        assertThat(execute(createPlan("waitForTimer", parallel), false, true, List.of(1L, 2L)))
+                .containsExactlyInAnyOrder(1L, 2L);
     }
 
     private static AgentPlan createPlan(String firstAction, boolean parallel) throws Exception {
@@ -155,6 +185,35 @@ public class BatchExecutionTest {
 
         public static void finish(Event event, RunnerContext context) throws Exception {
             context.sendEvent(new OutputEvent(context.getSensoryMemory().get("result").getValue()));
+        }
+
+        public static void registerDelayTimer(Event event, RunnerContext context) {
+            context.registerTimer(
+                    "timeout",
+                    Duration.ZERO,
+                    new Event(FINISH_EVENT),
+                    TimerMode.TRIGGER_AFTER_CURRENT_RUN);
+        }
+
+        public static void waitForTimer(Event event, RunnerContext context) throws Exception {
+            context.getSensoryMemory().set("result", InputEvent.fromEvent(event).getInput());
+            context.registerTimer(
+                    "timeout",
+                    Duration.ofMillis(100),
+                    new Event(FINISH_EVENT),
+                    TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER);
+        }
+
+        public static void registerDeadlineTimer(Event event, RunnerContext context) {
+            context.registerTimerAt(
+                    "timeout",
+                    Instant.EPOCH,
+                    new Event(FINISH_EVENT),
+                    TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER);
+        }
+
+        public static void registerEventTimeTimer(Event event, RunnerContext context) {
+            context.registerEventTimeTimer("timeout", Instant.EPOCH, new Event(FINISH_EVENT));
         }
 
         public static void awaitOtherKey(Event event, RunnerContext context) throws Exception {

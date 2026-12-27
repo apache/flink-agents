@@ -367,7 +367,8 @@ public class DecisionModelCrossLanguageTest {
                             cache,
                             "decision-bridge-test",
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl())) {
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false) {
                         {
                             actionName = "decision_model_action";
                         }

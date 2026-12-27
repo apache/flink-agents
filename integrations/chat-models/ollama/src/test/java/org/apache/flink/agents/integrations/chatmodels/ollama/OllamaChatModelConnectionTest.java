@@ -25,6 +25,7 @@ import io.github.ollama4j.models.chat.OllamaChatRequest;
 import io.github.ollama4j.tools.Tools;
 import io.github.ollama4j.utils.Utils;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
@@ -522,15 +523,13 @@ class OllamaChatModelConnectionTest {
         assertThat(response.getFinishReason()).isEqualTo("stop");
         assertThat(response.getMetadata()).isEmpty();
         ReasoningBlock reasoning = (ReasoningBlock) response.getMessage().getBlocks().get(0);
-        reasoning.getMetadata().put("custom", "retained in history");
+        List<ContentBlock> blocks = new ArrayList<>(response.getMessage().getBlocks());
+        blocks.set(0, new ReasoningBlock(reasoning.getText(), Map.of("custom", "in history")));
+        ChatMessage history = new ChatMessage(MessageRole.ASSISTANT, blocks);
         JsonNode replay =
                 MAPPER.valueToTree(
                         connection()
-                                .buildRequest(
-                                        List.of(response.getMessage()),
-                                        List.of(),
-                                        params("local"),
-                                        null));
+                                .buildRequest(List.of(history), List.of(), params("local"), null));
         assertThat(replay.at("/messages/0/content").asText()).isEqualTo("answer");
         assertThat(replay.at("/messages/0/thinking").asText()).isNotEqualTo("private");
         wire.setDoneReason("length");

@@ -110,7 +110,8 @@ class ReActLoopBudgetRecoveryTest {
                                 null,
                                 "test",
                                 TypeInformation.of(Event.class)
-                                        .createSerializer(new SerializerConfigImpl())));
+                                        .createSerializer(new SerializerConfigImpl()),
+                                false));
         configureContext(ctx, journal, state, crashAfterPersistence);
         return ctx;
     }
@@ -530,7 +531,8 @@ class ReActLoopBudgetRecoveryTest {
                                 "test",
                                 executor,
                                 TypeInformation.of(Event.class)
-                                        .createSerializer(new SerializerConfigImpl())));
+                                        .createSerializer(new SerializerConfigImpl()),
+                                false));
         ctx.setContinuationContext(new ContinuationContext());
         configureContext(ctx, journal, state, crashAfterPersistence);
         return ctx;

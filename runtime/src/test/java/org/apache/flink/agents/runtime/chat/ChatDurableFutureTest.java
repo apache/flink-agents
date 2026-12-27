@@ -236,7 +236,8 @@ class ChatDurableFutureTest {
                         "job",
                         executor,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.switchActionContext(
                 "action",
                 new RunnerContextImpl.MemoryContext(null, null),

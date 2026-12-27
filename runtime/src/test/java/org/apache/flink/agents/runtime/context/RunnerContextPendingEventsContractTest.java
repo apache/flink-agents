@@ -171,7 +171,8 @@ class RunnerContextPendingEventsContractTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         return context;
     }

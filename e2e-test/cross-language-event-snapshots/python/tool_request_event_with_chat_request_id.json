@@ -10,8 +10,7 @@
         "name": "echo",
         "input": {
           "value": "ping"
-        },
-        "metadata": {}
+        }
       }
     ],
     "chat_request_id": "00000000-0000-0000-0000-000000000003"

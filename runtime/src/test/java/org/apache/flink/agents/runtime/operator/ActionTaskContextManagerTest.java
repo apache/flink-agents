@@ -844,6 +844,7 @@ class ActionTaskContextManagerTest {
                 mock(ActionExecutionOperator.class),
                 durableExecManager,
                 1,
-                TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()));
+                TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()),
+                false);
     }
 }

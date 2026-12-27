@@ -37,29 +37,10 @@ from pydantic_core import PydanticCustomError, PydanticSerializationError
 from pyflink.common import Row
 
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.events._row_serde import restore_rows, serialize_row
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.memory_reference import MemoryRef
 from flink_agents.api.stability import internal, stable
-
-
-def _reconstruct_row_if_needed(data: Any) -> Any:
-    """Recursively reconstruct pyflink Row objects from their JSON-serialized dicts.
-
-    Row objects are serialized as ``{"type": "Row", "values": [...], "fields": [...]}``.
-    This helper walks dicts and lists to convert any such representation back
-    into a ``pyflink.common.Row``.
-    """
-    if isinstance(data, dict):
-        if data.get("type") == "Row" and "values" in data:
-            fields = data.get("fields")
-            values = data["values"]
-            if fields:
-                return Row(**dict(zip(fields, values, strict=False)))
-            return Row(*values)
-        return {k: _reconstruct_row_if_needed(v) for k, v in data.items()}
-    if isinstance(data, list):
-        return [_reconstruct_row_if_needed(item) for item in data]
-    return data
 
 
 @internal
@@ -212,13 +193,9 @@ class Event(BaseModel, extra="allow"):
     def __serialize_unknown(field: Any) -> Dict[str, Any]:
         """Handle serialization of unknown types, specifically Row objects."""
         if isinstance(field, Row):
-            result: Dict[str, Any] = {"type": "Row", "values": field._values}
-            if hasattr(field, "_fields") and field._fields:
-                result["fields"] = list(field._fields)
-            return result
-        else:
-            err_msg = f"Unable to serialize unknown type: {field.__class__}"
-            raise PydanticSerializationError(err_msg)
+            return serialize_row(field)
+        err_msg = f"Unable to serialize unknown type: {field.__class__}"
+        raise PydanticSerializationError(err_msg)
 
     @override
     def model_dump_json(self, **kwargs: Any) -> str:
@@ -517,7 +494,7 @@ class Event(BaseModel, extra="allow"):
         from flink_agents.api.events.built_in_events import restore
 
         for key in list(event.attributes):
-            event.attributes[key] = _reconstruct_row_if_needed(event.attributes[key])
+            event.attributes[key] = restore_rows(event.attributes[key])
         return restore(event)
 
 

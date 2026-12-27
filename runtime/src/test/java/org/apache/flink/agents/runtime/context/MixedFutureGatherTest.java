@@ -783,7 +783,8 @@ class MixedFutureGatherTest {
                             "job",
                             executor,
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()));
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false);
             ((Configuration) runner.getConfig())
                     .set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4);
             runner.switchActionContext(

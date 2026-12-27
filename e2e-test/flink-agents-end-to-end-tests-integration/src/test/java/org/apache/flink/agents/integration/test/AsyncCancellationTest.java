@@ -98,7 +98,8 @@ class AsyncCancellationTest {
                         "cancellation-test",
                         executor,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setContinuationContext(continuation);
         ((Configuration) context.getConfig()).set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 2);
         AsyncFuture<String> failed =

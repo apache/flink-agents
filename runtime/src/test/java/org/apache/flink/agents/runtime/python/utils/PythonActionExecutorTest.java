@@ -397,7 +397,8 @@ class PythonActionExecutorTest {
                         null,
                         "test-job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         runnerContext.setOutputIdentities(
                 new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         PythonActionExecutor executor = newExecutor(interpreter, runnerContext);

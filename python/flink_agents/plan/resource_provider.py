@@ -18,7 +18,7 @@
 import importlib
 import json
 from abc import ABC, abstractmethod
-from typing import Any, Dict
+from typing import TYPE_CHECKING, Any, Dict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -31,6 +31,11 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
+
+if TYPE_CHECKING:
+    from flink_agents.plan.resource.java.java_resource_adapter import (
+        JavaResourceAdapter,
+    )
 
 
 def get_resource_class(module_path: str, class_name: str) -> type[Resource]:
@@ -228,6 +233,27 @@ JAVA_RESOURCE_MAPPING: dict[ResourceType, str] = {
 }
 
 
+def get_java_resource_wrapper(
+    resource_type: ResourceType, resource: Any, adapter: "JavaResourceAdapter"
+) -> type[Resource]:
+    """Select a wrapper after the Java cache has resolved the actual resource."""
+    if (
+        resource_type == ResourceType.VECTOR_STORE
+        and adapter.supportsCollectionManagement(resource)
+    ):
+        from flink_agents.plan.resource.java.java_vector_store import (
+            JavaCollectionManageableVectorStore,
+        )
+
+        return JavaCollectionManageableVectorStore
+
+    class_path = JAVA_RESOURCE_MAPPING.get(resource_type)
+    if not class_path:
+        msg = f"No Java resource mapping found for {resource_type.value}"
+        raise ValueError(msg)
+    return get_resource_class(*class_path.rsplit(".", 1))
+
+
 class JavaResourceProvider(ResourceProvider):
     """Carry a Java implementation declaration and select its Plan wrapper."""
 
@@ -281,16 +307,11 @@ class JavaResourceProvider(ResourceProvider):
             )
         j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
 
-        class_path = JAVA_RESOURCE_MAPPING.get(self.type)
-        if not class_path:
-            err_msg = f"No Java resource mapping found for {self.type.value}"
-            raise ValueError(err_msg)
-        module_path, class_name = class_path.rsplit(".", 1)
-        cls = get_resource_class(module_path, class_name)
-        kwargs = self.descriptor.arguments
-
-        return cls(
-            **kwargs,
+        wrapper = get_java_resource_wrapper(
+            self.type, j_resource, self._j_resource_adapter
+        )
+        return wrapper(
+            **self.descriptor.arguments,
             resource_context=resource_context,
             j_resource=j_resource,
             j_resource_adapter=self._j_resource_adapter,

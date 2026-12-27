@@ -325,7 +325,8 @@ class ChatCallTest {
                         "job",
                         null,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         bindChatIds(context, "key", new Event("input"));
         return context;
     }
@@ -344,7 +345,8 @@ class ChatCallTest {
                             "job",
                             executor,
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()));
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false);
             context.setContinuationContext(new ContinuationContext());
             assertThatThrownBy(() -> context.chat("model", List.of()).await())
                     .isInstanceOf(UncapturableException.class)
@@ -366,7 +368,8 @@ class ChatCallTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.switchActionContext(
                 "action",
                 new RunnerContextImpl.MemoryContext(null, null),

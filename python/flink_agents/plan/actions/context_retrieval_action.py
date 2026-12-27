@@ -34,8 +34,8 @@ from flink_agents.plan.resource.java.java_vector_store import JavaVectorStore
 
 _logger = logging.getLogger(__name__)
 
-# Match Java's query ID in both modes. Pickling the same VectorStoreQuery
-# can produce different bytes after a Python process restart.
+# Java and Python use this ID for both synchronous and asynchronous queries.
+# Each retrieval Action issues one query for its request.
 _RAG_DURABLE_ID = "rag-async"
 
 

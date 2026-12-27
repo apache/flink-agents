@@ -84,7 +84,7 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 | `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
 | `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
 
-**Collections.** The store uses the configured `index` unchanged, both by default and when a caller passes that name as the collection. It converts any other collection name to a valid index name: `Team.Docs` becomes `team-docs`.
+**Collections.** Explicit collection names follow the same validation rules as `index` and are used unchanged.
 
 **Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 
@@ -269,17 +269,19 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | str | Required | Reference to embedding model method name |
-| `persist_directory` | str | None | Directory for persistent storage. If None, uses in-memory client |
-| `host` | str | None | Host for ChromaDB server connection |
-| `port` | int | `8000` | Port for ChromaDB server connection |
-| `api_key` | str | None | API key for Chroma Cloud connection |
-| `client_settings` | Settings | None | ChromaDB client settings for advanced configuration |
+| `embedding_model` | str | `None` | Model resource name for text queries and documents without vectors |
+| `persist_directory` | str | `None` | Directory for persistent storage. Mutually exclusive with `host` and `api_key` |
+| `host` | str | `None` | Host for ChromaDB server connection. Mutually exclusive with `persist_directory` and `api_key` |
+| `port` | int | `8000` | Port for ChromaDB server connection (`1`–`65535`). Requires `host` to be set |
+| `api_key` | str | `None` | API key for Chroma Cloud connection. Mutually exclusive with `persist_directory` and `host` |
+| `client_settings` | dict | `None` | Dict of `chromadb.config.Settings` fields used to build a fresh `Settings` instance per client in all modes |
 | `tenant` | str | `"default_tenant"` | ChromaDB tenant for multi-tenancy support |
 | `database` | str | `"default_database"` | ChromaDB database name |
-| `collection` | str | `"flink_agents_chroma_collection"` | Name of the ChromaDB collection to use |
-| `collection_metadata` | dict | `{}` | Metadata for the collection (applied only when the read / write paths auto-create it) |
-| `auto_create_collection` | bool | `True` | Whether read / write paths auto-create the collection when it's missing |
+| `collection` | str | `"flink_agents_chroma_collection"` | Default collection used when a caller does not specify one |
+| `collection_metadata` | dict | `{}` | Metadata applied when the store automatically creates a collection |
+| `auto_create_collection` | bool | `True` | Whether `add()` and `query()` create a missing collection |
+
+Specify at most one of `persist_directory`, `host`, or `api_key`; omitting all three selects in-memory mode.
 
 #### Usage Example
 
@@ -290,7 +292,6 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 ```python
 class MyAgent(Agent):
 
-    # Embedding model setup (required for vector store)
     @embedding_model_connection
     @staticmethod
     def openai_connection() -> ResourceDescriptor:
@@ -305,7 +306,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OPENAI_SETUP,
             connection="openai_connection",
-          model="your-embedding-model-here"
+            model="your-embedding-model-here"
         )
 
     # Vector store setup
