@@ -76,8 +76,8 @@ input and tool calling.
 All listed integrations can send tool definitions and return tool calls when the
 selected model supports them. Register the tools and reference them from the setup;
 see [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}) for declaration
-and execution behavior. Media support above applies to user messages; tool results
-are covered below, and other roles carry text only. Media that the integration does
+and execution behavior. Media support above applies to user messages; tool results and
+responses are covered below, and system messages carry text only. Media that the integration does
 not support raises `UnsupportedContentBlockException` in Java or
 `UnsupportedContentBlockError` in Python before the request is sent. Media accepted
 by the integration can still be rejected by the model service if the selected model
@@ -97,6 +97,11 @@ request is sent.
 | [Gemini](#gemini) | PNG/JPEG/WebP images and PDF or plain-text documents by URL or Base64. No audio or video. |
 | [Amazon Bedrock](#amazon-bedrock) | Not supported |
 | [IBM watsonx.ai](#watsonx-ibm-watsonxai) | Not supported |
+
+**Media in responses.** Gemini returns media that the model generates as media blocks of the
+response message, and DashScope returns generated images for `task="image_generation"`. The other
+integrations do not return generated media. Only Gemini accepts media in an assistant message, so
+a conversation history that contains a response with media cannot be sent to another integration.
 
 The implementation language does not limit the Agent API you can use: see
 [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}})
@@ -939,18 +944,18 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `connection` | String | Required | Name of the Gemini connection resource |
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
-| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `max_output_tokens` | long | Model default | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. Omit it for image generation models, which do not support it. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
-call. Supply a positive value to override `max_output_tokens`.
+A `null` override clears `temperature`, `max_output_tokens`, `top_p`, `top_k`, or
+`stop_sequences` for that call.
 Direct calls to the connection must supply a model.
 
-If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
+If you previously relied on a temperature of `0.1` or a `max_output_tokens` of `1024`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `additional_kwargs` in the setup to use its default instead of passing `null`.
 
 #### Usage Example
 
@@ -989,7 +994,9 @@ public class MyAgent extends Agent {
 | `TextBlock` | a `text` part |
 | `ImageBlock`, `AudioBlock`, `VideoBlock`, `DocumentBlock` | Base64 data as an `inlineData` part, or a URL as a `fileData` part with `fileUri`; both carry the block's media type as `mimeType` |
 
-The integration does not restrict URLs, or media types in user messages: the model must accept the media type, and the endpoint must be able to fetch the URL, which differs between the Gemini Developer API and Vertex AI. Audio, video and other media types in tool results, and media in assistant messages, raise `UnsupportedContentBlockException` before the request is sent.
+The integration does not restrict URLs, or media types in user messages: the model must accept the media type, and the endpoint must be able to fetch the URL, which differs between the Gemini Developer API and Vertex AI. Audio, video and other media types in tool results raise `UnsupportedContentBlockException` before the request is sent.
+
+**Multimodal output.** Media parts of a response become image, audio, video or document blocks by their MIME type, in response order: inline data becomes a Base64 source and file data a URL source. Interim images that the model marks as thoughts are left out. An assistant message with media can be sent back in the conversation history, in the same form as in a user message. If Gemini returned a thought signature with a media or text part, such as the first text part after the model's thoughts, the block keeps it in its `metadata` under `thought_signature`, and it goes back with that part in an assistant message.
 
 #### Available Models
 
