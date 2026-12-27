@@ -122,10 +122,6 @@ public class BuiltInMetrics {
         inputRunMetrics.restorePendingInputEvents(count);
     }
 
-    public void restoreActiveInputRuns(long count) {
-        inputRunMetrics.restoreActiveInputRuns(count);
-    }
-
     public void markActionTaskEnqueued(TraceContext traceContext, boolean executionStarted) {
         actionMetrics(traceContext.getEntityName())
                 .actionTaskEnqueued(traceContext.getExecutionId(), executionStarted);
@@ -137,12 +133,11 @@ public class BuiltInMetrics {
     }
 
     public void restoreActionTask(TraceContext traceContext) {
-        restoreInputRun(traceContext);
         actionMetrics(traceContext.getEntityName()).restoreActionTask();
     }
 
     public void restoreInputRun(TraceContext traceContext) {
-        inputRunMetrics.identifyRestoredActiveInputRun(traceContext.getInputRunId());
+        inputRunMetrics.restoreActiveInputRun(traceContext.getInputRunId());
     }
 
     public void markExecutionRecord(String actionName, TraceRecord record) {

@@ -20,7 +20,6 @@ package org.apache.flink.agents.runtime.trace;
 
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
-import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.agents.runtime.lifecycle.TaskLifecycleListener;
 import org.apache.flink.agents.runtime.operator.ActionTask;
@@ -45,9 +44,7 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
         ExecutionTime start = ExecutionTime.now();
         TraceContext context = task.getTraceContext();
         starts.put(context.getExecutionId(), start);
-        traceRecordSink.emit(
-                new TraceRecord(
-                        context, start.timestamp, TraceRecord.Statuses.STARTED, null, null, null));
+        traceRecordSink.emit(TraceRecords.started(context, start.timestamp));
     }
 
     @Override
@@ -74,14 +71,13 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
             return;
         }
         traceRecordSink.emit(
-                new TraceRecord(
-                        context,
-                        end.timestamp,
-                        error == null ? TraceRecord.Statuses.SUCCESS : TraceRecord.Statuses.FAILED,
-                        error == null
-                                ? null
-                                : ExecutionReporter.ProblemCategories.ACTION_EXECUTION_FAILED,
-                        end.millisSince(start),
-                        error == null ? null : TraceRecords.errorAttributes(error)));
+                error == null
+                        ? TraceRecords.succeeded(context, end.timestamp, end.millisSince(start))
+                        : TraceRecords.failed(
+                                context,
+                                end.timestamp,
+                                end.millisSince(start),
+                                error,
+                                ExecutionReporter.ProblemCategories.ACTION_EXECUTION_FAILED));
     }
 }

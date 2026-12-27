@@ -19,7 +19,6 @@
 package org.apache.flink.agents.runtime.metrics;
 
 import org.apache.flink.agents.api.trace.TraceContext;
-import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,15 +64,9 @@ class BuiltInActionMetricsTest {
     void actionLifecycleRecordsExecutionLatency() {
         TraceContext action = actionExecution();
 
-        metrics.executionRecordObserved(TraceRecords.started(action));
+        metrics.executionRecordObserved(TraceRecords.started(action, "2026-01-01T00:00:00Z"));
         metrics.executionRecordObserved(
-                new TraceRecord(
-                        action,
-                        "2026-01-01T00:00:01Z",
-                        TraceRecord.Statuses.SUCCESS,
-                        null,
-                        35.125,
-                        null));
+                TraceRecords.succeeded(action, "2026-01-01T00:00:01Z", 35.125));
 
         assertThat(
                         metricGroup
@@ -89,7 +82,7 @@ class BuiltInActionMetricsTest {
         TraceContext action = actionExecution();
         String executionId = action.getExecutionId();
 
-        metrics.executionRecordObserved(TraceRecords.started(action));
+        metrics.executionRecordObserved(TraceRecords.started(action, "2026-01-01T00:00:00Z"));
         metrics.actionTaskEnqueued(executionId, true);
 
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isEqualTo(1L);
@@ -97,13 +90,7 @@ class BuiltInActionMetricsTest {
 
         metrics.actionTaskDequeued(executionId, true);
         metrics.executionRecordObserved(
-                new TraceRecord(
-                        action,
-                        "2026-01-01T00:00:01Z",
-                        TraceRecord.Statuses.SUCCESS,
-                        null,
-                        35.125,
-                        null));
+                TraceRecords.succeeded(action, "2026-01-01T00:00:01Z", 35.125));
 
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isZero();
         assertThat(gauge(BuiltInActionMetrics.NUM_PENDING_ACTION_TASKS)).isZero();
@@ -123,16 +110,10 @@ class BuiltInActionMetricsTest {
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isZero();
 
         metrics.actionTaskDequeued(action.getExecutionId(), false);
-        metrics.executionRecordObserved(TraceRecords.started(action));
+        metrics.executionRecordObserved(TraceRecords.started(action, "2026-01-01T00:00:00Z"));
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isEqualTo(1L);
         metrics.executionRecordObserved(
-                new TraceRecord(
-                        action,
-                        "2026-01-01T00:00:01Z",
-                        TraceRecord.Statuses.SUCCESS,
-                        null,
-                        35.125,
-                        null));
+                TraceRecords.succeeded(action, "2026-01-01T00:00:01Z", 35.125));
 
         assertThat(gauge(BuiltInActionMetrics.NUM_PENDING_ACTION_TASKS)).isZero();
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isZero();
@@ -147,7 +128,8 @@ class BuiltInActionMetricsTest {
     void reusingARestoredActionDoesNotChangeTheActiveCountOrLatency() {
         TraceContext action = actionExecution().restartAction(true);
 
-        metrics.executionRecordObserved(TraceRecords.started(actionExecution()));
+        metrics.executionRecordObserved(
+                TraceRecords.started(actionExecution(), "2026-01-01T00:00:00Z"));
         metrics.restoreActionTask();
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isEqualTo(1L);
         metrics.actionTaskDequeued(action.getExecutionId(), false);

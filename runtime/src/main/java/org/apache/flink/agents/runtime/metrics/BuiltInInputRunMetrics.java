@@ -67,7 +67,6 @@ final class BuiltInInputRunMetrics {
     private final Map<String, Long> receivedInputNanos = new HashMap<>();
     private final Map<String, RunTiming> activeRunTimings = new HashMap<>();
     private final Set<String> activeInputRunIds = new HashSet<>();
-    private long unidentifiedRestoredActiveRuns;
 
     BuiltInInputRunMetrics(FlinkAgentsMetricGroupImpl metricGroup, LongSupplier nanoTime) {
         this.succeededCounter = metricGroup.getCounter(NUM_INPUT_RUNS_SUCCEEDED);
@@ -128,28 +127,14 @@ final class BuiltInInputRunMetrics {
         pendingInputEvents.set(count);
     }
 
-    void restoreActiveInputRuns(long count) {
-        // The operator identifies runs from restored action tasks before it knows the count, so
-        // the already identified runs are part of count rather than in addition to it.
-        unidentifiedRestoredActiveRuns = Math.max(0L, count - activeInputRunIds.size());
-        activeInputRuns.set(unidentifiedRestoredActiveRuns + activeInputRunIds.size());
-    }
-
-    void identifyRestoredActiveInputRun(String inputRunId) {
-        if (inputRunId != null
-                && activeInputRunIds.add(inputRunId)
-                && unidentifiedRestoredActiveRuns > 0L) {
-            unidentifiedRestoredActiveRuns--;
+    void restoreActiveInputRun(String inputRunId) {
+        if (inputRunId != null && activeInputRunIds.add(inputRunId)) {
+            activeInputRuns.increment();
         }
     }
 
     private void finish(String inputRunId, boolean failed) {
-        boolean activeRunFinished = inputRunId != null && activeInputRunIds.remove(inputRunId);
-        if (!activeRunFinished && inputRunId == null && unidentifiedRestoredActiveRuns > 0L) {
-            unidentifiedRestoredActiveRuns--;
-            activeRunFinished = true;
-        }
-        if (activeRunFinished) {
+        if (inputRunId != null && activeInputRunIds.remove(inputRunId)) {
             activeInputRuns.decrement();
         }
 

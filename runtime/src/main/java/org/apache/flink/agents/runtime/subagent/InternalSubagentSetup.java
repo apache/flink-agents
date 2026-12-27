@@ -179,7 +179,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                 getOrCreateChildCache(
                         Thread.currentThread().getContextClassLoader(),
                         runner.currentResourceCache());
-        return new RunnerContextImpl.ResourceScope(runner.getAgentMetricGroup(), plan, childCache);
+        return new RunnerContextImpl.ResourceScope(plan, childCache);
     }
 
     /**

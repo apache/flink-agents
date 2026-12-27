@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /** Tracks execution rate, scheduling latency, and current task/execution counts for one Action. */
-public class BuiltInActionMetrics {
+final class BuiltInActionMetrics {
 
     static final String ACTION_SCHEDULING_LATENCY_MS = "actionSchedulingLatencyMs";
     static final String ACTION_EXECUTION_LATENCY_MS = "actionExecutionLatencyMs";
@@ -46,10 +46,6 @@ public class BuiltInActionMetrics {
     private final LongSupplier nanoTime;
 
     private final Map<String, Long> initialTaskEnqueueNanos = new HashMap<>();
-
-    public BuiltInActionMetrics(FlinkAgentsMetricGroupImpl parentMetricGroup) {
-        this(parentMetricGroup, System::nanoTime);
-    }
 
     BuiltInActionMetrics(FlinkAgentsMetricGroupImpl parentMetricGroup, LongSupplier nanoTime) {
         Counter numOfActionsExecuted = parentMetricGroup.getCounter("numOfActionsExecuted");

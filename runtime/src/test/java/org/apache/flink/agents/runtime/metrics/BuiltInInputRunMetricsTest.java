@@ -92,8 +92,7 @@ class BuiltInInputRunMetricsTest {
         setTimeMillis(300L);
         TraceContext inputRun = agentRun("key");
 
-        metrics.restoreActiveInputRuns(1L);
-        metrics.identifyRestoredActiveInputRun(inputRun.getInputRunId());
+        metrics.restoreActiveInputRun(inputRun.getInputRunId());
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
 
         setTimeMillis(375L);
@@ -106,19 +105,20 @@ class BuiltInInputRunMetricsTest {
     }
 
     @Test
-    void restoredRunIdentifiedBeforeCountIsNotCountedTwice() {
-        setTimeMillis(300L);
-        TraceContext inputRun = agentRun("key");
+    void duplicateRestoreOrTerminalForRestoredRunDoesNotSkewActiveGauge() {
+        TraceContext firstRun = agentRun("key-1");
+        TraceContext secondRun = agentRun("key-2");
 
-        // The operator restores action tasks, identifying their runs, before it counts the
-        // restored processing keys.
-        metrics.identifyRestoredActiveInputRun(inputRun.getInputRunId());
-        metrics.restoreActiveInputRuns(1L);
+        metrics.restoreActiveInputRun(firstRun.getInputRunId());
+        metrics.restoreActiveInputRun(firstRun.getInputRunId());
+        metrics.restoreActiveInputRun(secondRun.getInputRunId());
+        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
+
+        metrics.inputRunCompleted(firstRun.getInputRunId());
+        metrics.inputRunCompleted(firstRun.getInputRunId());
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
 
-        setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-
+        metrics.inputRunCompleted(secondRun.getInputRunId());
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
@@ -141,21 +141,6 @@ class BuiltInInputRunMetricsTest {
                 .isZero();
         assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS, 1L, 75L);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isZero();
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-    }
-
-    @Test
-    void duplicateTerminalForIdentifiedRestoredRunDoesNotConsumeAnonymousRun() {
-        TraceContext identifiedRun = agentRun("key-1");
-
-        metrics.restoreActiveInputRuns(2L);
-        metrics.identifyRestoredActiveInputRun(identifiedRun.getInputRunId());
-        metrics.inputRunCompleted(identifiedRun.getInputRunId());
-        metrics.inputRunCompleted(identifiedRun.getInputRunId());
-
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        metrics.inputRunCompleted(null);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
