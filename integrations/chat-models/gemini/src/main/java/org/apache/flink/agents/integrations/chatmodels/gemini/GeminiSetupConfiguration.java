@@ -51,9 +51,10 @@ public final class GeminiSetupConfiguration extends BaseChatModelSetupConfigurat
     // Keep the setup's Long representation, bounded by the SDK's Integer field.
     public static final ResourceOption<Long> MAX_OUTPUT_TOKENS =
             ResourceOption.builder("max_output_tokens", Long.class)
-                    .defaultValue(1024L)
                     .constraint(NumericRange.closed(1L, (long) Integer.MAX_VALUE))
-                    .description("Maximum number of tokens to generate.")
+                    .description(
+                            "Maximum number of tokens to generate. Omit to use the model default;"
+                                    + " image generation models do not support it.")
                     .build();
 
     private GeminiSetupConfiguration(Map<String, Object> arguments) {

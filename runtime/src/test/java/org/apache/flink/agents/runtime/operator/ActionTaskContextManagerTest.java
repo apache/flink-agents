@@ -620,7 +620,7 @@ class ActionTaskContextManagerTest {
             Action action = TestActions.noopAction();
             TraceContext actionContext =
                     TraceContext.forAction(
-                            TraceContext.forInputRun("k", "agent"),
+                            TraceContext.forAgentRun("run-1", "k", "agent", "attempt-1", Map.of()),
                             action.getName(),
                             input.getId().toString());
             ActionTask task = new JavaActionTask("k", input, action, 1L, actionContext);

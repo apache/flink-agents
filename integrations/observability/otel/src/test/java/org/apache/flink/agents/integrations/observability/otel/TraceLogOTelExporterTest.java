@@ -592,9 +592,10 @@ class TraceLogOTelExporterTest {
     @Test
     @DisplayName("Records written by the Trace Log serializer export as one parented trace")
     void testReadsSerializedTraceRecords(@TempDir Path tempDir) throws Exception {
-        TraceContext action =
-                TraceContext.forAction(
-                        TraceContext.forInputRun("order-1001", "ReActAgent"), "review", "input");
+        TraceContext run =
+                TraceContext.forAgentRun(
+                        "run-1", "order-1001", "ReActAgent", "attempt-1", Map.of());
+        TraceContext action = TraceContext.forAction(run, "review", "input");
         TraceContext llm =
                 action.childExecution("llm-1", "llm", "chatModel", Map.of("model", "qwen-max"));
         TraceContext llmDone =
@@ -611,10 +612,12 @@ class TraceLogOTelExporterTest {
         List<String> lines = new ArrayList<>();
         for (TraceRecord record :
                 List.of(
-                        TraceRecords.started(action),
-                        TraceRecords.started(llm),
-                        TraceRecords.succeeded(llmDone),
-                        TraceRecords.succeeded(action))) {
+                        TraceRecords.started(run, "2026-01-15T10:30:00Z"),
+                        TraceRecords.started(action, "2026-01-15T10:30:01Z"),
+                        TraceRecords.started(llm, "2026-01-15T10:30:02Z"),
+                        TraceRecords.succeeded(llmDone, "2026-01-15T10:30:03Z", 1000.0),
+                        TraceRecords.succeeded(action, "2026-01-15T10:30:04Z", 3000.0),
+                        TraceRecords.succeeded(run, "2026-01-15T10:30:05Z", 5000.0))) {
             lines.add(mapper.writeValueAsString(record));
         }
         Path log = tempDir.resolve("traces-job-task-0.log");

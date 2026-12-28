@@ -393,7 +393,7 @@ def chroma_store() -> ResourceDescriptor:
 [Elasticsearch](https://www.elastic.co/elasticsearch/) is a distributed, RESTful search and analytics engine that supports vector search through dense vector fields and K-Nearest Neighbors (KNN).
 
 {{< hint info >}}
-The Elasticsearch integration currently has a Java implementation only. To use Elasticsearch from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
+The Elasticsearch vector store is experimental since 1.0.0. Java and Python agents use the same Java implementation. To use Elasticsearch from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
 {{< /hint >}}
 
 #### Prerequisites
@@ -402,17 +402,25 @@ The Elasticsearch integration currently has a Java implementation only. To use E
 
 #### ElasticsearchVectorStore Parameters
 
+Use either `host` or `hosts`. Each endpoint accepts an HTTP or HTTPS URL with an optional port, or a bare host and port (HTTP). Supply credentials separately. For authenticated clusters, set exactly one of the following combinations:
+
+- `username` and `password`
+- `api_key_base64`
+- `api_key_id` and `api_key_secret`
+
+Omit all credentials for an unsecured cluster. The store rejects unknown options, incomplete credentials and conflicting authentication methods during initialization.
+
 | Parameter         | Type | Default                   | Description                                                        |
 |-------------------|------|---------------------------|--------------------------------------------------------------------|
 | `embedding_model` | str  | None                      | Model resource for text queries and documents without embeddings   |
-| `index`           | str  | None                      | Default target Elasticsearch index name                            |
+| `index`           | str  | None                      | Single index or alias. Supply a collection per operation if omitted.                            |
 | `vector_field`    | str  | `"_vector"`               | Name of the dense vector field used for KNN                        |
-| `dims`            | int  | `768`                     | Vector dimensionality                                              |
+| `dims`            | int  | `768`                     | Positive vector dimensionality                                              |
 | `content_field`   | str  | `"_content"`              | Name of the field storing document content                         |
 | `metadata_field`  | str  | `"_metadata"`             | Name of the field storing document metadata                        |
-| `store_in_content_field` | bool | `true`                | Whether document content is stored in the content field            |
-| `k`               | int  | None                      | Number of nearest neighbors to return; can be overridden per query |
-| `num_candidates`  | int  | None                      | Candidate set size for ANN search; can be overridden per query     |
+| `store_in_content_field` | bool | `true`                | Read content from `content_field`. If false, read the JSON source excluding the vector and metadata fields.            |
+| `k`               | int  | Query limit | Number of neighbors to consider (1–10,000) |
+| `num_candidates`  | int  | Twice `k`, bounded to 100–10,000 | Candidates per shard, from `k` to 10,000     |
 | `filter_query`    | str  | None                      | Raw JSON Elasticsearch filter query (DSL) restricting which documents a KNN query can match |
 | `host`            | str  | `"http://localhost:9200"` | Elasticsearch endpoint                                             |
 | `hosts`           | str  | None                      | Comma-separated list of Elasticsearch endpoints                    |
@@ -422,9 +430,14 @@ The Elasticsearch integration currently has a Java implementation only. To use E
 | `api_key_id`      | str  | None                      | API key ID for authentication                                      |
 | `api_key_secret`  | str  | None                      | API key secret for authentication                                  |
 
+Choose distinct, nonblank names for `vector_field`, `content_field` and `metadata_field`.
+
+Each kNN query can override `k`, `num_candidates` and `filter_query` independently. An omitted option inherits the store setting. An explicit null clears that setting for one query. The store checks the resulting values together and returns at most `min(k, limit)` hits. For example, with the settings below and a limit of 3, Elasticsearch considers 7 neighbors among 20 candidates per shard and returns up to 3 hits.
+
 {{< hint warning >}}
 For an index not created by flink-agents, the index must already contain a `dense_vector` field, and the user must specify its name via `vector_field`.
 {{< /hint >}}
+
 #### Usage Example
 
 {{< tabs "Elasticsearch Usage Example" >}}
@@ -442,11 +455,38 @@ public static ResourceDescriptor vectorStore() {
             .addInitialArgument("index", "my_documents")
             .addInitialArgument("vector_field", "content_vector")
             .addInitialArgument("dims", 1536)
-            // Optional authentication
-            // .addInitialArgument("username", "elastic")
-            // .addInitialArgument("password", "secret")
+            .addInitialArgument("k", 7)
+            .addInitialArgument("num_candidates", 20)
             .build();
 }
+```
+
+{{< /tab >}}
+
+{{< tab "Python" >}}
+
+Use a Java resource descriptor in your Python agent. The Java Elasticsearch integration must be on the job classpath.
+
+```python
+from flink_agents.api.agents.agent import Agent
+from flink_agents.api.decorators import vector_store
+from flink_agents.api.resource import JavaResourceDescriptor, ResourceName
+
+
+class SearchAgent(Agent):
+    @vector_store
+    @staticmethod
+    def documents() -> JavaResourceDescriptor:
+        return JavaResourceDescriptor(
+            clazz=ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
+            embedding_model="embeddingModel",
+            host="http://localhost:9200",
+            index="my_documents",
+            vector_field="content_vector",
+            dims=1536,
+            k=7,
+            num_candidates=20,
+        )
 ```
 
 {{< /tab >}}

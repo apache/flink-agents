@@ -55,10 +55,7 @@ public class BuiltInMetrics {
 
     private final Map<String, BuiltInActionMetrics> actionMetricGroups;
 
-    public BuiltInMetrics(
-            FlinkAgentsMetricGroupImpl parentMetricGroup,
-            AgentPlan agentPlan,
-            Predicate<String> isRegisteredTool) {
+    public BuiltInMetrics(FlinkAgentsMetricGroupImpl parentMetricGroup, AgentPlan agentPlan) {
         this.parentMetricGroup = parentMetricGroup;
         Counter numOfEventsProcessed = parentMetricGroup.getCounter("numOfEventProcessed");
         this.numOfEventProcessedPerSec =
@@ -71,7 +68,7 @@ public class BuiltInMetrics {
         this.traceLogTruncatedRecords = parentMetricGroup.getCounter("traceLogTruncatedRecords");
         this.traceLogWriteFailures = parentMetricGroup.getCounter("traceLogWriteFailures");
         this.inputRunMetrics = new BuiltInInputRunMetrics(parentMetricGroup, System::nanoTime);
-        this.executionMetrics = new BuiltInExecutionMetrics(parentMetricGroup, isRegisteredTool);
+        this.executionMetrics = new BuiltInExecutionMetrics(parentMetricGroup);
 
         this.actionMetricGroups = new HashMap<>();
         for (String actionName : agentPlan.getActions().keySet()) {
@@ -84,30 +81,12 @@ public class BuiltInMetrics {
         numOfEventProcessedPerSec.markEvent();
     }
 
-    /** Marks that an action has finished executing. */
-    public void markActionExecuted(String actionName) {
-        numOfActionsExecutedPerSec.markEvent();
-        actionMetrics(actionName).markActionExecuted();
-    }
-
     public void markInputEventReceived(Event inputEvent) {
         inputRunMetrics.inputEventReceived(inputEvent);
     }
 
     public void markInputEventFailed(Event inputEvent) {
         inputRunMetrics.inputEventFailed(inputEvent);
-    }
-
-    public void markInputRunStarted(Event inputEvent, TraceContext traceContext) {
-        inputRunMetrics.inputRunStarted(inputEvent, traceContext);
-    }
-
-    public void markInputRunCompleted(String inputRunId) {
-        inputRunMetrics.inputRunCompleted(inputRunId);
-    }
-
-    public void markInputRunFailed(String inputRunId) {
-        inputRunMetrics.inputRunFailed(inputRunId);
     }
 
     public void markPendingInputEventEnqueued() {
@@ -122,10 +101,6 @@ public class BuiltInMetrics {
         inputRunMetrics.restorePendingInputEvents(count);
     }
 
-    public void restoreActiveInputRuns(long count) {
-        inputRunMetrics.restoreActiveInputRuns(count);
-    }
-
     public void markActionTaskEnqueued(TraceContext traceContext, boolean executionStarted) {
         actionMetrics(traceContext.getEntityName())
                 .actionTaskEnqueued(traceContext.getExecutionId(), executionStarted);
@@ -136,25 +111,21 @@ public class BuiltInMetrics {
                 .actionTaskDequeued(traceContext.getExecutionId(), executionStarted);
     }
 
-    public void restoreActionTask(TraceContext traceContext, boolean executionStarted) {
-        restoreInputRun(traceContext);
-        restoredActionMetrics(traceContext.getEntityName())
-                .restoreActionTask(traceContext.getExecutionId(), executionStarted);
+    public void restoreActionTask(TraceContext traceContext) {
+        actionMetrics(traceContext.getEntityName()).restoreActionTask();
     }
 
-    public void restoreInputRun(TraceContext traceContext) {
-        inputRunMetrics.identifyRestoredActiveInputRun(traceContext.getInputRunId());
-    }
-
-    public void markExecutionRecord(String actionName, TraceRecord record) {
+    public void markExecutionRecord(TraceRecord record) {
         TraceContext traceContext = record.getContext();
-        if (ExecutionReporter.EntityTypes.ACTION.equals(traceContext.getEntityType())) {
-            actionMetrics(actionName).executionRecordObserved(record);
-            if (isTerminalExecutionRecord(record)) {
-                executionMetrics.actionExecutionTerminated(traceContext.getExecutionId());
+        String entityType = traceContext.getEntityType();
+        if (ExecutionReporter.EntityTypes.AGENT_RUN.equals(entityType)) {
+            inputRunMetrics.executionRecordObserved(record);
+        } else if (ExecutionReporter.EntityTypes.ACTION.equals(entityType)) {
+            if (TraceRecord.Statuses.SUCCESS.equals(record.getStatus())
+                    || TraceRecord.Statuses.REUSED.equals(record.getStatus())) {
+                numOfActionsExecutedPerSec.markEvent();
             }
-        } else {
-            executionMetrics.executionRecordObserved(actionName, record);
+            actionMetrics(traceContext.getEntityName()).executionRecordObserved(record);
         }
     }
 
@@ -181,18 +152,8 @@ public class BuiltInMetrics {
         return actionMetricGroups.computeIfAbsent(actionName, this::createActionMetrics);
     }
 
-    private BuiltInActionMetrics restoredActionMetrics(String actionName) {
-        return actionMetrics(actionName);
-    }
-
     private BuiltInActionMetrics createActionMetrics(String actionName) {
         return new BuiltInActionMetrics(
                 parentMetricGroup.getSubGroup("action", actionName), System::nanoTime);
-    }
-
-    private static boolean isTerminalExecutionRecord(TraceRecord record) {
-        return TraceRecord.Statuses.SUCCESS.equals(record.getStatus())
-                || TraceRecord.Statuses.FAILED.equals(record.getStatus())
-                || TraceRecord.Statuses.REUSED.equals(record.getStatus());
     }
 }

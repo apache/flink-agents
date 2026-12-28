@@ -268,12 +268,15 @@ class TraceLogOptions:
     TARGETS = ConfigOption(
         key="trace-log.targets",
         config_type=list,
-        default=[TraceLogTarget.events(TraceLogLevel.STANDARD)],
+        default=[
+            TraceLogTarget.events(TraceLogLevel.STANDARD),
+            TraceLogTarget.agent_runs(TraceLogLevel.STANDARD),
+        ],
         description=(
             "Select Trace Log entities and their recording levels. Each target "
-            "requires scope and may specify level. Defaults to events at STANDARD "
-            "level. An explicit list replaces the default. An empty list disables "
-            "recording."
+            "requires scope and may specify level. Defaults to events and agent runs at "
+            "STANDARD level. An explicit list replaces the default. An empty list "
+            "disables recording."
         ),
     )
 

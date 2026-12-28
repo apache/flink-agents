@@ -1134,8 +1134,7 @@ class GeminiChatModelConnectionTest {
                         .endsWith("/models/" + CAPABLE_MODEL + ":generateContent");
                 assertThat(generationConfig.get().has("responseJsonSchema")).isTrue();
                 assertThat(generationConfig.get().has("temperature")).isFalse();
-                assertThat(generationConfig.get().get("maxOutputTokens").intValue())
-                        .isEqualTo(1024);
+                assertThat(generationConfig.get().has("maxOutputTokens")).isFalse();
             } finally {
                 connection.close();
             }

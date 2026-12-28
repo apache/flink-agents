@@ -49,6 +49,9 @@ final class TraceRecordJsonSerializer extends JsonSerializer<TraceRecord> {
         }
         writeStringIfPresent(gen, "status", record.getStatus());
         writeStringIfPresent(gen, "problemCategory", record.getProblemCategory());
+        if (record.getDurationMs() != null) {
+            gen.writeNumberField("durationMs", record.getDurationMs());
+        }
         gen.writeObjectField("attributes", record.getAttributes());
         gen.writeEndObject();
     }

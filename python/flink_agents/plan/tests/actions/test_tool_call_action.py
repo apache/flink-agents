@@ -58,7 +58,6 @@ from flink_agents.plan.exceptions import UncapturableException
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.plan.tools.hooked_tool import HookedTool
-from flink_agents.runtime.durable_execution import durable_identity_for_call
 
 
 def _by_id(event: ToolResponseEvent) -> dict[str, ToolResponse]:
@@ -67,29 +66,6 @@ def _by_id(event: ToolResponseEvent) -> dict[str, ToolResponse]:
 
 def query_order(order_id: str, tenant_id: str) -> str:
     return f"{tenant_id}:{order_id}"
-
-
-def _query_order_tool(
-    injected_args: dict[str, InjectedArg] | None = None,
-) -> FunctionTool:
-    return FunctionTool(
-        func=PythonFunction.from_callable(query_order),
-        injected_args=injected_args
-        or {"tenant_id": InjectedArg.from_config("tenant_id")},
-    )
-
-
-def _expected_durable_function_id(
-    order_id: str,
-    tenant_id: str = "tenant-1",
-) -> str:
-    tool = _query_order_tool()
-    function_id = durable_identity_for_call(
-        tool.call,
-        (),
-        {"order_id": order_id, "tenant_id": tenant_id},
-    )
-    return function_id
 
 
 def _request(model, tool_calls) -> ToolRequestEvent:
@@ -169,12 +145,12 @@ class _Context:
         )
 
     def durable_execute(self, func: Any, *args: Any, **kwargs: Any) -> Any:
-        self.durable_execute_calls.append((func, args, kwargs))
+        self.durable_execute_calls.append((func, args, kwargs.copy()))
         kwargs.pop("durable_id", None)
         return func(*args, **kwargs)
 
     def durable_execute_async(self, func: Any, *args: Any, **kwargs: Any) -> Any:
-        self.durable_execute_async_calls.append((func, args, kwargs))
+        self.durable_execute_async_calls.append((func, args, kwargs.copy()))
         kwargs.pop("durable_id", None)
 
         async def execute() -> Any:
@@ -294,8 +270,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     assert response.attachments == {}
     assert _by_id(response)["call-1"].is_success() is True
     _func, _args, executed = ctx.durable_execute_calls[0]
-    assert "user_context" not in executed
-    assert executed["order_id"] == "order-1"
+    assert executed == {"durable_id": "tool-call:call-1"}
 
     missing = ToolRequestEvent(
         model="model",
@@ -556,12 +531,9 @@ def test_tool_call_action_uses_parallel_batch_for_multiple_tools() -> None:
         "call-2": True,
     }
     assert len(ctx.gather_calls) == 1
-    assert [
-        durable_identity_for_call(func, args, kwargs)
-        for func, args, kwargs in ctx.gather_calls[0]
-    ] == [
-        _expected_durable_function_id("order-call-1"),
-        _expected_durable_function_id("order-call-2"),
+    assert [kwargs for _, _, kwargs in ctx.gather_calls[0]] == [
+        {"durable_id": "tool-call:call-1"},
+        {"durable_id": "tool-call:call-2"},
     ]
     assert len(ctx.durable_execute_async_calls) == 2
 
@@ -772,7 +744,7 @@ def test_durable_failure_is_reported_as_tool_failure(mode: str) -> None:
             result = call.func(*call.args, **(call.kwargs or {}))
             outcomes.append(
                 Outcome.failure(failure)
-                if call.kwargs["query"] == "call-2"
+                if call.kwargs["durable_id"] == "tool-call:call-2"
                 else Outcome.success(result)
             )
         return outcomes
@@ -1688,7 +1660,7 @@ def test_identical_tool_invocations_have_distinct_trace_ids(asynchronous: bool) 
 
     def execute(func: Any, *, durable_id: str, **kwargs: Any) -> Any:
         durable_ids.append(durable_id)
-        assert kwargs == {"query": "flink"}
+        assert kwargs == {}
         return func(**kwargs)
 
     async def execute_async(func: Any, *, durable_id: str, **kwargs: Any) -> Any:
@@ -1711,6 +1683,7 @@ def test_identical_tool_invocations_have_distinct_trace_ids(asynchronous: bool) 
         report.args[0] for report in ctx.report_execution_succeeded_at.call_args_list
     ] == identities
     assert durable_ids == ["tool-call:call-1", "tool-call:call-1"]
+    assert [c.kwargs for c in tool.call.call_args_list] == [{"query": "flink"}] * 2
 
 
 @pytest.mark.parametrize("mode", ["soft", "hard"])
@@ -1980,10 +1953,14 @@ def test_a_post_hook_that_empties_the_blocks_of_a_failure_fails_only_that_call()
     hooked = HookedTool(
         FunctionTool(func=PythonFunction.from_callable(boom)), (), (clear,)
     )
+    query_order_tool = FunctionTool(
+        func=PythonFunction.from_callable(query_order),
+        injected_args={"tenant_id": InjectedArg.from_config("tenant_id")},
+    )
     ctx.get_resource = lambda name, type: (
         SimpleNamespace(get_tool_names=lambda: {"boom", "query_order"})
         if type == ResourceType.CHAT_MODEL
-        else (hooked if name == "boom" else _query_order_tool())
+        else (hooked if name == "boom" else query_order_tool)
     )
 
     asyncio.run(

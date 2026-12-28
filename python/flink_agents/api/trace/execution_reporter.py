@@ -36,6 +36,7 @@ _EMPTY_METADATA: Mapping[str, Any] = {}
 class ExecutionEntityTypes:
     """Shared entity type names for observing Actions and calls within Actions."""
 
+    AGENT_RUN = "agent_run"
     ACTION = "action"
     LLM = "llm"
     PARSER = "parser"
