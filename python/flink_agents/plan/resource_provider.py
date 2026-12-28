@@ -76,30 +76,18 @@ class ResourceProvider(BaseModel, ABC):
 
 
 class SerializableResourceProvider(ResourceProvider, ABC):
-    """Resource Provider that carries Resource object or serialized object.
-
-    Attributes:
-    ----------
-    module : str
-        The module name of the resource.
-    clazz : str
-        The class name of the resource.
-    resource : Optional[SerializableResource]
-        The original or deserialized instance, excluded from the serialized plan.
-    """
+    """Restore a fresh resource from the plan on each cache miss."""
 
     module: str
     clazz: str
-    resource: SerializableResource | None = Field(exclude=True, default=None)
 
     def provide(
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
-        """Reuse the resource instance and bind it to the current context."""
-        if self.resource is None:
-            self.resource = self._deserialize_resource()
-        self.resource.resource_context = resource_context
-        return self.resource
+        """Bind the runtime context before the cache opens the resource."""
+        resource = self._deserialize_resource()
+        resource.resource_context = resource_context
+        return resource
 
     @abstractmethod
     def _deserialize_resource(self) -> SerializableResource:
@@ -193,13 +181,7 @@ def _instantiate(
 
 
 class PythonSerializableResourceProvider(SerializableResourceProvider):
-    """Resource Provider that carries Resource object or serialized object.
-
-    Attributes:
-    ----------
-    serialized : Dict[str, Any]
-        serialized resource object
-    """
+    """Restore a Python resource from its serialized plan data."""
 
     serialized: Dict[str, Any]
 
@@ -214,7 +196,6 @@ class PythonSerializableResourceProvider(SerializableResourceProvider):
             serialized=resource.model_dump(),
             module=resource.__module__,
             clazz=resource.__class__.__name__,
-            resource=resource,
         )
 
     def _deserialize_resource(self) -> SerializableResource:

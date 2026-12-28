@@ -18,6 +18,7 @@
  */
 package org.apache.flink.agents.resource.test;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.ToolParam;
@@ -235,18 +236,29 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    private static Tool counterTool(AtomicInteger calls) {
-        return new Tool(new ToolMetadata("counter", "Count calls", "{}")) {
-            @Override
-            public ToolType getToolType() {
-                return ToolType.FUNCTION;
-            }
+    /** A declared tool owns its counter. Discovered tools share the server's counter. */
+    public static class CounterTool extends Tool {
+        private final AtomicInteger calls;
 
-            @Override
-            public ToolResponse call(ToolParameters parameters) {
-                return ToolResponse.text(Integer.toString(calls.incrementAndGet()));
-            }
-        };
+        public CounterTool() {
+            this(new AtomicInteger());
+        }
+
+        CounterTool(AtomicInteger calls) {
+            super(new ToolMetadata("counter", "Count calls", "{}"));
+            this.calls = calls;
+        }
+
+        @Override
+        @JsonIgnore
+        public ToolType getToolType() {
+            return ToolType.FUNCTION;
+        }
+
+        @Override
+        public ToolResponse call(ToolParameters parameters) {
+            return ToolResponse.text(Integer.toString(calls.incrementAndGet()));
+        }
     }
 
     /** Each discovery returns a fresh tool backed by the server's counter. */
@@ -263,7 +275,7 @@ public class ToolResponseBridgeTest {
         }
 
         public List<Tool> listTools() {
-            return List.of(counterTool(calls));
+            return List.of(new CounterTool(calls));
         }
 
         public boolean supportsPrompts() {
@@ -285,7 +297,7 @@ public class ToolResponseBridgeTest {
                                         "ToolConnection",
                                         Map.of()));
         if (declared) {
-            agent.addResource("counter", ResourceType.TOOL, counterTool(new AtomicInteger()));
+            agent.addResource("counter", ResourceType.TOOL, new CounterTool());
         } else {
             agent.addResource(
                     "counters",

@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.runtime;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
@@ -27,6 +28,7 @@ import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -88,7 +90,7 @@ public class ResourceCacheTest {
     public static class TestTool extends SerializableResource {
         private final String name;
 
-        public TestTool(String name) {
+        public TestTool(@JsonProperty("name") String name) {
             this.name = name;
         }
 
@@ -507,6 +509,41 @@ public class ResourceCacheTest {
 
         verify(resource).close();
         assertThat(cachedResources(cache)).isEmpty();
+    }
+
+    /** A registered tool whose dependency may fail during startup. */
+    public static class DependentTool extends TestTool {
+        private boolean closed;
+
+        public DependentTool(@JsonProperty("name") String name) {
+            super(name);
+        }
+
+        @Override
+        public void open() throws Exception {
+            getResourceContext().getResource("prompt", ResourceType.PROMPT);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    @Test
+    void retriesFailedToolStartupWithAFreshInstance() throws Exception {
+        Agent agent = new Agent().addResource("tool", ResourceType.TOOL, new DependentTool("tool"));
+        DependentTool tool;
+        try (ResourceCache cache = new ResourceCache(new AgentPlan(agent).getResourceProviders())) {
+            assertThatThrownBy(() -> cache.getResource("tool", ResourceType.TOOL))
+                    .hasMessageContaining("Resource not found: prompt");
+
+            cache.put("prompt", ResourceType.PROMPT, Prompt.fromText("ready"));
+            tool = (DependentTool) cache.getResource("tool", ResourceType.TOOL);
+            assertThat(tool.closed).isFalse();
+            assertThat(cache.getResource("tool", ResourceType.TOOL)).isSameAs(tool);
+        }
+        assertThat(tool.closed).isTrue();
     }
 
     @Test

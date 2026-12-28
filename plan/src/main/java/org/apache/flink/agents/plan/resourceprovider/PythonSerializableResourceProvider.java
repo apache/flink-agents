@@ -20,8 +20,6 @@ package org.apache.flink.agents.plan.resourceprovider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.prompt.Prompt;
-import org.apache.flink.agents.api.resource.Resource;
-import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.Skills;
@@ -32,12 +30,7 @@ import org.apache.flink.agents.plan.tools.FunctionTool;
 import java.util.Map;
 import java.util.Objects;
 
-/**
- * Resource Provider that carries Resource object or serialized object.
- *
- * <p>This provider can either carry a resource object directly or the serialized form of the
- * resource for later deserialization.
- */
+/** Restores the Java representation of a serialized Python resource. */
 public class PythonSerializableResourceProvider extends SerializableResourceProvider {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PYTHON_LOCAL_PROMPT_CLASS =
@@ -47,7 +40,6 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
     private static final String PYTHON_SKILLS_CLASS = "flink_agents.api.skills.Skills";
 
     private final Map<String, Object> serialized;
-    private SerializableResource resource;
 
     public PythonSerializableResourceProvider(
             String name,
@@ -59,48 +51,29 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
         this.serialized = serialized;
     }
 
-    public PythonSerializableResourceProvider(
-            String name,
-            ResourceType type,
-            String module,
-            String clazz,
-            Map<String, Object> serialized,
-            SerializableResource resource) {
-        this(name, type, module, clazz, serialized);
-        this.resource = resource;
-    }
-
     public Map<String, Object> getSerialized() {
         return serialized;
     }
 
-    public SerializableResource getResource() {
-        return resource;
-    }
-
     @Override
-    public Resource provide(ResourceContext resourceContext) throws Exception {
-        if (resource == null) {
-            String pythonClass = getModule() + "." + getClazz();
-            if (getType() == ResourceType.PROMPT && PYTHON_LOCAL_PROMPT_CLASS.equals(pythonClass)) {
-                resource = MAPPER.convertValue(serialized, Prompt.LocalPrompt.class);
-            } else if (getType() == ResourceType.TOOL) {
-                resource =
-                        PYTHON_FUNCTION_TOOL_CLASS.equals(pythonClass)
-                                ? MAPPER.convertValue(serialized, FunctionTool.class)
-                                : new PythonTool(MAPPER.valueToTree(serialized.get("metadata")));
-            } else if (getType() == ResourceType.HOOK) {
-                resource = MAPPER.convertValue(serialized, Hook.class);
-            } else if (getType() == ResourceType.SKILLS
-                    && PYTHON_SKILLS_CLASS.equals(pythonClass)) {
-                resource = MAPPER.convertValue(serialized, Skills.class);
-            } else {
-                throw new UnsupportedOperationException(
-                        "Unsupported Python serializable resource: " + pythonClass);
-            }
+    protected SerializableResource deserializeResource() throws Exception {
+        String pythonClass = getModule() + "." + getClazz();
+        if (getType() == ResourceType.PROMPT && PYTHON_LOCAL_PROMPT_CLASS.equals(pythonClass)) {
+            return MAPPER.convertValue(serialized, Prompt.LocalPrompt.class);
         }
-        resource.setResourceContext(resourceContext);
-        return resource;
+        if (getType() == ResourceType.TOOL) {
+            return PYTHON_FUNCTION_TOOL_CLASS.equals(pythonClass)
+                    ? MAPPER.convertValue(serialized, FunctionTool.class)
+                    : new PythonTool(MAPPER.valueToTree(serialized.get("metadata")));
+        }
+        if (getType() == ResourceType.HOOK) {
+            return MAPPER.convertValue(serialized, Hook.class);
+        }
+        if (getType() == ResourceType.SKILLS && PYTHON_SKILLS_CLASS.equals(pythonClass)) {
+            return MAPPER.convertValue(serialized, Skills.class);
+        }
+        throw new UnsupportedOperationException(
+                "Unsupported Python serializable resource: " + pythonClass);
     }
 
     @Override

@@ -88,10 +88,8 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
 
     provided = provider.provide(context, AgentConfiguration())
 
-    if deserialize:
-        assert provided is not resource
-    else:
-        assert provided is resource
+    assert provided is not resource
+    assert resource.resource_context is None
     assert provided.resource_context is context
     assert "resource_context" not in provided.model_dump()
     provided.open()
@@ -114,7 +112,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     ],
     ids=["python", "java"],
 )
-def test_serializable_provider_reuses_resource_with_current_context(
+def test_serializable_provider_restores_independent_instances(
     provider: SerializableResourceProvider,
 ) -> None:
     config = AgentConfiguration()
@@ -122,11 +120,11 @@ def test_serializable_provider_reuses_resource_with_current_context(
     current_context = Mock(spec=ResourceContext)
     serialized = provider.model_dump_json()
     resource = provider.provide(previous_context, config)
-    assert resource.resource_context is previous_context
 
     provided = provider.provide(current_context, config)
 
-    assert provided is resource
+    assert provided is not resource
+    assert resource.resource_context is previous_context
     assert provided.resource_context is current_context
     assert provider.model_dump_json() == serialized
     assert "resource" not in provider.model_dump()
