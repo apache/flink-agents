@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.vectorstores.elasticsearch;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.ErrorCause;
 import co.elastic.clients.elasticsearch._types.Refresh;
 import co.elastic.clients.elasticsearch._types.mapping.DynamicMapping;
 import co.elastic.clients.elasticsearch._types.mapping.Property;
@@ -32,6 +33,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import co.elastic.clients.elasticsearch.core.get.GetResult;
+import co.elastic.clients.elasticsearch.core.mget.MultiGetError;
 import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest;
@@ -295,7 +297,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
      *
      * <p>When {@code ids} is non-null, documents are retrieved directly by ID and the filter,
      * limit, offset, and {@code filter_query} arguments are not applied. An empty ID list returns
-     * no documents.
+     * no documents, and IDs that do not exist in the index are omitted.
      *
      * <p>Otherwise, {@code filters} provides equality-only matching against document metadata. Each
      * entry is translated to an Elasticsearch {@code term} query on {@code
@@ -406,17 +408,46 @@ public class ElasticsearchVectorStore extends BaseVectorStore
                 (MgetResponse) this.client.mget(mgetRequest, Map.class);
 
         List<Document> documents = new ArrayList<>();
+        StringBuilder errorMsg = null;
         for (MultiGetResponseItem<Map<String, Object>> item : mgetResponse.docs()) {
             if (item.isResult()) {
                 GetResult<Map<String, Object>> getResult = item.result();
+                if (!getResult.found()) {
+                    continue;
+                }
                 Map<String, Object> source = getResult.source();
                 String id = getResult.id();
                 // mget has no relevance score; leave Document.score null.
                 Document document = getDocument(id, source, null);
                 documents.add(document);
+            } else if (item.isFailure()) {
+                if (errorMsg == null) {
+                    errorMsg = new StringBuilder("Some documents failed to get: ");
+                }
+                MultiGetError failure = item.failure();
+                errorMsg.append(
+                        String.format(
+                                "id=%s, error=%s; ",
+                                failure.id(), formatErrorCause(failure.error())));
             }
         }
+        if (errorMsg != null) {
+            throw new RuntimeException(errorMsg.toString());
+        }
         return documents;
+    }
+
+    private static String formatErrorCause(@Nullable ErrorCause error) {
+        if (error == null) {
+            return "unknown";
+        }
+        if (error.reason() != null) {
+            return error.reason();
+        }
+        if (error.type() != null) {
+            return error.type();
+        }
+        return error.toString();
     }
 
     /**
