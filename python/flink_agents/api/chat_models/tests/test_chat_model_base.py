@@ -111,6 +111,20 @@ def test_provider_configuration_parses_only_supplied_overrides():
         config.parse_parameters({"temperature": None})
 
 
+def test_shared_configuration_validates_extras_and_overrides_without_named_options():
+    class Setup(BaseChatModelSetup):
+        _setup_configuration = BaseChatModelSetupConfiguration
+        model: str = "default"
+
+    with pytest.raises(ValueError, match="messages"):
+        Setup(connection="server", additional_kwargs={"messages": []})
+
+    setup = Setup(connection="server", additional_kwargs={"seed": 7})
+    assert setup.model_kwargs == {"seed": 7}
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat([], tools=[], additional_kwargs={})
+
+
 def test_returns_fresh_parameters_for_each_call():
     extras = {"seed": 7}
     setup = _ProviderSetup(connection="server", additional_kwargs=extras)
@@ -959,26 +973,18 @@ def _params_with_tool_choice() -> Dict[str, Any]:
         "tool_choice": "auto",
         "tool_choice_option": "auto",
         "parallel_tool_calls": True,
-        "additional_kwargs": {
-            "tool_choice": "auto",
-            "tool_choice_option": "auto",
-            "parallel_tool_calls": False,
-            "top_p": 0.5,
-        },
+        "top_p": 0.5,
     }
 
 
-_STRIPPED_PARAMS = {"model": "setup-model", "additional_kwargs": {"top_p": 0.5}}
+_STRIPPED_PARAMS = {"model": "setup-model", "top_p": 0.5}
 
 
 @pytest.mark.parametrize("call_kwargs", [{"tools": []}, {}], ids=["given", "prepared"])
 def test_chat_with_schema_and_no_tools_omits_tool_only_params(
     call_kwargs: Dict[str, Any],
 ) -> None:
-    """A schema-carrying request without tools omits the tool-only parameters, top
-    level and nested, and leaves the setup's parameters untouched, whether the
-    empty tool list is given or comes from a setup that binds none.
-    """
+    """Omit tool-only parameters without mutating the setup's parameters."""
     setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
     setup.setup_params = _params_with_tool_choice()
 

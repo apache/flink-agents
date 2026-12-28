@@ -89,8 +89,7 @@ _EVENT_ALIAS_DEFINITIONS: dict[str, _Alias] = {
     ),
 }
 
-# TODO: Remove plain string support once all resource aliases use _Alias.
-_CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]] = {
+_CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, _Alias]]] = {
     ResourceType.CHAT_MODEL_CONNECTION: {
         "python": {
             "ollama": _Alias(
@@ -375,11 +374,8 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
 }
 
 
-def _targets(entries: Mapping[str, str | _Alias]) -> dict[str, str]:
-    return {
-        name: entry.target if isinstance(entry, _Alias) else entry
-        for name, entry in entries.items()
-    }
+def _targets(entries: Mapping[str, _Alias]) -> dict[str, str]:
+    return {name: entry.target for name, entry in entries.items()}
 
 
 def _alias_targets() -> dict[ResourceType, dict[str, dict[str, str]]]:
@@ -399,15 +395,12 @@ CLAZZ_ALIASES: Annotated[Dict[ResourceType, Dict[str, Dict[str, str]]], Internal
 )
 
 
-def _alias_metadata(
-    entries: Mapping[str, str | _Alias], path: str
-) -> dict[str, object]:
+def _alias_metadata(entries: Mapping[str, _Alias], path: str) -> dict[str, object]:
     return {
         name: _lifecycle_metadata(
             entry.stability, entry.deprecated, entry.replacement, path=f"{path}.{name}"
         )
         for name, entry in entries.items()
-        if isinstance(entry, _Alias)
     }
 
 
@@ -416,14 +409,15 @@ def _event_alias_metadata() -> dict[str, object]:
 
 
 def _clazz_alias_metadata() -> dict[str, dict[str, dict[str, object]]]:
-    """Include only mappings with an explicit lifecycle declaration."""
-    result: dict[str, dict[str, dict[str, object]]] = {}
-    for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items():
-        for language, entries in languages.items():
-            path = f"x-clazz-aliases.{resource_type.value}.{language}"
-            if metadata := _alias_metadata(entries, path):
-                result.setdefault(resource_type.value, {})[language] = metadata
-    return result
+    return {
+        resource_type.value: {
+            language: _alias_metadata(
+                entries, f"x-clazz-aliases.{resource_type.value}.{language}"
+            )
+            for language, entries in languages.items()
+        }
+        for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items()
+    }
 
 
 @internal

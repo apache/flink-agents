@@ -418,13 +418,7 @@ def _check_reserved_parameters(parameters: Mapping[str, Any]) -> None:
 
 
 def _without_tool_only_params(kwargs: Mapping[str, Any]) -> Dict[str, Any]:
-    stripped = {k: v for k, v in kwargs.items() if k not in _TOOL_ONLY_PARAMS}
-    # TODO: Drop nested filtering once all setups pass flat parameters.
-    key = BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_key()
-    nested = stripped.get(key)
-    if isinstance(nested, Mapping):
-        stripped[key] = {k: v for k, v in nested.items() if k not in _TOOL_ONLY_PARAMS}
-    return stripped
+    return {k: v for k, v in kwargs.items() if k not in _TOOL_ONLY_PARAMS}
 
 
 def _describe_output_schema(output_schema: OutputSchema) -> str:
@@ -504,16 +498,14 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         description="Additional model parameters supplied at setup initialization.",
     )
 
-    # TODO: Once all providers declare request options, remove the empty-tuple default
-    # and the opt-in checks in _apply_additional_kwargs, model_kwargs and chat.
     OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
-    """Keys of the model options that can be overridden for each call."""
+    """Overridable model options. The shared configuration has no provider options."""
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         merged = dict(arguments)
         extras_key = cls.ADDITIONAL_KWARGS.get_key()
-        if cls.OPTIONS and extras_key in merged:
+        if extras_key in merged:
             raw = merged[extras_key]
             if not isinstance(raw, Mapping) or any(not isinstance(k, str) for k in raw):
                 msg = f"{extras_key}: expected a mapping with string keys"
@@ -691,9 +683,9 @@ class BaseChatModelSetup(Resource):
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return a fresh map of effective setup parameters for the connection."""
+        """Return a fresh, flat map of effective setup parameters for the connection."""
         config = self._setup_configuration
-        if config is None or not config.OPTIONS:
+        if config is None:
             raise NotImplementedError
         parameters = self.additional_kwargs.copy()
         for key in config.OPTIONS:
@@ -839,8 +831,7 @@ class BaseChatModelSetup(Resource):
         the bound tools.
 
         When the resolved tool list is empty, the connection parameters omit
-        ``tool_choice``, ``tool_choice_option`` and ``parallel_tool_calls``, both at the
-        top level and inside a nested ``additional_kwargs`` dict.
+        ``tool_choice``, ``tool_choice_option`` and ``parallel_tool_calls``.
 
         Args:
             messages: The caller's messages.
@@ -850,10 +841,9 @@ class BaseChatModelSetup(Resource):
                 from the setup.
             output_schema: The schema the provider applies natively, or ``None``
                 for an unconstrained request.
-            **kwargs: Model parameters for this call, merged over ``model_kwargs``.
-                Providers declaring request options validate only supplied overrides.
-                For these providers, ``additional_kwargs`` is accepted only at setup
-                initialization and explicit ``None`` overrides a nullable option.
+            **kwargs: Flat overrides for this call, validated before merging with
+                ``model_kwargs``. An explicit ``None`` overrides a nullable option.
+                Supply ``additional_kwargs`` only at setup initialization.
 
         Returns:
             The connection's result for this request.
@@ -874,7 +864,7 @@ class BaseChatModelSetup(Resource):
             messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
         config = self._setup_configuration
-        if kwargs and config is not None and config.OPTIONS:
+        if kwargs and config is not None:
             kwargs = config.parse_parameters(kwargs)
         merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)

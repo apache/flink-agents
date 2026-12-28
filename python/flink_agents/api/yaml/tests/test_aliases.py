@@ -64,7 +64,6 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
                     Deprecated(since="1.2.0"),
                     replacement="new_sample",
                 ),
-                "legacy": "sample.Legacy",
             },
             "java": {"sample": _Alias("org.Setup", Experimental(since="1.1.0"))},
         },
@@ -72,16 +71,13 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
             "python": {
                 "sample": _Alias("sample.Connection", Experimental(in_progress=True))
             },
-            "java": {"legacy": "org.Legacy"},
         },
-        ResourceType.VECTOR_STORE: {"python": {"legacy": "sample.Store"}},
     }
     monkeypatch.setattr(aliases, "_CLAZZ_ALIAS_DEFINITIONS", definitions)
     monkeypatch.setattr(aliases, "CLAZZ_ALIASES", aliases._alias_targets())
     assert resolve_clazz("sample", chat) == "sample.Setup"
     assert resolve_clazz("sample", chat, "java") == "org.Setup"
     assert resolve_clazz("sample", connection) == "sample.Connection"
-    assert resolve_clazz("legacy", chat) == "sample.Legacy"
 
     assert json.loads(export())["x-clazz-aliases"] == {
         "chat_model": {

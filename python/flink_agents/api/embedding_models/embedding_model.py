@@ -177,9 +177,6 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
     OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
     """Non-reserved resource option keys exposed on the setup, including the model."""
 
-    # TODO: Remove once OpenAI, Ollama and DashScope use the shared request options.
-    _handles_additional_kwargs: ClassVar[bool] = False
-
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         merged = dict(arguments)
@@ -231,10 +228,7 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         if self.OPTIONS:
             _check_request_keys(self.OPTIONS)
             arguments = self._apply_additional_kwargs(arguments)
-        elif (
-            not self._handles_additional_kwargs
-            and self.ADDITIONAL_KWARGS.get_key() in arguments
-        ):
+        elif self.ADDITIONAL_KWARGS.get_key() in arguments:
             msg = "additional_kwargs is not supported by this embedding setup."
             raise ValueError(msg)
         super().__init__(arguments)
@@ -310,7 +304,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def model_kwargs(self) -> Dict[str, Any]:
         """Return a fresh flat map of request options and provider extras."""
         config = self._setup_configuration
-        if config is None or not config.OPTIONS:
+        if config is None:
             raise NotImplementedError
         parameters = self.additional_kwargs.copy()
         for key in config.OPTIONS:
@@ -322,7 +316,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one request before provider-specific combination checks."""
         config = self._setup_configuration
-        if overrides and config is not None and config.OPTIONS:
+        if overrides and config is not None:
             overrides = config.parse_parameters(overrides)
         return {**self.model_kwargs, **overrides}
 
@@ -349,9 +343,9 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
         Args:
             content: A string or data content block, or a batch of independent inputs.
-            **kwargs: Flat overrides for this call only. Setups declaring request
-                options accept ``additional_kwargs`` only at initialization.
-                Explicit ``None`` clears a nullable option.
+            **kwargs: Flat overrides for this call only. Explicit ``None`` clears a
+                nullable option. Setups that support ``additional_kwargs`` accept it
+                only at initialization.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors
