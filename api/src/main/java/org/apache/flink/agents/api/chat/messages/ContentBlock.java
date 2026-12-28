@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api.chat.messages;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -25,6 +26,8 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -32,8 +35,8 @@ import java.util.Map;
  *
  * <p>Blocks preserve the order of text, media, reasoning, tool calls, and tool results within a
  * message. {@link DataContentBlock} groups the text and media types that may also appear inside a
- * {@link ToolResultBlock}. Block fields are read-only, while metadata and tool inputs use ordinary
- * maps.
+ * {@link ToolResultBlock}. Block fields, metadata included, are read-only, because a block can be
+ * shared by several messages and requests; only a tool call's input is an ordinary map.
  *
  * <p>The serialized form carries a {@code type} discriminator shared with the Python API: {@code
  * text}, {@code image}, {@code audio}, {@code video}, {@code document}, {@code reasoning}, {@code
@@ -57,12 +60,34 @@ import java.util.Map;
 @Stable(since = ApiVersions.V1_0_0)
 public abstract class ContentBlock {
 
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
+    private final Map<String, Object> metadata;
+
     // Package-private: block types are the closed set registered in @JsonSubTypes.
-    ContentBlock() {}
+    ContentBlock(Map<String, Object> metadata) {
+        if (metadata == null) {
+            // As in Python: omit metadata, or pass a map.
+            throw new IllegalArgumentException(
+                    "A block's metadata must be a map; omit it instead of passing null.");
+        }
+        this.metadata = new LinkedHashMap<>(metadata);
+    }
 
     /** The wire discriminator of this block: {@code text}, {@code image}, {@code audio}, ... */
     @JsonProperty("type")
     public abstract String getType();
+
+    /**
+     * Provider- or application-specific data that belongs to this block, such as a signature that a
+     * provider needs back with the block. The map is read-only and empty if there is none; to
+     * change it, create a new block. Serialized blocks leave it out when it is empty.
+     */
+    @JsonProperty("metadata")
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String, Object> getMetadata() {
+        return Collections.unmodifiableMap(metadata);
+    }
 
     /**
      * The log-safe projection of this block, as a plain map in the wire's snake_case shape. Each

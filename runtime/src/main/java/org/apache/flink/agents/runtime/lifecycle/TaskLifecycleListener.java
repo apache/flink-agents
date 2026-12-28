@@ -43,9 +43,9 @@ import org.apache.flink.agents.runtime.operator.ActionTask;
  *       the bindings and proceeds directly to completion, reuse, or failure.
  *   <li>{@code onActionFailed} reports that processing a task failed. It is not a phase exit and
  *       does not imply an open phase.
- *   <li>{@code onActionStarted} fires at most once per action execution, before the first real
- *       invocation. The gate is checkpointed with the task. A failover replay re-emits {@code
- *       onRecordStart} for the resumed round and preserves each restored task's started flag.
+ *   <li>{@code onActionStarted} fires once per execution attempt before the first invocation.
+ *       Re-preparing a suspended task preserves its attempt. Replaying an Action after a failover
+ *       starts a new attempt unless its completed result is reused.
  * </ul>
  *
  * <p>Exception contract: the framework allows a listener to inspect state and throw when necessary;
@@ -72,8 +72,8 @@ public interface TaskLifecycleListener {
     default void onActionPrepared(ActionTask task) {}
 
     /**
-     * An action execution is about to run for the first time. Fires at most once per action
-     * execution, after attaching the durable context when a durable store is configured.
+     * Fires before the first invocation of each execution attempt, after attaching the durable
+     * context when a durable store is configured.
      *
      * @param task the action task whose first invocation is imminent.
      */

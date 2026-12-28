@@ -43,10 +43,10 @@ class TaskLifecycleListener:
     reuse, or failure.
 
     ``on_action_failed`` reports a task processing failure. It is not a phase
-    exit and does not imply an open phase. ``on_action_started`` fires at most
-    once per action execution. The gate is checkpointed with the task. A
-    failover replay re-emits ``on_record_start`` for the resumed round and
-    preserves each restored task's started flag.
+    exit and does not imply an open phase. ``on_action_started`` fires once per
+    execution attempt. Resuming a suspended task preserves its attempt.
+    Replaying an Action after a failover starts a new attempt unless its
+    completed result is reused.
 
     Exception contract: the framework allows a listener to inspect state and
     raise when necessary; a listener that only observes should avoid raising.
@@ -67,7 +67,7 @@ class TaskLifecycleListener:
         """
 
     def on_action_started(self, task: Any) -> None:
-        """An action execution is about to run for the first time.
+        """Fires before the first invocation of each execution attempt.
 
         The operator attaches the durable context before this callback when
         a durable store is configured.

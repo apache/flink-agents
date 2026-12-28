@@ -23,6 +23,7 @@ import sysconfig
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from pyflink.common import Configuration, Encoder, Row, WatermarkStrategy
 from pyflink.common.time import Instant
 from pyflink.common.typeinfo import Types
@@ -54,7 +55,10 @@ current_dir = Path(__file__).parent
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 
-def test_structured_row_survives_event_bridge_and_flink_serialization() -> None:
+@pytest.mark.parametrize("typed", [False, True], ids=["pickle", "java"])
+def test_structured_row_survives_event_bridge_and_flink_serialization(
+    typed: bool,
+) -> None:
     """Round-trip typed fields through the Java runtime and a typed DataStream."""
     config = Configuration()
     config.set_string("restart-strategy.type", "disable")
@@ -87,13 +91,13 @@ def test_structured_row_survives_event_bridge_and_flink_serialization() -> None:
         return row
 
     source = env.from_collection(["Get the latest quote"])
-    # Use RowTypeInfo directly. The to_datastream(schema) fallback wraps it in
-    # ExternalTypeInfo, which cannot infer precision for BIG_DEC on Flink 2.3.
+    builder = agents_env.from_datastream(source, key_selector=lambda _: "key").apply(
+        agent
+    )
     output = (
-        agents_env.from_datastream(source, key_selector=lambda _: "key")
-        .apply(agent)
-        .to_datastream()
-        .map(check_bridge_types, output_type=schema)
+        builder.to_datastream(schema)
+        if typed
+        else builder.to_datastream().map(check_bridge_types, output_type=schema)
     )
     # Break chaining so Flink serializes the declared Row before a Python
     # consumer reads it. Collect the consumer's result without another typed cast.

@@ -675,13 +675,14 @@ public class TaskLifecycleListenerNotificationTest {
             }
             operator.waitInFlightEventsFinished();
 
-            List<String> prefix =
-                    new ArrayList<>(List.of("recordStart:" + recordedKey, "prepared:handleInput"));
-            if (queued) {
-                prefix.add("started:handleInput");
-            }
-            // A restored call may complete before its worker needs to wait.
-            assertAsyncLifecycle(prefix, recordedKey, restoreParallel);
+            // Recovery starts a new attempt for both queued and previously started actions.
+            assertAsyncLifecycle(
+                    List.of(
+                            "recordStart:" + recordedKey,
+                            "prepared:handleInput",
+                            "started:handleInput"),
+                    recordedKey,
+                    restoreParallel);
             List<StreamRecord<Object>> output =
                     (List<StreamRecord<Object>>) restored.getRecordOutput();
             List<Long> expectedOutput = new ArrayList<>();

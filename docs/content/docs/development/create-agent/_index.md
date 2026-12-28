@@ -29,3 +29,4 @@ under the License.
 - [Resources]({{< ref "docs/development/create-agent/resources" >}})
 - [Choose APIs and Languages]({{< ref "docs/development/create-agent/choose-apis-and-languages" >}})
 - [YAML API]({{< ref "docs/development/create-agent/yaml" >}})
+- [Human-in-the-Loop]({{< ref "docs/development/create-agent/human-in-the-loop" >}})

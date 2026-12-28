@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
@@ -29,13 +30,22 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** A plain-text, immutable part of a {@link ChatMessage}. */
+/**
+ * A plain-text, immutable part of a {@link ChatMessage}. Its optional read-only metadata holds
+ * provider- or application-specific data that belongs to this block, as for the other block types.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public final class TextBlock extends DataContentBlock {
 
     private final String text;
 
     public TextBlock(String text) {
+        this(text, Map.of());
+    }
+
+    /** Creates a text block with provider- or application-specific metadata. */
+    public TextBlock(String text, Map<String, Object> metadata) {
+        super(metadata);
         if (text == null) {
             throw new IllegalArgumentException("A text block requires non-null text.");
         }
@@ -49,15 +59,19 @@ public final class TextBlock extends DataContentBlock {
      * Jackson passes {@code null} for both.
      */
     @JsonCreator
-    static TextBlock fromJson(@JsonProperty("text") JsonNode text) {
+    static TextBlock fromJson(
+            @JsonProperty("text") JsonNode text,
+            @JsonProperty("metadata")
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
         if (text == null) {
-            return new TextBlock("");
+            return new TextBlock("", metadata);
         }
         if (!text.isTextual()) {
             throw new IllegalArgumentException(
                     "A text block's text must be a string, got " + text.getNodeType() + ".");
         }
-        return new TextBlock(text.textValue());
+        return new TextBlock(text.textValue(), metadata);
     }
 
     public static TextBlock of(String text) {
@@ -79,6 +93,9 @@ public final class TextBlock extends DataContentBlock {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());
         safe.put("text", text);
+        if (!getMetadata().isEmpty()) {
+            safe.put("metadata", getMetadata());
+        }
         return safe;
     }
 
@@ -86,12 +103,13 @@ public final class TextBlock extends DataContentBlock {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof TextBlock)) return false;
-        return Objects.equals(text, ((TextBlock) o).text);
+        TextBlock that = (TextBlock) o;
+        return Objects.equals(text, that.text) && getMetadata().equals(that.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(text);
+        return Objects.hash(text, getMetadata());
     }
 
     @Override

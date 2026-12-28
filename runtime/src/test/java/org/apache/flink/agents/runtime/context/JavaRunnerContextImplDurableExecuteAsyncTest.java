@@ -35,7 +35,6 @@ import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
-import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agents.runtime.actionstate.CallResult;
@@ -1286,46 +1285,24 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
     }
 
     @Test
-    void testGatherFinalizeFailureReturnsOutcomeAndKeepsSlotPending() throws Exception {
-        InspectingContinuationActionExecutor executor = new InspectingContinuationActionExecutor();
-        FailingSerializeOnValueContext context =
-                new FailingSerializeOnValueContext(
-                        metricGroup,
-                        () -> {},
-                        new AgentPlan(new HashMap<>(), new HashMap<>()),
-                        null,
-                        "test-job",
-                        executor,
-                        "two");
-        context.setContinuationContext(new ContinuationContext());
-        ActionStatePersister persister =
-                (key, sequenceNumber, action, event, state) -> {
-                    persistCallCount.incrementAndGet();
-                    lastPersistedState = state;
-                };
-        context.setDurableExecutionContext(
-                new RunnerContextImpl.DurableExecutionContext(
-                        "test-key",
-                        1L,
-                        mock(Action.class),
-                        mock(Event.class),
-                        new ActionState(null),
-                        persister));
-        TestDurableCallable<String> first =
-                new TestDurableCallable<>("batch-1", String.class, () -> "one");
-        TestDurableCallable<String> second =
-                new TestDurableCallable<>("batch-2", String.class, () -> "two");
+    void testGatherResultSerializationFailurePropagatesAndKeepsSlotPending() {
+        ActionState state = new ActionState(null);
+        try (var executor = new InspectingContinuationActionExecutor()) {
+            JavaRunnerContextImpl context = createContext(state, executor);
+            ((Configuration) context.getConfig())
+                    .set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 1);
+            var first = new TestDurableCallable<>("batch-1", Object.class, () -> "one");
+            var second = new TestDurableCallable<>("batch-2", Object.class, Object::new);
 
-        List<Outcome<String>> outcomes = gather(context, List.of(first, second));
-
-        assertEquals("one", outcomes.get(0).getValue());
-        assertTrue(outcomes.get(1).isFailure());
-        assertTrue(outcomes.get(1).getError().getMessage().contains("serialize failed"));
-        List<CallResult> persisted =
-                context.getDurableExecutionContext().getActionState().getCallResults();
-        assertTrue(persisted.get(0).isSuccess());
-        assertTrue(persisted.get(1).isPending());
-        assertEquals(2, context.getDurableExecutionContext().getCurrentCallIndex());
+            UncapturableException fault =
+                    assertThrows(
+                            UncapturableException.class,
+                            () -> gather(context, List.of(first, second)));
+            assertInstanceOf(JsonProcessingException.class, fault.getCause());
+            assertTrue(state.getCallResult(0).isSuccess());
+            assertTrue(state.getCallResult(1).isPending());
+            assertEquals(2, context.getCurrentCallIndex());
+        }
     }
 
     @Test
@@ -1959,38 +1936,6 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
         public void close() {
             batchExecutor.shutdownNow();
             super.close();
-        }
-    }
-
-    private static final class FailingSerializeOnValueContext extends JavaRunnerContextImpl {
-        private final String failOnResult;
-
-        private FailingSerializeOnValueContext(
-                FlinkAgentsMetricGroupImpl agentMetricGroup,
-                Runnable mailboxThreadChecker,
-                AgentPlan agentPlan,
-                ResourceCache resourceCache,
-                String jobIdentifier,
-                ContinuationActionExecutor continuationExecutor,
-                String failOnResult) {
-            super(
-                    agentMetricGroup,
-                    mailboxThreadChecker,
-                    agentPlan,
-                    resourceCache,
-                    jobIdentifier,
-                    continuationExecutor,
-                    TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()),
-                    false);
-            this.failOnResult = failOnResult;
-        }
-
-        @Override
-        protected byte[] serializeDurableResult(Object result) throws JsonProcessingException {
-            if (failOnResult != null && failOnResult.equals(result)) {
-                throw new JsonProcessingException("serialize failed") {};
-            }
-            return super.serializeDurableResult(result);
         }
     }
 }

@@ -19,11 +19,7 @@ import os
 from typing import Any, Callable, Dict
 
 import cloudpickle
-from pyflink.common.typeinfo import (
-    ExternalTypeInfo,
-    PickledBytesTypeInfo,
-    RowTypeInfo,
-)
+from pyflink.common.typeinfo import PickledBytesTypeInfo, RowTypeInfo
 from pyflink.datastream import (
     DataStream,
     KeyedStream,
@@ -53,6 +49,7 @@ from flink_agents.runtime.output_type_utils import (
     row_type_info_to_schema,
     schema_to_row_type_info,
     to_row,
+    validate_python_fallback_type,
 )
 
 _AGENT_PLAN_JSON_VALIDATOR_CLASS = "org.apache.flink.agents.plan.AgentPlanJsonValidator"
@@ -222,13 +219,16 @@ class RemoteAgentBuilder(AgentBuilder):
         return self.__output_stream
 
     def _row_stream(self, row_type_info: RowTypeInfo) -> DataStream:
-        """Emit physical rows converted directly from the Java Event payload."""
+        """Emit rows with the declared DataStream type on both conversion paths."""
         if is_java_convertible_type(row_type_info):
             return self._agent_output_stream(row_type_info)
+        validate_python_fallback_type(row_type_info)
         shape = row_shape(row_type_info)
+        # Let from_data_stream apply the Table schema. Wrapping BIG_DEC in
+        # ExternalTypeInfo here would require precision and scale too early.
         return self._raw_output_stream().map(
             lambda b: to_row(cloudpickle.loads(b), shape),
-            output_type=ExternalTypeInfo(row_type_info),
+            output_type=row_type_info,
         )
 
     def to_datastream(self, output_type: Any = None) -> DataStream:
@@ -238,7 +238,9 @@ class RemoteAgentBuilder(AgentBuilder):
         without a downstream decoding map. A builder has one output wire type;
         later calls must use the same type. Undeclared outputs and Python class
         declarations retain the pickle decoding path, as do types unsupported by
-        the Java payload conversion.
+        the Java payload conversion. Mixed types that require a Python map
+        and contain BIG_INT or CHAR are rejected because PyFlink can corrupt
+        these fields during serialization.
 
         Parameters
         ----------
@@ -269,6 +271,7 @@ class RemoteAgentBuilder(AgentBuilder):
         # Scalar / other explicit TypeInformation: elements already match the type.
         if is_java_convertible_type(output_type):
             return self._agent_output_stream(output_type)
+        validate_python_fallback_type(output_type)
         return self._raw_output_stream().map(
             lambda b: cloudpickle.loads(b), output_type=output_type
         )

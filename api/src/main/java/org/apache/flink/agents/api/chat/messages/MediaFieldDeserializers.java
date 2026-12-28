@@ -25,6 +25,8 @@ import com.fasterxml.jackson.databind.JsonDeserializer;
 import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** Field-local wire validation; does not change unrelated ObjectMapper coercion rules. */
 @Internal
@@ -40,6 +42,30 @@ final class MediaFieldDeserializers {
                 return context.reportInputMismatch(String.class, "Expected a JSON string.");
             }
             return parser.getText();
+        }
+    }
+
+    /**
+     * A block's metadata, used by every block type: a JSON object, or an empty map when the field
+     * is absent. An explicit null reaches the block's constructor, which rejects it, as Python
+     * does.
+     */
+    public static final class BlockMetadata extends JsonDeserializer<Map<String, Object>> {
+        @Override
+        public Map<String, Object> deserialize(JsonParser parser, DeserializationContext context)
+                throws IOException {
+            if (!parser.hasToken(JsonToken.START_OBJECT)) {
+                return context.reportInputMismatch(Map.class, "metadata must be a JSON object.");
+            }
+            return context.readValue(
+                    parser,
+                    context.getTypeFactory()
+                            .constructMapType(LinkedHashMap.class, String.class, Object.class));
+        }
+
+        @Override
+        public Map<String, Object> getAbsentValue(DeserializationContext context) {
+            return Map.of();
         }
     }
 

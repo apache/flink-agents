@@ -19,13 +19,19 @@ package org.apache.flink.agents.plan.routing;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.chat.messages.AudioBlock;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.DocumentBlock;
+import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agents.api.chat.messages.MediaBlock;
+import org.apache.flink.agents.api.chat.messages.MediaSource;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
+import org.apache.flink.agents.api.chat.messages.VideoBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.routing.RoutingContext;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
@@ -196,17 +202,18 @@ final class RoutingInput {
     /**
      * Projects one message into strategy input (judge prompt or decision-model text). Tool
      * interactions are conversation data, not executable calls to the strategy's model. Reasoning
-     * and provider continuation metadata are not forwarded.
+     * and provider continuation metadata, including the metadata of text and media blocks, are not
+     * forwarded.
      */
     static List<DataContentBlock> content(ChatMessage message) {
         List<DataContentBlock> content = new ArrayList<>();
         for (ContentBlock block : message.getBlocks()) {
             if (block instanceof TextBlock) {
                 if (!((TextBlock) block).getText().isEmpty()) {
-                    content.add((TextBlock) block);
+                    content.add(withoutMetadata((TextBlock) block));
                 }
             } else if (block instanceof DataContentBlock) {
-                content.add((DataContentBlock) block);
+                content.add(withoutMetadata((DataContentBlock) block));
             } else if (block instanceof ToolCallBlock) {
                 ToolCallBlock call = (ToolCallBlock) block;
                 content.add(
@@ -228,10 +235,37 @@ final class RoutingInput {
                                                         "call_id", result.getCallId(),
                                                         "is_error", result.isError()))
                                         + ":\n"));
-                content.addAll(result.getBlocks());
+                result.getBlocks().forEach(data -> content.add(withoutMetadata(data)));
             }
         }
         return content;
+    }
+
+    /** The block without its metadata, which belongs to the provider that produced the block. */
+    private static DataContentBlock withoutMetadata(DataContentBlock block) {
+        if (block.getMetadata().isEmpty()) {
+            return block;
+        }
+        if (block instanceof TextBlock) {
+            return new TextBlock(((TextBlock) block).getText());
+        }
+        MediaBlock media = (MediaBlock) block;
+        String type = media.getMediaType();
+        MediaSource source = media.getSource();
+        if (media instanceof ImageBlock) {
+            return new ImageBlock(
+                    type, source, media.getName(), media.getSizeBytes(), media.getSha256());
+        }
+        if (media instanceof AudioBlock) {
+            return new AudioBlock(
+                    type, source, media.getName(), media.getSizeBytes(), media.getSha256());
+        }
+        if (media instanceof VideoBlock) {
+            return new VideoBlock(
+                    type, source, media.getName(), media.getSizeBytes(), media.getSha256());
+        }
+        return new DocumentBlock(
+                type, source, media.getName(), media.getSizeBytes(), media.getSha256());
     }
 
     private static String toolDescription(Map<String, Object> fields) {

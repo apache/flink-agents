@@ -57,6 +57,7 @@ import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClientBuilder;
 import software.amazon.awssdk.services.s3vectors.model.DeleteVectorsRequest;
+import software.amazon.awssdk.services.s3vectors.model.GetOutputVector;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsRequest;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsResponse;
 import software.amazon.awssdk.services.s3vectors.model.PutInputVector;
@@ -346,6 +347,77 @@ public class S3VectorsVectorStoreTest {
             assertThat(puts.getAllValues().get(2).vectors())
                     .extracting(PutInputVector::key)
                     .containsExactly("id-1000");
+        }
+    }
+
+    @Test
+    void getByIdsCombinesResultsAcrossBatches() throws Exception {
+        try (var sdk = mockSdk()) {
+            var store = store(required(Map.of()));
+            List<String> ids =
+                    IntStream.range(0, 101).mapToObj(i -> "id-" + i).collect(Collectors.toList());
+            when(client.getVectors(any(GetVectorsRequest.class)))
+                    .thenReturn(
+                            GetVectorsResponse.builder()
+                                    .vectors(GetOutputVector.builder().key("id-42").build())
+                                    .build(),
+                            GetVectorsResponse.builder()
+                                    .vectors(GetOutputVector.builder().key("id-100").build())
+                                    .build());
+
+            assertThat(store.getByIds(ids, "other"))
+                    .extracting(Document::getId)
+                    .containsExactly("id-42", "id-100");
+            var gets = ArgumentCaptor.forClass(GetVectorsRequest.class);
+            verify(client, times(2)).getVectors(gets.capture());
+            assertThat(gets.getAllValues())
+                    .extracting(
+                            GetVectorsRequest::keys,
+                            GetVectorsRequest::indexName,
+                            GetVectorsRequest::returnMetadata)
+                    .containsExactly(
+                            tuple(ids.subList(0, 100), "other", true),
+                            tuple(ids.subList(100, 101), "other", true));
+        }
+    }
+
+    @Test
+    void deleteByIdsSplitsKeysAt500() throws Exception {
+        try (var sdk = mockSdk()) {
+            var store = store(required(Map.of()));
+            List<String> ids =
+                    IntStream.range(0, 501).mapToObj(i -> "id-" + i).collect(Collectors.toList());
+
+            store.deleteByIds(ids, "other");
+
+            var deletes = ArgumentCaptor.forClass(DeleteVectorsRequest.class);
+            verify(client, times(2)).deleteVectors(deletes.capture());
+            assertThat(deletes.getAllValues())
+                    .extracting(DeleteVectorsRequest::keys, DeleteVectorsRequest::indexName)
+                    .containsExactly(
+                            tuple(ids.subList(0, 500), "other"),
+                            tuple(ids.subList(500, 501), "other"));
+        }
+    }
+
+    @Test
+    void failedBatchStopsFurtherReadsAndDeletes() throws Exception {
+        try (var sdk = mockSdk()) {
+            var store = store(required(Map.of()));
+            List<String> ids =
+                    IntStream.range(0, 1001).mapToObj(i -> "id-" + i).collect(Collectors.toList());
+            var failure = S3VectorsException.builder().message("batch failed").build();
+            when(client.getVectors(any(GetVectorsRequest.class)))
+                    .thenReturn(GetVectorsResponse.builder().build())
+                    .thenThrow(failure);
+            when(client.deleteVectors(any(DeleteVectorsRequest.class)))
+                    .thenReturn(null)
+                    .thenThrow(failure);
+
+            assertThat(catchThrowable(() -> store.getByIds(ids))).isSameAs(failure);
+            assertThat(catchThrowable(() -> store.deleteByIds(ids))).isSameAs(failure);
+            verify(client, times(2)).getVectors(any(GetVectorsRequest.class));
+            verify(client, times(2)).deleteVectors(any(DeleteVectorsRequest.class));
         }
     }
 

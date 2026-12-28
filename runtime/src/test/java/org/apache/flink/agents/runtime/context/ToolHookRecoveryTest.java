@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.runtime.context;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
@@ -32,6 +33,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.ToolCallAction;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
@@ -43,16 +45,20 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ToolHookRecoveryTest {
+    private byte[] persisted;
+
     @Test
     void replaysFinalToolResultWithoutRunningHooksAgain() throws Exception {
         AtomicInteger before = new AtomicInteger();
@@ -85,51 +91,90 @@ class ToolHookRecoveryTest {
                                     return ctx.setResult(
                                             ToolResponse.text(ctx.getResult().getText() + "-post"));
                                 }));
-        BaseChatModelSetup model = mock(BaseChatModelSetup.class);
-        when(model.getToolNames()).thenReturn(List.of("search"));
-        ResourceCache resources = mock(ResourceCache.class);
-        when(resources.getResource("model", ResourceType.CHAT_MODEL)).thenReturn(model);
-        when(resources.getResource("search", ResourceType.TOOL)).thenReturn(hooked);
-
         ActionState state =
                 new ActionState(
                         new ToolRequestEvent(
                                 "model", List.of(new ToolCallBlock("call", "search", Map.of()))));
-        AtomicReference<byte[]> persisted = new AtomicReference<>();
-        AgentPlan plan = new AgentPlan(Map.of());
-        plan.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
         for (int attempt = 0; attempt < 2; attempt++) {
-            RunnerContextImpl ctx =
-                    new RunnerContextImpl(
-                            new FlinkAgentsMetricGroupImpl(
-                                    UnregisteredMetricGroups
-                                            .createUnregisteredOperatorMetricGroup()),
-                            () -> {},
-                            plan,
-                            resources,
-                            "job",
-                            TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()),
-                            false);
-            ctx.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("execution"));
-            ctx.actionName = "tool_call_action";
-            ctx.durableExecutionContext =
-                    new RunnerContextImpl.DurableExecutionContext(
-                            "key",
-                            1L,
-                            ToolCallAction.getToolCallAction(),
-                            state.getTaskEvent(),
-                            state,
-                            (key, sequence, action, event, current) ->
-                                    persisted.set(ActionStateSerde.serialize(current)));
+            RunnerContextImpl ctx = createContext(state, hooked);
             ToolCallAction.processToolRequest(state.getTaskEvent(), ctx);
             ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.getPendingEvents().get(0));
             assertThat(response.getResponses().get("call").getText()).isEqualTo("raw-post");
-            state = ActionStateSerde.deserialize(persisted.get());
+            state = ActionStateSerde.deserialize(persisted);
             assertThat(state.getCallResultCount()).isOne();
         }
         assertThat(calls).hasValue(1);
         assertThat(before).hasValue(1);
         assertThat(after).hasValue(1);
+    }
+
+    @Test
+    void unserializableToolResultStopsLaterCallsUntilRecovery() throws Exception {
+        List<String> calls = new ArrayList<>();
+        Tool tool = mock(Tool.class);
+        when(tool.getToolType()).thenReturn(ToolType.FUNCTION);
+        when(tool.call(any(ToolParameters.class)))
+                .thenAnswer(
+                        invocation -> {
+                            ToolParameters params = invocation.getArgument(0);
+                            String query = params.getParameter("query", String.class);
+                            calls.add(query);
+                            ToolResponse response = ToolResponse.text(query);
+                            return calls.size() == 2
+                                    ? response.withMetadata(Map.of("handle", new Object()))
+                                    : response;
+                        });
+        ToolRequestEvent request =
+                new ToolRequestEvent(
+                        "model",
+                        List.of(
+                                new ToolCallBlock("1", "search", Map.of("query", "a")),
+                                new ToolCallBlock("2", "search", Map.of("query", "b")),
+                                new ToolCallBlock("3", "search", Map.of("query", "c"))));
+        RunnerContextImpl ctx = createContext(new ActionState(request), tool);
+
+        assertThatThrownBy(() -> ToolCallAction.processToolRequest(request, ctx))
+                .isInstanceOf(UncapturableException.class)
+                .hasCauseInstanceOf(JsonProcessingException.class);
+        assertThat(calls).containsExactly("a", "b");
+        assertThat(ctx.getPendingEvents()).isEmpty();
+
+        ActionState restored = ActionStateSerde.deserialize(persisted);
+        assertThat(restored.getCallResultCount()).isOne();
+        ToolCallAction.processToolRequest(restored.getTaskEvent(), createContext(restored, tool));
+        assertThat(calls).containsExactly("a", "b", "b", "c");
+    }
+
+    private RunnerContextImpl createContext(ActionState state, Tool tool) throws Exception {
+        BaseChatModelSetup model = mock(BaseChatModelSetup.class);
+        when(model.getToolNames()).thenReturn(List.of("search"));
+        ResourceCache resources = mock(ResourceCache.class);
+        when(resources.getResource("model", ResourceType.CHAT_MODEL)).thenReturn(model);
+        when(resources.getResource("search", ResourceType.TOOL)).thenReturn(tool);
+        AgentPlan plan = new AgentPlan(Map.of());
+        plan.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
+        RunnerContextImpl ctx =
+                new RunnerContextImpl(
+                        new FlinkAgentsMetricGroupImpl(
+                                UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup()),
+                        () -> {},
+                        plan,
+                        resources,
+                        "job",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
+        ctx.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("execution"));
+        ctx.actionName = "tool_call_action";
+        ctx.durableExecutionContext =
+                new RunnerContextImpl.DurableExecutionContext(
+                        "key",
+                        1L,
+                        ToolCallAction.getToolCallAction(),
+                        state.getTaskEvent(),
+                        state,
+                        (key, sequence, action, event, current) ->
+                                persisted = ActionStateSerde.serialize(current));
+        return ctx;
     }
 }

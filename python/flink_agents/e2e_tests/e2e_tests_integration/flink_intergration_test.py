@@ -19,10 +19,12 @@ import json
 import os
 import sysconfig
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pyflink.common import Configuration, Encoder, Row, WatermarkStrategy
+from pyflink.common.time import Instant
 from pyflink.common.typeinfo import BasicTypeInfo, ExternalTypeInfo, RowTypeInfo, Types
 from pyflink.datastream import (
     RuntimeExecutionMode,
@@ -125,6 +127,68 @@ def test_scalar_output_to_single_column_table(
     table = builder.apply(ScalarOutputAgent()).to_table(schema=schema)
     with table.execute().collect() as results:
         assert Counter(row[0] for row in results) == Counter(values)
+
+
+@pytest.mark.parametrize("as_table", [False, True], ids=["datastream", "table"])
+def test_decimal_row_output(as_table: bool) -> None:
+    """Preserve decimal precision and scale through both output terminals."""
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
+    env.set_parallelism(1)
+    agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
+    price = Decimal("12345678901234567890.123400")
+    source = env.from_collection([{"value": Row(price=price)}])
+    builder = agents_env.from_datastream(source, key_selector=lambda _: "key").apply(
+        ScalarOutputAgent()
+    )
+    if as_table:
+        schema = Schema.new_builder().column("price", DataTypes.DECIMAL(26, 6)).build()
+        results = builder.to_table(schema=schema).execute().collect()
+    else:
+        row_type = Types.ROW_NAMED(["price"], [Types.BIG_DEC()])
+        output = builder.to_datastream(row_type)
+        assert output.get_type() == row_type
+        # Force the Row serializer to run before collecting the Python value.
+        results = output.rebalance().map(lambda row: row).execute_and_collect()
+    with results:
+        (row,) = list(results)
+    assert row[0].as_tuple() == price.as_tuple()
+
+
+def test_java_row_output_preserves_basic_fields() -> None:
+    """Verify the actual Java Row before any downstream Python UDF decodes it."""
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
+    env.set_parallelism(1)
+    agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
+    price = Decimal("12345678901234567890.123400")
+    value = Row(qty=7, letter="€", price=price, stamp=Instant(-1, 123456789), seq=99)
+    row_type = Types.ROW_NAMED(
+        ["qty", "letter", "price", "stamp", "seq"],
+        [Types.BIG_INT(), Types.CHAR(), Types.BIG_DEC(), Types.INSTANT(), Types.INT()],
+    )
+    output = (
+        agents_env.from_datastream(
+            env.from_collection([{"value": value}]), key_selector=lambda _: "key"
+        )
+        .apply(ScalarOutputAgent(), uid="typed-row")
+        .to_datastream(row_type)
+    )
+    assert output._j_data_stream.getTransformation().getUid() == "typed-row"
+    assert output.get_type() == row_type
+    with output.execute_and_collect() as results:
+        iterator = results._j_closeable_iterator
+        assert iterator.hasNext()
+        row = iterator.next()
+        assert str(row.getField(0)) == "7"
+        assert row.getField(1) == "€"
+        assert row.getField(2).as_tuple() == price.as_tuple()
+        assert row.getField(3).getEpochSecond() == -1
+        assert row.getField(3).getNano() == 123456789
+        assert row.getField(4) == 99
+        assert not iterator.hasNext()
 
 
 @pytest.mark.parametrize(
