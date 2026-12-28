@@ -2068,6 +2068,10 @@
     },
     "vector_store": {
       "java": {
+        "elasticsearch": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
         "milvus": {
           "x-since": "1.0.0",
           "x-stability": "experimental"
