@@ -69,7 +69,7 @@ public class Mem0LongTermMemory implements InteranlBaseLongTermMemory {
         // from a worker thread stay scoped to the action that obtained it, which is
         // only the right context to copy when the caller is the action itself.
         mailboxThreadChecker.run();
-        MemorySet ms = new MemorySet(name);
+        MemorySet ms = new MemorySet(requireSetName(name));
         ms.setLtm(this);
         ms.setActionContext(currentPartitionKey(), observationId, observationSuppressed);
         return ms;
@@ -80,9 +80,10 @@ public class Mem0LongTermMemory implements InteranlBaseLongTermMemory {
         // Takes a name rather than a MemorySet, so it has no bound context and the Python
         // side uses the key currently in scope. It is therefore only correct on the mailbox
         // thread, and can target a different key than MemorySet.delete on a same-named set.
-        // Both checks run here so a Java caller gets the failure in Java rather than
-        // marshalled back from Python, which repeats them on its own side.
+        // Python checks the scope too. Check it here so Java callers receive the original
+        // exception before crossing the bridge.
         mailboxThreadChecker.run();
+        requireSetName(name);
         currentPartitionKey();
         return (Boolean) adapter.callMethod(pyMem0, "delete_memory_set", Map.of("name", name));
     }
@@ -213,9 +214,9 @@ public class Mem0LongTermMemory implements InteranlBaseLongTermMemory {
     }
 
     private Object buildPyMemorySet(PythonObjectScope scope, MemorySet memorySet) {
-        // Mem0 ignores a falsy agent_id rather than matching on it, so forwarding an
-        // unbound or empty-keyed set would widen the operation to every key sharing the job
-        // id and set name, which for a delete means deleting another key's items.
+        // Mem0 omits empty identifiers from its filters. Without agent_id, a whole-set
+        // deletion could reach the same set across keys. Without run_id, it could reach
+        // every set for this key. The Python runtime binds user_id at initialization.
         if (memorySet.getPartitionKey() == null) {
             throw new IllegalStateException(
                     String.format(
@@ -228,7 +229,7 @@ public class Mem0LongTermMemory implements InteranlBaseLongTermMemory {
         return scope.own(
                 adapter.invoke(
                         TO_PYTHON_MEMORY_SET,
-                        memorySet.getName(),
+                        requireSetName(memorySet.getName()),
                         memorySet.getPartitionKey(),
                         memorySet.getObservationId(),
                         memorySet.isObservationSuppressed()));
@@ -243,6 +244,13 @@ public class Mem0LongTermMemory implements InteranlBaseLongTermMemory {
                             + " the first action has run.");
         }
         return requireNonEmptyPartitionKey(partitionKey);
+    }
+
+    private static String requireSetName(@Nullable String name) {
+        if (name == null || name.isEmpty()) {
+            throw new IllegalArgumentException("Memory set name must be a non-empty string.");
+        }
+        return name;
     }
 
     private static String requireNonEmptyPartitionKey(String key) {
