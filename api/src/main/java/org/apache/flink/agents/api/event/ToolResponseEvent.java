@@ -32,7 +32,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -61,9 +61,14 @@ public class ToolResponseEvent extends Event {
             Map<String, String> error) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
-        setAttr("responses", responses);
-        setAttr("success", success);
-        setAttr("error", error);
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        setAttr("responses", copyOf(responses));
+        setAttr("success", copyOf(success));
+        setAttr("error", copyOf(error));
+    }
+
+    private static <T> Map<String, T> copyOf(@Nullable Map<String, T> map) {
+        return map == null ? null : new LinkedHashMap<>(map);
     }
 
     @JsonCreator
@@ -174,7 +179,7 @@ public class ToolResponseEvent extends Event {
         if (rawResponses != null) {
             Object rawSuccess = attributes.get("success");
             Map<?, ?> success = rawSuccess instanceof Map ? (Map<?, ?>) rawSuccess : Map.of();
-            Map<String, ToolResponse> responses = new HashMap<>();
+            Map<String, ToolResponse> responses = new LinkedHashMap<>();
             for (Map.Entry<String, ?> entry : rawResponses.entrySet()) {
                 Object v = entry.getValue();
                 if (v instanceof ToolResponse) {

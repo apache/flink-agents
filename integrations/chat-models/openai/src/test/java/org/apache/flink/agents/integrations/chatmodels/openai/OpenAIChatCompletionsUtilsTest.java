@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.openai.models.chat.completions.ChatCompletionMessage;
+import com.openai.models.chat.completions.ChatCompletionMessageFunctionToolCall;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -60,6 +61,32 @@ class OpenAIChatCompletionsUtilsTest {
         ChatMessage result = OpenAIChatCompletionsUtils.convertFromOpenAIMessage(message);
 
         assertThat(result.getMetadata()).doesNotContainKey("refusal");
+    }
+
+    @Test
+    @DisplayName(
+            "Empty tool arguments can be restored on Flink 1.20, which adds entries to the map")
+    void testEmptyToolArgumentsAreMutable() {
+        ChatCompletionMessage message =
+                ChatCompletionMessage.builder()
+                        .content(Optional.empty())
+                        .refusal(Optional.empty())
+                        .addToolCall(
+                                ChatCompletionMessageFunctionToolCall.builder()
+                                        .id("call-1")
+                                        .function(
+                                                ChatCompletionMessageFunctionToolCall.Function
+                                                        .builder()
+                                                        .name("noArguments")
+                                                        .arguments("")
+                                                        .build())
+                                        .build())
+                        .build();
+
+        ChatMessage result = OpenAIChatCompletionsUtils.convertFromOpenAIMessage(message);
+
+        assertThat(result.getToolCalls().get(0).getInput()).isEmpty();
+        result.getToolCalls().get(0).getInput().put("added", 1);
     }
 
     @Test
