@@ -21,11 +21,13 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
@@ -55,6 +57,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -63,6 +67,103 @@ import static org.mockito.Mockito.when;
 public class ActionStateDivergenceRecoveryTest {
     private static final AtomicInteger CALLS = new AtomicInteger();
     private static final AtomicInteger READS = new AtomicInteger();
+
+    @ParameterizedTest
+    @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})
+    void restoredTaskReusesCompletedAction(String backend) throws Exception {
+        assumeFalse(
+                backend.endsWith("parallel")
+                        && ContinuationActionExecutor.isContinuationSupported());
+        CALLS.set(0);
+        Journal journal = new Journal(backend);
+        Map<String, Action> actions =
+                Map.of("input", action("input", "count", InputEvent.EVENT_TYPE));
+        OperatorSubtaskState checkpoint;
+        // Leave a task in the mailbox queue at the checkpoint, then persist its completion.
+        AgentPlan original = new AgentPlan(actions);
+        original.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        try (var h = harness(original, journal)) {
+            h.open();
+            h.processElement(new StreamRecord<>("one"));
+            checkpoint = h.snapshot(1L, 1L);
+            ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+            assertThat(CALLS.get()).isOne();
+        }
+
+        try (var h = restored(plan(backend, actions), journal, checkpoint)) {
+            ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+            assertThat(CALLS.get()).isOne();
+            assertThat(h.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly("ok");
+        } finally {
+            checkpoint.discardState();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})
+    void restoredUnfinishedTaskReusesDurableCall(String backend) throws Exception {
+        assumeFalse(
+                backend.endsWith("parallel")
+                        && ContinuationActionExecutor.isContinuationSupported());
+        CALLS.set(0);
+        READS.set(0);
+        Journal journal = new Journal(backend);
+        Map<String, Action> actions =
+                Map.of("input", action("input", "failAfterDurableCall", InputEvent.EVENT_TYPE));
+        OperatorSubtaskState checkpoint;
+        AgentPlan original = new AgentPlan(actions);
+        original.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        try (var h = harness(original, journal)) {
+            h.open();
+            h.processElement(new StreamRecord<>("one"));
+            checkpoint = h.snapshot(1L, 1L);
+        }
+
+        AgentPlan plan = plan(backend, actions);
+        try {
+            try (var h = restored(plan, journal, checkpoint)) {
+                ActionExecutionOperator<?, ?> operator =
+                        (ActionExecutionOperator<?, ?>) h.getOperator();
+                assertThatThrownBy(operator::waitInFlightEventsFinished)
+                        .hasRootCauseMessage("after durable call");
+            }
+            try (var h = restored(plan, journal, checkpoint)) {
+                ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+                assertThat(h.extractOutputValues()).containsExactly("result");
+                assertThat(CALLS.get()).isOne();
+            }
+        } finally {
+            checkpoint.discardState();
+        }
+    }
+
+    public static void failAfterDurableCall(Event event, RunnerContext ctx) throws Exception {
+        String result =
+                ctx.durableExecute(
+                        new DurableCallable<String>() {
+                            @Override
+                            public String getId() {
+                                return "call";
+                            }
+
+                            @Override
+                            public Class<String> getResultClass() {
+                                return String.class;
+                            }
+
+                            @Override
+                            public String call() {
+                                CALLS.incrementAndGet();
+                                return "result";
+                            }
+                        });
+        if (READS.incrementAndGet() == 1) {
+            throw new IllegalStateException("after durable call");
+        }
+        ctx.sendEvent(new OutputEvent(result));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})

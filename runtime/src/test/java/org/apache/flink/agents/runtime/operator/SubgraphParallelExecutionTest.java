@@ -161,6 +161,12 @@ public class SubgraphParallelExecutionTest {
         ctx.sendEvent(new OutputEvent(response.getText()));
     }
 
+    public static void sequentialChatCaller(Event event, RunnerContext ctx) throws Exception {
+        ChatResult first = ctx.chat("model", List.of(ChatMessage.user(promptOf(event)))).await();
+        ChatResult second = ctx.chat("model", List.of(ChatMessage.user(first.getText()))).await();
+        ctx.sendEvent(new OutputEvent(second.getText()));
+    }
+
     public static void subagentCaller(Event event, RunnerContext ctx) throws Exception {
         record("subagentCaller");
         SubagentSetup child = (SubagentSetup) ctx.getResource("child", ResourceType.AGENT);
@@ -242,11 +248,15 @@ public class SubgraphParallelExecutionTest {
 
     /** A root action that makes one built-in chat call. */
     static AgentPlan chatPlan() throws Exception {
+        return chatPlan("chatCaller");
+    }
+
+    private static AgentPlan chatPlan(String caller) throws Exception {
         Agent agent = chatModelResource(new Agent());
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
                 SubgraphParallelExecutionTest.class.getMethod(
-                        "chatCaller", Event.class, RunnerContext.class));
+                        caller, Event.class, RunnerContext.class));
         return configure(new AgentPlan(agent));
     }
 
@@ -419,6 +429,7 @@ public class SubgraphParallelExecutionTest {
     private static List<AgentPlan> allPlans() throws Exception {
         return List.of(
                 chatPlan(),
+                chatPlan("sequentialChatCaller"),
                 subagentPlan(),
                 concurrentSubagentPlan(),
                 chatInsideSubagentPlan(),
@@ -467,6 +478,13 @@ public class SubgraphParallelExecutionTest {
         assertThat(MODEL_CALLS.get()).isEqualTo(1);
         // The model ran off the caller's worker: the caller released the lock while it waited.
         assertThat(ACTION_THREADS.get("model")).isNotEqualTo(ACTION_THREADS.get("chatCaller"));
+    }
+
+    @Test
+    void resumedWorkerDispatchesTheNextChatCall() throws Exception {
+        assertThat(run(chatPlan("sequentialChatCaller"), "hello"))
+                .containsExactly("answer:answer:hello");
+        assertThat(MODEL_CALLS.get()).isEqualTo(2);
     }
 
     @Test
@@ -620,7 +638,7 @@ public class SubgraphParallelExecutionTest {
         AgentPlan plan = configure(callingSubagent("child", javaLeafWithPythonResource()));
         try (MockedStatic<Utils> utils = mockStatic(Utils.class)) {
             utils.when(Utils::supportAsync).thenReturn(true);
-            assertThatCode(() -> ActionExecutionOperator.checkChildPlansRunOnParallelEngine(plan))
+            assertThatCode(() -> ActionExecutionOperator.checkChildPlansForParallelEngine(plan))
                     .doesNotThrowAnyException();
 
             utils.when(Utils::supportAsync).thenReturn(false);
@@ -629,8 +647,7 @@ public class SubgraphParallelExecutionTest {
                                     plan, false))
                     .as("the root plan alone gives no reason to decline the engine")
                     .isTrue();
-            assertThatThrownBy(
-                            () -> ActionExecutionOperator.checkChildPlansRunOnParallelEngine(plan))
+            assertThatThrownBy(() -> ActionExecutionOperator.checkChildPlansForParallelEngine(plan))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("scope child declares [" + PYTHON_CHILD_RESOURCE + "]");
             assertRejectedOnOpen(plan, "scope child declares [" + PYTHON_CHILD_RESOURCE + "]");

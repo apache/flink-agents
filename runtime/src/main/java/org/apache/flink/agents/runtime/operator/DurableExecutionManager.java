@@ -80,10 +80,7 @@ import static org.apache.flink.agents.runtime.actionstate.ActionStateStore.Backe
  * #initRecoveryMarkerState(OperatorStateBackend)} runs from the operator's {@code open()}. {@link
  * #close()} closes the underlying store.
  *
- * <p>Design constraint: package-private; no manager-to-manager held references. Cross-cutting data
- * flows via method parameters. In particular, {@link
- * ActionTaskContextManager#transferContexts(ActionTask, ActionTask, DurableExecutionManager)}
- * accepts this manager as a parameter so that the durable-context map can stay encapsulated here.
+ * <p>The manager owns the durable contexts that follow actions across suspensions.
  */
 class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
 
