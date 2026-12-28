@@ -610,7 +610,7 @@ Custom signals also evaluate responses containing tool calls.
 
 After an upgrade, subsequent tool results go to the stronger model, which can escalate further. An answer that fails schema validation can also trigger escalation.
 
-An invalid schema definition fails the request as soon as the framework detects it. Python checks unresolved Pydantic references before routing. Java can discover an invalid target type when parsing an answer. Neither failure triggers another model call.
+In Python, unresolved Pydantic forward references raise an error when you construct `OutputSchema`, before routing starts. In Java, if Jackson throws `InvalidDefinitionException` while parsing an answer, the request fails without another model call. Other errors, such as failures to generate JSON Schema during a native structured output attempt, can still trigger retries or escalation.
 
 | Situation | Result |
 |-----------|--------|

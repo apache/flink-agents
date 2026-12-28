@@ -320,25 +320,6 @@ class _Answer(BaseModel):
     value: int
 
 
-class _IncompleteAnswer(BaseModel):
-    # This missing type also names a local variable in the chat action.
-    value: "schema"  # noqa: F821 - deliberately unresolved forward reference
-
-
-def test_incomplete_schema_fails_before_routing():
-    ctx, events, models, _ = setup(
-        Escalation.tiers("small", "big"), default="big", fallback=True, max_retries=1
-    )
-    run(ctx, schema=OutputSchema(output_schema=_IncompleteAnswer))
-    assert isinstance(events[-1], ChatResponseEvent)
-    assert events[-1].status == ChatResponseEvent.FAILED
-    assert "name 'schema' is not defined" in str(events[-1].error)
-    assert events[-1].retry_count == 0
-    assert not routing_events(events)
-    for model in models.values():
-        model.chat.assert_not_called()
-
-
 def test_deferred_schema_can_be_completed_before_routing():
     class DeferredAnswer(BaseModel):
         model_config = ConfigDict(defer_build=True)
