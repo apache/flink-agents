@@ -60,6 +60,7 @@ from flink_agents.runtime.async_future import (
     GatherAsyncFuture,
     SingleAsyncFuture,
     SingleDurableFuture,
+    rethrow_fatal,
     validate_futures,
 )
 from flink_agents.runtime.async_thread_pool import AsyncThreadPool
@@ -791,8 +792,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         try:
             result = call()
         except BaseException as error:
-            # Cancellation and framework faults leave the call open for recovery.
-            raise_if_framework_fault_or_cancellation(error)
+            rethrow_fatal(error)
             exception = error
 
         self._record_call_completion(function_id, result, exception, pending=pending)
