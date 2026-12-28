@@ -33,4 +33,13 @@ import java.lang.annotation.Target;
 @Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface ChatModelSetup {}
+public @interface ChatModelSetup {
+
+    /** Ordered hook names for each model attempt before execution. */
+    @Experimental(inProgress = true)
+    String[] preHooks() default {};
+
+    /** Ordered hook names for processing the response from each model attempt. */
+    @Experimental(inProgress = true)
+    String[] postHooks() default {};
+}

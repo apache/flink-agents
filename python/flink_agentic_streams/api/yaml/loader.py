@@ -38,7 +38,12 @@ from flink_agentic_streams.api.function import (
     JavaFunction,
     PythonFunction,
 )
-from flink_agentic_streams.api.hooks import Hook, HookTarget, ToolHookPoint
+from flink_agentic_streams.api.hooks import (
+    ChatHookPoint,
+    Hook,
+    HookTarget,
+    ToolHookPoint,
+)
 from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import (
     JavaResourceDescriptor,
@@ -308,7 +313,8 @@ def _build_hook(hook: HookSpec) -> Hook:
         function=hook.function,
         language=hook.type,
         parameter_types=(
-            hook.parameter_types or ["org.apache.flink.agenticstreams.api.hooks.HookContext"]
+            hook.parameter_types
+            or ["org.apache.flink.agenticstreams.api.hooks.HookContext"]
         )
         if hook.type == "java"
         else None,
@@ -321,6 +327,14 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
     for attr in _DESCRIPTOR_TYPES:
         descriptors = getattr(agent_spec, attr)
         _add_descriptors_to_agent(agent, attr, descriptors)
+    for setup in agent_spec.chat_model_setups:
+        target = HookTarget.chat_models([setup.name])
+        agent.add_hooks(
+            target, hook_point=ChatHookPoint.PRE_CHAT, hooks=setup.pre_hooks
+        )
+        agent.add_hooks(
+            target, hook_point=ChatHookPoint.POST_CHAT, hooks=setup.post_hooks
+        )
     for tool_spec in agent_spec.tools:
         agent.add_resource(
             tool_spec.name,

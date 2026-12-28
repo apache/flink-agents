@@ -86,6 +86,18 @@ class YamlAgentsDocumentTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"pre_hooks", "post_hooks"})
+    void sharedChatModelCannotBindHooks(String field) {
+        String yaml =
+                "chat_model_setups:\n  - name: model\n    clazz: ollama\n    "
+                        + field
+                        + ": [audit]\n";
+        assertThatThrownBy(() -> M.readValue(yaml, YamlAgentsDocument.class))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Top-level model 'model' cannot bind hooks");
+    }
+
+    @ParameterizedTest
     @ValueSource(
             strings = {
                 "{}",
@@ -111,6 +123,9 @@ class YamlAgentsDocumentTest {
     @CsvSource(
             delimiter = '|',
             value = {
+                "{chat_models: '*'} | {\"resource_type\":\"chat_model\"}",
+                "{chat_models: [a, b]} | {\"resource_type\":\"chat_model\",\"names\":[\"a\",\"b\"]}",
+                "{chat_models_matching: 'a.*'} | {\"resource_type\":\"chat_model\",\"pattern\":\"a.*\"}",
                 "{tools: '*'} | {\"resource_type\":\"tool\"}",
                 "{tools: [a, b]} | {\"resource_type\":\"tool\",\"names\":[\"a\",\"b\"]}",
                 "{tools_matching: 'a.*'} | {\"resource_type\":\"tool\",\"pattern\":\"a.*\"}",
@@ -127,6 +142,8 @@ class YamlAgentsDocumentTest {
     @ValueSource(
             strings = {
                 "{hook_point: pre_call, hooks: [audit]}",
+                "{target: {chat_models: '*'}, hook_point: pre_call, hooks: [audit]}",
+                "{target: {tools: '*'}, hook_point: post_chat, hooks: [audit]}",
                 "{target: {tools: '*'}, hook_point: other, hooks: [audit]}",
                 "{target: {tools: '*'}, hook_point: pre_call, hooks: []}",
                 "{target: {tools: '*'}, hook_point: pre_call, hooks: [' ']}"

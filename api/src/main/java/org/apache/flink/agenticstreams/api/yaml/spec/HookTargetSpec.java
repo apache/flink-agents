@@ -44,7 +44,19 @@ public final class HookTargetSpec {
         JsonNode value = selector.getValue();
         switch (selector.getKey()) {
             case "tools":
-                target = parseTools(value);
+                target =
+                        "*".equals(value.textValue())
+                                ? HookTarget.allTools()
+                                : HookTarget.tools(parseNames(value));
+                break;
+            case "chat_models":
+                target =
+                        "*".equals(value.textValue())
+                                ? HookTarget.allChatModels()
+                                : HookTarget.chatModels(parseNames(value));
+                break;
+            case "chat_models_matching":
+                target = HookTarget.chatModelsMatching(value.textValue());
                 break;
             case "tools_matching":
                 target = HookTarget.toolsMatching(value.textValue());
@@ -53,20 +65,18 @@ public final class HookTargetSpec {
                 target = parseMcpTools(value);
                 break;
             default:
-                throw new IllegalArgumentException("Expected tools, tools_matching or mcp_tools");
+                throw new IllegalArgumentException(
+                        "Unknown hook target selector: " + selector.getKey());
         }
     }
 
-    private static HookTarget parseTools(JsonNode tools) {
-        if ("*".equals(tools.textValue())) {
-            return HookTarget.allTools();
-        }
-        if (!tools.isArray()) {
-            throw new IllegalArgumentException("Expected tools to be '*' or a list of names");
+    private static List<String> parseNames(JsonNode values) {
+        if (!values.isArray()) {
+            throw new IllegalArgumentException("Expected '*' or a list of names");
         }
         List<String> names = new ArrayList<>();
-        tools.forEach(name -> names.add(name.textValue()));
-        return HookTarget.tools(names);
+        values.forEach(name -> names.add(name.textValue()));
+        return names;
     }
 
     private static HookTarget parseMcpTools(JsonNode mcp) {

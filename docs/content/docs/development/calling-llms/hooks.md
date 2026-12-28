@@ -25,7 +25,7 @@ under the License.
 A hook is a named function bound to a resource and a hook point. Its single
 parameter and return value must have the same declared context type.
 
-Flink Agentic Streams currently supports hooks before and after tool calls.
+Hooks can be bound to tools and chat model setups.
 
 ## Tool Call Hooks
 
@@ -266,3 +266,14 @@ agent.addHooks(
   tool call is reused. Otherwise, hooks may run again. See
   [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})
   for handling external side effects.
+
+## Chat Model Hooks
+
+Chat model hooks use `ChatHookContext`. Declare them on a setup with
+`pre_hooks` and `post_hooks` in Python (`@chat_model_setup`) or `preHooks` and
+`postHooks` in Java (`@ChatModelSetup`).
+
+For separate bindings, select setups by their registered names with
+`HookTarget.chat_models(["main_model"])` in Python or
+`HookTarget.chatModels(List.of("main_model"))` in Java. Use
+`ChatHookPoint.PRE_CHAT` or `ChatHookPoint.POST_CHAT` as the hook point.

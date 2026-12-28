@@ -33,7 +33,6 @@ from flink_agentic_streams.api.yaml.specs import (
     AgentSpec,
     DescriptorSpec,
     HookBindingSpec,
-    HookTargetSpec,
     MessageRole,
     PromptMessage,
     PromptSpec,
@@ -65,21 +64,29 @@ def test_invalid_tool_hook_names(names: list) -> None:
 
 
 @pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
-def test_tool_bindings_are_agent_scoped(
-    field: str, schema_validator: jsonschema.Draft202012Validator
+@pytest.mark.parametrize(
+    ("section", "resource"),
+    [
+        ("tools", {"name": "search", "function": "pkg:search"}),
+        ("chat_model_setups", {"name": "model", "clazz": "ollama"}),
+    ],
+)
+def test_hook_bindings_are_agent_scoped(
+    field: str,
+    section: str,
+    resource: dict,
+    schema_validator: jsonschema.Draft202012Validator,
 ) -> None:
-    tool = {"name": "search", "function": "pkg:search", field: ["audit"]}
-    with pytest.raises(
-        ValidationError, match="Top-level tool 'search' cannot bind hooks"
-    ):
-        YamlAgentsDocument.model_validate({"tools": [tool]})
+    declaration = {section: [{**resource, field: ["audit"]}]}
+    with pytest.raises(ValidationError, match="Top-level .* cannot bind hooks"):
+        YamlAgentsDocument.model_validate(declaration)
     with pytest.raises(jsonschema.ValidationError):
-        schema_validator.validate({"tools": [tool]})
+        schema_validator.validate(declaration)
 
-    document = {"agents": [{"name": "agent", "tools": [tool]}]}
+    document = {"agents": [{"name": "agent", **declaration}]}
     schema_validator.validate(document)
     agent = YamlAgentsDocument.model_validate(document).agents[0]
-    assert getattr(agent.tools[0], field) == ["audit"]
+    assert getattr(getattr(agent, section)[0], field) == ["audit"]
 
 
 def test_descriptor_spec_requires_name_and_clazz() -> None:
@@ -628,6 +635,15 @@ def test_invalid_hook_target(
 @pytest.mark.parametrize(
     ("selector", "fields"),
     [
+        ({"chat_models": "*"}, {"resource_type": "chat_model"}),
+        (
+            {"chat_models": ["a", "b"]},
+            {"resource_type": "chat_model", "names": ["a", "b"]},
+        ),
+        (
+            {"chat_models_matching": "a.*"},
+            {"resource_type": "chat_model", "pattern": "a.*"},
+        ),
         ({"tools": "*"}, {}),
         ({"tools": ["a", "b"]}, {"names": ["a", "b"]}),
         ({"tools_matching": "a.*"}, {"pattern": "a.*"}),
@@ -638,8 +654,15 @@ def test_invalid_hook_target(
         ),
     ],
 )
-def test_yaml_target_to_plan_fields(selector: dict, fields: dict) -> None:
-    target = HookTargetSpec.model_validate(selector).to_hook_target()
+def test_yaml_target_to_plan_fields(
+    selector: dict, fields: dict, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    point = "post_chat" if fields.get("resource_type") == "chat_model" else "pre_call"
+    binding = {"target": selector, "hook_point": point, "hooks": ["audit"]}
+    schema_validator.validate(
+        {"agents": [{"name": "agent", "hook_bindings": [binding]}]}
+    )
+    target = HookBindingSpec.model_validate(binding).target.to_hook_target()
     assert target.model_dump(mode="json") == {"resource_type": "tool", **fields}
 
 
@@ -647,13 +670,20 @@ def test_yaml_target_to_plan_fields(selector: dict, fields: dict) -> None:
     "binding",
     [
         {"hook_point": "pre_call", "hooks": ["audit"]},
+        {"target": {"chat_models": "*"}, "hook_point": "pre_call", "hooks": ["audit"]},
+        {"target": {"tools": "*"}, "hook_point": "post_chat", "hooks": ["audit"]},
         {"target": {"tools": "*"}, "hook_point": "other", "hooks": ["audit"]},
         {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": []},
         {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": [3]},
         {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": [" "]},
     ],
 )
-def test_invalid_hook_binding(binding: dict) -> None:
+def test_invalid_hook_binding(
+    binding: dict, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    assert not schema_validator.is_valid(
+        {"agents": [{"name": "agent", "hook_bindings": [binding]}]}
+    )
     with pytest.raises(ValidationError):
         HookBindingSpec.model_validate(binding)
 

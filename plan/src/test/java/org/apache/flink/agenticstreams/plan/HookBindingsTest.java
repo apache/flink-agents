@@ -20,13 +20,18 @@ package org.apache.flink.agenticstreams.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
 import org.apache.flink.agenticstreams.api.hooks.Hook;
 import org.apache.flink.agenticstreams.api.hooks.HookBinding;
 import org.apache.flink.agenticstreams.api.hooks.HookContext;
 import org.apache.flink.agenticstreams.api.hooks.HookTarget;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.yaml.YamlLoader;
+import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.subagent.InternalSubagentPlans;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.PatternSyntaxException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 public class HookBindingsTest {
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public static class SearchAgent extends Agent {
@@ -60,6 +67,70 @@ public class HookBindingsTest {
 
     public static HookContext mismatchedReturnType(ToolHookContext ctx) {
         return ctx;
+    }
+
+    public static class ModelAgent extends Agent {
+        @org.apache.flink.agenticstreams.api.annotation.Hook
+        public static ChatHookContext audit(ChatHookContext context) {
+            return context;
+        }
+
+        @ChatModelSetup(
+                preHooks = {"audit"},
+                postHooks = {"audit"})
+        public static ResourceDescriptor model() {
+            return new ResourceDescriptor("fixture", Map.of());
+        }
+    }
+
+    @Test
+    void modelDeclarationsAndYamlBindingsSurviveTransport(@TempDir Path dir) throws Exception {
+        Agent agent = new ModelAgent();
+        agent.addHooks(
+                HookTarget.chatModelsMatching("m.*"), ChatHookPoint.PRE_CHAT, List.of("audit"));
+        assertModelBindings(restore(agent));
+        Path path = dir.resolve("model.yaml");
+        Files.writeString(
+                path,
+                "agents:\n"
+                        + "  - name: agent\n"
+                        + "    hooks:\n"
+                        + "      - {name: audit, function: 'example:audit'}\n"
+                        + "    chat_model_setups:\n"
+                        + "      - {name: model, clazz: ollama, connection: server,"
+                        + " pre_hooks: [audit], post_hooks: [audit]}\n"
+                        + "      - {name: plain, clazz: ollama, pre_hooks: []}\n"
+                        + "    hook_bindings:\n"
+                        + "      - target: {chat_models_matching: 'm.*'}\n"
+                        + "        hook_point: pre_chat\n"
+                        + "        hooks: [audit]\n");
+        AgentPlan yaml = restore(YamlLoader.buildAgents(path).getAgents().get("agent"));
+        assertModelBindings(yaml);
+        PythonResourceProvider provider =
+                (PythonResourceProvider)
+                        yaml.getResourceProviders().get(ResourceType.CHAT_MODEL).get("model");
+        assertThat(provider.getDescriptor().getInitialArguments())
+                .containsEntry("connection", "server")
+                .doesNotContainKeys("pre_hooks", "post_hooks");
+    }
+
+    private static void assertModelBindings(AgentPlan plan) {
+        List<HookBinding> bindings = plan.getHookBindings();
+        assertThat(bindings)
+                .extracting(HookBinding::getHookPoint)
+                .containsExactly(
+                        ChatHookPoint.PRE_CHAT, ChatHookPoint.POST_CHAT, ChatHookPoint.PRE_CHAT);
+        assertThat(bindings)
+                .allSatisfy(
+                        binding -> {
+                            assertThat(binding.getHooks()).containsExactly("audit");
+                            assertThat(binding.getTarget().targetType())
+                                    .isEqualTo(ResourceType.CHAT_MODEL);
+                            assertThat(binding.getTarget().matches("model", null)).isTrue();
+                        });
+        assertThat(bindings.get(0).getTarget().getNames()).containsExactly("model");
+        assertThat(bindings.get(2).getTarget().matches("more", null)).isTrue();
+        assertThat(bindings.get(2).getTarget().matches("plain", null)).isFalse();
     }
 
     private static AgentPlan restore(Agent agent) throws Exception {
@@ -89,6 +160,8 @@ public class HookBindingsTest {
 
     @Test
     void validatesPatternsAtDeclaration() {
+        assertThatThrownBy(() -> HookTarget.chatModelsMatching("["))
+                .isInstanceOf(PatternSyntaxException.class);
         assertThatThrownBy(() -> HookTarget.toolsMatching("["))
                 .isInstanceOf(PatternSyntaxException.class);
         assertThatThrownBy(() -> HookTarget.mcpTools("git", "["))
@@ -108,7 +181,9 @@ public class HookBindingsTest {
     }
 
     @Test
-    void namedToolTargetRejectsNull() {
+    void namedTargetsRejectNull() {
+        assertThatThrownBy(() -> HookTarget.chatModels(null))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> HookTarget.tools(null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
