@@ -81,7 +81,7 @@ public static ResourceDescriptor vectorStore() {
             .addInitialArgument("host", "http://localhost:9200")
             .addInitialArgument("index", "my_documents")
             .addInitialArgument("vector_field", "content_vector")
-            .addInitialArgument("dims", 1536)
+            .addInitialArgument("dims", 768) // Match the embedding model's output dimension.
             .build();
 }
 ```
@@ -106,7 +106,6 @@ query = VectorStoreQuery(
     limit=3,
     collection_name="my_collection",        # optional: defaults to the store's collection
     filters={"category": "docs"},           # optional: unified equality filter
-    extra_args={"where_document": {...}},   # optional: backend-specific parameters
 )
 ```
 
@@ -191,7 +190,9 @@ Cross-language wrappers implement `CollectionManageableVectorStore` only when th
 
 ```python
 # get the vector store from runner context
-vector_store: CollectionManageableVectorStore = ctx.get_resource("vector_store", ResourceType.VECTOR_STORE)
+vector_store: CollectionManageableVectorStore = ctx.get_resource(
+    "my_vector_store", ResourceType.VECTOR_STORE
+)
 
 # create a collection (no-op if it already exists)
 vector_store.create_collection_if_not_exists(
@@ -199,8 +200,8 @@ vector_store.create_collection_if_not_exists(
     metadata={"key1": "value1", "key2": "value2"},  # backend-specific, ignored if unsupported
 )
 
-# delete the collection
-vector_store.delete_collection("my_collection")
+# Optional cleanup after the examples below. This also deletes all documents.
+# vector_store.delete_collection("my_collection")
 ```
 
 {{< /tab >}}
@@ -211,15 +212,15 @@ vector_store.delete_collection("my_collection")
 // get the vector store from runner context
 CollectionManageableVectorStore vectorStore =
         (CollectionManageableVectorStore)
-                ctx.getResource("vector_store", ResourceType.VECTOR_STORE);
+                ctx.getResource("vectorStore", ResourceType.VECTOR_STORE);
 
 // create a collection (no-op if it already exists)
 vectorStore.createCollectionIfNotExists(
         "my_collection",
         Map.of("key1", "value1", "key2", "value2")); // backend-specific, ignored if unsupported
 
-// delete the collection
-vectorStore.deleteCollection("my_collection");
+// Optional cleanup after the examples below. This also deletes all documents.
+// vectorStore.deleteCollection("my_collection");
 ```
 
 {{< /tab >}}
@@ -240,6 +241,8 @@ To select documents by filter, omit `ids` in Python or pass `null` in Java.
 
 {{< hint info >}}
 If `collection_name` / `collection` is not specified, document-level operations apply to the default collection configured at vector-store initialization.
+Java's `getByFilters` and `deleteByFilters` always use the default collection.
+To filter documents in a named collection, pass the collection name to `get` or `delete` as shown below.
 
 Each `add` or `update` call sends only documents with missing embeddings to the configured embedding model in one batch.
 Split large writes into smaller calls to stay within the model's batch limits.
@@ -254,7 +257,9 @@ Passing `null` (Java) or `None` (Python) as the `limit` argument to `get()` lets
 
 ```python
 # get the vector store from runner context
-vector_store: CollectionManageableVectorStore = ctx.get_resource("vector_store", ResourceType.VECTOR_STORE)
+vector_store: CollectionManageableVectorStore = ctx.get_resource(
+    "my_vector_store", ResourceType.VECTOR_STORE
+)
 
 # ensure the collection exists (no-op if it already does)
 vector_store.create_collection_if_not_exists("my_collection")
@@ -277,12 +282,12 @@ docs = vector_store.get(filters={"key": "value1"}, collection_name="my_collectio
 # get up to 20 documents
 docs = vector_store.get(collection_name="my_collection", limit=20)
 
-# delete documents by IDs
-vector_store.delete(ids=["doc1", "doc2"], collection_name="my_collection")
-# delete documents matching a metadata filter
+# delete doc2 by ID, then doc1 by its metadata
+vector_store.delete(ids=["doc2"], collection_name="my_collection")
 vector_store.delete(filters={"key": "value1"}, collection_name="my_collection")
-# delete all documents
-vector_store.delete(collection_name="my_collection")
+
+# To delete all documents in the collection instead, omit both ids and filters.
+# vector_store.delete(collection_name="my_collection")
 ```
 
 {{< /tab >}}
@@ -300,7 +305,7 @@ BaseVectorStore vectorStore =
 
 // add documents to the collection (embeddings are auto-computed from `content`)
 List<Document> documents = List.of(
-        new Document("the first doc.",  Map.of("key", "value1"), "doc1"),
+        new Document("the first doc", Map.of("key", "value1"), "doc1"),
         new Document("the second doc", Map.of("key", "value2"), "doc2"));
 vectorStore.add(documents, "my_collection", Map.of());
 
@@ -310,21 +315,20 @@ vectorStore.update(
         "my_collection",
         Map.of());
 
-// get documents by IDs (convenience overloads avoid passing nulls)
-List<Document> docs = vectorStore.getByIds(List.of("doc1"), "my_collection");
-// get up to 100 matching documents from the default collection
-docs = vectorStore.getByFilters(Map.of("key", "value1"));
+// get a document by ID
+List<Document> docs = vectorStore.getByIds(List.of("doc2"), "my_collection");
 // get up to 20 matching documents
-docs = vectorStore.getByFilters(Map.of("key", "value1"), 20);
+Map<String, Object> filters = Map.of("key", "value1");
+docs = vectorStore.get(null, "my_collection", filters, 20, Map.of());
 // let the provider decide the limit
-docs = vectorStore.get(null, "my_collection", Map.of("key", "value1"), null, Map.of());
+docs = vectorStore.get(null, "my_collection", filters, null, Map.of());
 
-// delete documents by IDs
-vectorStore.deleteByIds(List.of("doc1", "doc2"), "my_collection");
-// delete documents matching a metadata filter
-vectorStore.deleteByFilters(Map.of("key", "value1"));
-// delete all documents in a collection
-vectorStore.delete(null, "my_collection", null, Map.of());
+// delete doc2 by ID, then doc1 by its metadata
+vectorStore.deleteByIds(List.of("doc2"), "my_collection");
+vectorStore.delete(null, "my_collection", filters, Map.of());
+
+// To delete all documents in the collection instead, omit both ids and filters.
+// vectorStore.delete(null, "my_collection", null, Map.of());
 ```
 
 {{< /tab >}}
@@ -434,12 +438,12 @@ public class MyAgent extends Agent {
                 .addInitialArgument("host", "http://localhost:9200")
                 .addInitialArgument("index", "my_documents")
                 .addInitialArgument("vector_field", "content_vector")
-                .addInitialArgument("dims", 1536)
+                .addInitialArgument("dims", 768)
                 .build();
     }
 
     @Action(EventType.InputEvent)
-    public static void searchDocuments(Event event, RunnerContext ctx) {
+    public static void searchDocuments(Event event, RunnerContext ctx) throws Exception {
         InputEvent inputEvent = InputEvent.fromEvent(event);
         // Option 1: Manual search via the vector store
         BaseVectorStore vectorStore = (BaseVectorStore) ctx.getResource("vectorStore", ResourceType.VECTOR_STORE);
@@ -563,7 +567,7 @@ class MyVectorStore(BaseVectorStore):
     def store_kwargs(self) -> Dict[str, Any]:
         # Return vector store-specific configuration
         # These parameters are merged with query-specific parameters
-        return {"index": "my_index", ...}
+        return {"index": "my_index"}
 
     @override
     def get(
