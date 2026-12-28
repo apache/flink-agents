@@ -26,7 +26,7 @@ from flink_agents.api.chat_message import (
     MessageRole,
     ToolCallBlock,
 )
-from flink_agents.api.stability import internal, stable
+from flink_agents.api.stability import experimental, internal, stable
 
 _TokenCount = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
 
@@ -40,6 +40,18 @@ class TokenUsage(BaseModel):
     completion_tokens: _TokenCount | None = None
     prompt_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
     completion_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
+
+
+@experimental(since=V1_0_0)
+class ChatResultMetadataKeys:
+    """Optional metadata an integration selects for successful LLM traces.
+
+    PROVIDER_METADATA accepts a map with nonempty string keys and values that
+    are strings, booleans, signed 64-bit integers, finite floats or lists of
+    strings. Invalid fields are skipped. Include only data safe to log.
+    """
+
+    PROVIDER_METADATA = "provider_metadata"
 
 
 @stable(since=V1_0_0)

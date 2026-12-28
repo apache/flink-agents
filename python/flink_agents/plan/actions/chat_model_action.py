@@ -17,8 +17,10 @@
 #################################################################################
 import json
 import logging
+import math
 import re
 import time
+from collections.abc import Mapping
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from datetime import timedelta
@@ -32,7 +34,7 @@ from pyflink.common.typeinfo import RowTypeInfo
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
 from flink_agents.api.agents.react_agent import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
-from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.chat_result import ChatResult, ChatResultMetadataKeys
 from flink_agents.api.core_options import (
     AgentExecutionOptions,
 )
@@ -99,6 +101,27 @@ class _InvocationFailure(Exception):
     """Textual provider failure recovered from durable execution."""
 
 
+def _provider_metadata(response: ChatResult) -> dict[str, Any]:
+    """Snapshot only the provider-selected fields supported by both runtimes."""
+    fields = response.metadata.get(ChatResultMetadataKeys.PROVIDER_METADATA)
+    if not isinstance(fields, Mapping):
+        return {}
+
+    selected: dict[str, Any] = {}
+    for key, value in fields.items():
+        if not isinstance(key, str) or not key:
+            continue
+        if (
+            isinstance(value, str | bool)
+            or (isinstance(value, int) and -(2**63) <= value < 2**63)
+            or (isinstance(value, float) and math.isfinite(value))
+        ):
+            selected[key] = value
+        elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+            selected[key] = list(value)
+    return selected
+
+
 def _report_successful_response(
     ctx: "RunnerContext",
     execution_id: str,
@@ -122,6 +145,9 @@ def _report_successful_response(
     metadata = dict(llm_metadata)
     if usage:
         metadata[LLMExecutionMetadataKeys.USAGE] = usage
+    provider_metadata = _provider_metadata(response)
+    if provider_metadata:
+        metadata[LLMExecutionMetadataKeys.PROVIDER_METADATA] = provider_metadata
     ExecutionReporters.succeeded(
         ctx,
         execution_id,

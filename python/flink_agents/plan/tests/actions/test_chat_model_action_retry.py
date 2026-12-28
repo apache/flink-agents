@@ -338,6 +338,109 @@ class TestChatModelActionRetry:
         )
         ctx.report_execution_failed.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "invalid", [None, {}, "opaque", [], {"nested": {}, "missing": None}]
+    )
+    def test_omits_invalid_provider_metadata(self, invalid: Any) -> None:
+        model = MagicMock()
+        model.chat.return_value = ChatResult(
+            message=ChatMessage.assistant("hello"),
+            metadata={"provider_metadata": invalid, "model_group": "private"},
+        )
+        ctx, _, _, _ = _create_mock_runner_context(model)
+        asyncio.run(chat(uuid4(), "test-model", [], {}, None, ctx))
+        ctx.report_execution_succeeded.assert_called_once_with(
+            ANY, ExecutionEntityTypes.LLM, "test-model", _LLM_METADATA
+        )
+
+    def test_reports_selected_provider_fields_after_retry(self) -> None:
+        selected = {
+            "serving": "alpha",
+            "failed": ["beta"],
+            "cached": False,
+            "cost": 0.25,
+            "count": 0,
+            "min": -(2**63),
+            "max": 2**63 - 1,
+        }
+        fields = {
+            **selected,
+            "": "ignored",
+            42: "ignored",
+            "nested": {"private": True},
+            "mixed": ["alpha", 1],
+            "nan": float("nan"),
+            "infinity": float("inf"),
+            "large": 2**63,
+            "small": -(2**63) - 1,
+        }
+        model = MagicMock()
+        model.chat.side_effect = [
+            RuntimeError("transient"),
+            ChatResult(
+                message=ChatMessage.assistant("hello"),
+                model="resolved-model",
+                usage=TokenUsage(prompt_tokens=2),
+                metadata={"provider_metadata": fields, "private": "secret"},
+            ),
+        ]
+        ctx, events, _, _ = _create_mock_runner_context(
+            model, max_retries=1, retry_wait_interval_sec=0
+        )
+        asyncio.run(chat(uuid4(), "test-model", [], {}, None, ctx))
+        assert events[0].retry_count == 1
+        ctx.report_execution_failed.assert_called_once()
+        assert ctx.report_execution_failed.call_args.args[3] == _LLM_METADATA
+        ctx.report_execution_succeeded.assert_called_once_with(
+            ANY,
+            ExecutionEntityTypes.LLM,
+            "test-model",
+            {
+                **_LLM_METADATA,
+                "usage": {"promptTokens": 2},
+                "providerMetadata": selected,
+            },
+        )
+        reported = ctx.report_execution_succeeded.call_args.args[3]["providerMetadata"]
+        assert reported["failed"] is not fields["failed"]
+
+    @pytest.mark.parametrize("second", [{"fallback": False}, None])
+    def test_provider_metadata_is_per_tool_round(self, second: dict | None) -> None:
+        first = {"fallback": True}
+        model = MagicMock()
+        model.chat.side_effect = [
+            ChatResult(
+                message=ChatMessage.assistant(
+                    [ToolCallBlock(call_id="a", name="lookup", input={})]
+                ),
+                metadata={"provider_metadata": first, "private": "secret"},
+            ),
+            ChatResult(
+                message=ChatMessage.assistant("done"),
+                metadata={"provider_metadata": second} if second else {},
+            ),
+        ]
+        ctx, events, _, _ = _create_mock_runner_context(model)
+        asyncio.run(chat(uuid4(), "model", [ChatMessage.user("hi")], {}, None, ctx))
+        batch = events[0]
+        assert isinstance(batch, ToolRequestEvent)
+        result = ToolResponseEvent(
+            request_id=batch.id,
+            responses={"a": "A"},
+            chat_request_id=batch.chat_request_id,
+        )
+        asyncio.run(process_chat_request_or_tool_response(result, ctx))
+        assert events[1].response.text == "done"
+        reports = [
+            report.args[3]
+            for report in ctx.report_execution_succeeded.call_args_list
+            if report.args[1] == ExecutionEntityTypes.LLM
+        ]
+        expected = dict(_LLM_METADATA)
+        if second:
+            expected["providerMetadata"] = second
+        assert reports == [{**_LLM_METADATA, "providerMetadata": first}, expected]
+
     @pytest.mark.parametrize("metrics_available", [False, True])
     @pytest.mark.parametrize(
         ("usage", "expected_usage", "records_metrics"),

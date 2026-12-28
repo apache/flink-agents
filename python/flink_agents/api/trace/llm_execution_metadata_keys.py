@@ -28,3 +28,4 @@ class LLMExecutionMetadataKeys:
 
     MODEL = "model"
     USAGE = "usage"
+    PROVIDER_METADATA = "providerMetadata"

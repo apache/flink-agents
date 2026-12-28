@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.chat.messages.ChatResultMetadataKeys;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -736,6 +737,10 @@ public final class ChatModelInvoker {
         if (!usage.isEmpty()) {
             metadata.put(LLMExecutionMetadataKeys.USAGE, usage);
         }
+        Map<String, Object> providerMetadata = traceProviderMetadata(response);
+        if (!providerMetadata.isEmpty()) {
+            metadata.put(LLMExecutionMetadataKeys.PROVIDER_METADATA, providerMetadata);
+        }
         ExecutionReporters.succeeded(
                 ctx, executionId, ExecutionReporter.EntityTypes.LLM, model, metadata);
         if (requestMetricGroup != null
@@ -745,5 +750,34 @@ public final class ChatModelInvoker {
             chatModel.recordTokenMetrics(
                     requestMetricGroup, response.getModel(), prompt, completion);
         }
+    }
+
+    private static Map<String, Object> traceProviderMetadata(ChatResult response) {
+        Object fields = response.getMetadata().get(ChatResultMetadataKeys.PROVIDER_METADATA);
+        if (!(fields instanceof Map)) {
+            return Collections.emptyMap();
+        }
+        Map<String, Object> selected = new HashMap<>();
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) fields).entrySet()) {
+            if (!(entry.getKey() instanceof String) || ((String) entry.getKey()).isEmpty()) {
+                continue;
+            }
+            String key = (String) entry.getKey();
+            Object value = entry.getValue();
+            if (value instanceof String
+                    || value instanceof Boolean
+                    || value instanceof Byte
+                    || value instanceof Short
+                    || value instanceof Integer
+                    || value instanceof Long
+                    || (value instanceof Float && Float.isFinite((Float) value))
+                    || (value instanceof Double && Double.isFinite((Double) value))) {
+                selected.put(key, value);
+            } else if (value instanceof List
+                    && ((List<?>) value).stream().allMatch(String.class::isInstance)) {
+                selected.put(key, List.copyOf((List<?>) value));
+            }
+        }
+        return selected;
     }
 }

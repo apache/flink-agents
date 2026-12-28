@@ -1099,6 +1099,10 @@ agents:
 
 Give deployments the same `model_name` to balance traffic across them. To use a different model after a failure, give it a separate group name and add it to `fallbacks`. Use model group names as fallback targets. The connection rejects dictionary targets because they can override request parameters during failover. The setup selects the initial group. Each result records that group in `metadata["model_group"]` and the model LiteLLM reports in `model`.
 
+For each call, `metadata["provider_metadata"]` records the requested group as `requested_group`. When the SDK supplies them, it also includes `reported_group` and a boolean `fallback`. A retry within the same group reports `false`. One or more fallback attempts report `true`. If the count is missing or invalid, the flag is absent. The reported group can be an alias, so comparing names alone cannot establish whether a fallback occurred.
+
+These fields appear in [successful LLM traces]({{< ref "docs/operations/monitoring" >}}). Routing inside LiteLLM leaves Flink's retry count and `ModelRoutingEvent` unchanged.
+
 Set `routing_strategy` in `router_kwargs`. The connection supports `simple-shuffle` (the default), `least-busy`, `latency-based-routing` and `usage-based-routing`. The same choices apply to entries in `routing_groups`. Flink runs asynchronous chat calls on worker threads, so each call still uses LiteLLM's synchronous API.
 
 For a custom strategy, omit `routing_strategy`, `routing_strategy_args` and `routing_groups`. Put the following class in an importable module such as `my_app.routing` on each worker. This example always selects the same deployment, even if it is unhealthy.
