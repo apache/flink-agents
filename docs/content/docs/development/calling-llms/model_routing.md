@@ -626,7 +626,7 @@ Escalation skips models already tried in the same request, including earlier too
 
 ## Observability
 
-The router emits a `ModelRoutingEvent` for the initial selection, including when it uses the default model. Each upgrade emits an event with `decision_source: escalation` and the target tier in `selected_model`. A fallback candidate produces a `decision_source: fallback` event only if the router accepts its answer. Failed attempts do not emit individual routing events.
+The router emits a `ModelRoutingEvent` for the initial selection, including when it uses the default model. Each upgrade emits an event with `decision_source: escalation` and the target tier in `selected_model`. Both events precede the model call, so they appear even if the call fails. A fallback candidate produces a `decision_source: fallback` event only if the router accepts its answer.
 
 For event-based requests, subscribe an Action to `EventType.ModelRoutingEvent`
 or inspect [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}).
