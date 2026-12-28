@@ -79,7 +79,7 @@ public final class ActionStateSerde {
     // The Flink-native serializer for an untyped Object resolves to Kryo
     // (GenericTypeInfo<Object> -> KryoSerializer).
     private static final TypeSerializer<Object> VALUE_SERIALIZER_TEMPLATE =
-            TypeInformation.of(Object.class).createSerializer(new SerializerConfigImpl());
+            TypeInformation.of(Object.class).createSerializer(createSerializerConfig());
 
     // KryoSerializer is not thread-safe; only duplicate() (which is safe) is ever called on the
     // shared template, giving each thread an independent copy for serialize/deserialize. Because
@@ -134,6 +134,12 @@ public final class ActionStateSerde {
         mapper.addMixIn(MemoryUpdate.class, MemoryUpdateValueMixin.class);
 
         return mapper;
+    }
+
+    private static SerializerConfigImpl createSerializerConfig() {
+        SerializerConfigImpl config = new SerializerConfigImpl();
+        KryoRecordSerializer.registerIfNeeded(config);
+        return config;
     }
 
     private static byte[] kryoSerialize(Object value) throws IOException {

@@ -236,8 +236,7 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
   payloads, including tool-call inputs. Recovery fails for `EnumMap`,
   for views such as `List.subList()` and `Map.keySet()`, and for wrappers such as
   `Collections.unmodifiableList()` or `Collections.synchronizedList()`. On Flink 1.20 it
-  also fails for `List.of()`, `Set.of()` and `Map.of()`, and Java records cannot be saved.
-  `transient` fields are not restored.
+  also fails for `List.of()`, `Set.of()` and `Map.of()`. `transient` fields are not restored.
 
 ### Built-in Event attributes
 
