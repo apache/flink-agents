@@ -4,7 +4,7 @@
       "name": "first_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
+        "module": "flink_agentic_streams.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
         "qualname": "PythonAgentPlanCompatibilityTestAgent.first_action"
       },
       "trigger_conditions": [
@@ -15,7 +15,7 @@
       "name": "second_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
+        "module": "flink_agentic_streams.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
         "qualname": "PythonAgentPlanCompatibilityTestAgent.second_action"
       },
       "trigger_conditions": [
@@ -27,7 +27,7 @@
       "name": "chat_model_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.chat_model_action",
+        "module": "flink_agentic_streams.plan.actions.chat_model_action",
         "qualname": "process_chat_request_or_tool_response"
       },
       "trigger_conditions": [
@@ -39,7 +39,7 @@
       "name": "tool_call_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.tool_call_action",
+        "module": "flink_agentic_streams.plan.actions.tool_call_action",
         "qualname": "process_tool_request"
       },
       "trigger_conditions": [
@@ -52,7 +52,7 @@
       "chat_model": {
         "name": "chat_model",
         "type": "chat_model",
-        "module": "flink_agents.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
+        "module": "flink_agentic_streams.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
         "clazz": "MockChatModel",
         "kwargs": {
           "name": "chat_model",
@@ -68,7 +68,7 @@
       "add": {
         "name": "add",
         "type": "tool",
-        "module": "flink_agents.plan.tools.function_tool",
+        "module": "flink_agentic_streams.plan.tools.function_tool",
         "clazz": "FunctionTool",
         "serialized": {
           "name": "add",
@@ -98,7 +98,7 @@
           },
           "func": {
             "func_type": "PythonFunction",
-            "module": "flink_agents.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
+            "module": "flink_agentic_streams.plan.tests.compatibility.python_agent_plan_compatibility_test_agent",
             "qualname": "PythonAgentPlanCompatibilityTestAgent.add"
           }
         },

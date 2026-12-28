@@ -59,9 +59,9 @@ The example below uses DashScope; replace it with any implementation from
 {{< tabs "Register a media model connection" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import media_model_connection
-from flink_agents.api.resource import ResourceDescriptor, ResourceName
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import media_model_connection
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName
 
 
 class PosterAgent(Agent):
@@ -76,11 +76,11 @@ class PosterAgent(Agent):
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.MediaModelConnection;
-import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.MediaModelConnection;
+import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceName;
 
 public class PosterAgent extends Agent {
     @MediaModelConnection
@@ -118,9 +118,9 @@ parameters, then retrieve it by name in an Action:
 {{< tabs "Declare a media model setup" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import media_model_setup
-from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import media_model_setup
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 
 class PosterAgent(Agent):
@@ -149,16 +149,16 @@ generated_image = result.content[0]
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.MediaModelSetup;
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.media.BaseImageGenerationModelSetup;
-import org.apache.flink.agents.api.media.ImageGenerationRequest;
-import org.apache.flink.agents.api.media.MediaResult;
-import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.MediaModelSetup;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.media.BaseImageGenerationModelSetup;
+import org.apache.flink.agenticstreams.api.media.ImageGenerationRequest;
+import org.apache.flink.agenticstreams.api.media.MediaResult;
+import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceName;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 
 import java.time.Duration;
 
@@ -247,8 +247,8 @@ for `AsyncJobModel` and call `submit()`, `fetch()`, `wait()`, and `cancel()`:
 {{< tabs "Asynchronous media jobs" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.media import AsyncJobModel, MediaJobStatus
-from flink_agents.api.resource import ResourceType
+from flink_agentic_streams.api.media import AsyncJobModel, MediaJobStatus
+from flink_agentic_streams.api.resource import ResourceType
 
 image_model = ctx.get_resource("poster_image", ResourceType.MEDIA_MODEL)
 if isinstance(image_model, AsyncJobModel):
@@ -264,15 +264,15 @@ if isinstance(image_model, AsyncJobModel):
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.media.AsyncJobModel;
-import org.apache.flink.agents.api.media.BaseImageGenerationModelSetup;
-import org.apache.flink.agents.api.media.ImageGenerationRequest;
-import org.apache.flink.agents.api.media.MediaJob;
-import org.apache.flink.agents.api.media.MediaJobState;
-import org.apache.flink.agents.api.media.MediaJobStatus;
-import org.apache.flink.agents.api.media.MediaResult;
-import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.media.AsyncJobModel;
+import org.apache.flink.agenticstreams.api.media.BaseImageGenerationModelSetup;
+import org.apache.flink.agenticstreams.api.media.ImageGenerationRequest;
+import org.apache.flink.agenticstreams.api.media.MediaJob;
+import org.apache.flink.agenticstreams.api.media.MediaJobState;
+import org.apache.flink.agenticstreams.api.media.MediaJobStatus;
+import org.apache.flink.agenticstreams.api.media.MediaResult;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 
 import java.time.Duration;
 

@@ -67,8 +67,8 @@ to your Agent class:
 {{< tabs "Register a Router" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_models.routing import ModelRouter, Strategies
-from flink_agents.api.resource import ResourceType
+from flink_agentic_streams.api.chat_models.routing import ModelRouter, Strategies
+from flink_agentic_streams.api.resource import ResourceType
 
 
 def __init__(self) -> None:
@@ -377,7 +377,7 @@ decision call.
 ```python
 from typing import Any
 
-from flink_agents.api.chat_models.routing import (
+from flink_agentic_streams.api.chat_models.routing import (
     CustomRoutingExecutor,
     ModelRouter,
     RoutingContext,
@@ -724,11 +724,11 @@ for the persistence and replay guarantees.
 
 ## Examples
 
-- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingExample.java" name="`ModelRoutingExample`" >}}: rule-based routing between two Ollama models.
-- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingJudgeExample.java" name="`ModelRoutingJudgeExample`" >}}: the same two models with an LLM judge and candidate descriptions.
-- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingEscalationExample.java" name="`ModelRoutingEscalationExample`" >}}: start with a small Ollama model and upgrade when a custom SQL-answer check fails.
-- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/openai/OpenAiModelRoutingExample.java" name="`OpenAiModelRoutingExample`" >}}: rule-based routing between `gpt-4o-mini` and `gpt-4o` over one OpenAI connection.
-- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/openai/OpenAiDecisionRoutingExample.java" name="`OpenAiDecisionRoutingExample`" >}}: the same two OpenAI models routed by a decision model (the built-in Python OpenAI decision model, used through the cross-language API), with an agent that reports the selected model, decision source and score.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ModelRoutingExample.java" name="`ModelRoutingExample`" >}}: rule-based routing between two Ollama models.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ModelRoutingJudgeExample.java" name="`ModelRoutingJudgeExample`" >}}: the same two models with an LLM judge and candidate descriptions.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ModelRoutingEscalationExample.java" name="`ModelRoutingEscalationExample`" >}}: start with a small Ollama model and upgrade when a custom SQL-answer check fails.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/openai/OpenAiModelRoutingExample.java" name="`OpenAiModelRoutingExample`" >}}: rule-based routing between `gpt-4o-mini` and `gpt-4o` over one OpenAI connection.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/openai/OpenAiDecisionRoutingExample.java" name="`OpenAiDecisionRoutingExample`" >}}: the same two OpenAI models routed by a decision model (the built-in Python OpenAI decision model, used through the cross-language API), with an agent that reports the selected model, decision source and score.
 
-All of them register their resources on the execution environment. The first two and the OpenAI rules example use the {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/ModelRoutingAgent.java" name="`ModelRoutingAgent`" >}} to send requests and handle responses.
+All of them register their resources on the execution environment. The first two and the OpenAI rules example use the {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/ModelRoutingAgent.java" name="`ModelRoutingAgent`" >}} to send requests and handle responses.
 

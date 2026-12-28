@@ -133,8 +133,8 @@ EOF
     local calls
     calls="$(shim_calls uv | grep pytest)"
     [ "$(echo "$calls" | wc -l)" -eq 2 ]
-    [[ "$(echo "$calls" | head -1)" == *"flink_agents/e2e_tests/e2e_tests_integration"*"--reruns"* ]]
-    [[ "$(echo "$calls" | tail -1)" == *"--ignore=flink_agents/e2e_tests"*"-m"*"integration"* ]]
+    [[ "$(echo "$calls" | head -1)" == *"flink_agentic_streams/e2e_tests/e2e_tests_integration"*"--reruns"* ]]
+    [[ "$(echo "$calls" | tail -1)" == *"--ignore=flink_agentic_streams/e2e_tests"*"-m"*"integration"* ]]
 }
 
 @test "-e is honored after -f, not only before it" {

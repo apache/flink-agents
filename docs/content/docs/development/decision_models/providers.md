@@ -87,7 +87,7 @@ Supply image data in `request_params["extra_body"]`. The following snippet
 uses the registered Bailian setup `model` inside an Action:
 
 ```python
-from flink_agents.api.decision_models import ChoiceQuestion, DecisionRequest
+from flink_agentic_streams.api.decision_models import ChoiceQuestion, DecisionRequest
 
 request = DecisionRequest(
     input="Review the photograph attached to this ticket.",

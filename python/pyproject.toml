@@ -70,7 +70,7 @@ dependencies = [
 ]
 
 [project.scripts]
-flink-agents-trace-tree = "flink_agents.cli.trace_tree:main"
+flink-agents-trace-tree = "flink_agentic_streams.cli.trace_tree:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -80,9 +80,9 @@ where = [""]
 exclude = ["_build_backend*"]
 
 [tool.setuptools.package-data]
-"flink_agents.lib" = ["**/*.jar"]
-"flink_agents.examples.quickstart" = ["**/*.yaml"]
-"flink_agents.examples.quickstart.resources" = ["**/*.txt", "**/*.md"]
+"flink_agentic_streams.lib" = ["**/*.jar"]
+"flink_agentic_streams.examples.quickstart" = ["**/*.yaml"]
+"flink_agentic_streams.examples.quickstart.resources" = ["**/*.txt", "**/*.md"]
 
 # Optional dependencies (dependency groups)
 [project.optional-dependencies]

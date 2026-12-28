@@ -98,10 +98,10 @@ by the setup defaults.
 #### Run the Example
 
 After [setting up PyFlink]({{< ref "docs/get-started/setup" >}}), run
-{{< gh_link file="python/flink_agents/examples/rerank_models/search_ranking_example.py" name="`search_ranking_example.py`" >}}:
+{{< gh_link file="python/flink_agentic_streams/examples/rerank_models/search_ranking_example.py" name="`search_ranking_example.py`" >}}:
 
 ```shell
-DASHSCOPE_API_KEY=... python -m flink_agents.examples.rerank_models.search_ranking_example
+DASHSCOPE_API_KEY=... python -m flink_agentic_streams.examples.rerank_models.search_ranking_example
 ```
 
 The job registers `qwen3-vl-rerank`, ranks two questions against a text, image,

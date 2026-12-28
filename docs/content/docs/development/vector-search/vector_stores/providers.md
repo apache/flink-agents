@@ -468,9 +468,9 @@ public static ResourceDescriptor vectorStore() {
 Use a Java resource descriptor in your Python agent. The Java Elasticsearch integration must be on the job classpath.
 
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import vector_store
-from flink_agents.api.resource import JavaResourceDescriptor, ResourceName
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import vector_store
+from flink_agentic_streams.api.resource import JavaResourceDescriptor, ResourceName
 
 
 class SearchAgent(Agent):

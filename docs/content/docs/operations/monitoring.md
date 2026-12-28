@@ -272,8 +272,8 @@ Java and Python can configure the same selection with `TraceLogTarget` through `
 {{< tab "python" >}}
 
 ```python
-from flink_agents.api.core_options import TraceLogOptions
-from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
+from flink_agentic_streams.api.core_options import TraceLogOptions
+from flink_agentic_streams.api.trace_log import TraceLogLevel, TraceLogTarget
 
 agents_env.get_config().set(
     TraceLogOptions.TARGETS,
@@ -289,9 +289,9 @@ agents_env.get_config().set(
 
 ```java
 import java.util.List;
-import org.apache.flink.agents.api.logger.TraceLogOptions;
-import org.apache.flink.agents.api.logger.TraceLogLevel;
-import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agenticstreams.api.logger.TraceLogOptions;
+import org.apache.flink.agenticstreams.api.logger.TraceLogLevel;
+import org.apache.flink.agenticstreams.api.logger.TraceLogTarget;
 
 agentsEnv.getConfig().set(
         TraceLogOptions.TARGETS,
@@ -583,7 +583,7 @@ Command line:
 
 ```bash
 java -cp <otel module jar, its runtime dependencies, and slf4j-api> \
-  org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporter \
+  org.apache.flink.agenticstreams.integrations.observability.otel.TraceLogOTelExporter \
   --endpoint http://localhost:4317 --protocol grpc --service-name my-agent-job \
   [--batch-size 512] [--business-key-as-conversation-id] \
   /tmp/flink-agent-logs

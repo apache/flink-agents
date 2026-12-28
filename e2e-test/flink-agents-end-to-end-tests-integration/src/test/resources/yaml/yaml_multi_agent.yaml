@@ -11,7 +11,7 @@ agents:
     actions:
       - name: chat_request
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:chatRequest
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:chatRequest
         trigger_conditions: [input]
       - process_chat_response
 
@@ -27,7 +27,7 @@ agents:
     actions:
       - name: format_request
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:formatRequest
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:formatRequest
         trigger_conditions: [input]
       - process_chat_response
 
@@ -42,5 +42,5 @@ chat_model_connections:
 actions:
   - name: process_chat_response
     type: java
-    function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:processChatResponse
+    function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processChatResponse
     trigger_conditions: [chat_response]

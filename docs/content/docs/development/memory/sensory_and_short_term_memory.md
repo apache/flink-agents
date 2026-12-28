@@ -308,12 +308,12 @@ With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry'
 ```python
 from datetime import timedelta
 
-from flink_agents.api.memory.short_term_memory import (
+from flink_agentic_streams.api.memory.short_term_memory import (
     ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
     ShortTermMemoryTtlVisibility,
 )
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
 agents_config = agents_env.get_config()
@@ -333,9 +333,9 @@ agents_config.set(
 {{< tab "Java" >}}
 ```java
 import java.time.Duration;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlVisibility;
 
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 Configuration agentsConfig = agentsEnv.getConfig();

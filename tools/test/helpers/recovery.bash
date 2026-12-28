@@ -174,7 +174,7 @@ find_payload_interpreter() {
                      "$(command -v python || true)"; do
         [[ -n "$candidate" && -x "$candidate" ]] || continue
         if PYTHONPATH="$REPO_ROOT/python" "$candidate" -c \
-            'import flink_agents.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent' \
+            'import flink_agentic_streams.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent' \
             >/dev/null 2>&1; then
             printf '%s' "$candidate"
             return 0

@@ -75,10 +75,10 @@ under the License.
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <excludes>
-                                <exclude>org/apache/flink/agents/integrations/mcp/**/*.java</exclude>
+                                <exclude>org/apache/flink/agenticstreams/integrations/mcp/**/*.java</exclude>
                             </excludes>
                             <testExcludes>
-                                <testExclude>org/apache/flink/agents/integrations/mcp/**/*.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/integrations/mcp/**/*.java</testExclude>
                             </testExcludes>
                         </configuration>
                     </plugin>

@@ -329,16 +329,16 @@ python_tests() {
         # can both carry the integration marker, but only Flink jobs retry.
         pytest_cmd+=(-o log_cli=true -o "log_cli_level=${LOG_LEVEL:-CRITICAL}")
         if $run_e2e; then
-            "${pytest_cmd[@]}" flink_agents/e2e_tests/e2e_tests_integration \
+            "${pytest_cmd[@]}" flink_agentic_streams/e2e_tests/e2e_tests_integration \
                 -s --reruns 2 --reruns-delay 5
             rc1=$?
             echo "Python E2E tests for Flink ${version}: exit code ${rc1}"
-            "${pytest_cmd[@]}" flink_agents --ignore=flink_agents/e2e_tests -s -m integration
+            "${pytest_cmd[@]}" flink_agentic_streams --ignore=flink_agentic_streams/e2e_tests -s -m integration
             rc2=$?
             echo "Python integration tests for Flink ${version}: exit code ${rc2}"
             testcode=$((rc1 || rc2))
         else
-            "${pytest_cmd[@]}" flink_agents --ignore=flink_agents/e2e_tests -m "not integration"
+            "${pytest_cmd[@]}" flink_agentic_streams --ignore=flink_agentic_streams/e2e_tests -m "not integration"
             testcode=$?
         fi
 

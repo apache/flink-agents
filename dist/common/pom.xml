@@ -83,8 +83,8 @@ under the License.
                                 <filter>
                                     <artifact>org.apache.flink:flink-agents-*</artifact>
                                     <excludes>
-                                        <exclude>org/apache/flink/agents/**</exclude>
-                                        <exclude>META-INF/versions/*/org/apache/flink/agents/**</exclude>
+                                        <exclude>org/apache/flink/agenticstreams/**</exclude>
+                                        <exclude>META-INF/versions/*/org/apache/flink/agenticstreams/**</exclude>
                                     </excludes>
                                 </filter>
                             </filters>

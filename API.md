@@ -9,8 +9,8 @@ any directory depth.
 
 | Paths | Identification rules |
 | --- | --- |
-| `api/src/main/java/org/apache/flink/agents/api/`<br>`python/flink_agents/api/` | Code APIs, framework configuration options, YAML fields, and Resource reference names that are not classified `Internal`. Code APIs include user-facing types, public members, extension points, and supported import paths. |
-| `integrations/**/src/main/java/`<br>`python/flink_agents/integrations/` | Initialization parameters declared through `ResourceOption` and the framework's rules for parsing those parameters. Resource implementations must follow the contracts of their API-module interfaces. |
+| `api/src/main/java/org/apache/flink/agenticstreams/api/`<br>`python/flink_agentic_streams/api/` | Code APIs, framework configuration options, YAML fields, and Resource reference names that are not classified `Internal`. Code APIs include user-facing types, public members, extension points, and supported import paths. |
+| `integrations/**/src/main/java/`<br>`python/flink_agentic_streams/integrations/` | Initialization parameters declared through `ResourceOption` and the framework's rules for parsing those parameters. Resource implementations must follow the contracts of their API-module interfaces. |
 
 - **YAML API:** Compatibility covers field names, nesting, types, requiredness,
   default values, accepted values, and behavior. YAML aliases are also covered.
@@ -27,8 +27,8 @@ any directory depth.
 
 ## Exclusions
 
-- Test code, including `python/flink_agents/api/**/tests/**` and
-  `python/flink_agents/integrations/**/tests/**`.
+- Test code, including `python/flink_agentic_streams/api/**/tests/**` and
+  `python/flink_agentic_streams/integrations/**/tests/**`.
 - Third-party options passed through Integration parameters such as
   `additional_kwargs` are excluded. The pass-through parameter itself and
   Flink Agentic Streams' handling rules remain covered.

@@ -268,7 +268,7 @@ under the License.
         <profile>
             <id>generate-migration-test-data</id>
             <properties>
-                <generate.classes>org.apache.flink.agents.runtime.operator.ActionExecutionOperatorMigrationTest</generate.classes>
+                <generate.classes>org.apache.flink.agenticstreams.runtime.operator.ActionExecutionOperatorMigrationTest</generate.classes>
             </properties>
             <build>
                 <plugins>
@@ -284,7 +284,7 @@ under the License.
                                 </goals>
                                 <configuration>
                                     <target>
-                                        <java classname="org.apache.flink.agents.runtime.migration.MigrationTestsSnapshotGenerator"
+                                        <java classname="org.apache.flink.agenticstreams.runtime.migration.MigrationTestsSnapshotGenerator"
                                               fork="true" failonerror="true" dir="${project.basedir}">
                                             <classpath refid="maven.test.classpath"/>
                                             <!-- Same flags as the surefire argLine in the root pom. -->

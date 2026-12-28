@@ -117,8 +117,8 @@ under the License.
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <testExcludes>
-                                <testExclude>org/apache/flink/agents/plan/AgentPlanDeclareMCPServerTest.java</testExclude>
-                                <testExclude>org/apache/flink/agents/plan/AgentPlanMCPServerAuthTest.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/plan/AgentPlanDeclareMCPServerTest.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/plan/AgentPlanMCPServerAuthTest.java</testExclude>
                             </testExcludes>
                         </configuration>
                     </plugin>

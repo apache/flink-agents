@@ -1,5 +1,5 @@
 {
-  "$comment": "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually.",
+  "$comment": "Generated from python/flink_agentic_streams/api/yaml/specs.py. Do not edit manually.",
   "$defs": {
     "ActionSpec": {
       "additionalProperties": false,

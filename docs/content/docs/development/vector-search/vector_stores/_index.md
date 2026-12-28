@@ -478,7 +478,7 @@ The model decides when to search and supplies only the `query`.
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 agents_env.add_resource(
     "search_knowledge_base",
@@ -498,8 +498,8 @@ agents_env.add_resource(
 {{< tab "Java" >}}
 
 ```java
-import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.tools.VectorStoreSearchTool;
 
 agentsEnv.addResource(
         "search_knowledge_base",

@@ -25,9 +25,12 @@ under the License.
 -->
 
 {{< hint info >}}
-Flink Agentic Streams was formerly named Flink Agents. The Python package and Maven
-artifacts are still published as `flink-agents`, so the commands and dependencies on
-this page use that name.
+Flink Agentic Streams was formerly named Flink Agents. The PyPI distribution and
+Maven artifacts still use `flink-agents`. The 1.0 examples use
+`org.apache.flink.agenticstreams` in Java and `flink_agentic_streams` in Python.
+To run them before 1.0 is released, [build from source](#from-source) and use the
+JARs and Python wheel from the same build. The 0.x releases use
+`org.apache.flink.agents` and `flink_agents`.
 {{< /hint >}}
 
 ## Choose a Setup Path

@@ -49,8 +49,8 @@ They assume an Ollama connection has been registered using the
 [Programmatic API]({{< ref "docs/development/create-agent/resources#programmatic-api" >}}),
 with `ollamaChatModelConnection` as its registered name to match the references below.
 The notification helper is application code; the complete
-{{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="Python example" >}}
-and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="Java example" >}}
+{{< gh_link file="python/flink_agentic_streams/examples/quickstart/react_agent_example.py" name="Python example" >}}
+and {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ReActAgentExample.java" name="Java example" >}}
 show how to connect a tool to a ReAct Agent and a Flink job.
 
 {{< hint info >}}
@@ -185,7 +185,7 @@ agentsEnv
         .addResource(
                 "notifyShippingManager",
                 ResourceType.TOOL,
-                org.apache.flink.agents.api.tools.Tool.fromMethod(
+                org.apache.flink.agenticstreams.api.tools.Tool.fromMethod(
                         ReActAgentExample.class.getMethod(
                         "notifyShippingManager", String.class, String.class)));
 
@@ -286,9 +286,9 @@ with `agents_env.get_config().set_str("tenant_id", "tenant-a")` in Python or
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import InjectedArg
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import InjectedArg
 
 
 class OrderAgent(Agent):
@@ -336,8 +336,8 @@ Injected values can also come from memory when the value is attached to the curr
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import InjectedArg
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import InjectedArg
 
 
 @tool(
@@ -407,7 +407,7 @@ For example, allow up to four concurrent calls per batch:
 {{< tabs "Configure Tool Parallelism" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import AgentExecutionOptions
+from flink_agentic_streams.api.core_options import AgentExecutionOptions
 
 agents_env.get_config().set(AgentExecutionOptions.TOOL_CALL_ASYNC, True)
 agents_env.get_config().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4)
@@ -415,7 +415,7 @@ agents_env.get_config().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4)
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 
 agentsEnv.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, true);
 agentsEnv.getConfig().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4);
@@ -479,9 +479,9 @@ ID for application code:
 {{< tabs "tool-response" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import TextBlock
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.chat_message import TextBlock
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import ToolResponse
 
 # Declare this method inside an Agent class.
 @tool
@@ -504,9 +504,9 @@ def get_weather(city: str) -> ToolResponse:
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.Tool;
-import org.apache.flink.agents.api.annotation.ToolParam;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.annotation.Tool;
+import org.apache.flink.agenticstreams.api.annotation.ToolParam;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 import java.util.Map;
 
@@ -581,8 +581,8 @@ example, given PNG bytes in `image_bytes` / `imageBytes`:
 {{< tabs "tool-response-media" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import ImageBlock, TextBlock
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.chat_message import ImageBlock, TextBlock
+from flink_agentic_streams.api.tools import ToolResponse
 
 response = ToolResponse(
     blocks=[
@@ -595,9 +595,9 @@ response = ToolResponse(
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 import java.util.List;
 import java.util.Map;

@@ -1,7 +1,7 @@
 {
   "name": "add",
   "type": "tool",
-  "module": "flink_agents.plan.tools.function_tool",
+  "module": "flink_agentic_streams.plan.tools.function_tool",
   "clazz": "FunctionTool",
   "serialized": {
     "name": "add",
@@ -31,7 +31,7 @@
     },
     "func": {
       "func_type": "PythonFunction",
-      "module": "flink_agents.runtime.tests.test_built_in_actions",
+      "module": "flink_agentic_streams.runtime.tests.test_built_in_actions",
       "qualname": "MyAgent.add"
     }
   },

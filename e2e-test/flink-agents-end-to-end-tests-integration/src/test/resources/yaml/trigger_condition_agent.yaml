@@ -20,11 +20,11 @@ agents:
     actions:
       - name: emit_order_created
         type: java
-        function: org.apache.flink.agents.integration.test.TriggerConditionIntegrationAgent:emitYamlOrderCreated
+        function: org.apache.flink.agenticstreams.integration.test.TriggerConditionIntegrationAgent:emitYamlOrderCreated
         trigger_conditions:
           - type == EventType.InputEvent && input.status == 'ok'
       - name: handle_order_created
         type: java
-        function: org.apache.flink.agents.integration.test.TriggerConditionIntegrationAgent:onYamlOrderCreated
+        function: org.apache.flink.agenticstreams.integration.test.TriggerConditionIntegrationAgent:onYamlOrderCreated
         trigger_conditions:
           - order-created
