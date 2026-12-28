@@ -28,8 +28,8 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.decision.BaseDecisionModelSetup;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.plan.actions.ChatModelInvoker;
 import org.apache.flink.agents.plan.actions.ChatRetryStats;
 import org.apache.flink.agents.plan.actions.DecisionModelInvoker;
@@ -107,7 +107,7 @@ final class DecisionModelRoutingExecutor implements RoutingExecutor {
 
     @Override
     public String decisionSource() {
-        return ModelRoutingEvent.SOURCE_DECISION_MODEL;
+        return ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL;
     }
 
     @Override
@@ -380,10 +380,10 @@ final class DecisionModelRoutingExecutor implements RoutingExecutor {
 
     /**
      * Persisted as a real abstain: replay resolves to the router's <i>current</i> default, and the
-     * provider's answer stays in the metadata for the routing event.
+     * provider's answer stays in the metadata for the {@code model_router} trace record.
      */
     private static RoutingDecision abstain(String reason, Map<String, Object> metadata) {
-        return new RoutingDecision(null, true, reason, null, new HashMap<>(metadata), null);
+        return new RoutingDecision(null, true, reason, null, new HashMap<>(metadata));
     }
 
     private static boolean isCandidate(RoutingContext context, String model) {

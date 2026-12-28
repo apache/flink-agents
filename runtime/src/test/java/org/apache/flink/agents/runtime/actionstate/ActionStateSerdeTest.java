@@ -53,7 +53,6 @@ import org.apache.flink.agents.api.event.LongTermGetEvent;
 import org.apache.flink.agents.api.event.LongTermSearchEvent;
 import org.apache.flink.agents.api.event.LongTermUpdateEvent;
 import org.apache.flink.agents.api.event.MemoryEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.SensoryReadEvent;
 import org.apache.flink.agents.api.event.SensoryWriteEvent;
 import org.apache.flink.agents.api.event.ShortTermReadEvent;
@@ -799,9 +798,6 @@ public class ActionStateSerdeTest {
                                                 new float[] {0.5f},
                                                 0.9f)))
                         .withUserContext(immutable),
-                new ModelRoutingEvent(id, "router", List.of("a", "b"), "a", "rule", true)
-                        .withReason("cheap")
-                        .withMetadata(immutable),
                 new ShortTermWriteEvent("key", immutable),
                 new ShortTermReadEvent("key", immutable),
                 new SensoryWriteEvent("key", immutable),

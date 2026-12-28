@@ -53,6 +53,7 @@ public interface ExecutionReporter {
 
         public static final String ACTION = "action";
         public static final String LLM = "llm";
+        public static final String MODEL_ROUTER = "model_router";
         public static final String PARSER = "parser";
         public static final String TOOL = "tool";
         public static final String SUBAGENT = "subagent";
@@ -64,6 +65,7 @@ public interface ExecutionReporter {
     final class ProblemCategories {
         public static final String ACTION_EXECUTION_FAILED = "action_execution_failed";
         public static final String MODEL_CALL_FAILED = "model_call_failed";
+        public static final String MODEL_ROUTING_FAILED = "model_routing_failed";
         public static final String MODEL_OUTPUT_PARSE_ERROR = "model_output_parse_error";
         public static final String TOOL_CALL_FAILED = "tool_call_failed";
 

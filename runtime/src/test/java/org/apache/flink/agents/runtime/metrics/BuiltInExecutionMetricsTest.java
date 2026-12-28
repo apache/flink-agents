@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.metrics;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.api.trace.ToolExecutionMetadataKeys;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -167,6 +168,150 @@ class BuiltInExecutionMetricsTest {
                                 .getHistogram(LlmExecutionMetricRecorder.LLM_CALL_LATENCY_MS)
                                 .getCount())
                 .isEqualTo(2);
+    }
+
+    @Test
+    void recordsModelRouterDecisionLatencyForInitialDecisionSources() {
+        for (String source :
+                List.of(
+                        ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_LLM_JUDGE,
+                        ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL,
+                        ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT)) {
+            TraceContext ctx =
+                    execution(
+                            ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                            "chat_router",
+                            Map.of(
+                                    ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                    source,
+                                    ModelRouterExecutionMetadataKeys.SELECTED_MODEL,
+                                    "small"));
+            observe(TraceRecord.Statuses.SUCCESS, ctx, 15.0);
+        }
+
+        FlinkAgentsMetricGroupImpl router =
+                actionMetricGroup().getSubGroup("model_router", "chat_router");
+        assertThat(
+                        router.getHistogram(
+                                        ModelRouterExecutionMetricRecorder
+                                                .ROUTING_DECISION_LATENCY_MS)
+                                .getCount())
+                .isEqualTo(4);
+        assertThat(
+                        router.getHistogram(
+                                        ModelRouterExecutionMetricRecorder
+                                                .ROUTING_DECISION_LATENCY_MS)
+                                .getStatistics()
+                                .getMax())
+                .isEqualTo(15L);
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATION_COUNT)
+                                .getCount())
+                .isZero();
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATED_TOKENS)
+                                .getCount())
+                .isZero();
+    }
+
+    @Test
+    void recordsModelRouterEscalationCountAndDiscardedTokens() {
+        observe(
+                TraceRecord.Statuses.SUCCESS,
+                execution(
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        "chat_router",
+                        Map.of(
+                                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION,
+                                ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS,
+                                42L)),
+                8.0);
+        observe(
+                TraceRecord.Statuses.SUCCESS,
+                execution(
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        "chat_router",
+                        Map.of(
+                                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION)),
+                0.0);
+
+        FlinkAgentsMetricGroupImpl router =
+                actionMetricGroup().getSubGroup("model_router", "chat_router");
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATION_COUNT)
+                                .getCount())
+                .isEqualTo(2L);
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATED_TOKENS)
+                                .getCount())
+                .isEqualTo(42L);
+        assertThat(
+                        router.getHistogram(
+                                        ModelRouterExecutionMetricRecorder
+                                                .ROUTING_DECISION_LATENCY_MS)
+                                .getCount())
+                .isZero();
+    }
+
+    @Test
+    void ignoresFallbackAndFailedModelRouterRecords() {
+        observe(
+                TraceRecord.Statuses.SUCCESS,
+                execution(
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        "chat_router",
+                        Map.of(
+                                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
+                                ModelRouterExecutionMetadataKeys.SELECTED_MODEL,
+                                "backup")),
+                0.0);
+        observe(
+                TraceRecord.Statuses.FAILED,
+                execution(
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        "chat_router",
+                        Map.of(
+                                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY)),
+                25.0);
+        observe(
+                TraceRecord.Statuses.FAILED,
+                execution(
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        "chat_router",
+                        Map.of(
+                                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION,
+                                ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS,
+                                99L)),
+                10.0);
+
+        FlinkAgentsMetricGroupImpl router =
+                actionMetricGroup().getSubGroup("model_router", "chat_router");
+        assertThat(
+                        router.getHistogram(
+                                        ModelRouterExecutionMetricRecorder
+                                                .ROUTING_DECISION_LATENCY_MS)
+                                .getCount())
+                .isZero();
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATION_COUNT)
+                                .getCount())
+                .isZero();
+        assertThat(
+                        router.getCounter(
+                                        ModelRouterExecutionMetricRecorder.ROUTING_ESCALATED_TOKENS)
+                                .getCount())
+                .isZero();
     }
 
     @Test

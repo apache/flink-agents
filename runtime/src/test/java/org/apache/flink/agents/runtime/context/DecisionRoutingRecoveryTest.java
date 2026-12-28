@@ -28,9 +28,12 @@ import org.apache.flink.agents.api.decision.BaseDecisionModelSetup;
 import org.apache.flink.agents.api.decision.DecisionResult;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.ChatModelAction;
 import org.apache.flink.agents.plan.routing.ModelRouter;
@@ -51,12 +54,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.api.chat.model.routing.ModelRouter.of;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,6 +84,7 @@ class DecisionRoutingRecoveryTest {
     private final AtomicReference<byte[]> persisted = new AtomicReference<>();
     private final AtomicInteger decisionCalls = new AtomicInteger();
     private final AtomicInteger chatCalls = new AtomicInteger();
+    private List<TraceRecord> traceRecords = new ArrayList<>();
     private ContinuationActionExecutor executor;
     private final ChatRequestEvent request =
             new ChatRequestEvent(
@@ -147,19 +153,32 @@ class DecisionRoutingRecoveryTest {
         assertRouted(replay, 1);
     }
 
+    @SuppressWarnings("unchecked")
     private void assertRouted(RunnerContextImpl context, int retryCount) {
-        ModelRoutingEvent routing =
-                event(context, ModelRoutingEvent.EVENT_TYPE, ModelRoutingEvent::fromEvent);
-        assertThat(routing.getRequestId()).isEqualTo(request.getId());
-        assertThat(routing.getSelectedModel()).isEqualTo("big");
-        assertThat(routing.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DECISION_MODEL);
-        assertThat(routing.getScore()).isEqualTo(0.8);
-        assertThat(routing.getMetadata())
+        List<TraceRecord> routingRecords =
+                traceRecords.stream()
+                        .filter(
+                                r ->
+                                        ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(
+                                                        r.getContext().getEntityType())
+                                                && TraceRecord.Statuses.SUCCESS.equals(
+                                                        r.getStatus()))
+                        .collect(Collectors.toList());
+        assertThat(routingRecords).hasSize(1);
+        Map<String, Object> routing = routingRecords.get(0).getContext().getEntityMetadata();
+        assertThat(routing.get(ModelRouterExecutionMetadataKeys.REQUEST_ID))
+                .isEqualTo(request.getId().toString());
+        assertThat(routing.get(ModelRouterExecutionMetadataKeys.SELECTED_MODEL)).isEqualTo("big");
+        assertThat(routing.get(ModelRouterExecutionMetadataKeys.DECISION_SOURCE))
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL);
+        assertThat(routing.get(ModelRouterExecutionMetadataKeys.SCORE)).isEqualTo(0.8);
+        assertThat((Map<String, Object>) routing.get(ModelRouterExecutionMetadataKeys.METADATA))
                 .containsEntry("decision_probabilities", Map.of("small", 0.2, "big", 0.8))
                 .containsEntry("provider_confidence", 0.7)
                 // Same types fresh and after the JSON round trip of the route record.
                 .containsEntry("decision_input_tokens", 10)
                 .containsEntry("decision_output_tokens", 2);
+        assertThat(context.getPendingEvents()).hasSize(1);
         ChatResponseEvent response =
                 event(context, ChatResponseEvent.EVENT_TYPE, ChatResponseEvent::fromEvent);
         assertThat(response.getRequestId()).isEqualTo(request.getId());
@@ -275,12 +294,26 @@ class DecisionRoutingRecoveryTest {
                             false);
         }
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
-        context.actionName = "chat_model_action";
+        traceRecords = new ArrayList<>();
+        TraceContext actionContext =
+                TraceContext.forAction(
+                        TraceContext.forAgentRun(
+                                "run-1", "test-key", "agent", "attempt-1", Map.of()),
+                        "chat_model_action",
+                        request.getId().toString());
         // The chat action reads and writes sensory memory; back it with in-memory stores.
-        context.memoryContext =
+        context.switchActionContext(
+                "chat_model_action",
                 new RunnerContextImpl.MemoryContext(
                         new CachedMemoryStore(new ForTestMemoryMapState<>()),
-                        new CachedMemoryStore(new ForTestMemoryMapState<>()));
+                        new CachedMemoryStore(new ForTestMemoryMapState<>())),
+                new ArrayList<>(),
+                "test-key",
+                "test-key",
+                null,
+                false,
+                new RunnerContextImpl.ExecutionReportingContext(
+                        actionContext, List.of(traceRecords::add)));
         context.durableExecutionContext =
                 new RunnerContextImpl.DurableExecutionContext(
                         "test-key",

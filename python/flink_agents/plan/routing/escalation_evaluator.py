@@ -96,6 +96,7 @@ class EscalationDecision:
     signal: str
     reason: str | None
     score: float | None = None
+    from_output_schema: bool = False
 
 
 def tier_index(policy: Escalation, candidate: str) -> int:
@@ -130,6 +131,7 @@ def output_schema_rejected(
         next_tier,
         STRUCTURAL,
         f"answer could not be shaped into the output schema: {_first_line(error)}",
+        from_output_schema=True,
     )
 
 

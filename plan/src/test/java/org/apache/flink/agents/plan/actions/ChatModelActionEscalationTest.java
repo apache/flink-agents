@@ -30,28 +30,28 @@ import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.decision.DecisionResult;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeChatModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeDecisionModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
+import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.RouterReport;
 import org.apache.flink.agents.plan.routing.EscalationEvaluator;
 import org.apache.flink.agents.plan.routing.ModelRouter;
+import org.apache.flink.agents.plan.routing.RoutingMetadata;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
-import org.apache.flink.metrics.Counter;
-import org.apache.flink.metrics.Histogram;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -70,14 +70,12 @@ import java.util.stream.Collectors;
 import static org.apache.flink.agents.api.chat.model.routing.ModelRouter.of;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 /**
  * Quality-triggered escalation through {@link ChatModelAction}: the gate runs after each model
  * round of a tiered request, a rejected round never dispatches its tools, the request sticks to the
- * stronger tier, and the hops are recorded on the response and as routing events.
+ * stronger tier, and the hops are recorded on the response and as {@code model_router} trace
+ * records.
  */
 class ChatModelActionEscalationTest {
 
@@ -279,11 +277,8 @@ class ChatModelActionEscalationTest {
                 new ChatRequestEvent("router", List.of(ChatMessage.user(text))), ctx);
     }
 
-    private static List<ModelRoutingEvent> routingEvents(FakeRunnerContext ctx) {
-        return ctx.sentEvents.stream()
-                .filter(e -> ModelRoutingEvent.EVENT_TYPE.equals(e.getType()))
-                .map(ModelRoutingEvent::fromEvent)
-                .collect(Collectors.toList());
+    private static List<RouterReport> routingReports(FakeRunnerContext ctx) {
+        return ctx.routingReports();
     }
 
     /** The most recent tool request; {@code ctx.toolRequestEvent()} returns the first one. */
@@ -319,7 +314,8 @@ class ChatModelActionEscalationTest {
                 .containsEntry("selected_model", "small")
                 .containsEntry("final_model", "big")
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_ESCALATION)
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION)
                 .containsEntry("escalation_attempted", true)
                 .containsEntry("fallback_attempted", false);
         List<Map<String, Object>> hops = (List<Map<String, Object>>) routing.get("escalations");
@@ -330,15 +326,15 @@ class ChatModelActionEscalationTest {
                 .containsEntry("signal", "decision_model:dm")
                 .containsEntry("score", 0.3);
         assertThat((String) hops.get(0).get("reason")).contains("below min_probability 0.7");
-        // One verifier call, one escalation event after the initial decision event.
+        // One verifier call, one escalation record after the initial decision record.
         assertThat(dm.callCount).isEqualTo(1);
-        List<ModelRoutingEvent> events = routingEvents(ctx);
-        assertThat(events).hasSize(2);
-        assertThat(events.get(1).getDecisionSource())
-                .isEqualTo(ModelRoutingEvent.SOURCE_ESCALATION);
-        assertThat(events.get(1).getSelectedModel()).isEqualTo("big");
-        assertThat(events.get(1).getScore()).isEqualTo(0.3);
-        assertThat(events.get(1).getMetadata()).containsEntry("escalated_from", "small");
+        List<RouterReport> reports = routingReports(ctx);
+        assertThat(reports).hasSize(2);
+        assertThat(reports.get(1).getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
+        assertThat(reports.get(1).getSelectedModel()).isEqualTo("big");
+        assertThat(reports.get(1).getScore()).isEqualTo(0.3);
+        assertThat(reports.get(1).getEscalatedFrom()).isEqualTo("small");
         assertThat(ctx.durableCallIds)
                 .containsExactly(
                         "route:router",
@@ -364,9 +360,10 @@ class ChatModelActionEscalationTest {
                 .containsEntry("escalation_attempted", false)
                 .containsEntry("escalated_tokens", 0L)
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_DEFAULT);
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
         assertThat(ctx.resolvedChatModels).doesNotContain("big");
-        assertThat(routingEvents(ctx)).hasSize(1);
+        assertThat(routingReports(ctx)).hasSize(1);
     }
 
     @Test
@@ -449,14 +446,28 @@ class ChatModelActionEscalationTest {
         assertThat(hops(response)).hasSize(1);
         assertThat(hops(response).get(0)).containsEntry("signal", "structural");
         assertThat((String) hops(response).get(0).get("reason")).contains("output schema");
-        // The initial routing event, then the escalation event for the move to big.
-        assertThat(routingEvents(ctx))
+        // The initial routing record, then the escalation record for the move to big.
+        assertThat(routingReports(ctx))
                 .filteredOn(
-                        event ->
-                                ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                        event.getDecisionSource()))
+                        report ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        report.getDecisionSource()))
                 .singleElement()
-                .satisfies(event -> assertThat(event.getSelectedModel()).isEqualTo("big"));
+                .satisfies(report -> assertThat(report.getSelectedModel()).isEqualTo("big"));
+        // Output-schema rejection reports zero-duration escalation without absorbing parser time.
+        List<RouterReport> escLifecycle =
+                ctx.routerReports.stream()
+                        .filter(
+                                r ->
+                                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                                r.getDecisionSource()))
+                        .collect(Collectors.toList());
+        assertThat(escLifecycle)
+                .extracting(r -> r.status)
+                .containsExactly(TraceRecord.Statuses.STARTED, TraceRecord.Statuses.SUCCESS);
+        assertThat(escLifecycle.get(0).timestamp)
+                .isNotNull()
+                .isEqualTo(escLifecycle.get(1).timestamp);
     }
 
     @Test
@@ -528,13 +539,6 @@ class ChatModelActionEscalationTest {
 
     @Test
     void aNativeFinalizingCallThatDoesNotParseEscalatesAndCountsBothCalls() throws Exception {
-        FlinkAgentsMetricGroup actionMetricGroup = mock(FlinkAgentsMetricGroup.class);
-        Counter escalationCount = mock(Counter.class);
-        Counter escalatedTokens = mock(Counter.class);
-        when(actionMetricGroup.getHistogram("routingDecisionLatencyMs"))
-                .thenReturn(mock(Histogram.class));
-        when(actionMetricGroup.getCounter("routingEscalationCount")).thenReturn(escalationCount);
-        when(actionMetricGroup.getCounter("routingEscalatedTokens")).thenReturn(escalatedTokens);
         FakeChatModel small =
                 new FakeChatModel(
                                 ChatFixtures.response(
@@ -548,7 +552,6 @@ class ChatModelActionEscalationTest {
         FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
-                        .withActionMetricGroup(actionMetricGroup)
                         .registerDecision("dm", new FakeDecisionModel(verdict(0.99)))
                         .register("small", small)
                         .register("big", big);
@@ -566,8 +569,13 @@ class ChatModelActionEscalationTest {
                 .contains("output schema")
                 .doesNotContain("\n");
         assertThat(routing(response)).containsEntry("escalated_tokens", 37L);
-        verify(escalationCount).inc();
-        verify(escalatedTokens).inc(37L);
+        assertThat(routingReports(ctx))
+                .filteredOn(
+                        r ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        r.getDecisionSource()))
+                .singleElement()
+                .satisfies(r -> assertThat(r.getDiscardedTokens()).isEqualTo(37L));
     }
 
     @ParameterizedTest
@@ -722,11 +730,11 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.chatResponse().isFailed()).isTrue();
         assertThat(small.callCount).isEqualTo(1);
         assertThat(big.callCount).isZero();
-        assertThat(routingEvents(ctx))
+        assertThat(routingReports(ctx))
                 .noneMatch(
-                        event ->
-                                ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                        event.getDecisionSource()));
+                        report ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        report.getDecisionSource()));
     }
 
     @Test
@@ -755,10 +763,11 @@ class ChatModelActionEscalationTest {
         assertThat(routing(response))
                 .containsEntry("final_model", "big")
                 .containsEntry("escalation_attempted", false);
-        assertThat(routingEvents(ctx))
+        assertThat(routingReports(ctx))
                 .filteredOn(
-                        event ->
-                                ModelRoutingEvent.SOURCE_FALLBACK.equals(event.getDecisionSource()))
+                        report ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK.equals(
+                                        report.getDecisionSource()))
                 .hasSize(1);
     }
 
@@ -864,11 +873,11 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.chatResponse().isFailed()).isTrue();
         assertThat(small.callCount).isEqualTo(1);
         assertThat(big.callCount).isZero();
-        assertThat(routingEvents(ctx))
+        assertThat(routingReports(ctx))
                 .noneMatch(
-                        event ->
-                                ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                        event.getDecisionSource()));
+                        report ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        report.getDecisionSource()));
     }
 
     /** A schema whose setter raises a cancellation while the answer is parsed. */
@@ -900,11 +909,11 @@ class ChatModelActionEscalationTest {
                 .satisfies(thrown -> assertThat(CancellationUtils.isCancellation(thrown)).isTrue());
         assertThat(big.callCount).isZero();
         assertThat(ctx.hasChatResponse()).isFalse();
-        assertThat(routingEvents(ctx))
+        assertThat(routingReports(ctx))
                 .noneMatch(
-                        event ->
-                                ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                        event.getDecisionSource()));
+                        report ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        report.getDecisionSource()));
     }
 
     @Test
@@ -1008,7 +1017,8 @@ class ChatModelActionEscalationTest {
                 .containsEntry("final_model", "big")
                 .containsEntry("escalation_attempted", true)
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_ESCALATION);
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
         List<Map<String, Object>> hops = (List<Map<String, Object>>) routing.get("escalations");
         assertThat(hops).hasSize(1);
         assertThat(hops.get(0))
@@ -1025,9 +1035,9 @@ class ChatModelActionEscalationTest {
                         "chat",
                         "escalate:router:small:0",
                         "chat:router:big");
-        assertThat(routingEvents(ctx)).hasSize(2);
-        assertThat(routingEvents(ctx).get(1).getDecisionSource())
-                .isEqualTo(ModelRoutingEvent.SOURCE_ESCALATION);
+        assertThat(routingReports(ctx)).hasSize(2);
+        assertThat(routingReports(ctx).get(1).getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
     }
 
     @Test
@@ -1089,7 +1099,8 @@ class ChatModelActionEscalationTest {
                 .containsEntry("final_model", "big")
                 .containsEntry("escalation_attempted", true)
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_ESCALATION);
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
         List<Map<String, Object>> hops = (List<Map<String, Object>>) routing.get("escalations");
         assertThat(hops).hasSize(1);
         assertThat(hops.get(0)).containsEntry("from", "small").containsEntry("to", "big");
@@ -1295,19 +1306,20 @@ class ChatModelActionEscalationTest {
         assertThat(routing)
                 .containsEntry("final_model", "big")
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_FALLBACK)
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK)
                 .containsEntry("fallback_attempted", true)
                 .containsEntry("escalation_attempted", true)
                 .containsEntry("fallback_models_tried", List.of("big"));
         assertThat((List<Map<String, Object>>) routing.get("escalations")).hasSize(1);
         assertThat(ctx.resolvedChatModels).containsExactly("small", "medium", "big");
-        List<ModelRoutingEvent> events = routingEvents(ctx);
-        assertThat(events)
-                .extracting(ModelRoutingEvent::getDecisionSource)
+        List<RouterReport> reports = routingReports(ctx);
+        assertThat(reports)
+                .extracting(RouterReport::getDecisionSource)
                 .containsExactly(
-                        ModelRoutingEvent.SOURCE_DEFAULT,
-                        ModelRoutingEvent.SOURCE_ESCALATION,
-                        ModelRoutingEvent.SOURCE_FALLBACK);
+                        ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT,
+                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION,
+                        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK);
     }
 
     @Test
@@ -1375,18 +1387,10 @@ class ChatModelActionEscalationTest {
     }
 
     @Test
-    void escalationCountsTowardTheMetrics() throws Exception {
-        FlinkAgentsMetricGroup actionMetricGroup = mock(FlinkAgentsMetricGroup.class);
-        Counter escalationCount = mock(Counter.class);
-        Counter escalatedTokens = mock(Counter.class);
-        when(actionMetricGroup.getHistogram("routingDecisionLatencyMs"))
-                .thenReturn(mock(Histogram.class));
-        when(actionMetricGroup.getCounter("routingEscalationCount")).thenReturn(escalationCount);
-        when(actionMetricGroup.getCounter("routingEscalatedTokens")).thenReturn(escalatedTokens);
+    void escalationReportsDiscardedTokensInTraceMetadata() throws Exception {
         FakeDecisionModel dm = new FakeDecisionModel(verdict(0.1));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
-                        .withActionMetricGroup(actionMetricGroup)
                         .registerDecision("dm", dm)
                         .register(
                                 "small",
@@ -1396,9 +1400,14 @@ class ChatModelActionEscalationTest {
                         .register("big", new FakeChatModel(ChatFixtures.response("final")));
         send(ctx, "write sql");
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final");
-        verify(escalationCount).inc();
-        verify(escalatedTokens).inc(7L);
         assertThat(routing(ctx.chatResponse())).containsEntry("escalated_tokens", 7L);
+        assertThat(routingReports(ctx))
+                .filteredOn(
+                        r ->
+                                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                        r.getDecisionSource()))
+                .singleElement()
+                .satisfies(r -> assertThat(r.getDiscardedTokens()).isEqualTo(7L));
     }
 
     @Test

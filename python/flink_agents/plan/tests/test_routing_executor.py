@@ -22,7 +22,11 @@ from uuid import uuid4
 
 import pytest
 
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionReporter,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.plan.routing import executor
 from flink_agents.plan.routing.executor import (
     CandidateAttemptFailed,
@@ -45,8 +49,9 @@ class _Memory:
 
 
 def _ctx() -> MagicMock:
-    ctx = MagicMock()
+    ctx = MagicMock(spec=ExecutionReporter)
     ctx.sensory_memory = _Memory()
+    ctx.send_event = MagicMock()
     return ctx
 
 
@@ -85,16 +90,28 @@ def test_selected_candidate_answers_with_its_metadata_and_stores_nothing():
     assert ctx.sensory_memory.get(ROUTING_METADATA_CONTEXT) is None
 
 
-def test_fallback_answer_sends_a_routing_event():
+def test_fallback_answer_reports_model_router_execution():
     ctx, request_id = _ctx(), uuid4()
     attempt, calls = _attempts({"small"})
     result = asyncio.run(executor.execute(request_id, _route(), attempt, ctx))
     assert result.model == "big"
     assert [c for c, _ in calls] == ["small", "big"]
-    event = ctx.send_event.call_args.args[0]
-    assert isinstance(event, ModelRoutingEvent)
-    assert event.selected_model == "big"
-    assert event.decision_source == "fallback"
+    ctx.send_event.assert_not_called()
+    ctx.report_execution_started_at.assert_called_once()
+    ctx.report_execution_succeeded_at.assert_called_once()
+    start_args = ctx.report_execution_started_at.call_args.args
+    end_args = ctx.report_execution_succeeded_at.call_args.args
+    assert start_args[0] == end_args[0]
+    assert start_args[1] == end_args[1] == ExecutionEntityTypes.MODEL_ROUTER
+    assert start_args[2] == end_args[2] == "router"
+    assert start_args[4] == end_args[4]
+    metadata = end_args[3]
+    assert metadata[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] == "big"
+    assert (
+        metadata[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+    )
+    assert metadata[ModelRouterExecutionMetadataKeys.FALLBACK_FROM] == "small"
     assert result.routing_metadata["fallback_attempted"] is True
     assert result.routing_metadata["fallback_models_tried"] == ["big"]
 
@@ -117,6 +134,15 @@ def test_every_candidate_failing_raises_with_causes_in_order():
     assert caught.value.tried == ["small", "big"]
     assert [str(e) for e in caught.value.errors] == ["small down", "big down"]
     assert ctx.sensory_memory.get(ROUTING_METADATA_CONTEXT) is None
+    # Switching to the fallback candidate is reported even when that candidate also fails.
+    ctx.report_execution_succeeded_at.assert_called_once()
+    fallback_meta = ctx.report_execution_succeeded_at.call_args.args[3]
+    assert (
+        fallback_meta[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+    )
+    assert fallback_meta[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] == "big"
+    assert fallback_meta[ModelRouterExecutionMetadataKeys.FALLBACK_FROM] == "small"
 
 
 def test_saved_block_stands_for_a_tool_round_and_is_cleared_with_the_response():

@@ -24,9 +24,10 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.routing.Escalation;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
-import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ExecutionReporters;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.plan.actions.ChatModelInvoker;
 import org.apache.flink.agents.plan.actions.ChatRetryStats;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
@@ -35,6 +36,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -51,7 +53,7 @@ import java.util.UUID;
  * an answer is accepted. The strategy's pick goes first. An attempt that fails after its retries
  * falls back to the next candidate the router allows; an answer a quality signal rejects is
  * discarded, before any of its tool calls runs, and the same conversation goes to the next tier,
- * where the request then stays. The routing events, the escalation metrics and the {@code
+ * where the request then stays. The {@code model_router} execution reports and the {@code
  * model_routing} block are produced here. {@code ChatModelAction} resolves the route, runs the
  * round and processes the accepted answer; it never sees the individual attempts.
  *
@@ -140,8 +142,9 @@ public final class ModelRoutingExecutor {
         long escalatedTokens = 0L;
         int escalations = route.getEscalationsSoFar();
         Deque<String> pending = new ArrayDeque<>(route.getCandidateAttemptOrder());
-        // viaFallback: the candidate about to answer was reached because the previous one failed
-        // (drives the fallback event); fallbackAttempted: any failure fell through this round.
+        // viaFallback: the candidate about to run was reached because the previous one failed
+        // (drives the fallback trace record); fallbackAttempted: any failure fell through this
+        // round.
         boolean viaFallback = false;
         boolean fallbackAttempted = false;
         String lastFailedModel = null;
@@ -153,6 +156,9 @@ public final class ModelRoutingExecutor {
                 continue;
             }
             triedModels.add(candidate);
+            if (route.isRouter() && viaFallback) {
+                reportFallback(requestId, route, candidate, lastFailedModel, ctx);
+            }
             // On a tier whose answer can still be rejected, the output schema is applied after the
             // gate: the checks and the signals judge the answer the model wrote, and an answer the
             // tier cannot shape into the schema is a rejection, not a failed attempt. The schema's
@@ -193,7 +199,10 @@ public final class ModelRoutingExecutor {
                 // check or a declared signal is discarded before any of its tool calls runs, and
                 // the conversation so far goes to the next tier, where the request then stays.
                 Optional<EscalationDecision> escalate = Optional.empty();
+                String evalStart = null;
+                boolean fromOutputSchema = false;
                 if (policy.isPresent()) {
+                    evalStart = Instant.now().toString();
                     try {
                         escalate =
                                 EscalationEvaluator.evaluate(
@@ -207,6 +216,7 @@ public final class ModelRoutingExecutor {
                                         result,
                                         ctx);
                     } catch (ModelRoutingResolver.RoutingFailure e) {
+                        reportEscalationFailure(requestId, route, candidate, evalStart, e, ctx);
                         // A signal that cannot judge the round (verifier out of retries, custom
                         // signal threw) fails the logical request, like a failed routing decision.
                         throw new ModelRoutingExecutionException(e);
@@ -234,6 +244,7 @@ public final class ModelRoutingExecutor {
                         // The answer could not be shaped: a structural rejection. A finalizing
                         // call that answered before the rejection is discarded with it.
                         schemaDiscarded = discardedTokens(e.finalized);
+                        fromOutputSchema = true;
                         escalate =
                                 Optional.of(
                                         EscalationEvaluator.outputSchemaRejected(
@@ -253,22 +264,9 @@ public final class ModelRoutingExecutor {
                     long discarded = discardedTokens(result.response) + schemaDiscarded;
                     escalatedTokens += discarded;
                     escalationHistory.add(buildEscalationRecord(decision, discarded));
-                    recordEscalationMetrics(ctx, discarded);
-                    Map<String, Object> eventMetadata = new LinkedHashMap<>();
-                    eventMetadata.put("signal", decision.signal);
-                    eventMetadata.put("escalated_from", decision.fromTier);
-                    eventMetadata.put("discarded_tokens", discarded);
-                    ctx.sendEvent(
-                            new ModelRoutingEvent(
-                                            requestId,
-                                            route.getRequestedModel(),
-                                            route.getCandidates(),
-                                            decision.toTier,
-                                            ModelRoutingEvent.SOURCE_ESCALATION,
-                                            route.isFallbackEnabled())
-                                    .withReason(decision.reason)
-                                    .withScore(decision.score)
-                                    .withMetadata(eventMetadata));
+                    String escEnd = Instant.now().toString();
+                    String escStart = fromOutputSchema ? escEnd : evalStart;
+                    reportEscalation(requestId, route, decision, discarded, escStart, escEnd, ctx);
                     LOG.info(
                             "Chat request {} escalated from '{}' to '{}' on router '{}' ({}: {})",
                             requestId,
@@ -281,24 +279,6 @@ public final class ModelRoutingExecutor {
                     pending.addFirst(decision.toTier);
                     viaFallback = false;
                     continue;
-                }
-
-                if (route.isRouter() && viaFallback) {
-                    // The strategy's pick failed and another candidate answered; emit a
-                    // routing Event to report the fallback outcome.
-                    ctx.sendEvent(
-                            new ModelRoutingEvent(
-                                            requestId,
-                                            route.getRequestedModel(),
-                                            route.getCandidates(),
-                                            result.model,
-                                            ModelRoutingEvent.SOURCE_FALLBACK,
-                                            route.isFallbackEnabled())
-                                    .withReason(
-                                            String.format(
-                                                    "fallback after model '%s' failed",
-                                                    lastFailedModel))
-                                    .withMetadata(route.getMetadata()));
                 }
 
                 // The block of a routed initial round is built here; a tool round of a tiered
@@ -446,11 +426,124 @@ public final class ModelRoutingExecutor {
         return record;
     }
 
-    private static void recordEscalationMetrics(RunnerContext ctx, long discardedTokens) {
-        FlinkAgentsMetricGroup metrics = ctx.getActionMetricGroup();
-        if (metrics != null) {
-            metrics.getCounter("routingEscalationCount").inc();
-            metrics.getCounter("routingEscalatedTokens").inc(discardedTokens);
+    private static void reportFallback(
+            UUID requestId,
+            ResolvedModelRoute route,
+            String candidate,
+            String failedModel,
+            RunnerContext ctx) {
+        String now = Instant.now().toString();
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(ModelRouterExecutionMetadataKeys.REQUEST_ID, requestId.toString());
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.CANDIDATES,
+                new ArrayList<>(route.getCandidates()));
+        metadata.put(ModelRouterExecutionMetadataKeys.SELECTED_MODEL, candidate);
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK);
+        metadata.put(ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED, route.isFallbackEnabled());
+        metadata.put(ModelRouterExecutionMetadataKeys.FALLBACK_FROM, failedModel);
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.REASON,
+                String.format("fallback after model '%s' failed", failedModel));
+        if (!route.getMetadata().isEmpty()) {
+            metadata.put(
+                    ModelRouterExecutionMetadataKeys.METADATA,
+                    new LinkedHashMap<>(route.getMetadata()));
         }
+        String executionId =
+                ExecutionReporters.startedAt(
+                        ctx,
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        route.getRequestedModel(),
+                        metadata,
+                        now);
+        ExecutionReporters.succeededAt(
+                ctx,
+                executionId,
+                ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                route.getRequestedModel(),
+                metadata,
+                now);
+    }
+
+    private static void reportEscalation(
+            UUID requestId,
+            ResolvedModelRoute route,
+            EscalationDecision decision,
+            long discardedTokens,
+            String startedAt,
+            String finishedAt,
+            RunnerContext ctx) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(ModelRouterExecutionMetadataKeys.REQUEST_ID, requestId.toString());
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.CANDIDATES,
+                new ArrayList<>(route.getCandidates()));
+        metadata.put(ModelRouterExecutionMetadataKeys.SELECTED_MODEL, decision.toTier);
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
+        metadata.put(ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED, route.isFallbackEnabled());
+        metadata.put(ModelRouterExecutionMetadataKeys.ESCALATED_FROM, decision.fromTier);
+        metadata.put(ModelRouterExecutionMetadataKeys.SIGNAL, decision.signal);
+        metadata.put(ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS, discardedTokens);
+        if (decision.reason != null) {
+            metadata.put(ModelRouterExecutionMetadataKeys.REASON, decision.reason);
+        }
+        if (decision.score != null) {
+            metadata.put(ModelRouterExecutionMetadataKeys.SCORE, decision.score);
+        }
+        String executionId =
+                ExecutionReporters.startedAt(
+                        ctx,
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        route.getRequestedModel(),
+                        metadata,
+                        startedAt);
+        ExecutionReporters.succeededAt(
+                ctx,
+                executionId,
+                ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                route.getRequestedModel(),
+                metadata,
+                finishedAt);
+    }
+
+    private static void reportEscalationFailure(
+            UUID requestId,
+            ResolvedModelRoute route,
+            String candidate,
+            String startedAt,
+            Throwable error,
+            RunnerContext ctx) {
+        String finishedAt = Instant.now().toString();
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(ModelRouterExecutionMetadataKeys.REQUEST_ID, requestId.toString());
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.CANDIDATES,
+                new ArrayList<>(route.getCandidates()));
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.DECISION_SOURCE,
+                ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
+        metadata.put(ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED, route.isFallbackEnabled());
+        metadata.put(ModelRouterExecutionMetadataKeys.ESCALATED_FROM, candidate);
+        String executionId =
+                ExecutionReporters.startedAt(
+                        ctx,
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        route.getRequestedModel(),
+                        metadata,
+                        startedAt);
+        ExecutionReporters.failedAt(
+                ctx,
+                executionId,
+                ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                route.getRequestedModel(),
+                metadata,
+                error,
+                ExecutionReporter.ProblemCategories.MODEL_ROUTING_FAILED,
+                finishedAt);
     }
 }

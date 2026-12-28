@@ -184,7 +184,7 @@ records nothing.
 Each target has the following fields:
 
 - `scope` (required): `EVENT_ONLY`, `ALL`, a category selector with exactly one of
-  `event`, `agent_run`, `action`, `tool`, `llm`, `parser`, or `subagent`, or a generic
+  `event`, `agent_run`, `action`, `tool`, `llm`, `model_router`, `parser`, or `subagent`, or a generic
   selector with `entityType` and optional `entityName`. Do not mix category and generic
   fields. A category value of `"*"`, or a generic selector without `entityName`, selects
   the whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.

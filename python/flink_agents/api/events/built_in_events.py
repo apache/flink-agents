@@ -64,7 +64,6 @@ from flink_agents.api.events.memory_event import (
     ShortTermReadEvent,
     ShortTermWriteEvent,
 )
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.stability import Internal, internal
 
@@ -72,7 +71,6 @@ from flink_agents.api.stability import Internal, internal
 # memory observation types all dispatch through ``MemoryEvent.from_event``, which
 # selects the concrete subclass from the event type.
 REGISTRY: Annotated[Dict[str, type[Event]], Internal()] = {
-    ModelRoutingEvent.EVENT_TYPE: ModelRoutingEvent,
     InputEvent.EVENT_TYPE: InputEvent,
     OutputEvent.EVENT_TYPE: OutputEvent,
     ChatRequestEvent.EVENT_TYPE: ChatRequestEvent,

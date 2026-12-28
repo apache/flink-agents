@@ -50,9 +50,6 @@ public final class EventType {
     public static final String ContextRetrievalResponseEvent = "_context_retrieval_response_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String ModelRoutingEvent = "_model_routing_event";
-
-    @Experimental(since = ApiVersions.V1_0_0)
     public static final String ShortTermWriteEvent = "_short_term_write_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
@@ -85,7 +82,6 @@ public final class EventType {
                     Map.entry("ToolResponseEvent", ToolResponseEvent),
                     Map.entry("ContextRetrievalRequestEvent", ContextRetrievalRequestEvent),
                     Map.entry("ContextRetrievalResponseEvent", ContextRetrievalResponseEvent),
-                    Map.entry("ModelRoutingEvent", ModelRoutingEvent),
                     Map.entry("ShortTermWriteEvent", ShortTermWriteEvent),
                     Map.entry("ShortTermReadEvent", ShortTermReadEvent),
                     Map.entry("SensoryWriteEvent", SensoryWriteEvent),

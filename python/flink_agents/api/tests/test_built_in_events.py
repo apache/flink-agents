@@ -60,7 +60,6 @@ from flink_agents.api.events.memory_event import (
     ShortTermReadEvent,
     ShortTermWriteEvent,
 )
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 
 
@@ -370,15 +369,6 @@ def _valid_attributes_by_type() -> dict:
     injected key.
     """
     return {
-        ModelRoutingEvent.EVENT_TYPE: {
-            "request_id": _REQUEST_ID,
-            "router": "router",
-            "candidates": ["small"],
-            "selected_model": "small",
-            "decision_source": "strategy",
-            "fallback_enabled": False,
-            "metadata": {},
-        },
         InputEvent.EVENT_TYPE: {"input": "hello"},
         OutputEvent.EVENT_TYPE: {"output": "world"},
         ChatRequestEvent.EVENT_TYPE: {"model": "test-model", "messages": []},

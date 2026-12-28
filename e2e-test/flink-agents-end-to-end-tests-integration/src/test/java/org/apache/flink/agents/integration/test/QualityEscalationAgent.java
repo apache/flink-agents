@@ -74,10 +74,11 @@ import java.util.stream.Collectors;
  * calls a tool {@code search} that is not bound to it (structural escalation before dispatch),
  * anything else echoes the request. Every {@code small} answer reports {@value
  * #SMALL_PROMPT_TOKENS} prompt and {@value #SMALL_COMPLETION_TOKENS} completion tokens, so a
- * discarded answer is worth {@value #SMALL_DISCARDED_TOKENS} tokens in the routing events, the
- * response metadata and the counters. The verifier scores an answer that mentions {@code SQL} or
- * {@code big down} at 0.3 (below the 0.7 minimum) and everything else at 0.95. The {@code big}
- * connection echoes the request and any tool result it was handed, and throws for {@code big down}.
+ * discarded answer is worth {@value #SMALL_DISCARDED_TOKENS} tokens in the {@code model_router}
+ * trace records, the response metadata and the counters. The verifier scores an answer that
+ * mentions {@code SQL} or {@code big down} at 0.3 (below the 0.7 minimum) and everything else at
+ * 0.95. The {@code big} connection echoes the request and any tool result it was handed, and throws
+ * for {@code big down}.
  */
 public class QualityEscalationAgent extends Agent {
 

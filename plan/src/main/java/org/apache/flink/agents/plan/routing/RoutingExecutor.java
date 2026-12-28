@@ -26,9 +26,9 @@ import org.apache.flink.agents.api.context.RunnerContext;
  * The plan-side execution contract for a declared {@link RoutingStrategy}: one implementation per
  * {@link org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType}, resolved by {@link
  * RoutingExecutors}. {@link ModelRoutingResolver} owns everything the executors share — the single
- * durable {@code "route:<router>"} persistence boundary, decision normalization, and the
- * observability event — so an executor only turns a declaration plus request context into a {@link
- * RoutingDecision}.
+ * durable {@code "route:<router>"} persistence boundary, decision normalization, and {@code
+ * model_router} execution reporting — so an executor only turns a declaration plus request context
+ * into a {@link RoutingDecision}.
  *
  * <p>Durable sequencing contract: the engine's durable substrate replays a <b>flat, order-matched
  * call sequence</b> per action — durable calls cannot nest (a nested call would persist before its
@@ -52,8 +52,8 @@ interface RoutingExecutor {
     }
 
     /**
-     * The {@link org.apache.flink.agents.api.event.ModelRoutingEvent} decision source recorded for
-     * a concrete (non-abstain) decision from this executor.
+     * The {@link org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys} decision
+     * source recorded for a concrete (non-abstain) decision from this executor.
      */
     String decisionSource();
 

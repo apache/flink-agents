@@ -25,7 +25,10 @@ import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 import java.util.Map;
 import java.util.function.Predicate;
 
-/** Derives built-in LLM, tool, and sub-agent metrics from {@link TraceRecord} observations. */
+/**
+ * Derives built-in LLM, model router, tool, and sub-agent metrics from {@link TraceRecord}
+ * observations.
+ */
 final class BuiltInExecutionMetrics {
 
     private final FlinkAgentsMetricGroupImpl agentMetricGroup;
@@ -37,12 +40,16 @@ final class BuiltInExecutionMetrics {
     private static Map<String, ExecutionMetricRecorder> createRecorders(
             Predicate<String> isRegisteredTool) {
         ExecutionMetricRecorder llmMetricRecorder = new LlmExecutionMetricRecorder();
+        ExecutionMetricRecorder modelRouterMetricRecorder =
+                new ModelRouterExecutionMetricRecorder();
         ExecutionMetricRecorder toolMetricRecorder =
                 new ToolExecutionMetricRecorder(isRegisteredTool);
         ExecutionMetricRecorder subagentMetricRecorder = new SubagentExecutionMetricRecorder();
         return Map.of(
                 llmMetricRecorder.entityType(),
                 llmMetricRecorder,
+                modelRouterMetricRecorder.entityType(),
+                modelRouterMetricRecorder,
                 toolMetricRecorder.entityType(),
                 toolMetricRecorder,
                 subagentMetricRecorder.entityType(),

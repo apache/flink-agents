@@ -273,6 +273,7 @@ def assert_trace_log_target_factories_match_java(jvm: Any) -> None:
         ("actions", "action"),
         ("tools", "tool"),
         ("llms", "llm"),
+        ("model_routers", "model_router"),
         ("parsers", "parser"),
         ("subagents", "subagent"),
     )
@@ -353,7 +354,14 @@ def assert_trace_log_target_validation_matches_java(jvm: Any) -> None:
         [{"scope": {"entityType": "event", "entityName": "*"}}],
     ]
     for category in (
-        "event", "agent_run", "action", "tool", "llm", "parser", "subagent"
+        "event",
+        "agent_run",
+        "action",
+        "tool",
+        "llm",
+        "model_router",
+        "parser",
+        "subagent",
     ):
         examples.extend(
             [{"scope": {category: name}}] for name in ("named", "com.example.*", "*")

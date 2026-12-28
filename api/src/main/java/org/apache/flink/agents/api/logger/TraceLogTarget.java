@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.logger;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
@@ -53,6 +54,7 @@ public final class TraceLogTarget {
                     ExecutionReporter.EntityTypes.ACTION,
                     ExecutionReporter.EntityTypes.TOOL,
                     ExecutionReporter.EntityTypes.LLM,
+                    ExecutionReporter.EntityTypes.MODEL_ROUTER,
                     ExecutionReporter.EntityTypes.PARSER,
                     ExecutionReporter.EntityTypes.SUBAGENT);
 
@@ -170,6 +172,30 @@ public final class TraceLogTarget {
     /** Selects matching LLMs with the supplied level, or an inherited level if null. */
     public static TraceLogTarget llm(String name, @Nullable TraceLogLevel level) {
         return namedEntity(ExecutionReporter.EntityTypes.LLM, name, level);
+    }
+
+    /** Selects all model routers with an inherited level. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static TraceLogTarget modelRouters() {
+        return modelRouters(null);
+    }
+
+    /** Selects all model routers with the supplied level, or an inherited level if null. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static TraceLogTarget modelRouters(@Nullable TraceLogLevel level) {
+        return entity(ExecutionReporter.EntityTypes.MODEL_ROUTER, null, level);
+    }
+
+    /** Selects matching model routers with an inherited level. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static TraceLogTarget modelRouter(String name) {
+        return modelRouter(name, null);
+    }
+
+    /** Selects matching model routers with the supplied level, or an inherited level if null. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static TraceLogTarget modelRouter(String name, @Nullable TraceLogLevel level) {
+        return namedEntity(ExecutionReporter.EntityTypes.MODEL_ROUTER, name, level);
     }
 
     /** Selects all parsers with an inherited level. */

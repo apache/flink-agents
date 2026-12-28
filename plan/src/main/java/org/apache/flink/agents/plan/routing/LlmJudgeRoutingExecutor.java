@@ -27,7 +27,7 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingContext;
 import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.plan.actions.ChatModelInvoker;
 import org.apache.flink.agents.plan.actions.ChatRetryStats;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
@@ -57,7 +57,7 @@ import java.util.regex.Pattern;
  * <p>The judge must be a plain chat model (no prompt, tools, or skills) — enforced at plan
  * construction for descriptor-carried bindings; a setup that binds them dynamically without
  * declaring them is outside the {@code Strategies.llm} contract (its verdicts fail to parse and
- * every request abstains to the default, visible in the routing events).
+ * every request abstains to the default, visible in the {@code model_router} trace records).
  *
  * <p>The verdict is constrained by construction: only candidate names are accepted, so a judge that
  * gets hijacked by instructions inside the user's request (a measured failure mode) cannot steer
@@ -79,7 +79,7 @@ final class LlmJudgeRoutingExecutor implements RoutingExecutor {
 
     @Override
     public String decisionSource() {
-        return ModelRoutingEvent.SOURCE_LLM_JUDGE;
+        return ModelRouterExecutionMetadataKeys.SOURCE_LLM_JUDGE;
     }
 
     @Override
@@ -160,8 +160,7 @@ final class LlmJudgeRoutingExecutor implements RoutingExecutor {
         // Persisted as a real abstain: replay resolves to the router's *current* default. A
         // stored verdict whose candidate was removed before a restart gets the same treatment
         // from the resolver's non-candidate normalization.
-        return new RoutingDecision(
-                null, true, abstainReason, null, new HashMap<>(judgeMetadata), null);
+        return new RoutingDecision(null, true, abstainReason, null, new HashMap<>(judgeMetadata));
     }
 
     private static List<String> candidateNames(RoutingContext context) {

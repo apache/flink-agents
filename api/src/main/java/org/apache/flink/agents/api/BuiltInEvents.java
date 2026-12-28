@@ -29,7 +29,6 @@ import org.apache.flink.agents.api.event.LongTermGetEvent;
 import org.apache.flink.agents.api.event.LongTermSearchEvent;
 import org.apache.flink.agents.api.event.LongTermUpdateEvent;
 import org.apache.flink.agents.api.event.MemoryEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.SensoryReadEvent;
 import org.apache.flink.agents.api.event.SensoryWriteEvent;
 import org.apache.flink.agents.api.event.ShortTermReadEvent;
@@ -88,7 +87,6 @@ public final class BuiltInEvents {
                     Map.entry(
                             ContextRetrievalResponseEvent.EVENT_TYPE,
                             ContextRetrievalResponseEvent::fromEvent),
-                    Map.entry(ModelRoutingEvent.EVENT_TYPE, ModelRoutingEvent::fromEvent),
                     Map.entry(ShortTermWriteEvent.EVENT_TYPE, MemoryEvent::fromEvent),
                     Map.entry(ShortTermReadEvent.EVENT_TYPE, MemoryEvent::fromEvent),
                     Map.entry(SensoryWriteEvent.EVENT_TYPE, MemoryEvent::fromEvent),

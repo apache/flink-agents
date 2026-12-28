@@ -22,7 +22,7 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingContext;
 import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -56,7 +56,7 @@ final class CustomRoutingExecutorAdapter implements RoutingExecutor {
 
     @Override
     public String decisionSource() {
-        return ModelRoutingEvent.SOURCE_STRATEGY;
+        return ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY;
     }
 
     @Override
