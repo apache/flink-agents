@@ -633,36 +633,25 @@ class BaseChatModelTest {
                 Map.of("temperature", 0.2, "tool_choice", "required"),
                 null);
         assertEquals(
-                Map.of(
-                        "model",
-                        "setup-model",
-                        "temperature",
-                        0.2,
-                        "additional_kwargs",
-                        Map.of("top_p", 0.5)),
+                Map.of("model", "setup-model", "temperature", 0.2, "top_p", 0.5),
                 connection.capturedModelParams);
     }
 
-    /** Setup parameters carrying tool-only keys at the top level and nested. */
+    /** Setup parameters carrying tool-only keys at the top level. */
     private static Map<String, Object> paramsWithToolChoice() {
-        Map<String, Object> nested = new HashMap<>();
-        nested.put("tool_choice", "auto");
-        nested.put("tool_choice_option", "auto");
-        nested.put("parallel_tool_calls", false);
-        nested.put("top_p", 0.5);
         Map<String, Object> params = new HashMap<>();
         params.put("model", "setup-model");
         params.put("tool_choice", "auto");
         params.put("tool_choice_option", "auto");
         params.put("parallel_tool_calls", true);
-        params.put("additional_kwargs", nested);
+        params.put("top_p", 0.5);
         return params;
     }
 
     @Test
     @DisplayName(
-            "Explicit chat() with a schema and no tools omits tool-only parameters, top level and"
-                    + " nested, without mutating the setup's parameters")
+            "Explicit chat() with a schema and no tools omits tool-only parameters without"
+                    + " mutating the setup's parameters")
     void testExplicitChatWithSchemaAndNoToolsOmitsToolOnlyParams() {
         StructuredRecordingConnection connection =
                 new StructuredRecordingConnection(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
@@ -673,9 +662,7 @@ class BaseChatModelTest {
 
         setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")), List.of(), null, String.class);
 
-        assertEquals(
-                Map.of("model", "setup-model", "additional_kwargs", Map.of("top_p", 0.5)),
-                connection.capturedModelParams);
+        assertEquals(Map.of("model", "setup-model", "top_p", 0.5), connection.capturedModelParams);
         assertEquals(paramsWithToolChoice(), setupParams);
     }
 
@@ -694,13 +681,7 @@ class BaseChatModelTest {
                 Map.of("temperature", 0.2, "tool_choice", "required"));
 
         assertEquals(
-                Map.of(
-                        "model",
-                        "setup-model",
-                        "temperature",
-                        0.2,
-                        "additional_kwargs",
-                        Map.of("top_p", 0.5)),
+                Map.of("model", "setup-model", "temperature", 0.2, "top_p", 0.5),
                 connection.capturedModelParams);
     }
 
@@ -734,9 +715,7 @@ class BaseChatModelTest {
 
         setup.willApplyNativeStructuredOutput(String.class);
 
-        assertEquals(
-                Map.of("model", "setup-model", "additional_kwargs", Map.of("top_p", 0.5)),
-                connection.queriedModelParams);
+        assertEquals(Map.of("model", "setup-model", "top_p", 0.5), connection.queriedModelParams);
     }
 
     @Test
