@@ -142,21 +142,30 @@ def _reject_empty_partition_key(key: str) -> str:
     return key
 
 
-def _bound_partition_key(memory_set: MemorySet) -> str:
-    """Return the partition key the set is scoped to.
+def _require_set_name(name: str) -> str:
+    """Reject an empty name because Mem0 would drop the ``run_id`` filter."""
+    if not name:
+        msg = "Memory set name must be a non-empty string."
+        raise ValueError(msg)
+    return name
 
-    An unbound set would widen every operation to all keys sharing the job id and
-    set name, which for a delete means deleting another key's items. Refuse the
-    operation instead.
+
+def _bound_scope(memory_set: MemorySet) -> tuple[str, str]:
+    """Capture the bound partition key and set name once per operation.
+
+    A worker may run after the mailbox switches keys or the caller renames
+    the set. A missing key would let a deletion reach the same set across
+    partitions. An empty name would let it reach every set in this partition.
     """
-    if memory_set.partition_key is None:
+    key = memory_set.partition_key
+    if key is None:
         msg = (
             f"Memory set {memory_set.name!r} is not bound to a partition key. "
             "Obtain it with get_memory_set inside the action that uses it, rather "
             "than constructing it directly or reusing one across actions."
         )
         raise ValueError(msg)
-    return _reject_empty_partition_key(memory_set.partition_key)
+    return _reject_empty_partition_key(key), _require_set_name(memory_set.name)
 
 
 class Mem0LongTermMemory(InternalBaseLongTermMemory):
@@ -179,7 +188,11 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
         exclude=True,
     )
 
-    job_id: str = Field(description="Unique identifier for the job.")
+    # Mem0 omits an empty user_id, so matching keys and sets in other jobs would
+    # also be in scope. Keep the validated job ID fixed for all sets bound here.
+    job_id: str = Field(
+        min_length=1, frozen=True, description="Job identifier for Mem0's user_id."
+    )
 
     key: str | None = Field(
         default=None,
@@ -235,7 +248,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
 
         Args:
             ctx: Runner context for resource resolution.
-            job_id: Unique job identifier, mapped to Mem0's ``user_id``.
+            job_id: Non-empty job identifier, mapped to Mem0's ``user_id``.
             chat_model_name: Resource name of the chat model.
             embedding_model_name: Resource name of the embedding model.
             vector_store_name: Resource name of a
@@ -510,14 +523,14 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             The memory set.
 
         Raises:
-            ValueError: If the partition key in scope is absent or empty.
+            ValueError: If the set name or partition key is missing or empty.
             Exception: Called from a thread other than the mailbox thread. The
                 refusal originates on the Java side and reaches Python through the
                 bridge, so the concrete type is whatever that marshals to.
         """
         self.mailbox_thread_checker()
         return MemorySet(
-            name=name,
+            name=_require_set_name(name),
             ltm=self,
             partition_key=self._current_partition_key(),
             observation_id=self._observation_id,
@@ -528,10 +541,9 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
     def delete_memory_set(self, name: str) -> bool:
         """Delete a memory set and all its items.
 
-        Takes a name rather than a ``MemorySet``, so it has no bound context to read
-        and uses the key currently in scope. It therefore refuses to run outside the
-        mailbox thread, and deleting a whole set can target a different key than
-        ``MemorySet.delete`` on a set of the same name would.
+        Deletion by name uses the current partition key, which only the mailbox
+        thread can read reliably. Calling ``MemorySet.delete()`` without IDs uses
+        the key captured when the set was obtained, even after a context switch.
 
         Args:
             name: The name of the memory set.
@@ -540,31 +552,12 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             True if the memory set was deleted.
 
         Raises:
-            ValueError: If the partition key in scope is absent or empty.
+            ValueError: If the set name or partition key is missing or empty.
             Exception: Called from a thread other than the mailbox thread. The
                 refusal originates on the Java side and reaches Python through the
                 bridge, so the concrete type is whatever that marshals to.
         """
-        self.mailbox_thread_checker()
-        observation_key = self._current_partition_key()
-        observation_id = self._observation_id
-        observation_enabled = (
-            self._update_observation_enabled and not self._observation_suppressed
-        )
-        self._mem0_instance.delete_all(
-            user_id=self.job_id,
-            agent_id=observation_key,
-            run_id=name,
-        )
-        self._record_ltm_op(
-            _LtmObservationOp.DELETE_SET,
-            name,
-            None,
-            None,
-            observation_key,
-            observation_id,
-            enabled=observation_enabled,
-        )
+        self.get_memory_set(name).delete()
         return True
 
     @override
@@ -584,7 +577,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
         Returns:
             List of IDs of the added memories.
         """
-        observation_key = _bound_partition_key(memory_set)
+        observation_key, name = _bound_scope(memory_set)
         observation_id = memory_set.observation_id
         observation_enabled = (
             self._update_observation_enabled and not memory_set.observation_suppressed
@@ -601,7 +594,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
                 messages=item,
                 user_id=self.job_id,
                 agent_id=observation_key,
-                run_id=memory_set.name,
+                run_id=name,
                 metadata=metadata,
             )
             # Extract IDs from the result
@@ -618,7 +611,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
                     else:
                         self._record_ltm_op(
                             operation,
-                            memory_set.name,
+                            name,
                             entry["id"],
                             None
                             if operation == _LtmObservationOp.DELETE
@@ -649,7 +642,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
         Returns:
             List of memory items.
         """
-        observation_key = _bound_partition_key(memory_set)
+        observation_key, name = _bound_scope(memory_set)
         observation_id = memory_set.observation_id
         observation_enabled = (
             self._get_observation_enabled and not memory_set.observation_suppressed
@@ -662,11 +655,11 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
                 result = self._mem0_instance.get(memory_id=memory_id)
                 if result is None:
                     continue
-                items.append(self._convert_mem0_result(memory_set.name, result))
+                items.append(self._convert_mem0_result(name, result))
                 item = items[-1]
                 self._record_ltm_op(
                     _LtmObservationOp.GET,
-                    memory_set.name,
+                    name,
                     item.id,
                     item.value,
                     observation_key,
@@ -678,18 +671,18 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
         result = self._mem0_instance.get_all(
             user_id=self.job_id,
             agent_id=observation_key,
-            run_id=memory_set.name,
+            run_id=name,
             filters=filters,
             limit=limit,
         )
         items = [
-            self._convert_mem0_result(memory_set.name, entry)
+            self._convert_mem0_result(name, entry)
             for entry in result.get("results", [])
         ]
         for item in items:
             self._record_ltm_op(
                 _LtmObservationOp.GET,
-                memory_set.name,
+                name,
                 item.id,
                 item.value,
                 observation_key,
@@ -706,7 +699,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             memory_set: The memory set to delete from.
             ids: Optional ID or list of IDs. If None, deletes all items.
         """
-        observation_key = _bound_partition_key(memory_set)
+        observation_key, name = _bound_scope(memory_set)
         observation_id = memory_set.observation_id
         observation_enabled = (
             self._update_observation_enabled and not memory_set.observation_suppressed
@@ -715,11 +708,11 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             self._mem0_instance.delete_all(
                 user_id=self.job_id,
                 agent_id=observation_key,
-                run_id=memory_set.name,
+                run_id=name,
             )
             self._record_ltm_op(
                 _LtmObservationOp.DELETE_SET,
-                memory_set.name,
+                name,
                 None,
                 None,
                 observation_key,
@@ -734,7 +727,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             self._mem0_instance.delete(memory_id=memory_id)
             self._record_ltm_op(
                 _LtmObservationOp.DELETE,
-                memory_set.name,
+                name,
                 memory_id,
                 None,
                 observation_key,
@@ -763,7 +756,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
         Returns:
             List of matching memory items.
         """
-        observation_key = _bound_partition_key(memory_set)
+        observation_key, name = _bound_scope(memory_set)
         observation_id = memory_set.observation_id
         observation_enabled = (
             self._search_observation_enabled and not memory_set.observation_suppressed
@@ -772,14 +765,14 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             query=query,
             user_id=self.job_id,
             agent_id=observation_key,
-            run_id=memory_set.name,
+            run_id=name,
             limit=limit,
             filters=filters,
             **kwargs,
         )
         raw_entries = result.get("results", [])
         self._record_ltm_search(
-            memory_set.name,
+            name,
             query,
             [
                 {"id": e.get("id"), "value": e.get("memory"), "score": e.get("score")}
@@ -790,9 +783,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             observation_id,
             enabled=observation_enabled,
         )
-        return [
-            self._convert_mem0_result(memory_set.name, entry) for entry in raw_entries
-        ]
+        return [self._convert_mem0_result(name, entry) for entry in raw_entries]
 
     @staticmethod
     def _convert_mem0_result(
