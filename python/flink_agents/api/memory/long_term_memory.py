@@ -201,6 +201,9 @@ class BaseLongTermMemory(ABC, BaseModel):
 
         Returns:
             The memory set.
+
+        Raises:
+            ValueError: If the name or partition key is missing or empty.
         """
 
     @abstractmethod
@@ -218,6 +221,9 @@ class BaseLongTermMemory(ABC, BaseModel):
 
         Returns:
             Whether the memory set was deleted.
+
+        Raises:
+            ValueError: If the name or partition key is missing or empty.
         """
 
     @abstractmethod

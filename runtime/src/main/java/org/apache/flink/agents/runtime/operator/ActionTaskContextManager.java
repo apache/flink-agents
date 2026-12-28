@@ -47,6 +47,7 @@ import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.Preconditions;
+import org.apache.flink.util.function.ThrowingRunnable;
 
 import javax.annotation.Nullable;
 
@@ -77,10 +78,9 @@ import java.util.function.Function;
  * <p>The Python {@link RunnerContextImpl} stays owned by {@link PythonBridgeManager} is passed in
  * when a method needs them.
  *
- * <p>This manager holds a back-reference to the owning {@link ActionExecutionOperator} (so it can
- * restore the current Flink key while restoring a runner context) and to the {@link
- * DurableExecutionManager} (so {@link #restore} can resolve the durable-execution context without
- * threading it through as a parameter).
+ * <p>On resumption, a worker looks up the task's saved contexts and obtains its durable context
+ * from {@link DurableExecutionManager}. At mailbox handoff the worker supplies both bindings
+ * directly. Both paths restore the Flink key before binding the runner.
  */
 class ActionTaskContextManager implements AutoCloseable {
 
@@ -133,12 +133,13 @@ class ActionTaskContextManager implements AutoCloseable {
                         new ParallelExecutionContextLifecycle() {
                             @Override
                             public void suspend(Object key, ActionTask task) {
-                                operator.suspendParallelAction(task);
+                                operator.suspendActionForParallelEngine(
+                                        task, requireContexts(task));
                             }
 
                             @Override
                             public void resume(Object key, ActionTask task) {
-                                operator.resumeParallelAction(key, task);
+                                operator.resumeActionForParallelEngine(key, task);
                             }
                         });
     }
@@ -169,32 +170,27 @@ class ActionTaskContextManager implements AutoCloseable {
      * Mutable holder for every per-task context except durable execution. The pending output events
      * live here rather than in the memory context because they are an output buffer, not memory.
      */
-    private static final class ActionTaskContexts {
+    static final class ActionTaskContexts {
         @Nullable private RunnerContextImpl.MemoryContext memoryContext;
         @Nullable private ContinuationContext continuationContext;
         @Nullable private String pythonAwaitableRef;
         @Nullable private RunnerContextImpl.ResourceScope resourceScope;
         @Nullable private IdAllocatorSource idAllocators;
         @Nullable private SubgraphInvocation<?> subgraphInvocation;
-        private List<Event> pendingEvents = new ArrayList<>();
+        private final List<Event> pendingEvents = new ArrayList<>();
         private RuntimeIdentity.OutputIdentityAllocator outputIdentities;
-        private List<TimerOperation> timerOperations = new ArrayList<>();
+        private final List<TimerOperation> timerOperations = new ArrayList<>();
         @Nullable private ExecutionReportingContext executionReportingContext;
         @Nullable private String contextKey;
+        @Nullable private ThrowingRunnable<Exception> subgraphBootstrapDispatcher;
 
-        /**
-         * Whether the task currently owns an execution phase on the parallel engine, so a
-         * suspend/resume pair cannot re-emit {@code onActionPrepared} for a phase already open.
-         */
-        private boolean lifecycleActive;
-    }
+        /** Whether the task currently owns the shared context on a parallel worker. */
+        boolean workerContextActive;
 
-    boolean isLifecycleActive(ActionTask actionTask) {
-        return requireContexts(actionTask).lifecycleActive;
-    }
-
-    void setLifecycleActive(ActionTask actionTask, boolean active) {
-        requireContexts(actionTask).lifecycleActive = active;
+        ContinuationContext requireContinuationContext() {
+            return Preconditions.checkNotNull(
+                    continuationContext, "Missing continuation context for Java action task");
+        }
     }
 
     boolean hasContexts(ActionTask actionTask) {
@@ -236,10 +232,10 @@ class ActionTaskContextManager implements AutoCloseable {
     /**
      * Removes the whole per-task contexts record as one unit. Fails if there is nothing to remove.
      */
-    void removeContexts(ActionTask actionTask) {
-        Preconditions.checkState(
-                actionTaskContexts.remove(actionTask) != null,
-                "No contexts to remove for action task");
+    ActionTaskContexts removeContexts(ActionTask actionTask) {
+        ActionTaskContexts contexts = actionTaskContexts.remove(actionTask);
+        Preconditions.checkState(contexts != null, "No contexts to remove for action task");
+        return contexts;
     }
 
     /**
@@ -318,6 +314,7 @@ class ActionTaskContextManager implements AutoCloseable {
      *       from an async suspend, fresh otherwise).
      *   <li>For Python contexts, attaches the per-task awaitable reference (or {@code null} if the
      *       awaitable was lost across a checkpoint restore — the action will then re-execute).
+     *   <li>For parallel workers, installs the subgraph bootstrap dispatcher for this task.
      * </ol>
      *
      * @param actionTask the task to be set up before execution.
@@ -327,12 +324,14 @@ class ActionTaskContextManager implements AutoCloseable {
      * @param metricGroup the agent metric group.
      * @param jobIdentifier the job identifier.
      * @param mailboxThreadChecker hook used to assert mailbox-thread access from runner contexts.
+     * @param subgraphBootstrapDispatcher starts a graph call immediately on a worker.
      * @param sensoryMemState keyed map state backing sensory memory.
      * @param shortTermMemState keyed map state backing short-term memory.
      * @param pythonRunnerContext the Python runner context, or {@code null} when no Python runtime
      *     is initialized.
+     * @return the task's bound contexts, retained by the execution through mailbox handoff.
      */
-    void createAndSetRunnerContext(
+    ActionTaskContexts createAndSetRunnerContext(
             ActionTask actionTask,
             String contextKey,
             AgentPlan agentPlan,
@@ -340,6 +339,7 @@ class ActionTaskContextManager implements AutoCloseable {
             FlinkAgentsMetricGroupImpl metricGroup,
             String jobIdentifier,
             Runnable mailboxThreadChecker,
+            @Nullable ThrowingRunnable<Exception> subgraphBootstrapDispatcher,
             MapState<String, MemoryObjectImpl.MemoryItem> sensoryMemState,
             MapState<String, MemoryObjectImpl.MemoryItem> shortTermMemState,
             PythonRunnerContextImpl pythonRunnerContext,
@@ -355,9 +355,6 @@ class ActionTaskContextManager implements AutoCloseable {
         }
         ActionTaskContexts taskContexts = requireContexts(actionTask);
         if (taskContexts.idAllocators == null) {
-            // Eager, though the per-target counters inside it are not: transferContexts reads this
-            // reference back off the runner context, so a lazily built source would hand a
-            // successor task a null.
             taskContexts.idAllocators = newIdAllocators(actionTask);
             taskContexts.outputIdentities =
                     new RuntimeIdentity.OutputIdentityAllocator(
@@ -409,108 +406,90 @@ class ActionTaskContextManager implements AutoCloseable {
                     "Unsupported action type: " + actionTask.action.getExec().getClass());
         }
 
-        RunnerContextImpl.MemoryContext memoryContext = getMemoryContext(actionTask);
-        if (memoryContext == null) {
-            memoryContext =
+        if (taskContexts.memoryContext == null) {
+            taskContexts.memoryContext =
                     new RunnerContextImpl.MemoryContext(
                             new CachedMemoryStore(sensoryMemState),
                             new CachedMemoryStore(shortTermMemState));
-            putMemoryContext(actionTask, memoryContext);
         }
-
-        requireContexts(actionTask).contextKey = contextKey;
-        context.switchActionContext(
-                actionTask.action.getName(),
-                memoryContext,
-                requireContexts(actionTask).pendingEvents,
-                actionTask.getKey(),
-                contextKey,
-                actionTask.getObservationId(),
-                MemoryEvent.isMemoryType(actionTask.event.getType()),
-                getOrCreateExecutionReportingContext(actionTask, executionReportingContextFactory));
-        // Applied on every switch (possibly null): the shared context must not inherit the scope
-        // of whichever task was wired on previously.
-        context.setResourceScope(getResourceScope(actionTask));
-        context.setTimerOperations(taskContexts.timerOperations);
-        context.setIdAllocatorSource(taskContexts.idAllocators);
-        context.setOutputIdentities(taskContexts.outputIdentities);
-        context.setSubgraphCalls(subgraphCalls);
-        context.setSubgraphInvocation(taskContexts.subgraphInvocation);
-
-        if (context instanceof JavaRunnerContextImpl) {
-            ContinuationContext continuationContext;
-            if (this.hasContinuationContext(actionTask)) {
-                // action task for async execution action, should retrieve intermediate results
-                // from map.
-                continuationContext = this.getContinuationContext(actionTask);
-            } else {
-                continuationContext = new ContinuationContext();
-                putContinuationContext(actionTask, continuationContext);
-            }
-            ((JavaRunnerContextImpl) context).setContinuationContext(continuationContext);
+        taskContexts.contextKey = contextKey;
+        taskContexts.subgraphBootstrapDispatcher = subgraphBootstrapDispatcher;
+        if (taskContexts.executionReportingContext == null
+                && executionReportingContextFactory != null) {
+            taskContexts.executionReportingContext =
+                    executionReportingContextFactory.apply(actionTask);
         }
-        if (context instanceof PythonRunnerContextImpl) {
-            // Get the awaitable ref from the transient map. After checkpoint restore, this will
-            // be null, signaling that the awaitable was lost and needs re-execution.
-            String awaitableRef = this.getPythonAwaitableRef(actionTask);
-            ((PythonRunnerContextImpl) context).setPythonAwaitableRef(awaitableRef);
+        if (context instanceof JavaRunnerContextImpl && taskContexts.continuationContext == null) {
+            taskContexts.continuationContext = new ContinuationContext();
         }
-        actionTask.setRunnerContext(context);
+        bindRunnerContext(
+                actionTask,
+                context,
+                taskContexts,
+                durableExecManager.getDurableContext(actionTask));
+        context.setSubgraphBootstrapDispatcher(subgraphBootstrapDispatcher);
+        return taskContexts;
     }
 
     /**
-     * Restores the shared runner context to the already-pinned contexts of a task, first
-     * re-establishing its Flink key. Also invoked (as the async executor's restorer) after a worker
-     * re-acquires the lock. Deliberately does not create missing contexts: a missing mapping means
-     * the task was not prepared correctly or its transient execution context was lost.
+     * Restores the task's key and saved bindings after the worker reacquires the execution lock.
+     * The task must have an existing, suspended contexts record.
      */
-    public void restore(Object key, ActionTask actionTask) {
+    ActionTaskContexts restore(Object key, ActionTask actionTask) {
+        ActionTaskContexts contexts = requireContexts(actionTask);
+        Preconditions.checkState(!contexts.workerContextActive, "Action is already active.");
+        restore(key, actionTask, contexts, durableExecManager.getDurableContext(actionTask));
+        actionTask
+                .getRunnerContext()
+                .setSubgraphBootstrapDispatcher(contexts.subgraphBootstrapDispatcher);
+        return contexts;
+    }
+
+    /** Rebinds the shared runner using the task's original contexts. */
+    void restore(
+            Object key,
+            ActionTask actionTask,
+            ActionTaskContexts contexts,
+            @Nullable RunnerContextImpl.DurableExecutionContext durableContext) {
         operator.setCurrentKey(key);
-        RunnerContextImpl.MemoryContext memoryContext =
-                Preconditions.checkNotNull(
-                        getMemoryContext(actionTask), "Missing memory context for action task");
-        ContinuationContext continuationContext = getContinuationContext(actionTask);
         RunnerContextImpl context =
                 Preconditions.checkNotNull(
                         actionTask.getRunnerContext(), "Missing runner context for action task");
-
-        context.switchActionContext(
-                actionTask.action.getName(),
-                memoryContext,
-                requireContexts(actionTask).pendingEvents,
-                actionTask.getKey(),
-                requireContexts(actionTask).contextKey,
-                actionTask.getObservationId(),
-                MemoryEvent.isMemoryType(actionTask.event.getType()),
-                requireContexts(actionTask).executionReportingContext);
-        context.setResourceScope(getResourceScope(actionTask));
-        context.setTimerOperations(requireContexts(actionTask).timerOperations);
-        context.setIdAllocatorSource(requireContexts(actionTask).idAllocators);
-        context.setOutputIdentities(requireContexts(actionTask).outputIdentities);
-        context.setSubgraphCalls(subgraphCalls);
-        context.setSubgraphInvocation(requireContexts(actionTask).subgraphInvocation);
-        if (context instanceof JavaRunnerContextImpl) {
-            Preconditions.checkNotNull(
-                    continuationContext, "Missing continuation context for Java action task");
-            ((JavaRunnerContextImpl) context).setContinuationContext(continuationContext);
-        }
-
-        RunnerContextImpl.DurableExecutionContext durableContext =
-                durableExecManager.getDurableContext(actionTask);
-        if (durableContext == null) {
-            context.clearDurableExecutionContext();
-        } else {
-            context.setDurableExecutionContext(durableContext);
-        }
-        actionTask.setRunnerContext(context);
-        // Last, because the hook captures the context just bound: an engine whose actions never
-        // yield needs the dispatcher to start a call's graph before the caller waits for it.
-        operator.installParallelSubgraphBootstrap(actionTask);
+        bindRunnerContext(actionTask, context, contexts, durableContext);
     }
 
-    private void putMemoryContext(
-            ActionTask actionTask, RunnerContextImpl.MemoryContext memoryContext) {
-        requireContexts(actionTask).memoryContext = memoryContext;
+    /** Binds the fields shared by action execution and mailbox settlement. */
+    private void bindRunnerContext(
+            ActionTask task,
+            RunnerContextImpl context,
+            ActionTaskContexts contexts,
+            @Nullable RunnerContextImpl.DurableExecutionContext durableContext) {
+        context.switchActionContext(
+                task.action.getName(),
+                Preconditions.checkNotNull(
+                        contexts.memoryContext, "Missing memory context for action task"),
+                contexts.pendingEvents,
+                task.getKey(),
+                contexts.contextKey,
+                task.getObservationId(),
+                MemoryEvent.isMemoryType(task.event.getType()),
+                contexts.executionReportingContext);
+        context.setResourceScope(contexts.resourceScope);
+        context.setTimerOperations(contexts.timerOperations);
+        context.setIdAllocatorSource(contexts.idAllocators);
+        context.setOutputIdentities(contexts.outputIdentities);
+        context.setSubgraphCalls(subgraphCalls);
+        context.setSubgraphInvocation(contexts.subgraphInvocation);
+        if (context instanceof JavaRunnerContextImpl) {
+            ((JavaRunnerContextImpl) context)
+                    .setContinuationContext(contexts.requireContinuationContext());
+        } else if (context instanceof PythonRunnerContextImpl) {
+            // A null reference after checkpoint recovery triggers replay of the Python action.
+            ((PythonRunnerContextImpl) context).setPythonAwaitableRef(contexts.pythonAwaitableRef);
+        }
+        // A null binding clears the shared runner's durable context for this task.
+        context.setDurableExecutionContext(durableContext);
+        task.setRunnerContext(context);
     }
 
     /**
@@ -523,86 +502,24 @@ class ActionTaskContextManager implements AutoCloseable {
         return requireContexts(actionTask).resourceScope;
     }
 
-    void setResourceScope(ActionTask actionTask, RunnerContextImpl.ResourceScope scope) {
-        requireContexts(actionTask).resourceScope = scope;
-    }
-
-    @Nullable
-    private RunnerContextImpl.MemoryContext getMemoryContext(ActionTask actionTask) {
-        return requireContexts(actionTask).memoryContext;
-    }
-
-    /**
-     * Transfers per-task contexts from a finishing action task to the action task it generated.
-     *
-     * <p>Always transfers the memory context. For Java tasks, transfers the continuation context.
-     * For Python tasks, transfers the awaitable reference when present.
-     *
-     * @param fromTask the finishing task whose contexts should be transferred.
-     * @param toTask the newly generated task that will inherit the contexts.
-     * @param durableExecManager used to copy the durable-execution context entry, if any.
-     */
+    /** Reattaches the suspended execution's contexts to its scheduled successor. */
     void transferContexts(
-            ActionTask fromTask, ActionTask toTask, DurableExecutionManager durableExecManager) {
-        createContexts(toTask);
-        putMemoryContext(toTask, fromTask.getRunnerContext().getMemoryContext());
+            ActionTask fromTask,
+            ActionTask toTask,
+            ActionTaskContexts contexts,
+            @Nullable RunnerContextImpl.DurableExecutionContext durableContext) {
+        Preconditions.checkState(
+                actionTaskContexts.putIfAbsent(toTask, contexts) == null,
+                "Contexts already exist for action task");
         toTask.inheritLifecycleState(fromTask);
-        // Share the finishing task's live buffer, which is sourced from its runner context and
-        // outlives the removed contexts, so events emitted before a suspend survive into the
-        // generated task.
-        requireContexts(toTask).pendingEvents = fromTask.getRunnerContext().getPendingEvents();
-        requireContexts(toTask).timerOperations = fromTask.getRunnerContext().getTimerOperations();
-        // Retain the parent Action context and listeners for reports emitted after suspension.
-        requireContexts(toTask).executionReportingContext =
-                fromTask.getRunnerContext().getExecutionReportingContext();
-        // Read off the runner context, not off fromTask's own record: the operator removes the
-        // finishing task's contexts before this runs. The counters are carried over rather than
-        // rebuilt — rebuilding from the successor's facts would change the digest and the ordinals.
-        requireContexts(toTask).idAllocators = fromTask.getRunnerContext().getIdAllocatorSource();
-        requireContexts(toTask).outputIdentities =
-                fromTask.getRunnerContext().getOutputIdentities();
-        requireContexts(toTask).subgraphInvocation =
-                fromTask.getRunnerContext().getSubgraphInvocation();
-        RunnerContextImpl.DurableExecutionContext durableContext =
-                fromTask.getRunnerContext().getDurableExecutionContext();
+        if (fromTask.getRunnerContext() instanceof PythonRunnerContextImpl) {
+            // Python creates the awaitable during invocation, after binding the task.
+            contexts.pythonAwaitableRef =
+                    ((PythonRunnerContextImpl) fromTask.getRunnerContext()).getPythonAwaitableRef();
+        }
         if (durableContext != null) {
             durableExecManager.putDurableContext(toTask, durableContext);
         }
-        // The fromTask's contexts record was already removed by the operator before this
-        // transfer; read the scope off the runner context (still wired to the fromTask) instead.
-        RunnerContextImpl.ResourceScope resourceScope =
-                fromTask.getRunnerContext().getResourceScope();
-        if (resourceScope != null) {
-            setResourceScope(toTask, resourceScope);
-        }
-        if (fromTask.getRunnerContext() instanceof JavaRunnerContextImpl) {
-            this.putContinuationContext(
-                    toTask,
-                    ((JavaRunnerContextImpl) fromTask.getRunnerContext()).getContinuationContext());
-        }
-        if (fromTask.getRunnerContext() instanceof PythonRunnerContextImpl) {
-            String awaitableRef =
-                    ((PythonRunnerContextImpl) fromTask.getRunnerContext()).getPythonAwaitableRef();
-            if (awaitableRef != null) {
-                this.putPythonAwaitableRef(toTask, awaitableRef);
-            }
-        }
-    }
-
-    @Nullable
-    private ExecutionReportingContext getOrCreateExecutionReportingContext(
-            ActionTask actionTask,
-            @Nullable
-                    Function<ActionTask, ExecutionReportingContext>
-                            executionReportingContextFactory) {
-        if (executionReportingContextFactory == null) {
-            return null;
-        }
-        ActionTaskContexts contexts = requireContexts(actionTask);
-        if (contexts.executionReportingContext == null) {
-            contexts.executionReportingContext = executionReportingContextFactory.apply(actionTask);
-        }
-        return contexts.executionReportingContext;
     }
 
     @Nullable

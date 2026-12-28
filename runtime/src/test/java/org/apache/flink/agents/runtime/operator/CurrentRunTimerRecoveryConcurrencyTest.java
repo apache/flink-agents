@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -95,16 +96,41 @@ public class CurrentRunTimerRecoveryConcurrencyTest {
                 Types.LONG);
     }
 
-    @Test
-    void waitingRunRecoveryPropagatesLockAcquisitionFailure() throws Exception {
-        assumeFalse(ContinuationActionExecutor.isContinuationSupported());
-        OperatorSubtaskState snapshot;
+    private static OperatorSubtaskState snapshotWaitingRun() throws Exception {
         try (var h = harness()) {
             h.open();
             h.processElement(new StreamRecord<>(1L));
             CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
-            snapshot = h.snapshot(1, 0);
+            return h.snapshot(1, 0);
         }
+    }
+
+    @Test
+    void waitingRunRecoveryLeavesQueuedActionsForWorkers() throws Exception {
+        assumeFalse(ContinuationActionExecutor.isContinuationSupported());
+        OperatorSubtaskState snapshot = snapshotWaitingRun();
+        try (var h = harness()) {
+            h.initializeState(snapshot);
+            h.open();
+            var recoveryMail = h.getTaskMailbox().tryTake(TaskMailbox.MIN_PRIORITY).orElseThrow();
+            var operator = (ActionExecutionOperator<?, ?>) h.getOperator();
+            operator.setCurrentKey(1L);
+            OperatorStateManager state = operator.getOperatorStateManager();
+
+            // Queue an action between scheduling the recovery mail and running it.
+            InputEvent event = occurrence(new InputEvent(1L));
+            Action action = operator.getEventRouter().getActionsTriggeredBy(event).get(0);
+            state.addActionTask(new JavaActionTask(1L, event, action, state.getSequenceNumber()));
+            recoveryMail.run();
+
+            assertThat(state.countActionTasks()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void waitingRunRecoveryPropagatesLockAcquisitionFailure() throws Exception {
+        assumeFalse(ContinuationActionExecutor.isContinuationSupported());
+        OperatorSubtaskState snapshot = snapshotWaitingRun();
         try (var h = harness()) {
             h.initializeState(snapshot);
             h.open();

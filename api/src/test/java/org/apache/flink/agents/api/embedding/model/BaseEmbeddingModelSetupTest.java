@@ -162,6 +162,15 @@ class BaseEmbeddingModelSetupTest {
         return Stream.of(Map.of("model", "replacement"), Map.of());
     }
 
+    @Test
+    void configurationWithoutRequestOptionsRejectsReservedOverrides() {
+        var config =
+                BaseEmbeddingModelSetupConfiguration.fromArguments(Map.of("connection", "conn"));
+        assertThatThrownBy(() -> config.parseParameters(Map.of("input", "other")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("input");
+    }
+
     @ParameterizedTest
     @MethodSource("invalidRequestOptions")
     void rejectsInvalidRequestOptionsAtInitialization(ResourceOption<?> invalid) {

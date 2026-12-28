@@ -23,6 +23,8 @@ import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -33,6 +35,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -269,6 +272,21 @@ public class Mem0LongTermMemoryTest {
         assertThatThrownBy(() -> ltm.add(emptyKeyed, List.of("hello"), null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("empty partition key");
+        verify(mockAdapter, never())
+                .invoke(eq("python_java_utils.to_python_memory_set"), any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    void testMissingSetNameIsRejectedBeforeCallingPython(String name) {
+        MemorySet set = new MemorySet(name);
+        set.setActionContext("a-key", "an-action", false);
+
+        assertThatIllegalArgumentException().isThrownBy(() -> ltm.getMemorySet(name));
+        assertThatIllegalArgumentException().isThrownBy(() -> ltm.deleteMemorySet(name));
+        assertThatIllegalArgumentException().isThrownBy(() -> ltm.delete(set, null));
+
+        verify(mockAdapter, never()).callMethod(eq(mockPyMem0), eq("delete_memory_set"), any());
         verify(mockAdapter, never())
                 .invoke(eq("python_java_utils.to_python_memory_set"), any(), any(), any(), any());
     }
