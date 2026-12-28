@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Flink Agents runs as part of Java Flink or PyFlink jobs:
+Flink Agentic Streams runs as part of Java Flink or PyFlink jobs:
 
 - **Input and Output**: DataStream or Table
 - **Suitable Use Case**: Production
@@ -35,15 +35,15 @@ Flink Agents runs as part of Java Flink or PyFlink jobs:
 
 - **Operating System**: Unix-like environment (Linux, macOS, Cygwin, or WSL)  
 - **Python**: Version 3.10, 3.11 or 3.12 when the job uses PyFlink or Python components/features
-- **Flink**: A running Flink cluster with version above 1.20.3 (including 1.20.3) and the Flink Agents dependency installed
+- **Flink**: A running Flink cluster with version above 1.20.3 (including 1.20.3) and the Flink Agentic Streams dependency installed
 
 {{< hint info >}}
 **Note**: Python 3.12 requires Flink above 2.1 (including 2.1).
 {{< /hint >}}
 
-### Prepare Flink Agents
+### Prepare Flink Agentic Streams
 
-Follow [Setup]({{< ref "docs/get-started/setup" >}}) to install Flink Agents for
+Follow [Setup]({{< ref "docs/get-started/setup" >}}) to install Flink Agentic Streams for
 the Java Flink or PyFlink job. When the Agent uses Actions or Resources implemented
 in the other language, also install their dependencies.
 
@@ -87,7 +87,7 @@ keyed operators and timer behavior. They do not enable streaming checkpoints in
 
 ### Serialization requirements
 
-Flink Agents uses Kryo to serialize internal events, action tasks, and memory
+Flink Agentic Streams uses Kryo to serialize internal events, action tasks, and memory
 state. Keep [`pipeline.generic-types`](https://nightlies.apache.org/flink/flink-docs-stable/docs/deployment/config/#pipeline-generic-types)
 enabled (`true`, the default). This setting belongs in the Flink job configuration,
 outside the agent configuration section.
@@ -101,7 +101,7 @@ before submission.
 {{< tabs "Submit to Flink Cluster" >}}
 
 {{< tab "Python" >}}
-Submit a PyFlink job with Flink Agents in the same way as any other PyFlink job. For
+Submit a PyFlink job with Flink Agentic Streams in the same way as any other PyFlink job. For
 all available options, see the [Flink CLI documentation](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/deployment/cli/#submitting-pyflink-jobs).
 
 ```bash
@@ -112,7 +112,7 @@ all available options, see the [Flink CLI documentation](https://nightlies.apach
 {{< /tab >}}
 
 {{< tab "Java" >}}
-Submit a Java Flink job with Flink Agents in the same way as any other Java Flink job.
+Submit a Java Flink job with Flink Agentic Streams in the same way as any other Java Flink job.
 For all available options, see the [Flink CLI documentation](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/deployment/cli/#submitting-a-job).
 
 ```bash

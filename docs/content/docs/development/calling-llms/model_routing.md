@@ -631,7 +631,7 @@ can also trigger escalation. Invalid schema configuration still fails the reques
 
 When combining fallback and escalation, a lower tier reached by fallback can
 escalate back to a higher tier that already failed, spending its retry budget
-again. This limitation is tracked in [#1424](https://github.com/apache/flink-agents/issues/1424).
+again. This limitation is tracked in [#1424](https://github.com/apache/flink-agentic-streams/issues/1424).
 
 ## Observability
 

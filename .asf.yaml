@@ -14,7 +14,7 @@
 # limitations under the License.
 
 github:
-  description: "Flink Agents is an Agentic AI framework based on Apache Flink"
+  description: "Flink Agentic Streams is an Agentic AI framework based on Apache Flink"
   homepage: https://nightlies.apache.org/flink/flink-agents-docs-main/
   labels:
     - ai

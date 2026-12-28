@@ -463,7 +463,7 @@ from flink_agents.api.subagent import BaseDeferredSubagentSetup
 
 
 def post_review(endpoint: str, prompt: Any, key: str) -> str:
-    """Your own call to the review service; not part of Flink Agents.
+    """Your own call to the review service; not part of Flink Agentic Streams.
 
     Keying the work lets the service treat a re-issued request as the same one.
     """
@@ -623,7 +623,7 @@ def prepare(
     # Used during recovery of a pending call, instead of call().
     # Return the recovered outcome, or let an invocation failure propagate.
     def reconcile() -> SubagentResult:
-        # fetch_review_by_key is your own lookup; not part of Flink Agents.
+        # fetch_review_by_key is your own lookup; not part of Flink Agentic Streams.
         found = fetch_review_by_key(self.endpoint, key)
         if found is None:
             return SubagentResult.error("the review service has no record of this call")
@@ -646,7 +646,7 @@ return new SubagentCall() {
     @Override
     public Callable<SubagentResult> reconciler() {
         return () -> {
-            // fetchReviewByKey is your own lookup; not part of Flink Agents.
+            // fetchReviewByKey is your own lookup; not part of Flink Agentic Streams.
             String found = fetchReviewByKey(endpoint, key);
             if (found == null) {
                 return SubagentResult.error("the review service has no record of this call");
@@ -695,7 +695,7 @@ from flink_agents.api.subagent import SubagentResult
 from flink_agents.api.subagent import BaseAsyncSubagentSetup, RunStatus
 
 # client(...) is your service client; task_id is how your service identifies tasks.
-# Neither is part of Flink Agents.
+# Neither is part of Flink Agentic Streams.
 
 
 class RemoteRunSetup(BaseAsyncSubagentSetup):
@@ -729,7 +729,7 @@ import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
 
 // client() is your service client; taskId(...) builds the service's task ID.
-// Neither is part of Flink Agents.
+// Neither is part of Flink Agentic Streams.
 public class RemoteRunSetup extends BaseAsyncSubagentSetup {
 
     private final String endpoint;

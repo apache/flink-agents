@@ -279,7 +279,7 @@ Skills.fromPackage("my_skills_pkg", "skills");
 Include `skills/math-calculator/SKILL.md` and its supporting files as package data
 in `my_skills_pkg`, and install the package in the task's Python environment.
 The path `skills` is relative to the package root. This source requires the Flink
-Agents Python dependencies and Python runtime even if all Actions and model
+Agentic Streams Python dependencies and Python runtime even if all Actions and model
 providers are implemented in Java.
 {{< /tab >}}
 {{< /tabs >}}

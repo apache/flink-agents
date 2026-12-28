@@ -35,7 +35,7 @@ A typical investigation starts from a metric that looks wrong, such as a rising 
 
 ## Metrics
 
-Flink Agents registers its metrics with the job's Flink metric system. For the metric types used below (Counter, Meter, Histogram and Gauge), see [Metric types](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/metrics/#metric-types). Latency metrics and `retryWaitMs` are in milliseconds, as their `Ms` suffix shows.
+Flink Agentic Streams registers its metrics with the job's Flink metric system. For the metric types used below (Counter, Meter, Histogram and Gauge), see [Metric types](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/metrics/#metric-types). Latency metrics and `retryWaitMs` are in milliseconds, as their `Ms` suffix shows.
 
 ### Accessing metrics
 
@@ -60,7 +60,7 @@ Each group below the Agent scope is a key-value group: `<action_name>` is the Ac
 
 ### Built-in Metrics
 
-Flink Agents provides built-in metrics for input runs, Events, Actions, execution health, and token usage. Numbers in brackets refer to the notes below each table.
+Flink Agentic Streams provides built-in metrics for input runs, Events, Actions, execution health, and token usage. Numbers in brackets refer to the notes below each table.
 
 #### Event and Action Metrics
 
@@ -371,7 +371,7 @@ For accepted target shapes, duplicate-target validation, and all observability o
 
 The default output is **SLF4J**. Select **file** output with `trace-log.output-type: FILE` or by setting a nonblank `trace-log.base-dir`; a configured base directory takes precedence over `output-type`.
 
-**SLF4J (default).** Records go to the logger category `org.apache.flink.agents.TraceLog`. In Flink's default log4j2 setup, where `log.file` is set, Flink Agents adds an appender that writes them as plain JSON to `{log.file}.trace-log.log`; in the Flink Web UI, the file is listed in the TaskManager's **Log List**, and it can be passed directly to the [Trace Tree reader](#trace-tree-reader). An existing configuration for this logger is respected. If no dedicated logger is configured and `log.file` is absent, records follow the inherited logging configuration, normally the root logger; a custom appender should write JSON without log prefixes if you want to read it with the Trace Tree reader. If the automatic appender cannot be configured, a warning is logged and the existing logging configuration handles output. All subtasks on a TaskManager share this destination, so each record also carries `jobId`, `taskName` and `subtaskId`.
+**SLF4J (default).** Records go to the logger category `org.apache.flink.agents.TraceLog`. In Flink's default log4j2 setup, where `log.file` is set, Flink Agentic Streams adds an appender that writes them as plain JSON to `{log.file}.trace-log.log`; in the Flink Web UI, the file is listed in the TaskManager's **Log List**, and it can be passed directly to the [Trace Tree reader](#trace-tree-reader). An existing configuration for this logger is respected. If no dedicated logger is configured and `log.file` is absent, records follow the inherited logging configuration, normally the root logger; a custom appender should write JSON without log prefixes if you want to read it with the Trace Tree reader. If the automatic appender cannot be configured, a warning is logged and the existing logging configuration handles output. All subtasks on a TaskManager share this destination, so each record also carries `jobId`, `taskName` and `subtaskId`.
 
 **File.** File output writes one file per operator subtask in `trace-log.base-dir`, or under `java.io.tmpdir/flink-agents` when no base directory is set:
 
@@ -390,7 +390,7 @@ Every record has the top-level integer `schemaVersion`, currently `1`. Incompati
 
 | Field | Meaning |
 |-------|---------|
-| `schemaVersion` | JSON format version, currently `1`; independent of the Flink Agents release and persisted state formats. |
+| `schemaVersion` | JSON format version, currently `1`; independent of the Flink Agentic Streams release and persisted state formats. |
 | `timestamp` | Observation or occurrence time. |
 | `level` | The resolved `STANDARD` or `VERBOSE` level. |
 | `inputRunId`, `businessKey`, `agentName` | Available run identity and agent context. |
@@ -565,7 +565,7 @@ The exporter runs **out of band**: it reads Trace Log files and sends spans over
 | `businessKey` | `flink_agents.business_key`. It is the keyed-stream key, which is a conversation only in chat-style pipelines, so it is reported as `gen_ai.conversation.id` only when enabled (`--business-key-as-conversation-id`, or `setBusinessKeyAsConversationId(true)`) |
 | Failed execution | Span status `ERROR` with `attributes.errorMessage`; `error.type` from `attributes.errorType`, else `problemCategory` |
 
-Event records are read but do not become spans. Trace and span ids are derived deterministically from `inputRunId` and `executionId`, so exporting the same log twice is idempotent for deduplicating backends; delivery itself is at-least-once. The framework ids are always attached as `flink_agents.*` attributes for correlation with the raw Trace Log. The GenAI semantic conventions are still in development, so the exported attribute set is pinned per Flink Agents release.
+Event records are read but do not become spans. Trace and span ids are derived deterministically from `inputRunId` and `executionId`, so exporting the same log twice is idempotent for deduplicating backends; delivery itself is at-least-once. The framework ids are always attached as `flink_agents.*` attributes for correlation with the raw Trace Log. The GenAI semantic conventions are still in development, so the exported attribute set is pinned per Flink Agentic Streams release.
 
 **Input.** File arguments are read as streams of JSON records with `schemaVersion: 1`, whatever their names; the `level` field and the SLF4J `jobId`, `taskName`, and `subtaskId` fields are ignored. SLF4J output must come from an appender that writes plain JSON, such as the automatic `{log.file}.trace-log.log`. A directory argument is expanded to the `traces-*.log` and `*.trace-log.log` files it contains, as in the Trace Tree reader. Reading every subtask's file is the caller's responsibility; the summary reports what was read.
 

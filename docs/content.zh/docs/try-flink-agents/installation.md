@@ -22,4 +22,4 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-# 欢迎使用 Flink Agents 🎉
+# 欢迎使用 Flink Agentic Streams 🎉

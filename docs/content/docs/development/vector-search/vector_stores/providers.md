@@ -47,7 +47,7 @@ Java's `getByFilters(filters)` requests up to 100 documents. The following defau
 
 ### Amazon OpenSearch
 
-[Amazon OpenSearch](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/) is a managed vector search service available in two flavors: OpenSearch Service (provisioned domains) and OpenSearch Serverless (AOSS). The Flink Agents integration supports both via a single `service_type` parameter, with IAM (SigV4) or basic authentication.
+[Amazon OpenSearch](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/) is a managed vector search service available in two flavors: OpenSearch Service (provisioned domains) and OpenSearch Serverless (AOSS). The Flink Agentic Streams integration supports both via a single `service_type` parameter, with IAM (SigV4) or basic authentication.
 
 {{< hint info >}}
 The Amazon OpenSearch integration currently has a Java implementation only. To use Amazon OpenSearch from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
@@ -435,7 +435,7 @@ Choose distinct, nonblank names for `vector_field`, `content_field` and `metadat
 Each kNN query can override `k`, `num_candidates` and `filter_query` independently. An omitted option inherits the store setting. An explicit null clears that setting for one query. The store checks the resulting values together and returns at most `min(k, limit)` hits. For example, with the settings below and a limit of 3, Elasticsearch considers 7 neighbors among 20 candidates per shard and returns up to 3 hits.
 
 {{< hint warning >}}
-For an index not created by flink-agents, the index must already contain a `dense_vector` field, and the user must specify its name via `vector_field`.
+For an index not created by Flink Agentic Streams, the index must already contain a `dense_vector` field, and the user must specify its name via `vector_field`.
 {{< /hint >}}
 
 #### Usage Example
@@ -495,7 +495,7 @@ class SearchAgent(Agent):
 
 ### Mem0
 
-[Mem0](https://docs.mem0.ai/) ships its own ecosystem of vector-store backends (pgvector, Milvus, Qdrant, Redis, Weaviate, ...). `Mem0VectorStore` is a gateway that exposes any of them through Flink Agents' resource system, so you can reach Mem0-supported backends without a dedicated integration for each.
+[Mem0](https://docs.mem0.ai/) ships its own ecosystem of vector-store backends (pgvector, Milvus, Qdrant, Redis, Weaviate, ...). `Mem0VectorStore` is a gateway that exposes any of them through Flink Agentic Streams' resource system, so you can reach Mem0-supported backends without a dedicated integration for each.
 
 {{< hint info >}}
 The Mem0 integration currently has a Python implementation only. To use it from Java agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
@@ -671,7 +671,7 @@ Column names must be distinct. Table, schema and column names must be plain iden
 
 A filtered similarity search on an HNSW or IVFFlat index is post-filtered by PostgreSQL: the index yields its nearest candidates (`hnsw.ef_search`, default 40) and the filter is applied to those, so a selective filter can return fewer rows than requested. On pgvector 0.8 or later the store therefore runs every similarity search with the index's iterative scan enabled (`iterative_scan`, default `RELAXED_ORDER`, applied with `SET LOCAL` in the search's own transaction block), which keeps scanning until `limit` rows match. Set it to `OFF` to keep the server settings, or pass `iterative_scan` in the query's extra arguments to override it for one query. The same setting lets an unfiltered HNSW search return more than `hnsw.ef_search` (default 40) rows. Older pgvector versions fall back to the plain scan.
 
-HNSW and IVFFlat indexes support at most 2000 dimensions, so `createCollectionIfNotExists` rejects wider vectors unless `index_type` is `NONE`; existing tables of any width can be queried. Set `socket_timeout_s` when a job must fail over instead of waiting on an unresponsive server, keeping it above the longest index build you expect. The JDBC driver registers itself with `java.sql.DriverManager` when it is loaded; on a long-lived session cluster that receives many job submissions, put the Flink Agents dist jar in Flink's `lib/` directory rather than in each job jar, as with any JDBC driver, so the driver is loaded once. An IVFFlat index built on an empty table has untrained centroids, so load the data first or run `REINDEX` afterwards; HNSW has no such requirement. Names are quoted as given and therefore matched case-sensitively.
+HNSW and IVFFlat indexes support at most 2000 dimensions, so `createCollectionIfNotExists` rejects wider vectors unless `index_type` is `NONE`; existing tables of any width can be queried. Set `socket_timeout_s` when a job must fail over instead of waiting on an unresponsive server, keeping it above the longest index build you expect. The JDBC driver registers itself with `java.sql.DriverManager` when it is loaded; on a long-lived session cluster that receives many job submissions, put the Flink Agentic Streams dist jar in Flink's `lib/` directory rather than in each job jar, as with any JDBC driver, so the driver is loaded once. An IVFFlat index built on an empty table has untrained centroids, so load the data first or run `REINDEX` afterwards; HNSW has no such requirement. Names are quoted as given and therefore matched case-sensitively.
 
 Results are returned nearest first (hits from a relaxed iterative scan are re-sorted before they are returned). The score on each document depends on the metric: the cosine similarity for `COSINE` and the inner product for `IP` (higher is better), and `1 / (1 + Euclidean distance)` for `L2`. A per-query `metric_type` argument overrides the metric, but the vector index is only used when it matches the index's operator class.
 
