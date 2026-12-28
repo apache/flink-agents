@@ -1822,6 +1822,10 @@
           "x-since": "1.0.0",
           "x-stability": "stable"
         },
+        "litellm_router": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
         "ollama": {
           "x-since": "1.0.0",
           "x-stability": "stable"
@@ -1891,6 +1895,10 @@
         "dashscope": {
           "x-since": "1.0.0",
           "x-stability": "stable"
+        },
+        "litellm_router": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "ollama": {
           "x-since": "1.0.0",

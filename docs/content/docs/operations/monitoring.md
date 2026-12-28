@@ -487,6 +487,22 @@ An LLM call uses its configured ChatModel Resource as `entityName`:
 
 `entityMetadata.model` is the model or deployment configured on the Resource, not a provider-confirmed model identity. A successful LLM record includes `entityMetadata.usage` when the model integration returns token counts; each count is optional, zero is kept, and `usage` is omitted when neither count is available. Each retry reports its own usage, and a response replayed from durable state reports its usage again.
 
+A model integration can select fields for the successful LLM record by setting `ChatResult.metadata["provider_metadata"]`. The chat action copies these fields to `entityMetadata.providerMetadata` separately for each model call, including intermediate calls that request tools and the final structured-output call. A replayed response carries the recorded fields. Other result metadata stays out of this field.
+
+For example, when LiteLLM switches to a backup after a rate limit, the successful record can include the following object.
+
+```json
+{
+  "providerMetadata": {
+    "requested_group": "primary",
+    "reported_group": "backup",
+    "fallback": true
+  }
+}
+```
+
+Use nonempty string keys and values that are strings, booleans, signed 64-bit integers, finite floating-point numbers or lists of strings. The chat action skips unsupported entries and omits `providerMetadata` when no entries remain. Only include values safe to log. Keep credentials, raw headers and sensitive request content out of this map.
+
 An Action execution or component call can have several records sharing its `executionId`, one per status such as `created`, `started`, `success`, `failed` or `reused`; correlate them by `executionId` and use timestamps rather than file order for latency. Records are best effort: one can be missing or repeated, and failover or replay can give a component call a new ID, so a missing record does not prove that a call never ran.
 
 ### Recording Level

@@ -636,6 +636,95 @@ class ChatModelActionRetryTest {
     }
 
     @ParameterizedTest
+    @MethodSource("providerMetadataCases")
+    void reportsOnlySelectedProviderMetadata(
+            Map<String, Object> fields, Map<String, Object> selected) throws Exception {
+        RunnerContext ctx = reportingRunnerContext();
+        BaseChatModelSetup chatModel = configureReportingChatContext(ctx);
+        when(chatModel.chat(any(), any(), any()))
+                .thenReturn(
+                        new ChatResult(
+                                ChatMessage.assistant("hello"),
+                                "backend",
+                                null,
+                                null,
+                                null,
+                                fields));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of()), ctx);
+        Map<String, Object> expected = new HashMap<>(LLM_METADATA);
+        if (!selected.isEmpty()) {
+            expected.put("providerMetadata", selected);
+        }
+        verify((ExecutionReporter) ctx)
+                .reportExecutionSucceeded(
+                        anyString(),
+                        eq(ExecutionReporter.EntityTypes.LLM),
+                        eq("test-model"),
+                        eq(expected));
+    }
+
+    private static Stream<Arguments> providerMetadataCases() {
+        Map<String, Object> valid =
+                Map.of("cached", false, "cost", 0, "latency", 2.5, "id", Long.MAX_VALUE);
+        Map<Object, Object> mixed = new HashMap<>(valid);
+        mixed.put(1, "bad key");
+        mixed.put("", "empty key");
+        mixed.put("nested", Map.of("hidden", true));
+        mixed.put("invalid", List.of("one", 2));
+        mixed.put("missing", null);
+        mixed.put("nan", Double.NaN);
+        mixed.put("infinite", Float.POSITIVE_INFINITY);
+        return Stream.of(
+                Arguments.of(Map.of("other", "private"), Map.of()),
+                Arguments.of(Map.of("provider_metadata", "bad"), Map.of()),
+                Arguments.of(Map.of("provider_metadata", Map.of()), Map.of()),
+                Arguments.of(Map.of("provider_metadata", mixed, "other", "private"), valid));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportsProviderMetadataForEachToolRound(boolean includeFinalMetadata) throws Exception {
+        RunnerContext ctx = reportingRunnerContext();
+        BaseChatModelSetup chatModel = configureReportingChatContext(ctx);
+        var failed = new ArrayList<>(List.of("primary"));
+        var first =
+                new ChatResult(
+                        ChatMessage.assistant(List.of(new ToolCallBlock("a", "lookup", Map.of()))));
+        first.getMetadata().put("provider_metadata", Map.of("member", "backup", "failed", failed));
+        var last = ChatFixtures.response("done");
+        Map<String, Object> expectedLast = new HashMap<>(LLM_METADATA);
+        if (includeFinalMetadata) {
+            last.getMetadata().put("provider_metadata", Map.of("member", "primary"));
+            expectedLast.put("providerMetadata", Map.of("member", "primary"));
+        }
+        when(chatModel.chat(any(), any(), any())).thenReturn(first, last);
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi"))), ctx);
+        failed.clear();
+        var batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
+        ChatModelAction.processChatRequestOrToolResponse(
+                ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), ctx);
+
+        ArgumentCaptor<Map<String, Object>> reports = ArgumentCaptor.forClass(Map.class);
+        verify((ExecutionReporter) ctx, times(2))
+                .reportExecutionSucceeded(
+                        anyString(),
+                        eq(ExecutionReporter.EntityTypes.LLM),
+                        eq("test-model"),
+                        reports.capture());
+        assertThat(reports.getAllValues())
+                .containsExactly(
+                        Map.of(
+                                "model",
+                                "configured-model",
+                                "providerMetadata",
+                                Map.of("member", "backup", "failed", List.of("primary"))),
+                        expectedLast);
+    }
+
+    @ParameterizedTest
     @MethodSource("responseUsageCases")
     void chatReportsUsageAndPreservesTokenMetricConditions(
             TokenUsage usage,
@@ -855,7 +944,14 @@ class ChatModelActionRetryTest {
         when(reportingCtx.getConfig()).thenReturn(readableConfig(1, 0, async));
         when(chatModel.chat(any(), any(), any()))
                 .thenThrow(new RuntimeException("transient error"))
-                .thenReturn(ChatFixtures.response("success", Map.of("completionTokens", 0L)));
+                .thenReturn(
+                        new ChatResult(
+                                ChatMessage.assistant("success"),
+                                null,
+                                null,
+                                new TokenUsage(null, 0L),
+                                null,
+                                Map.of("provider_metadata", Map.of("cached", false))));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -886,6 +982,8 @@ class ChatModelActionRetryTest {
                                 Map.of(
                                         "model",
                                         "configured-model",
+                                        "providerMetadata",
+                                        Map.of("cached", false),
                                         "usage",
                                         Map.of("completionTokens", 0L))));
         assertInvocationIdentities(reporter, 2);

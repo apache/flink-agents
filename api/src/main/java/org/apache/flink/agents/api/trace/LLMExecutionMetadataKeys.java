@@ -27,5 +27,8 @@ public final class LLMExecutionMetadataKeys {
     public static final String MODEL = "model";
     public static final String USAGE = "usage";
 
+    /** Provider-selected fields for this successful model call. */
+    public static final String PROVIDER_METADATA = "providerMetadata";
+
     private LLMExecutionMetadataKeys() {}
 }

@@ -108,6 +108,16 @@ def test_azure_openai_alias_lifecycle() -> None:
             }
 
 
+def test_litellm_router_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    for resource in ("chat_model_connection", "chat_model"):
+        assert metadata[resource]["python"]["litellm_router"] == {
+            "x-stability": "experimental",
+            "x-since": "1.0.0",
+        }
+        assert "litellm_router" not in metadata[resource]["java"]
+
+
 @pytest.mark.parametrize("alias", ["elasticsearch", "opensearch"])
 def test_search_store_alias_lifecycle(alias: str) -> None:
     metadata = json.loads(export())["x-clazz-aliases"]
