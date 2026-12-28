@@ -20,6 +20,7 @@ from typing import Any
 from flink_agents.api.resource import Resource, ResourceDescriptor, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.runtime.flink_metric_group import FlinkMetricGroup
+from flink_agents.runtime.subagent_tool import SubagentTool
 
 
 class JavaResourceAdapterImpl:
@@ -94,17 +95,16 @@ class JavaResourceAdapterImpl:
             content, metadata, document_id, embedding, score
         )
 
-    def get_subagent_tool(self, name: str) -> Any:
-        """Expose metadata for a Java-owned external subagent."""
+    def get_subagent_tool(self, name: str) -> SubagentTool:
+        """Bind Java metadata now and resolve the setup only on a Python call."""
         import json
 
         from flink_agents.plan.resource.java.java_resource_wrapper import (
-            JavaTool,
             read_java_tool_metadata,
         )
 
         metadata = json.loads(self._bridge.getSubagentToolMetadata(name))
-        return JavaTool(metadata=read_java_tool_metadata(metadata))
+        return SubagentTool(agent_name=name, metadata=read_java_tool_metadata(metadata))
 
     def set_metric_group(self, resource: Any, metric_group: Any) -> None:
         """Forward the Java metric group without exposing runtime types to Plan."""
