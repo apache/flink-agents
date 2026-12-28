@@ -22,7 +22,7 @@ on:
 
 jobs:
   build-documentation:
-    if: github.repository == 'apache/flink-agents'
+    if: github.repository == 'apache/flink-agentic-streams'
     name: "Build doc"
     runs-on: ubuntu-latest
     strategy:
