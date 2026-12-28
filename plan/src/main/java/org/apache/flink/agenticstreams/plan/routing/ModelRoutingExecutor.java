@@ -157,19 +157,14 @@ public final class ModelRoutingExecutor {
             if (route.isRouter() && viaFallback) {
                 reportFallback(requestId, route, candidate, lastFailedModel, ctx);
             }
-            // On a tier whose answer can still be rejected, the output schema is applied after the
-            // gate: the checks and the signals judge the answer the model wrote, and an answer the
-            // tier cannot shape into the schema is a rejection, not a failed attempt. The schema's
-            // feasibility is still settled before the call, so a schema the candidate can never
-            // carry stays a failed attempt. Without an eligible upgrade, the attempt applies
-            // the schema with its normal retries, as a direct request does.
+            // Gated tiers validate outside the retry loop so an invalid answer escalates.
+            // The last tier and requests out of hops use the ordinary retry policy.
             Optional<String> nextTier =
                     policy.isPresent()
                             ? EscalationEvaluator.nextUntriedTier(
                                     policy.get(), candidate, escalations, attempted)
                             : Optional.empty();
             boolean gated = nextTier.isPresent();
-            long schemaDiscarded = 0L;
             try {
                 ChatModelInvoker.ChatAttemptResult result =
                         ChatModelInvoker.chatWithRetries(
@@ -195,14 +190,55 @@ public final class ModelRoutingExecutor {
                                             + ")"));
                 }
 
-                // Quality gate: when an upgrade is available, an answer that fails a structural
-                // check or a declared signal is discarded before any of its tool calls runs, and
-                // the conversation so far goes to the next untried tier.
+                // Validate the final answer before running signals. Empty responses and tool
+                // rounds go straight to the structural checks.
                 Optional<EscalationDecision> escalate = Optional.empty();
-                String evalStart = null;
+                String evalStart = gated ? Instant.now().toString() : null;
                 boolean fromOutputSchema = false;
-                if (gated) {
-                    evalStart = Instant.now().toString();
+                ChatResult original = result.response;
+                ChatResult conversion = null;
+                if (gated
+                        && outputSchema != null
+                        && original.getToolCalls().isEmpty()
+                        && EscalationEvaluator.hasContent(original)) {
+                    try {
+                        result =
+                                ChatModelInvoker.applyOutputSchema(
+                                        result,
+                                        outputSchema,
+                                        route.durableChatCallId(candidate),
+                                        ctx,
+                                        requestId);
+                        if (result.nativeSchema) {
+                            conversion = result.response;
+                        }
+                    } catch (ChatModelInvoker.DurableExecutionFailure e) {
+                        // A persistence or recovery failure is not a request failure.
+                        throw e.failure;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    } catch (ChatModelInvoker.OutputSchemaFailure e) {
+                        // A cancellation the parser wrapped, or an interrupted thread, is not a
+                        // rejection.
+                        CancellationUtils.rethrowIfCancellation(e.cause);
+                        // The answer could not be shaped: a structural rejection. A finalizing
+                        // call that answered before the rejection is discarded with it.
+                        conversion = e.finalized;
+                        fromOutputSchema = true;
+                        escalate =
+                                Optional.of(
+                                        EscalationEvaluator.outputSchemaRejected(
+                                                candidate, nextTier.get(), e.cause));
+                    } catch (Exception e) {
+                        // Not the answer's fault (an unsupported schema type, a setup error): it
+                        // would recur on every tier, so the request fails, as it does when a
+                        // signal cannot judge the round.
+                        CancellationUtils.rethrowIfCancellation(e);
+                        throw new ModelRoutingExecutionException(e);
+                    }
+                }
+                if (gated && escalate.isEmpty()) {
                     try {
                         escalate =
                                 EscalationEvaluator.evaluate(
@@ -222,45 +258,10 @@ public final class ModelRoutingExecutor {
                         throw new ModelRoutingExecutionException(e);
                     }
                 }
-                if (escalate.isEmpty() && gated && outputSchema != null) {
-                    try {
-                        result =
-                                ChatModelInvoker.applyOutputSchema(
-                                        result,
-                                        outputSchema,
-                                        route.durableChatCallId(candidate),
-                                        ctx,
-                                        requestId);
-                    } catch (ChatModelInvoker.DurableExecutionFailure e) {
-                        // A persistence or recovery failure is not a request failure.
-                        throw e.failure;
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw e;
-                    } catch (ChatModelInvoker.OutputSchemaFailure e) {
-                        // A cancellation the parser wrapped, or an interrupted thread, is not a
-                        // rejection.
-                        CancellationUtils.rethrowIfCancellation(e.cause);
-                        // The answer could not be shaped: a structural rejection. A finalizing
-                        // call that answered before the rejection is discarded with it.
-                        schemaDiscarded = discardedTokens(e.finalized);
-                        fromOutputSchema = true;
-                        escalate =
-                                Optional.of(
-                                        EscalationEvaluator.outputSchemaRejected(
-                                                candidate, nextTier.get(), e.cause));
-                    } catch (Exception e) {
-                        // Not the answer's fault (an unsupported schema type, a setup error): it
-                        // would recur on every tier, so the request fails, as it does when a
-                        // signal cannot judge the round.
-                        CancellationUtils.rethrowIfCancellation(e);
-                        throw new ModelRoutingExecutionException(e);
-                    }
-                }
                 if (escalate.isPresent()) {
                     EscalationDecision decision = escalate.get();
                     escalations++;
-                    long discarded = discardedTokens(result.response) + schemaDiscarded;
+                    long discarded = discardedTokens(original) + discardedTokens(conversion);
                     escalatedTokens += discarded;
                     escalationHistory.add(buildEscalationRecord(decision, discarded));
                     String escEnd = Instant.now().toString();

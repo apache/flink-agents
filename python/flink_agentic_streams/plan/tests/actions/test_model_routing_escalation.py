@@ -191,6 +191,18 @@ def setup(
     return ctx, events, models, memory
 
 
+def setup_with_verifier(probability):
+    decision = MagicMock()
+    decision.decide.return_value = DecisionResult(
+        answers={"quality": PredicateAnswer(probability_true=probability)}
+    )
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        decision=decision,
+    )
+    return ctx, events, models, decision
+
+
 def run(ctx, text="question", schema=None):
     asyncio.run(chat(uuid4(), "router", [ChatMessage.user(text)], None, schema, ctx))
 
@@ -304,14 +316,7 @@ def test_failing_signal_fails_the_request():
 
 
 def test_decision_signal_judges_answers_but_not_tool_requests():
-    decision = MagicMock()
-    decision.decide.return_value = DecisionResult(
-        answers={"quality": PredicateAnswer(probability_true=0.2)}
-    )
-    ctx, events, models, _ = setup(
-        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
-        decision=decision,
-    )
+    ctx, events, models, decision = setup_with_verifier(0.2)
     models["small"].chat.side_effect = [result([call(q="x")]), result("weak")]
     models["big"].chat.return_value = result("strong")
     run(ctx)
@@ -424,9 +429,19 @@ def test_deferred_schema_can_be_completed_before_routing():
     models["big"].chat.assert_not_called()
 
 
-def test_unshapeable_answer_is_a_structural_rejection():
-    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
-    models["small"].chat.return_value = result("not json")
+@pytest.mark.parametrize(
+    ("answer", "native", "reason"),
+    [
+        ("", True, "empty response"),
+        ("not json", False, "answer could not be shaped into the output schema:"),
+    ],
+)
+def test_invalid_answer_skips_quality_signals(answer, native, reason):
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(Raises))
+    )
+    models["small"].will_apply_native_structured_output.return_value = native
+    models["small"].chat.return_value = result(answer)
     models["big"].chat.return_value = result('{"value": 3}')
     run(ctx, schema=OutputSchema(output_schema=_Answer))
     response = events[-1]
@@ -434,10 +449,8 @@ def test_unshapeable_answer_is_a_structural_rejection():
     assert response.attributes["structured_output"] == _Answer(value=3)
     escalation = response.attributes["model_routing"]["escalations"][0]
     assert escalation["signal"] == "structural"
-    assert escalation["reason"].startswith(
-        "answer could not be shaped into the output schema:"
-    )
-    # The gated tier is called once: the schema failure is not a retry.
+    assert escalation["reason"].startswith(reason)
+    # Neither case should retry or call the model for a conversion.
     assert models["small"].chat.call_count == 1
     esc_records = [
         r
@@ -446,8 +459,9 @@ def test_unshapeable_answer_is_a_structural_rejection():
         == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
     ]
     assert [r["status"] for r in esc_records] == ["started", "success"]
-    # Output schema rejection records zero-duration escalation (does not include parser time).
-    assert esc_records[0]["timestamp"] == esc_records[1]["timestamp"]
+    if answer:
+        # Schema rejection excludes parser time from the escalation.
+        assert esc_records[0]["timestamp"] == esc_records[1]["timestamp"]
 
 
 @pytest.mark.parametrize(
@@ -474,10 +488,10 @@ def test_incompatible_row_field_escalates_before_the_response_is_emitted(
     assert models["small"].chat.call_count == models["big"].chat.call_count == 1
 
 
-def test_native_schema_finalizes_a_gated_answer():
-    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+def test_verifier_judges_the_native_conversion():
+    ctx, events, models, decision = setup_with_verifier(0.9)
     models["small"].will_apply_native_structured_output.return_value = True
-    models["small"].chat.side_effect = [result("draft"), result('{"value": 1}')]
+    models["small"].chat.side_effect = [result("value is 2"), result('{"value": 1}')]
     run(ctx, schema=OutputSchema(output_schema=_Answer))
     response = events[-1]
     assert response.status == ChatResponseEvent.SUCCESS
@@ -486,25 +500,29 @@ def test_native_schema_finalizes_a_gated_answer():
     models["big"].chat.assert_not_called()
     # The finalizing call runs without tools under its own durable id.
     assert models["small"].chat.call_args.kwargs["tools"] == []
+    decision.decide.assert_called_once()
+    assert decision.decide.call_args.args[0].input.endswith('ANSWER:\n{"value": 1}')
     assert "chat:router:small:final" in durable_ids(ctx)
 
 
-def test_native_schema_failure_escalates_and_discards_the_finalizing_call():
-    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+@pytest.mark.parametrize(
+    ("converted", "signal"),
+    [("not json", "structural"), ('{"value": 1}', "decision_model:judge")],
+)
+def test_rejection_discards_both_native_calls(converted, signal):
+    ctx, events, models, decision = setup_with_verifier(0.2)
     models["small"].will_apply_native_structured_output.return_value = True
     models["small"].chat.side_effect = [
         result("draft", tokens=(5, 1)),
-        result("not json", tokens=(3, 2)),
+        result(converted, tokens=(3, 2)),
     ]
     models["big"].chat.return_value = result('{"value": 2}')
     run(ctx, schema=OutputSchema(output_schema=_Answer))
     response = events[-1]
     assert response.attributes["structured_output"] == _Answer(value=2)
     escalation = response.attributes["model_routing"]["escalations"][0]
-    assert escalation["signal"] == "structural"
-    assert escalation["reason"].startswith(
-        "answer could not be shaped into the output schema:"
-    )
+    assert escalation["signal"] == signal
+    assert decision.decide.call_count == (0 if signal == "structural" else 1)
     assert escalation["discarded_tokens"] == 11
     native = models["small"].chat.call_args_list[0]
     prompt = models["big"].chat.call_args

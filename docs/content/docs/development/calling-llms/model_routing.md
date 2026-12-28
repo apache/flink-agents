@@ -608,7 +608,7 @@ Custom signals also evaluate responses containing tool calls.
 | `strategy(...)` | Optional with escalation. Selects the starting model; otherwise use `defaultModel`, or the first tier when no default is set. |
 | `maxEscalations(n)` | Maximum upgrades across the whole request, including tool calls. Defaults to the number of tiers minus one. |
 
-After an upgrade, subsequent tool results go to the stronger model, which can escalate further. An answer that fails schema validation can also trigger escalation.
+After an upgrade, subsequent tool results go to the stronger model, which can escalate further. If an answer fails schema validation and another upgrade is available, the router escalates without running quality signals.
 
 In Python, unresolved Pydantic forward references raise an error when you construct `OutputSchema`, before routing starts. In Java, if Jackson throws `InvalidDefinitionException` while parsing an answer, the request fails without another model call. Other errors, such as failures to generate JSON Schema during a native structured output attempt, can still trigger retries or escalation.
 

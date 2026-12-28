@@ -155,7 +155,7 @@ async def execute(
         if next_tier is not None and judge is not None:
             eval_start = _utc_now_iso()
             try:
-                decision, result, schema_discarded = await judge(
+                decision, judged, schema_discarded = await judge(
                     candidate, result, next_tier
                 )
             except escalation_evaluator.SignalFailure as error:
@@ -197,6 +197,7 @@ async def execute(
                 pending.appendleft(decision.to_tier)
                 via_fallback = False
                 continue
+            result = judged
         block = None
         if selection.is_router:
             block = routing_metadata.build(

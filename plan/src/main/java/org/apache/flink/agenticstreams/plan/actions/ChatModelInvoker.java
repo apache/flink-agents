@@ -283,9 +283,9 @@ public final class ChatModelInvoker {
      * As {@link #chatWithRetries(UUID, String, String, List, Map, Object, RunnerContext, int,
      * long)}; with {@code deferOutputSchema} the schema's feasibility is still settled before the
      * loop call (a schema the candidate can never carry is the candidate failing, as before), but
-     * the schema step itself is left to {@link #applyOutputSchema}, so a quality gate can judge the
-     * answer first. With {@code finalTurn}, the call uses prepared messages without tools and
-     * applies any native schema directly.
+     * the schema step itself is left to {@link #applyOutputSchema}, so a schema failure can trigger
+     * escalation without retrying. With {@code finalTurn}, the call uses prepared messages without
+     * tools and applies any native schema directly.
      */
     public static ChatAttemptResult chatWithRetries(
             UUID initialRequestId,
@@ -538,13 +538,9 @@ public final class ChatModelInvoker {
     }
 
     /**
-     * Applies the request's output schema to an answer accepted after its chat call: the finalizing
-     * call when the model applies the schema natively, then the parse. A tiered router uses it for
-     * a tier whose answer can still be rejected, so the quality gate judges the answer the model
-     * wrote, and an answer the tier cannot shape is a rejection rather than a failed attempt. A
-     * direct request, and the last tier, shape the answer inside {@link #chatWithRetries}, with its
-     * retries. The attempt comes from {@code chatWithRetries} with the schema deferred, which has
-     * settled the schema's feasibility. An answer that carries tool calls is returned as is.
+     * Applies the deferred schema before quality signals run. A native schema requires a finalizing
+     * call before parsing, unless the closing turn already carried it. Tool calls pass through
+     * unchanged.
      *
      * @throws OutputSchemaFailure when the answer could not be shaped: the finalizing call failed
      *     or came back incomplete, or the text does not parse against the schema

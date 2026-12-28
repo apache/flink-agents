@@ -614,8 +614,8 @@ async def _chat_with_retries(
 
     Provider and preparation failures raise ``_ChatAttemptFailed``. Cancellation
     and durable storage failures propagate unchanged to the runtime. With
-    ``gated``, the final answer is returned unshaped: the escalation gate judges
-    the answer the model wrote and applies the output schema after accepting it.
+    ``gated``, the gate applies the schema outside the retry loop so an invalid
+    answer can escalate before quality signals run.
     """
     try:
         chat_model = cast(
@@ -885,7 +885,7 @@ async def _apply_output_schema(
     *,
     final_turn: bool,
 ) -> _ChatAttemptResult:
-    """Shape an accepted, gated answer into the output schema.
+    """Apply the output schema before judging a gated answer.
 
     A native schema takes one finalizing call without tools, as an ungated attempt
     does; a closing turn already carried the schema. Raises
@@ -1036,6 +1036,34 @@ async def _chat_resolved(
         # tool calls runs.
         policy = selection.escalation
         sent = result.sent_messages if result.sent_messages is not None else messages
+        conversion = None
+        if (
+            output_schema is not None
+            and not result.response.tool_calls
+            and escalation_evaluator.has_content(result.response)
+        ):
+            try:
+                result = await _apply_output_schema(
+                    initial_request_id,
+                    candidate,
+                    result,
+                    output_schema,
+                    selection.durable_chat_call_id(candidate),
+                    ctx,
+                    final_turn=final_turn,
+                )
+                if result.apply_native_schema and not final_turn:
+                    conversion = result.response
+            except _OutputSchemaRejected as rejected:
+                # The answer could not be shaped: a structural rejection, which
+                # discards a finalizing call that answered before it.
+                return (
+                    escalation_evaluator.output_schema_rejected(
+                        candidate, next_tier, rejected.cause
+                    ),
+                    result,
+                    _discarded_tokens(rejected.finalized),
+                )
         decision = await escalation_evaluator.evaluate(
             policy,
             initial_request_id,
@@ -1048,32 +1076,7 @@ async def _chat_resolved(
             result.chat_model,
             ctx,
         )
-        if (
-            decision is None
-            and output_schema is not None
-            and not result.response.tool_calls
-        ):
-            try:
-                result = await _apply_output_schema(
-                    initial_request_id,
-                    candidate,
-                    result,
-                    output_schema,
-                    selection.durable_chat_call_id(candidate),
-                    ctx,
-                    final_turn=final_turn,
-                )
-            except _OutputSchemaRejected as rejected:
-                # The answer could not be shaped: a structural rejection, which
-                # discards a finalizing call that answered before it.
-                return (
-                    escalation_evaluator.output_schema_rejected(
-                        candidate, next_tier, rejected.cause
-                    ),
-                    result,
-                    _discarded_tokens(rejected.finalized),
-                )
-        return decision, result, 0
+        return decision, result, _discarded_tokens(conversion) if decision else 0
 
     try:
         executed = await routing_executor.execute(

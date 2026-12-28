@@ -138,8 +138,10 @@ class ChatModelActionEscalationTest {
         assertThat(verifier.callCount).isEqualTo(1);
     }
 
-    @Test
-    void rejectedNativeConversionAndVerifierAreChargedToTheSameLoop() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectedNativeConversionChargesOnlyCallsThatRan(boolean valid) throws Exception {
+        FakeDecisionModel verifier = new FakeDecisionModel(verdict(0.1));
         FakeChatModel small =
                 new FakeChatModel(
                                 ChatFixtures.response(
@@ -148,7 +150,7 @@ class ChatModelActionEscalationTest {
                         .withNativeStructuredOutput()
                         .withNativeAnswers(
                                 ChatFixtures.response(
-                                        "not json",
+                                        valid ? "{\"answer\":\"42\"}" : "not json",
                                         Map.of("promptTokens", 5L, "completionTokens", 2L)));
         FakeChatModel big =
                 new FakeChatModel(
@@ -158,7 +160,7 @@ class ChatModelActionEscalationTest {
                                 Map.of("promptTokens", 1L, "completionTokens", 1L)));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
-                        .registerDecision("dm", new FakeDecisionModel(verdict(0.99)))
+                        .registerDecision("dm", verifier)
                         .register("small", small)
                         .register("big", big);
         ChatRequestEvent request =
@@ -173,7 +175,9 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.toolRequestEvent()).isNotNull();
         assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
                 .containsEntry("turns_left", 0L)
-                .containsEntry("tokens_left", 57L);
+                .containsEntry("tokens_left", valid ? 57L : 61L);
+        assertThat(verifier.callCount).isEqualTo(valid ? 1 : 0);
+        assertThat(routingReports(ctx).get(1).getDiscardedTokens()).isEqualTo(37L);
     }
 
     @Test
@@ -433,7 +437,8 @@ class ChatModelActionEscalationTest {
 
     @Test
     void anEmptyAnswerUnderAnOutputSchemaEscalatesInsteadOfFailingToParse() throws Exception {
-        FakeChatModel small = new FakeChatModel(ChatFixtures.response(""));
+        FakeChatModel small =
+                new FakeChatModel(ChatFixtures.response("")).withNativeStructuredOutput();
         FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
@@ -446,7 +451,7 @@ class ChatModelActionEscalationTest {
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
         assertThat(response.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
-        // The empty answer is rejected by the gate, not retried as a parse failure.
+        assertThat(small.structuredRequests).isEmpty();
         assertThat(small.callCount).isEqualTo(1);
         assertThat(big.callCount).isEqualTo(1);
         assertThat(hops(response)).hasSize(1);
@@ -473,8 +478,7 @@ class ChatModelActionEscalationTest {
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
         assertThat(response.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
-        // The verifier judged the prose before the schema step rejected it; small is not retried.
-        assertThat(dm.callCount).isEqualTo(1);
+        assertThat(dm.callCount).isZero();
         assertThat(small.callCount).isEqualTo(1);
         assertThat(big.callCount).isEqualTo(1);
         assertThat(hops(response)).hasSize(1);
@@ -546,9 +550,9 @@ class ChatModelActionEscalationTest {
     }
 
     @Test
-    void aNativeSchemaIsAppliedAfterTheGateOnATierThatCanEscalate() throws Exception {
+    void theVerifierJudgesTheNativeConversion() throws Exception {
         FakeChatModel small =
-                new FakeChatModel(ChatFixtures.response("the answer is 42"))
+                new FakeChatModel(ChatFixtures.response("the answer is 41"))
                         .withNativeStructuredOutput();
         FakeDecisionModel dm = new FakeDecisionModel(verdict(0.99));
         FakeRunnerContext ctx =
@@ -562,13 +566,13 @@ class ChatModelActionEscalationTest {
         assertThat(response.isFailed()).isFalse();
         assertThat(response.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
         assertThat(hops(response)).isEmpty();
-        // The verifier judged the loop answer; the finalizing call followed its verdict.
-        assertThat(dm.callCount).isEqualTo(1);
+        assertThat(String.valueOf(dm.requests.get(0).getInput()))
+                .contains("ANSWER:\n{\"answer\":\"42\"}");
         assertThat(ctx.durableCallIds)
                 .containsSubsequence(
-                        "chat:router:small", "escalate:router:small", "chat:router:small:final");
+                        "chat:router:small", "chat:router:small:final", "escalate:router:small");
         assertThat(small.structuredRequests).hasSize(1);
-        assertThat(small.structuredRequests.get(0).get(0).getText()).contains("the answer is 42");
+        assertThat(small.structuredRequests.get(0).get(0).getText()).contains("the answer is 41");
     }
 
     @Test

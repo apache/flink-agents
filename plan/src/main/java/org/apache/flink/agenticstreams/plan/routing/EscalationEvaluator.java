@@ -197,7 +197,10 @@ public final class EscalationEvaluator {
         return Optional.empty();
     }
 
-    /** The structural rejection of an answer that could not be shaped into the output schema. */
+    /**
+     * The structural rejection of an answer that could not be shaped into the request's output
+     * schema. This rejection skips {@link #evaluate} and its declared signals.
+     */
     public static EscalationDecision outputSchemaRejected(
             String candidate, String next, Exception error) {
         return new EscalationDecision(
