@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.BeanDescription;
 import com.fasterxml.jackson.databind.BeanProperty;
@@ -388,7 +389,7 @@ public final class ActionStateUtil {
         }
     }
 
-    /** Uses {@link SortedSetSerializer} for every {@link Set}. */
+    /** Uses {@link SortedSetSerializer} for every {@link Set} that is written as an array. */
     private static class SortedSetModule extends SimpleModule {
         @Override
         public void setupModule(SetupContext context) {
@@ -404,6 +405,7 @@ public final class ActionStateUtil {
                                         elementTypeSerializer,
                                 JsonSerializer<Object> elementSerializer) {
                             return Set.class.isAssignableFrom(type.getRawClass())
+                                            && !hasOwnJsonForm(beanDesc)
                                     ? new SortedSetSerializer(
                                             type.getContentType(),
                                             elementTypeSerializer,
@@ -411,6 +413,12 @@ public final class ActionStateUtil {
                                     : null;
                         }
                     });
+        }
+
+        /** Whether the class is annotated to be written as something other than an array. */
+        private static boolean hasOwnJsonForm(BeanDescription beanDesc) {
+            return beanDesc.findJsonValueAccessor() != null
+                    || beanDesc.findExpectedFormat(null).getShape() == JsonFormat.Shape.OBJECT;
         }
     }
 

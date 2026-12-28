@@ -872,6 +872,23 @@ public class ActionStateSerdeTest {
     }
 
     @Test
+    void toolResponsesKeepTheirOrderAndOptionalAttributes() {
+        Map<String, ToolResponse> responses = new LinkedHashMap<>();
+        for (String id : List.of("c", "a", "b")) {
+            responses.put(id, ToolResponse.text(id));
+        }
+        ToolResponseEvent event = new ToolResponseEvent(UUID.randomUUID(), responses, null, null);
+
+        ToolResponseEvent restored = (ToolResponseEvent) roundTrip(event);
+
+        List<String> order = new ArrayList<>(responses.keySet());
+        assertEquals(order, new ArrayList<>(event.getResponses().keySet()));
+        assertEquals(order, new ArrayList<>(restored.getResponses().keySet()));
+        assertNull(restored.getSuccess());
+        assertNull(restored.getError());
+    }
+
+    @Test
     void mutableCollectionsKeepTheirTypeAndOrder() {
         List<Integer> values = List.of(3, 1, 2);
         for (Collection<Integer> collection :
