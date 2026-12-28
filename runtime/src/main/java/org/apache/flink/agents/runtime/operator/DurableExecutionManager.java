@@ -18,7 +18,6 @@
 package org.apache.flink.agents.runtime.operator;
 
 import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.actions.Action;
@@ -32,7 +31,6 @@ import org.apache.flink.agents.runtime.actionstate.KafkaActionStateStore;
 import org.apache.flink.agents.runtime.actionstate.RecoveryMarkerState;
 import org.apache.flink.agents.runtime.context.ActionStatePersister;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
-import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.functions.RuntimeContext;
 import org.apache.flink.api.common.state.ListState;
@@ -282,11 +280,7 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
         }
 
         for (Event outputEvent : actionTaskResult.getOutputEvents()) {
-            // An output may also be sent as a base Event; persist both forms the same way.
-            actionState.addEvent(
-                    EventUtil.isOutputEvent(outputEvent) && !(outputEvent instanceof OutputEvent)
-                            ? OutputEvent.fromEvent(outputEvent)
-                            : outputEvent);
+            actionState.addEvent(outputEvent);
         }
         actionState.markCompleted();
         actionState.getTimerOperations().addAll(context.getTimerOperations());
