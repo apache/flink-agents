@@ -863,8 +863,8 @@ class BaseChatModelSetup(Resource):
         if tools is None:
             messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
-        config = self._setup_configuration
-        if kwargs and config is not None:
+        if kwargs:
+            config = self._setup_configuration or BaseChatModelSetupConfiguration
             kwargs = config.parse_parameters(kwargs)
         merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)

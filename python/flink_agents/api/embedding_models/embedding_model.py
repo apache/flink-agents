@@ -315,8 +315,8 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
     def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one request before provider-specific combination checks."""
-        config = self._setup_configuration
-        if overrides and config is not None:
+        if overrides:
+            config = self._setup_configuration or BaseEmbeddingModelSetupConfiguration
             overrides = config.parse_parameters(overrides)
         return {**self.model_kwargs, **overrides}
 

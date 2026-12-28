@@ -176,6 +176,22 @@ def test_rejects_additional_kwargs_at_call_time(extras):
         setup.chat([], tools=[], additional_kwargs=extras)
 
 
+def test_custom_setup_validates_chat_overrides_without_configuration() -> None:
+    setup = _MinimalChatModelSetup(connection="c", model="m")
+    connection = MagicMock(spec=BaseChatModelConnection)
+    setup._resolved_connection = connection
+    messages = [ChatMessage.of(MessageRole.USER, "hi")]
+
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat(
+            messages, tools=[], additional_kwargs={"tool_choice": "required", "seed": 7}
+        )
+    connection.chat.assert_not_called()
+
+    setup.chat(messages, tools=[], tool_choice="required", seed=7)
+    connection.chat.assert_called_once_with(messages, tools=[], model="m", seed=7)
+
+
 @pytest.mark.parametrize("key", ["messages", "tools", "output_schema"])
 def test_rejects_chat_arguments_in_extras_and_overrides(key):
     params = {key: None}
