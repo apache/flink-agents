@@ -121,6 +121,12 @@ public class JavaResourceAdapter {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
     }
 
+    /** The Python cache applies the calling scope's hooks to the proxy itself. */
+    public Tool getToolForPythonCache(String name) throws Exception {
+        Tool tool = (Tool) resourceContext.getResource(name, ResourceType.TOOL);
+        return tool instanceof HookedTool ? ((HookedTool) tool).getDelegate() : tool;
+    }
+
     /** Whether the Java store supports creating and deleting collections. */
     public boolean supportsCollectionManagement(BaseVectorStore store) {
         return store instanceof CollectionManageableVectorStore;

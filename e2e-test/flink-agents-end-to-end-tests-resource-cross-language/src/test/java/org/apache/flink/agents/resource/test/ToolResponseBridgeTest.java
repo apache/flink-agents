@@ -28,6 +28,10 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.Resource;
@@ -329,6 +333,40 @@ public class ToolResponseBridgeTest {
         }
     }
 
+    public static ToolHookContext tagCounter(ToolHookContext ctx) {
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + "+hook"));
+    }
+
+    @Test
+    void customJavaToolRunsItsHookOncePerCallFromEitherLanguage() throws Exception {
+        Agent agent = new Agent().addResource("counter", ResourceType.TOOL, new CounterTool());
+        agent.addResource(
+                "tag",
+                ResourceType.HOOK,
+                Hook.fromMethod(getClass().getMethod("tagCounter", ToolHookContext.class)));
+        agent.addHooks(
+                HookTarget.tools(List.of("counter")), ToolHookPoint.POST_CALL, List.of("tag"));
+        AgentPlan plan = new AgentPlan(agent);
+        try (ResourceCache cache = cacheWithHooks(plan);
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
+            Tool tool = (Tool) cache.getResource("counter", ResourceType.TOOL);
+            assertThat(tool.call(new ToolParameters()).getText()).isEqualTo("1+hook");
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.call_counter", scope.executor.getPythonRunnerContext()))
+                    .isEqualTo("2+hook");
+        }
+    }
+
+    private ResourceCache cacheWithHooks(AgentPlan plan) {
+        return new ResourceCache(
+                plan.getResourceProviders(),
+                plan.getHookBindings(),
+                getClass().getClassLoader(),
+                () -> null,
+                plan.getConfig());
+    }
+
     @Test
     void javaChatModelResolvesHookedPythonFunctionAndCustomTool() throws Exception {
         AgentPlan plan =
@@ -338,13 +376,7 @@ public class ToolResponseBridgeTest {
                                         "bridge.custom_tool_plan",
                                         OpenAICompletionsSetup.class.getName()),
                         AgentPlan.class);
-        try (ResourceCache cache =
-                        new ResourceCache(
-                                plan.getResourceProviders(),
-                                plan.getHookBindings(),
-                                getClass().getClassLoader(),
-                                () -> null,
-                                plan.getConfig());
+        try (ResourceCache cache = cacheWithHooks(plan);
                 PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
             cache.put(
                     "connection",

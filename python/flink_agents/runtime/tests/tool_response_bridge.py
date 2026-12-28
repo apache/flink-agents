@@ -90,6 +90,12 @@ class ToolConnection(BaseChatModelConnection):
         return ChatResult(message=ChatMessage.assistant(",".join(labels)))
 
 
+def call_counter(runner: Any) -> str:
+    """Call the declared Java tool through the Python resource context."""
+    context = runner.get_resource_cache().get_resource_context()
+    return context.get_resource("counter", ResourceType.TOOL).call().get_text()
+
+
 def label(count: int, tenant: str) -> str:
     """Return a tenant-specific label."""
     return f"{tenant}-{count}"

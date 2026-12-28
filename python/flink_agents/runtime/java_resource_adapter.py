@@ -61,11 +61,12 @@ class JavaResourceAdapterImpl:
             from_java_tool,
         )
 
-        resource = self.getResource(name, resource_type.value)
         if resource_type == ResourceType.PROMPT:
-            return from_java_prompt(resource, self._bridge)
-        adapter = self._bridge if self._bridge.canInvokeTool(resource) else None
-        return from_java_tool(resource, adapter)
+            prompt = self.getResource(name, resource_type.value)
+            return from_java_prompt(prompt, self._bridge)
+        tool = self._bridge.getToolForPythonCache(name)
+        adapter = self._bridge if self._bridge.canInvokeTool(tool) else None
+        return from_java_tool(tool, adapter)
 
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]
