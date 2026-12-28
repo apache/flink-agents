@@ -64,11 +64,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -402,6 +405,57 @@ public class ToolResponseBridgeTest {
             assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
                     .isEqualTo("Found flink-hooked");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void skillDiscoveryAndLoadShareOneExtraction(boolean pythonFirst, @TempDir Path temp)
+            throws Exception {
+        Path archive = temp.resolve("skills.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            zip.putNextEntry(new ZipEntry("guide/SKILL.md"));
+            zip.write(
+                    "---\nname: guide\ndescription: First version\n---\noriginal body\n"
+                            .getBytes(StandardCharsets.UTF_8));
+        }
+        var agent =
+                new Agent()
+                        .addResource(
+                                "guides",
+                                ResourceType.SKILLS,
+                                Skills.fromLocalDir(archive.toString()));
+        var plan = new AgentPlan(agent);
+        Path directory;
+        try (var cache = new ResourceCache(plan.getResourceProviders())) {
+            var context = cache.getResourceContext();
+            try (var scope = new PythonResourceScope(manager, plan, cache)) {
+                var runner = scope.executor.getPythonRunnerContext();
+                if (pythonFirst) {
+                    assertThat(interpreter.invoke("bridge.skill_prompt", runner).toString())
+                            .contains("First version");
+                } else {
+                    assertThat(context.generateAvailableSkillsPrompt(List.of("guide")))
+                            .contains("First version");
+                }
+                // Loading from the other language must not reopen the source.
+                Files.delete(archive);
+                String result;
+                if (pythonFirst) {
+                    Tool load = (Tool) cache.getResource("load_skill", ResourceType.TOOL);
+                    result = load.call(new ToolParameters(Map.of("name", "guide"))).getText();
+                } else {
+                    result = (String) interpreter.invoke("bridge.load_guide", runner);
+                }
+                directory = Path.of(context.getSkillDirs(List.of("guide")).get(0));
+                assertThat(result).contains("original body", directory.toString());
+                try (var child = new ResourceCache(Map.of(), getClass().getClassLoader(), cache)) {
+                    assertThat(child.getResourceContext().getSkillDirs(List.of("guide")))
+                            .containsExactly(directory.toString());
+                }
+            }
+            assertThat(directory).exists();
+        }
+        assertThat(directory).doesNotExist();
     }
 
     @Test

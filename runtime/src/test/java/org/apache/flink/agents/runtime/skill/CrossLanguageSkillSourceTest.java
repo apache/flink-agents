@@ -18,9 +18,12 @@
 
 package org.apache.flink.agents.runtime.skill;
 
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
+import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
+import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillRepository;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +33,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -45,7 +49,7 @@ class CrossLanguageSkillSourceTest {
     @TempDir Path temp;
 
     @Test
-    void classpathBridgeEnforcesEachZipLimit() throws Exception {
+    void classpathRepositoryEnforcesEachZipLimit() throws Exception {
         Path zip = temp.resolve("skills.zip");
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zip))) {
             for (String name : new String[] {"a.txt", "b.txt"}) {
@@ -55,55 +59,44 @@ class CrossLanguageSkillSourceTest {
             }
         }
         try (URLClassLoader loader = new URLClassLoader(new URL[] {temp.toUri().toURL()}, null)) {
-            JavaResourceAdapter adapter = new JavaResourceAdapter(null, loader);
-            Path target = Files.createDirectory(temp.resolve("out"));
-            assertThatThrownBy(
-                            () ->
-                                    adapter.extractClasspathSkills(
-                                            "skills.zip", target.toString(), 1, 9, 20, 2))
+            assertThatThrownBy(() -> openArchive(loader, 9, 20, 2))
                     .hasMessageContaining("per-entry limit of 9");
-            assertThatThrownBy(
-                            () ->
-                                    adapter.extractClasspathSkills(
-                                            "skills.zip", target.toString(), 1, 10, 19, 2))
+            assertThatThrownBy(() -> openArchive(loader, 10, 19, 2))
                     .hasMessageContaining("limit of 19");
-            assertThatThrownBy(
-                            () ->
-                                    adapter.extractClasspathSkills(
-                                            "skills.zip", target.toString(), 1, 10, 20, 1))
+            assertThatThrownBy(() -> openArchive(loader, 10, 20, 1))
                     .hasMessageContaining("limit of 1");
-            try (java.util.stream.Stream<Path> files = Files.list(target)) {
-                assertThat(files.count()).isZero();
+            try (var repo = openArchive(loader, 10, 20, 2)) {
+                assertThat(Files.size(repo.getBaseDir().resolve("a.txt"))).isEqualTo(10);
+                assertThat(Files.size(repo.getBaseDir().resolve("b.txt"))).isEqualTo(10);
             }
-            adapter.extractClasspathSkills("skills.zip", target.toString(), 1, 10, 20, 2);
-            assertThat(Files.size(target.resolve("a.txt"))).isEqualTo(10);
-            assertThat(Files.size(target.resolve("b.txt"))).isEqualTo(10);
         }
     }
 
+    private ClasspathSkillRepository openArchive(
+            ClassLoader loader, long entry, long total, int count) throws IOException {
+        return new ClasspathSkillRepository(
+                "skills.zip", loader, new SkillMaterializer.Limits(1, entry, total, count));
+    }
+
     @Test
-    void classpathBridgeUsesUserLoaderAndCopiesAllResources() throws Exception {
+    void classpathBridgeSharesEachJobsOwnDirectory() throws Exception {
         Path first = jar("blob_a", "job-a");
         Path second = jar("b.jar", "job-b");
         try (URLClassLoader a = new URLClassLoader(new URL[] {first.toUri().toURL()}, null);
                 URLClassLoader b = new URLClassLoader(new URL[] {second.toUri().toURL()}, null);
-                URLClassLoader child = new URLClassLoader(new URL[0], a)) {
-            Path outA = Files.createDirectory(temp.resolve("out-a"));
-            Path outB = Files.createDirectory(temp.resolve("out-b"));
-            new JavaResourceAdapter(null, child)
-                    .extractClasspathSkills("skills", outA.toString(), 11, 22, 33, 44);
-            new JavaResourceAdapter(null, b)
-                    .extractClasspathSkills("skills", outB.toString(), 11, 22, 33, 44);
-            assertThat(Files.readString(outA.resolve("demo/example.txt"))).isEqualTo("job-a");
-            assertThat(Files.readString(outB.resolve("demo/example.txt"))).isEqualTo("job-b");
-            assertThat(outA.resolve("demo/SKILL.md")).exists();
-            assertThatThrownBy(
-                            () ->
-                                    new JavaResourceAdapter(null, a)
-                                            .extractClasspathSkills(
-                                                    "missing", outA.toString(), 11, 22, 33, 44))
-                    .hasMessageContaining("Classpath resource not found: missing");
+                URLClassLoader child = new URLClassLoader(new URL[0], a);
+                var cacheA = new ResourceCache(Map.of(), child);
+                var cacheB = new ResourceCache(Map.of(), b)) {
+            assertThat(readClasspathResource(cacheA, child)).isEqualTo("job-a");
+            assertThat(readClasspathResource(cacheB, b)).isEqualTo("job-b");
         }
+    }
+
+    private String readClasspathResource(ResourceCache cache, ClassLoader loader) throws Exception {
+        cache.put(Skills.SKILLS_CONFIG, ResourceType.SKILLS, Skills.fromClasspath("skills"));
+        var adapter = new JavaResourceAdapter(cache.getResourceContext(), loader);
+        Path root = Path.of(adapter.getMaterializedSkillSourceDirs().get(0));
+        return Files.readString(root.resolve("demo/example.txt"));
     }
 
     @Test

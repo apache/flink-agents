@@ -285,6 +285,15 @@ public class SkillManager implements AutoCloseable {
         return result;
     }
 
+    /** Source roots in declaration order, including repositories whose skills were shadowed. */
+    public List<String> getMaterializedSourceDirs() {
+        List<String> dirs = new ArrayList<>();
+        for (SkillRepository repo : openedRepos) {
+            dirs.add(repo.getBaseDir().toString());
+        }
+        return dirs;
+    }
+
     private void loadAll() {
         try {
             for (SkillSourceSpec spec : config.getSources()) {

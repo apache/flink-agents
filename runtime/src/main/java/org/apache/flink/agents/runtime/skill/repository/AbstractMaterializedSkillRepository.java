@@ -38,12 +38,17 @@ import java.util.Map;
  */
 public abstract class AbstractMaterializedSkillRepository implements SkillRepository {
 
-    protected final SkillMaterializer.Materialized materialization;
+    private final SkillMaterializer.Materialized materialization;
     private final SkillDirectoryReader reader;
 
     protected AbstractMaterializedSkillRepository(SkillMaterializer.Materialized materialization) {
         this.materialization = materialization;
         this.reader = new SkillDirectoryReader(materialization.getDir());
+    }
+
+    @Override
+    public final Path getBaseDir() {
+        return materialization.getDir();
     }
 
     @Override

@@ -70,6 +70,7 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonResourceAdapter pythonResourceAdapter;
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
+    private final Supplier<PythonInterpreterManager> interpreterManagerSupplier;
     private final ResourceCache parent;
     private final ToolHookResolver toolHookResolver;
     private final ClassLoader userClassLoader;
@@ -123,9 +124,7 @@ public class ResourceCache implements AutoCloseable {
      * Construct a cache for a sub-agent scope. Resolution and the Python bridge fall back to {@code
      * parent}; {@code scope} is the unique scope name the Python runtime initializes and keys this
      * scope's Python-owned resources under, so they are built once in the scope rather than looked
-     * up in the root plan. A scope uses a {@code () -> null} interpreter supplier, matching the
-     * base-cache default, so it resolves {@code classpath:} skills through {@code classLoader}
-     * without the operator's interpreter, exactly as it did before the supplier existed.
+     * up in the root plan. Python package sources reuse the operator interpreter.
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
@@ -133,7 +132,14 @@ public class ResourceCache implements AutoCloseable {
             ClassLoader classLoader,
             ResourceCache parent,
             @Nullable String scope) {
-        this(resourceProviders, hookBindings, classLoader, parent, scope, () -> null, null);
+        this(
+                resourceProviders,
+                hookBindings,
+                classLoader,
+                parent,
+                scope,
+                parent == null ? () -> null : parent.interpreterManagerSupplier,
+                null);
     }
 
     /**
@@ -175,6 +181,7 @@ public class ResourceCache implements AutoCloseable {
                         ? config
                         : (parent != null ? parent.config : new AgentConfiguration());
         this.scope = scope;
+        this.interpreterManagerSupplier = interpreterManagerSupplier;
         // Defensive copy: the cache must not be affected by later mutations to the source map.
         this.resourceProviders = new HashMap<>();
         for (Map.Entry<ResourceType, Map<String, ResourceProvider>> entry :

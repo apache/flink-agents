@@ -44,8 +44,8 @@ import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.plan.tools.HookedTool;
-import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
-import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
+import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
+import org.apache.flink.agents.runtime.skill.SkillManager;
 
 import javax.annotation.Nullable;
 
@@ -88,24 +88,13 @@ public class JavaResourceAdapter {
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
-    /** Materialize JAR resources for a Python-owned repository using the job's class loader. */
-    public void extractClasspathSkills(
-            String resource,
-            String targetDirectory,
-            long maxDownloadBytes,
-            long maxExtractEntryBytes,
-            long maxExtractTotalBytes,
-            int maxExtractEntries)
-            throws java.io.IOException {
-        ClasspathSkillMaterializer.materializeInto(
-                resource,
-                userCodeClassLoader,
-                java.nio.file.Path.of(targetDirectory),
-                new SkillMaterializer.Limits(
-                        maxDownloadBytes,
-                        maxExtractEntryBytes,
-                        maxExtractTotalBytes,
-                        maxExtractEntries));
+    /** Python borrows these directories until the owning resource scope closes. */
+    public List<String> getMaterializedSkillSourceDirs() throws Exception {
+        SkillManager manager = ((ResourceContextImpl) resourceContext).getSkillManager();
+        if (manager == null) {
+            throw new IllegalStateException("No skill configuration in the Java resource scope");
+        }
+        return manager.getMaterializedSourceDirs();
     }
 
     /**

@@ -332,6 +332,18 @@ def python_builtins(model_class: str, skills_dir: str, embedding_class: str) -> 
     )
 
 
+def skill_prompt(runner: Any) -> str:
+    """Resolve skill metadata in the Python scope."""
+    context = runner.get_resource_cache().get_resource_context()
+    return context.generate_available_skills_prompt("guide")
+
+
+def load_guide(runner: Any) -> str:
+    """Read skill instructions using the Python tool."""
+    load = runner.get_resource_cache().get_resource("load_skill", ResourceType.TOOL)
+    return to_tool_response(load.call(name="guide")).get_text()
+
+
 def check_java_builtins(payload: str) -> bool:
     """Resolve built-in tools locally from a Java plan."""
     plan = AgentPlan.model_validate_json(payload)

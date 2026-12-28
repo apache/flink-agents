@@ -23,13 +23,14 @@ from flink_agents.api.skills import Skills, SkillSourceSpec, redact_skill_url
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.skill.agent_skill import AgentSkill, SkillOrigin
 from flink_agents.runtime.skill.repository._materialize import (
+    Materialized,
     MaterializerLimits,
-)
-from flink_agents.runtime.skill.repository.classpath_repository import (
-    ClasspathSkillRepository,
 )
 from flink_agents.runtime.skill.repository.filesystem_repository import (
     FileSystemSkillRepository,
+)
+from flink_agents.runtime.skill.repository.materialized_skill_repository import (
+    MaterializedSkillRepository,
 )
 from flink_agents.runtime.skill.repository.package_repository import (
     PackageSkillRepository,
@@ -59,15 +60,15 @@ class SkillManager:
     def __init__(
         self,
         skills_config: Skills,
-        java_bridge: object = None,
         *,
         limits: MaterializerLimits,
+        source_dirs: list[str] | None = None,
     ) -> None:
         """Initialize the SkillManager from a Skills configuration.
 
         ``limits`` bounds HTTP downloads and ZIP extraction for all sources.
-        The runtime passes the limits built from the
-        agent configuration with ``limits_from_config``.
+        In Flink, ``source_dirs`` contains one directory per source, in plan order.
+        The Java scope owns these directories. Without it, open sources locally.
         """
         self._limits = limits
         self._skills: Dict[str, AgentSkill] = {}
@@ -82,11 +83,20 @@ class SkillManager:
         # reference, so close() iterates this list (id-deduped) instead.
         self._opened_repos: List[SkillRepository] = []
         self._config = skills_config
-        self._handlers = self._create_handlers(java_bridge)
-        self._load_skills()
+        self._handlers = self._create_handlers()
+        self._load_skills(source_dirs)
 
-    def _create_handlers(self, java_bridge: object) -> Dict[str, SkillSourceHandler]:
-        """Create instance factories bound to the operator's Java bridge."""
+    def _create_handlers(self) -> Dict[str, SkillSourceHandler]:
+        """Create repository factories for standalone Python execution."""
+
+        def require_java_runtime(params: Mapping[str, str]) -> "SkillRepository":
+            resource = _require(params, "classpath", "resource")
+            msg = (
+                f"Classpath skill source {resource!r} requires the Flink Java runtime "
+                "bridge. Run the agent in Flink and add its resource JARs to the job."
+            )
+            raise ValueError(msg)
+
         return {
             "local": SkillSourceHandler(
                 lambda p: FileSystemSkillRepository(
@@ -113,11 +123,7 @@ class SkillManager:
                 lambda p: f"{p.get('package', '')}/{p.get('resource', '')}",
             ),
             "classpath": SkillSourceHandler(
-                lambda p: ClasspathSkillRepository(
-                    _require(p, "classpath", "resource"),
-                    java_bridge,
-                    limits=self._limits,
-                ),
+                require_java_runtime,
                 lambda p: p.get("resource", ""),
             ),
         }
@@ -221,14 +227,20 @@ class SkillManager:
                 result.extend(names)
         return result
 
-    def _load_skills(self) -> None:
+    def _load_skills(self, source_dirs: list[str] | None) -> None:
+        sources = self._config.sources
+        roots = source_dirs if source_dirs is not None else [None] * len(sources)
         try:
-            for spec in self._config.sources:
+            for spec, root in zip(sources, roots, strict=True):
                 origin = None
                 try:
                     origin = self._origin_of(spec)
-                    handler = self._get_handler(spec.scheme)
-                    repo = handler.open(spec.params)
+                    if root is None:
+                        repo = self._get_handler(spec.scheme).open(spec.params)
+                    else:
+                        repo = MaterializedSkillRepository(
+                            Materialized.borrowed(Path(root))
+                        )
                     self._opened_repos.append(repo)
                 except (OSError, ValueError) as e:
                     source_identity = (
@@ -279,8 +291,7 @@ class SkillManager:
         self._source_to_skills[spec] = names
 
     def close(self) -> None:
-        """Close every opened :class:`SkillRepository`, releasing any temp directory
-        materialized for URL / classpath-zip / package sources.
+        """Close each repository and release only locally owned temporary directories.
 
         Iterates ``_opened_repos`` rather than ``_repos.values()``: duplicate skill
         names overwrite the earlier repo's reference in ``_repos``, but the displaced

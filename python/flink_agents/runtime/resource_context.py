@@ -114,8 +114,11 @@ class ResourceContextImpl(ResourceContext):
             )
         except KeyError:
             return None
+        adapter = self._resource_cache.get_java_resource_adapter()
         return SkillManager(
             skills_config,
-            self._resource_cache.get_java_resource_adapter(),
+            source_dirs=list(adapter.getMaterializedSkillSourceDirs())
+            if adapter is not None
+            else None,
             limits=limits_from_config(self._resource_cache.get_config()),
         )
