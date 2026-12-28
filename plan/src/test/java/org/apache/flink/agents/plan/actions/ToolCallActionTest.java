@@ -1186,7 +1186,7 @@ public class ToolCallActionTest {
     }
 
     @Test
-    void aHookRejectionShowsTheModelOnlyThatTheCallFailed() throws Exception {
+    void aHookRejectionShowsTheModelTheReason() throws Exception {
         FakeRunnerContext ctx =
                 new FakeRunnerContext() {
                     @Override
@@ -1205,7 +1205,7 @@ public class ToolCallActionTest {
 
         ToolResponse response =
                 ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getResponses().get(0);
-        assertThat(response.getText()).isEqualTo("Tool queryOrder execution failed.");
+        assertThat(response.getText()).isEqualTo("policy: no deletes");
         assertThat(response.getError()).contains("policy: no deletes");
     }
 

@@ -22,6 +22,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.hooks.CallRejectedException;
+import org.apache.flink.agents.api.hooks.HookExecutionException;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.exceptions.InvalidToolArgumentsException;
 
@@ -71,11 +73,14 @@ public final class ToolResultUtils {
 
     /**
      * Describe an exception the framework caught while preparing or running a tool. The reason is
-     * always kept as the application diagnostic, and reaches the model only when {@code showReason}
-     * is set. For invalid arguments, the model sees how to correct the ones it supplied.
+     * kept as the application diagnostic. The model sees explicit rejections and feedback on its
+     * arguments, but not unexpected hook exceptions.
      */
     public static ToolResponse executionFailure(
             String toolName, Exception failure, boolean showReason) {
+        if (failure instanceof CallRejectedException) {
+            return ToolResponse.error(failure.getMessage());
+        }
         if (failure instanceof InvalidToolArgumentsException) {
             String feedback = ((InvalidToolArgumentsException) failure).getModelFeedback();
             if (feedback != null) {
@@ -83,7 +88,10 @@ public final class ToolResultUtils {
             }
         }
         String prefix = "Tool " + toolName + " execution failed";
-        String reason = showReason ? failure.getMessage() : null;
+        String reason =
+                showReason && !(failure instanceof HookExecutionException)
+                        ? failure.getMessage()
+                        : null;
         String modelText =
                 reason == null || reason.isBlank() ? prefix + "." : prefix + ": " + reason;
         return ToolResponse.error(failure).withBlocks(List.of(new TextBlock(modelText)));

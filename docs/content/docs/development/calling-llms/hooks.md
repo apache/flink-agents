@@ -248,10 +248,11 @@ agent.addHooks(
 - Supplying a result in a pre-hook skips the remaining pre-hooks and the tool.
   Post-hooks still run. A pre-hook can reject a call before setting a result.
   Rejection is final and stops the chain.
-- A rejection or a hook exception fails the call like a tool exception, so the model
-  does not see the reason. See
+- `reject_tool_call(reason)` (Python) and `rejectToolCall(reason)` (Java) send
+  the reason to the model, just like `ToolResponse.error(reason)`. Include only
+  information the model may see. If a hook throws an unexpected exception, the
+  model receives a generic failure message instead. See
   [Reporting failures]({{< ref "docs/development/calling-llms/tool_use#reporting-failures" >}}).
-  To tell the model why, set a result with `ToolResponse.error("reason")` instead.
 - The call ID and tool name of `ctx.result` / `getResult()` are not set yet inside
   hooks. Read the tool name from the request.
 - Each post-hook receives an independent snapshot of the effective request

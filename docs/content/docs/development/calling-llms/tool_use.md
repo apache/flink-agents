@@ -550,9 +550,10 @@ message that the tool failed, and the exception message is kept in `error`. Retu
 
 Arguments that do not match the tool's schema are an exception: the model is told which
 of its arguments to correct and what was expected, for example
-`Invalid tool arguments: /limit: expected type integer`. The message does not contain
-argument values. A problem with an injected argument is not described to the model, which
-cannot correct it.
+`Invalid tool arguments: /limit: expected type integer`. The framework omits errors
+for injected arguments. In Python, custom Pydantic validation messages for
+model-provided arguments may be sent to the model verbatim. You are responsible
+for keeping sensitive values and application details out of those messages.
 
 For failures specific to other kinds of tools, see
 [MCP]({{< ref "docs/development/calling-llms/mcp#mcp-tool-failures" >}}),

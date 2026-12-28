@@ -275,9 +275,9 @@ public class ToolCallAction {
                         || UncapturableException.isUncapturable(e)) {
                     cancelPrepared(prepared, e);
                 }
-                rethrowFrameworkFaultOrCancellation(e);
-                recordExecutionException(execution, e, responses);
-                reportExecution(execution, ctx, Outcome.failure(e), null, Instant.now());
+                Outcome<ToolResponse> outcome = Outcome.failure(e);
+                recordOutcome(execution, outcome, responses);
+                reportExecution(execution, ctx, outcome, null, Instant.now());
             } catch (Error e) {
                 cancelPrepared(prepared, e);
                 throw e;
@@ -303,7 +303,7 @@ public class ToolCallAction {
                 throw fatalError;
             }
             for (ToolCallExecution execution : prepared) {
-                recordExecutionException(execution, e, responses);
+                recordOutcome(execution, Outcome.failure(e), responses);
             }
         } catch (Error e) {
             cancelPrepared(prepared, e);
@@ -345,14 +345,12 @@ public class ToolCallAction {
                 ToolResponse response = createCallFuture(execution, ctx).await();
                 resultObservedAt = Instant.now();
                 outcome = Outcome.success(response);
-                recordToolResponse(execution, response, responses);
             } catch (Exception e) {
                 rethrowFrameworkFaultOrCancellation(e);
                 if (resultObservedAt == null) {
                     resultObservedAt = Instant.now();
                 }
                 outcome = Outcome.failure(e);
-                recordExecutionException(execution, e, responses);
             } catch (Error e) {
                 if (resultObservedAt == null) {
                     resultObservedAt = Instant.now();
@@ -362,6 +360,7 @@ public class ToolCallAction {
             } finally {
                 reportExecution(execution, ctx, outcome, fatalError, resultObservedAt);
             }
+            recordOutcome(execution, outcome, responses);
         }
     }
 
@@ -378,12 +377,19 @@ public class ToolCallAction {
     private static void recordOutcome(
             ToolCallExecution execution, Outcome<ToolResponse> outcome, ToolResponse[] responses)
             throws Exception {
-        if (outcome.isFailure()) {
-            rethrowFrameworkFaultOrCancellation(outcome.getError());
-            recordExecutionException(execution, outcome.getError(), responses);
-        } else {
-            recordToolResponse(execution, outcome.getValue(), responses);
+        ToolResponse response = outcome.getValue();
+        if (response == null) {
+            Exception failure = outcome.isFailure() ? outcome.getError() : nullResponseFailure();
+            rethrowFrameworkFaultOrCancellation(failure);
+            response =
+                    ToolResultUtils.executionFailure(
+                            execution.name,
+                            failure,
+                            ExecutionReporter.EntityTypes.SUBAGENT.equals(
+                                    execution.reportEntityType));
         }
+        // Keep call identity out of tools and stored durable results.
+        responses[execution.index] = response.withCall(execution.id, execution.name);
     }
 
     private static void reportExecution(
@@ -447,28 +453,6 @@ public class ToolCallAction {
 
     private static IllegalStateException nullResponseFailure() {
         return new IllegalStateException(ToolResultUtils.NULL_RESPONSE_MESSAGE);
-    }
-
-    private static void recordExecutionException(
-            ToolCallExecution execution, Exception exception, ToolResponse[] responses) {
-        UncapturableException.rethrowIfPresent(exception);
-        recordToolResponse(
-                execution,
-                ToolResultUtils.executionFailure(
-                        execution.name,
-                        exception,
-                        ExecutionReporter.EntityTypes.SUBAGENT.equals(execution.reportEntityType)),
-                responses);
-    }
-
-    /** Identify the response only here, so tools and stored durable results stay unaware of it. */
-    private static void recordToolResponse(
-            ToolCallExecution execution, ToolResponse response, ToolResponse[] responses) {
-        if (response == null) {
-            recordExecutionException(execution, nullResponseFailure(), responses);
-            return;
-        }
-        responses[execution.index] = response.withCall(execution.id, execution.name);
     }
 
     private static final class ToolCallExecution {

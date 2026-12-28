@@ -1919,8 +1919,9 @@ def test_a_function_tool_exception_with_a_post_hook_hides_the_reason() -> None:
     assert response.error_message == "db down: secret-reason"
 
 
-def test_a_hook_rejection_shows_the_model_only_that_the_call_failed() -> None:
-    ctx = _MixedContext("sync")
+@pytest.mark.parametrize("mode", ["sync", "serial_async", "parallel"])
+def test_a_hook_rejection_shows_the_model_the_reason(mode: str) -> None:
+    ctx = _MixedContext(mode)
     tool = HookedTool(
         FunctionTool(func=PythonFunction.from_callable(boom)),
         (lambda context: context.reject_tool_call("policy: no deletes"),),
@@ -1935,7 +1936,7 @@ def test_a_hook_rejection_shows_the_model_only_that_the_call_failed() -> None:
     asyncio.run(process_tool_request(_request("model", [_call("c1", "boom")]), ctx))
 
     response = ctx.sent_events[0].responses[0]
-    assert response.get_text() == "Tool `boom` execute failed."
+    assert response.get_text() == "policy: no deletes"
     assert "policy: no deletes" in response.error_message
 
 

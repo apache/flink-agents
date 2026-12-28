@@ -18,6 +18,7 @@
 from typing import Annotated, Any
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -64,24 +65,9 @@ class ToolResponse(BaseModel):
     tool_name: str | None = None
     blocks: tuple[DataContentBlock, ...] = ()
     metadata: dict[str, Any] = Field(default_factory=dict)
-    error_message: str | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    @internal
-    def from_wire(cls, value: Any) -> Any:
-        """Read the wire name of ``error_message``, shared with Java.
-
-        A payload with both names is left unchanged, so that it is rejected.
-        """
-        if (
-            isinstance(value, dict)
-            and "error" in value
-            and "error_message" not in value
-        ):
-            value = dict(value)
-            value["error_message"] = value.pop("error")
-        return value
+    error_message: str | None = Field(
+        default=None, validation_alias=AliasChoices("error_message", "error")
+    )
 
     @model_validator(mode="after")
     def _require_blocks_for_error(self) -> Self:

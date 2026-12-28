@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.api.tools.tool_parameter_injection import InjectedArg
@@ -225,16 +225,38 @@ def scheduled(
     return f"{day}:{code}:{tenant_day}"
 
 
-def test_binding_feedback_covers_only_visible_arguments_without_values() -> None:
+def test_binding_feedback_preserves_custom_messages_for_visible_arguments() -> None:
     schema = FunctionSchema(scheduled, ["tenant_day"], tool_name="scheduled")
     with pytest.raises(InvalidToolArgumentsError, match="BINDING_ERROR") as error:
         schema.bind({"day": "someday", "code": "c-1", "tenant_day": "secret"})
     feedback = error.value.model_feedback
     assert feedback.startswith(
-        "Invalid tool arguments: /code: invalid value; /day: Input should be"
+        "Invalid tool arguments: /code: Value error, rejected c-1; /day: Input should be"
     )
     assert "someday" not in feedback
     assert "tenant_day" not in feedback
+    assert "secret" not in feedback
+
+
+class ById(BaseModel):
+    id: int
+
+
+class ByName(BaseModel):
+    name: str
+
+
+def lookup(target: ById | ByName) -> str:
+    return str(target)
+
+
+def test_feedback_does_not_combine_alternative_object_schemas() -> None:
+    schema = FunctionSchema(lookup, tool_name="lookup")
+    with pytest.raises(InvalidToolArgumentsError) as error:
+        schema.bind({"target": {"id": "oops"}})
+    assert error.value.model_feedback == (
+        "Invalid tool arguments: /target: does not match any of the allowed schemas"
+    )
 
 
 def optional_limit(limit: Annotated[int, Field(ge=1)] | None = None) -> int | None:

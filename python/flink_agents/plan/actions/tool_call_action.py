@@ -24,6 +24,7 @@ from typing import Any, cast
 from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.events.event import Event
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
+from flink_agents.api.hooks import CallRejectedError, HookExecutionError
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import Outcome, RunnerContext
@@ -451,6 +452,8 @@ def _tool_response_failure(value: Any) -> BaseException | None:
 
 def _subagent_failure(name: str, failure: BaseException) -> ToolResponse:
     """Keep the reason, so the model can correct the delegation."""
+    if isinstance(failure, CallRejectedError | HookExecutionError):
+        return tool_execution_failure(name, failure)
     reason = str(failure)
     message = f"Sub-agent `{name}` execute failed"
     return failed_response(f"{message}: {reason}" if reason else f"{message}.", failure)

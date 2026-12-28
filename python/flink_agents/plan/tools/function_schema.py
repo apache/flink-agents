@@ -152,7 +152,7 @@ class FunctionSchema:
         except ValidationError as error:
             msg = f"BINDING_ERROR: {error}"
             problems = {
-                f"{_pointer(e['loc'])}: {_binding_problem(e)}"
+                f"{_pointer(e['loc'])}: {e['msg']}"
                 for e in error.errors(include_url=False)
                 if e["loc"] and e["loc"][0] not in self._hidden_names
             }
@@ -181,13 +181,17 @@ class FunctionSchema:
                     - error.schema.get("properties", {}).keys()
                 )
             elif error.validator == "anyOf":
-                # A branch whose type matches explains the failure better than types.
+                # Only combine constraints from the same anyOf branch.
                 nested = [
                     e
                     for e in error.context
                     if e.validator != "type" or len(e.absolute_path) > len(path)
                 ]
-                if nested:
+                if len({e.relative_schema_path[0] for e in nested}) > 1:
+                    problems.add(
+                        f"{_pointer(path)}: does not match any of the allowed schemas"
+                    )
+                elif nested:
                     problems |= self._schema_problems(nested)
                 else:
                     types = [e.validator_value for e in error.context]
@@ -213,12 +217,6 @@ def _expectation(keyword: str, constraint: Any) -> str:
     if any(isinstance(value, dict | list) for value in values):
         return "does not match the tool's input schema"
     return f"must satisfy {keyword} {json.dumps(constraint, separators=(',', ':'))}"
-
-
-def _binding_problem(error: dict[str, Any]) -> str:
-    # The message of a custom validator can repeat the rejected value.
-    custom = error["type"] in ("value_error", "assertion_error")
-    return "invalid value" if custom else error["msg"]
 
 
 def _feedback(problems: set[str]) -> str | None:
