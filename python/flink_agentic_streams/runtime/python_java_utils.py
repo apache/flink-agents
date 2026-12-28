@@ -725,7 +725,7 @@ def _compiled_python_hook(module: str, qualname: str) -> Hook:
     return Hook(function=PythonFunction(module=module, qualname=qualname))
 
 
-def clear_compiled_tool_caches() -> None:
+def clear_compiled_function_caches() -> None:
     """Release tools and hooks bound to the previous dependency generation."""
     _compiled_function_tool.cache_clear()
     _compiled_python_hook.cache_clear()
@@ -752,3 +752,31 @@ def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
         updated,
         data["kwargs"] if post else updated.request.kwargs,
     )
+
+
+def validate_python_chat_hook(module: str, qualname: str) -> None:
+    """Resolve a Python chat hook without executing it."""
+    _compiled_python_hook(module, qualname).validate_for_chat()
+
+
+def invoke_python_chat_hook(module: str, qualname: str, data: dict) -> dict:
+    """Invoke a Python hook from Java without returning Python object handles."""
+    from flink_agentic_streams.plan.chat.hook_context_codec import (
+        decode_context,
+        encode_changes,
+    )
+    from flink_agentic_streams.plan.exceptions import (
+        is_cancellation,
+        raise_if_uncapturable,
+    )
+
+    try:
+        context = decode_context(data)
+        _compiled_python_hook(module, qualname).call_chat(context)
+        return encode_changes(context, post=data["result"] is not None)
+    except BaseException as error:
+        raise_if_uncapturable(error)
+        if is_cancellation(error):
+            # Pemja otherwise erases Python cancellation types.
+            return {"cancelled": str(error)}
+        raise

@@ -1,0 +1,161 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+"""Fixtures exercised by the real Pemja chat hook tests."""
+
+from copy import copy
+from dataclasses import replace
+from decimal import Decimal
+from typing import Callable
+
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.chat_message import ChatMessage
+from flink_agentic_streams.api.chat_result import ChatResult
+from flink_agentic_streams.api.function import JavaFunction as ApiJavaFunction
+from flink_agentic_streams.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    ChatHookContext,
+    ChatHookPoint,
+    Hook,
+    HookTarget,
+    ToolHookContext,
+)
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
+from flink_agentic_streams.plan.agent_plan import AgentPlan
+from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
+from flink_agentic_streams.plan.configuration import AgentConfiguration
+from flink_agentic_streams.plan.function import JavaFunction
+from flink_agentic_streams.plan.hook import Hook as PlanHook
+
+_JAVA_CHAT_HOOK_CONTEXT = "org.apache.flink.agenticstreams.api.hooks.ChatHookContext"
+
+
+def before(ctx: ChatHookContext) -> ChatHookContext:
+    assert ctx.request.setup_name == "setup"
+    assert ctx.request.tools_allowed
+    args = ctx.request.arguments
+    assert args.model_name == "fixture"
+    assert args.tool_names == ("first",)
+    return ctx.replace_arguments(
+        replace(
+            args,
+            model_name="fast",
+            tool_names=["second"],
+            messages=[ChatMessage.user(args.messages[0].text + "-python")],
+        )
+    )
+
+
+def after(ctx: ChatHookContext) -> ChatHookContext:
+    assert ctx.request.arguments.model_name == "fast"
+    temperature = ctx.request.arguments.model_params["temperature"]
+    assert isinstance(temperature, Decimal)
+    assert temperature == Decimal("0.25")
+    assert ctx.result.response_id == "id"
+    ctx.result.metadata.clear()
+    return ctx.set_result_message(
+        ChatMessage.assistant(ctx.result.text + "-python-post")
+    )
+
+
+def copy_context(ctx: ChatHookContext) -> ChatHookContext:
+    return copy(ctx)
+
+
+def reject(ctx: ChatHookContext) -> ChatHookContext:
+    return ctx.reject_chat_call("python denied")
+
+
+def broken(ctx: ChatHookContext) -> ChatHookContext:
+    msg = "python hook failed"
+    raise ValueError(msg)
+
+
+def unchanged(ctx: ChatHookContext) -> ChatHookContext:
+    return ctx
+
+
+def cancelled(ctx: ChatHookContext) -> ChatHookContext:
+    msg = "cancel hook"
+    raise InterruptedError(msg)
+
+
+def framework_fault(ctx: ChatHookContext) -> ChatHookContext:
+    from flink_agentic_streams.plan.exceptions import UncapturableException
+
+    raise UncapturableException(ValueError("framework failure"))
+
+
+def tool_post(ctx: ToolHookContext) -> ToolHookContext:
+    return ctx
+
+
+def invalid_java_hook_plan(class_name: str) -> str:
+    model = ResourceDescriptor(
+        clazz="fixture.Chat", connection="connection", model="fixture"
+    )
+    agent = Agent().add_resource("model", ResourceType.CHAT_MODEL, model)
+    fn = ApiJavaFunction(
+        qualname=class_name,
+        method_name="missing",
+        parameter_types=[_JAVA_CHAT_HOOK_CONTEXT],
+    )
+    agent.add_resource("audit", ResourceType.HOOK, Hook(func=fn))
+    agent.add_hooks(
+        HookTarget.chat_models(["model"]),
+        hook_point=ChatHookPoint.POST_CHAT,
+        hooks=["audit"],
+    )
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    return plan.model_dump_json(serialize_as_any=True)
+
+
+def run_java_hooks(adapter):
+    def bind(name: str) -> Callable[[ChatHookContext], ChatHookContext]:
+        function = JavaFunction(
+            qualname="org.apache.flink.agenticstreams.resource.test.ChatHookBridgeTest",
+            method_name=name,
+            parameter_types=[_JAVA_CHAT_HOOK_CONTEXT],
+        )
+
+        hook = PlanHook(function=function)
+        hook.set_java_resource_adapter(adapter)
+        return hook.for_chat()
+
+    chain = ChatHookChain((bind("before"),), (bind("after"),))
+    args = ChatCallArguments(
+        [ChatMessage.user("hello")], model_name="fixture", tool_names=["first"]
+    )
+    updated = chain.run_pre(ChatCallRequest("setup", args)).request
+    assert updated.arguments.model_name == "fast"
+    assert updated.arguments.tool_names == ("second",)
+    result = chain.run_post(
+        updated,
+        ChatResult(
+            message=ChatMessage.assistant(updated.arguments.messages[0].text),
+            response_id="id",
+            model="fast",
+            finish_reason="stop",
+            metadata={"source": "provider"},
+        ),
+    )
+    assert result.metadata == {"source": "provider"}
+    assert result.finish_reason == "stop"
+    read_only = ChatHookChain(post=(bind("unchanged"),))
+    assert read_only.run_post(updated, result) is result
+    return {"text": result.text, "response_id": result.response_id}

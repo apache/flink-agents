@@ -25,6 +25,7 @@ from typing import Any, get_type_hints
 from pydantic import PrivateAttr
 
 from flink_agentic_streams.api.hooks import (
+    ChatHookContext,
     HookContext,
     ToolCallRequest,
     ToolHookContext,
@@ -41,7 +42,7 @@ from flink_agentic_streams.plan.hooks import _ToolHookContext, _validate_hook_ou
 
 
 class Hook(SerializableResource):
-    """Resolve and execute a hook independently of its tool's hook chain."""
+    """Resolve and execute a hook independently of its hook chain."""
 
     function: PythonFunction | JavaFunction
     _context_type: type[HookContext] | None = PrivateAttr(default=None)
@@ -61,25 +62,54 @@ class Hook(SerializableResource):
         if isinstance(self.function, PythonFunction):
             self._context_type = _context_type(self.function.as_callable())
 
-    def _validate_tool_context(self) -> None:
+    def _validate_context(self, context_type: type[HookContext], kind: str) -> None:
         if self._context_type is not None and not issubclass(
-            ToolHookContext, self._context_type
+            context_type, self._context_type
         ):
-            msg = f"Incompatible context type for tool hook {self.function.qualname}"
+            msg = f"Incompatible context type for {kind} hook {self.function.qualname}"
             raise TypeError(msg)
 
-    def _require_java_resource_adapter(self) -> Any:
+    def _require_java_resource_adapter(self, kind: str) -> Any:
         if self._adapter is None:
-            msg = "Java tool hook needs a Java runtime"
+            msg = f"Java {kind} hook needs a Java runtime"
             raise RuntimeError(msg)
         return self._adapter
 
     def validate_for_tool(self) -> None:
         """Check the hook without resolving or calling its target tool."""
         if isinstance(self.function, PythonFunction):
-            self._validate_tool_context()
+            self._validate_context(ToolHookContext, "tool")
         else:
-            self._require_java_resource_adapter()
+            self._require_java_resource_adapter("tool")
+
+    def validate_for_chat(self) -> None:
+        """Check the hook without opening the model."""
+        if isinstance(self.function, PythonFunction):
+            self._validate_context(ChatHookContext, "chat")
+        else:
+            self._require_java_resource_adapter("chat")
+
+    def for_chat(self) -> Callable[[ChatHookContext], ChatHookContext]:
+        """Bind a hook to chat calls."""
+        self.validate_for_chat()
+        return self.call_chat
+
+    def call_chat(self, ctx: ChatHookContext) -> ChatHookContext:
+        """Execute one chat hook on the supplied context."""
+        self.validate_for_chat()
+        if isinstance(self.function, PythonFunction):
+            _validate_hook_output(ctx, self.function(ctx))
+            return ctx
+        from flink_agentic_streams.plan.chat.hook_context_codec import (
+            apply_changes,
+            encode_context,
+        )
+
+        fn = self.function
+        data = self._adapter.invokeJavaChatHook(
+            fn.qualname, fn.method_name, fn.parameter_types, encode_context(ctx)
+        )
+        return apply_changes(ctx, data)
 
     def for_tool(self, tool: Tool) -> Callable:
         """Bind positional argument handling to this particular Python tool."""
@@ -93,10 +123,10 @@ class Hook(SerializableResource):
     ) -> ToolHookContext:
         """Execute one hook on the supplied context."""
         if isinstance(self.function, PythonFunction):
-            self._validate_tool_context()
+            self._validate_context(ToolHookContext, "tool")
             _validate_hook_output(ctx, self.function(ctx))
             return ctx
-        adapter = self._require_java_resource_adapter()
+        adapter = self._require_java_resource_adapter("tool")
         fn = self.function
         if tool is None:
             msg = "Java tool hooks must be bound to a tool"

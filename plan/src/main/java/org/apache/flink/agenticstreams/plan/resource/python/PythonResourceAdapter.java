@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.plan.resource.python;
 
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -174,6 +175,17 @@ public interface PythonResourceAdapter extends AutoCloseable {
     /** Resolve and validate a Python tool hook without invoking it. */
     default void validatePythonToolHook(String module, String qualName) {
         throw new UnsupportedOperationException("Python tool hook validation is unavailable");
+    }
+
+    /** Check a Python chat hook without calling the model or hook. */
+    default void validatePythonChatHook(String module, String qualName) {
+        throw new UnsupportedOperationException("Python chat hook validation is unavailable");
+    }
+
+    /** Apply a Python chat hook to the supplied context. */
+    default ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context) {
+        throw new UnsupportedOperationException("Python chat hook execution is unavailable");
     }
 
     /** Apply a Python tool hook to the encoded context and return the updated context. */

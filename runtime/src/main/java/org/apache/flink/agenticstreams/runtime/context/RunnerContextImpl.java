@@ -49,6 +49,8 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecords;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookProvider;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.agenticstreams.plan.utils.JsonUtils;
@@ -110,7 +112,7 @@ import java.util.concurrent.TimeoutException;
  * The implementation class of {@link RunnerContext}, which serves as the execution context for
  * actions.
  */
-public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
+public class RunnerContextImpl implements RunnerContext, ExecutionReporter, ChatHookProvider {
 
     protected static final ObjectMapper OBJECT_MAPPER = JacksonMapperFactory.builder().build();
 
@@ -1070,6 +1072,12 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     public BaseLongTermMemory getLongTermMemory() throws Exception {
         Preconditions.checkNotNull(this.ltm);
         return this.ltm;
+    }
+
+    @Override
+    public ChatHookChain getChatHooks(String setupName) throws Exception {
+        mailboxThreadChecker.run();
+        return currentResourceCache().getChatHooks(setupName);
     }
 
     @Override

@@ -116,7 +116,7 @@ def test_generation_change_reloads_bridge_tool_and_hook(
 ):
     from flink_agentic_streams.runtime import python_java_utils as bridge
 
-    request.addfinalizer(bridge.clear_compiled_tool_caches)
+    request.addfinalizer(bridge.clear_compiled_function_caches)
 
     package = f"generation_package_{uuid.uuid4().hex}"
     restore_import_state.add(package)

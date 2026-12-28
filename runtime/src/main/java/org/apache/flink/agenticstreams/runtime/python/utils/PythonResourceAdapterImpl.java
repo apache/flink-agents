@@ -19,6 +19,7 @@ package org.apache.flink.agenticstreams.runtime.python.utils;
 
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -33,6 +34,7 @@ import pemja.core.object.PyObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 public class PythonResourceAdapterImpl implements PythonResourceAdapter {
 
@@ -78,6 +80,28 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
             cacheHandle.close();
         }
     }
+
+    @Override
+    public void validatePythonChatHook(String module, String qualName) {
+        interpreterManager.invoke(
+                PYTHON_MODULE_PREFIX + "validate_python_chat_hook", module, qualName);
+    }
+
+    @Override
+    public ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context) {
+        Map<String, Object> data =
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "invoke_python_chat_hook",
+                                module,
+                                qualName,
+                                ChatHookContextCodec.encode(context));
+        if (data.containsKey("cancelled")) {
+            throw new CancellationException((String) data.get("cancelled"));
+        }
+        return ChatHookContextCodec.applyChanges(context, data);
+        }
 
     @Override
     public PyObject getResource(String resourceName, String resourceType) {
