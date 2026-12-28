@@ -122,7 +122,8 @@ class FunctionToolSetPythonAdapterTest {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
         FunctionTool tool = FunctionTool.fromSerialized(PYTHON_TOOL_METADATA, function, Map.of());
         PythonResourceAdapter adapter = pythonAdapter();
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
+        when(adapter.invokePythonTool(
+                        eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), anyList()))
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__", "response",
@@ -142,7 +143,8 @@ class FunctionToolSetPythonAdapterTest {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
         FunctionTool tool = FunctionTool.fromSerialized(PYTHON_TOOL_METADATA, function, Map.of());
         PythonResourceAdapter adapter = pythonAdapter();
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
+        when(adapter.invokePythonTool(
+                        eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), anyList()))
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__",
@@ -164,7 +166,8 @@ class FunctionToolSetPythonAdapterTest {
         PythonResourceAdapter adapter = pythonAdapter();
         Map<String, Object> rawResult =
                 Map.of("__flink_agents_tool_result__", "response", "value", "raw");
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
+        when(adapter.invokePythonTool(
+                        eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), anyList()))
                 .thenReturn(Map.of("__flink_agents_tool_result__", "raw", "result", rawResult));
         tool.setPythonResourceAdapter(adapter);
 

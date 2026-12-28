@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.ChatFixtures;
+import org.apache.flink.agents.plan.exceptions.InvalidToolArgumentsException;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -98,6 +99,7 @@ public class FunctionSchemaTest {
                 assertThat(result.getError())
                         .as(test.get("name").asText())
                         .isEqualTo(test.get("error").asText());
+                assertThat(result.getText()).isEqualTo(test.get("feedback").asText());
                 assertThat(calls).isZero();
             } else {
                 assertThat(result.isSuccess()).as(result.getError()).isTrue();
@@ -141,6 +143,33 @@ public class FunctionSchemaTest {
                 .hasMessageContaining("constraint does not match");
     }
 
+    public static class Percentage {
+        private int value;
+
+        public void setValue(int value) {
+            if (value > 100) {
+                throw new IllegalArgumentException("rejected " + value);
+            }
+            this.value = value;
+        }
+    }
+
+    public static int percentage(@ToolParam(name = "share") Percentage share) {
+        return share.value;
+    }
+
+    @Test
+    void bindingFeedbackNamesTheArgumentWithoutItsValue() throws Exception {
+        FunctionTool tool = ChatFixtures.functionTool(getClass(), "percentage", Percentage.class);
+        ToolResponse result =
+                tool.call(new ToolParameters(Map.of("share", Map.of("value", 98765))));
+        assertThat(result.getError()).startsWith("BINDING_ERROR /share: ").contains("98765");
+        assertThat(result.getText())
+                .isEqualTo(
+                        "Invalid tool arguments: /share: cannot be converted to the parameter"
+                                + " type");
+    }
+
     public static int constrainedArgument(
             @ToolParam(name = "value", minimum = "1", defaultValue = "2") int value) {
         return value;
@@ -168,7 +197,13 @@ public class FunctionSchemaTest {
             assertThat(schema.bind(Map.of())).containsExactly(2);
             assertThat(schema.bind(Map.of("value", 3))).containsExactly(3);
             assertThatThrownBy(() -> schema.bind(Map.of("value", 0)))
-                    .hasMessage("INVALID_ARGUMENT /value: minimum");
+                    .hasMessage("INVALID_ARGUMENT /value: minimum")
+                    // The model must not learn about an argument that is hidden from it.
+                    .extracting(e -> ((InvalidToolArgumentsException) e).getModelFeedback())
+                    .isEqualTo(
+                            schema == hidden
+                                    ? null
+                                    : "Invalid tool arguments: /value: must satisfy minimum 1");
             assertThatThrownBy(() -> schema.bind(Map.of("value", "3")))
                     .hasMessage("INVALID_ARGUMENT /value: type");
         }

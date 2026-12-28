@@ -277,7 +277,9 @@ def test_tool_round_reuses_concrete_model_and_cleans_metadata(tool_failure):
     assert memory.get("_ROUTING_METADATA_CONTEXT")
     response = ToolResponseEvent(
         request_id=tool_request.id,
-        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="done")])],
+        responses=[
+            ToolResponse(call_id="c", tool_name="tool", blocks=[TextBlock(text="done")])
+        ],
         chat_request_id=tool_request.chat_request_id,
     )
     asyncio.run(process_chat_request_or_tool_response(response, ctx))
@@ -387,7 +389,9 @@ def test_scoped_model_requests_and_tool_followups(request_model, monkeypatch):
     metadata_before = dict(memory.get("_ROUTING_METADATA_CONTEXT") or {})
     response = ToolResponseEvent(
         request_id=tool_request.id,
-        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="done")])],
+        responses=[
+            ToolResponse(call_id="c", tool_name="tool", blocks=[TextBlock(text="done")])
+        ],
         chat_request_id=tool_request.chat_request_id,
     )
     asyncio.run(process_chat_request_or_tool_response(response, ctx))
@@ -436,7 +440,11 @@ def test_fallback_tool_failure_reports_current_round_without_routing_metadata():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=tool_request.id,
-                responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="done")])],
+                responses=[
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="done")]
+                    )
+                ],
                 chat_request_id=tool_request.chat_request_id,
             ),
             ctx,
@@ -504,7 +512,9 @@ def test_fallback_then_tool_round_keeps_user_context():
     assert tool_request.user_context is None
     response = ToolResponseEvent(
         request_id=tool_request.id,
-        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="done")])],
+        responses=[
+            ToolResponse(call_id="c", tool_name="tool", blocks=[TextBlock(text="done")])
+        ],
         chat_request_id=tool_request.chat_request_id,
     )
     asyncio.run(process_chat_request_or_tool_response(response, ctx))
@@ -580,7 +590,11 @@ def test_fallback_and_retry_share_turn_and_token_budget(chat_async):
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 tool.id,
-                [ToolResponse(call_id="c", blocks=[TextBlock(text="done")])],
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="done")]
+                    )
+                ],
                 chat_request_id=tool.chat_request_id,
             ),
             ctx,

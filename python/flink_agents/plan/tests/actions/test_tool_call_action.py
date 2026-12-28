@@ -1939,17 +1939,17 @@ def test_a_hook_rejection_shows_the_model_only_that_the_call_failed() -> None:
     assert "policy: no deletes" in response.error_message
 
 
-def test_a_post_hook_that_empties_the_blocks_of_a_failure_fails_only_that_call() -> (
-    None
-):
+@pytest.mark.parametrize("mode", ["sync", "serial_async", "parallel"])
+def test_a_post_hook_that_empties_the_blocks_of_a_failure_fails_only_that_call(
+    mode: str,
+) -> None:
     def clear(context: Any) -> Any:
         failed = context.result
         assert failed.is_error()
-        return context.set_result(
-            ToolResponse(blocks=[], error_message=failed.error_message)
-        )
+        # model_copy skips validation, so the invalid response leaves the hook.
+        return context.set_result(failed.model_copy(update={"blocks": ()}))
 
-    ctx = _MixedContext("parallel")
+    ctx = _MixedContext(mode)
     hooked = HookedTool(
         FunctionTool(func=PythonFunction.from_callable(boom)), (), (clear,)
     )
@@ -1978,4 +1978,4 @@ def test_a_post_hook_that_empties_the_blocks_of_a_failure_fails_only_that_call()
         ("c-ok", True),
     ]
     assert responses[0].get_text() == "Tool `boom` execute failed."
-    assert "Hook failed for tool" in responses[0].error_message
+    assert "at least one" in responses[0].error_message

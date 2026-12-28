@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.plan.exceptions.InvalidToolArgumentsException;
 
 import javax.annotation.Nullable;
 
@@ -71,10 +72,16 @@ public final class ToolResultUtils {
     /**
      * Describe an exception the framework caught while preparing or running a tool. The reason is
      * always kept as the application diagnostic, and reaches the model only when {@code showReason}
-     * is set.
+     * is set. For invalid arguments, the model sees how to correct the ones it supplied.
      */
     public static ToolResponse executionFailure(
             String toolName, Exception failure, boolean showReason) {
+        if (failure instanceof InvalidToolArgumentsException) {
+            String feedback = ((InvalidToolArgumentsException) failure).getModelFeedback();
+            if (feedback != null) {
+                return ToolResponse.error(failure).withBlocks(List.of(new TextBlock(feedback)));
+            }
+        }
         String prefix = "Tool " + toolName + " execution failed";
         String reason = showReason ? failure.getMessage() : null;
         String modelText =

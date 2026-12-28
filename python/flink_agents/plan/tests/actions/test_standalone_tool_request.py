@@ -81,7 +81,9 @@ def _answer(request: ToolRequestEvent, text: str = "ok") -> ToolResponseEvent:
     return ToolResponseEvent(
         request_id=request.id,
         responses=[
-            ToolResponse(call_id=call.call_id, blocks=[TextBlock(text=text)])
+            ToolResponse(
+                call_id=call.call_id, tool_name="tool", blocks=[TextBlock(text=text)]
+            )
             for call in request.tool_calls
         ],
         chat_request_id=request.chat_request_id,
@@ -139,9 +141,12 @@ def test_follow_up_keeps_response_order_and_hides_diagnostics_after_restore() ->
     reply = ToolResponseEvent(
         request_id=request.id,
         responses=[
-            ToolResponse(call_id="b", blocks=found),
+            ToolResponse(call_id="b", tool_name="tool", blocks=found),
             ToolResponse(
-                call_id="a", blocks=failed, error_message="connection refused by db-7"
+                call_id="a",
+                tool_name="tool",
+                blocks=failed,
+                error_message="connection refused by db-7",
             ),
         ],
         chat_request_id=request.chat_request_id,
@@ -162,7 +167,11 @@ def test_a_standalone_response_is_skipped_without_touching_memory() -> None:
     ctx.sensory_memory = MagicMock()
     standalone = ToolResponseEvent(
         request_id=uuid4(),
-        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="direct")])],
+        responses=[
+            ToolResponse(
+                call_id="c", tool_name="tool", blocks=[TextBlock(text="direct")]
+            )
+        ],
         user_context={"order": "1"},
     )
 
@@ -187,7 +196,11 @@ def test_a_standalone_response_leaves_a_pending_chat_undisturbed() -> None:
         ToolResponseEvent(
             request_id=uuid4(),
             responses=[
-                ToolResponse(call_id="zz", blocks=[TextBlock(text="STANDALONE")])
+                ToolResponse(
+                    call_id="zz",
+                    tool_name="tool",
+                    blocks=[TextBlock(text="STANDALONE")],
+                )
             ],
         ),
         ctx,
@@ -222,7 +235,9 @@ def test_missing_chat_state_raises_naming_both_ids(missing: str) -> None:
     before = _memory_state(memory)
     lost = ToolResponseEvent(
         request_id=tool_request_id,
-        responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="x")])],
+        responses=[
+            ToolResponse(call_id="c", tool_name="tool", blocks=[TextBlock(text="x")])
+        ],
         chat_request_id=chat_request_id,
     )
 
@@ -252,7 +267,11 @@ def test_a_chat_response_for_another_request_raises_and_keeps_the_pending_chat()
         _run(
             ToolResponseEvent(
                 request_id=unknown_tool_request,
-                responses=[ToolResponse(call_id="c", blocks=[TextBlock(text="x")])],
+                responses=[
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="x")]
+                    )
+                ],
                 chat_request_id=request.id,
             ),
             ctx,

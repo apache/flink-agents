@@ -247,13 +247,11 @@ agent.addHooks(
   (Python) replace all arguments, including those injected before pre-hooks run.
 - Supplying a result in a pre-hook skips the remaining pre-hooks and the tool.
   Post-hooks still run. A pre-hook can reject a call before setting a result.
-  Rejection is final and stops the chain. The built-in tool action reports
-  the failure in `ToolResponseEvent`.
-- The model receives a generic failure message when a pre-hook rejects a call or a
-  hook raises an exception, except for sub-agent calls, which include the reason.
-  The rejection reason is always available as the response's `error`
-  (`error_message` in Python). To tell the model why, set a result with
-  `ToolResponse.error("reason")` instead, which uses the reason for both.
+  Rejection is final and stops the chain.
+- A rejection or a hook exception fails the call like a tool exception, so the model
+  does not see the reason. See
+  [Reporting failures]({{< ref "docs/development/calling-llms/tool_use#reporting-failures" >}}).
+  To tell the model why, set a result with `ToolResponse.error("reason")` instead.
 - The call ID and tool name of `ctx.result` / `getResult()` are not set yet inside
   hooks. Read the tool name from the request.
 - Each post-hook receives an independent snapshot of the effective request
@@ -262,7 +260,7 @@ agent.addHooks(
   pre-hook supplies the result or any post-hook runs. Otherwise, it returns
   the tool's original value.
 - Function tools convert ordinary exceptions to a failed response before post-hooks
-  run. Its `blocks` hold the generic failure message, and its `error` the reason.
+  run.
 - During recovery, hooks are skipped when the saved result of the entire
   tool call is reused. Otherwise, hooks may run again. See
   [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})

@@ -305,6 +305,7 @@ def invoke_python_tool(
     module: str,
     qual_name: str,
     kwargs: Dict[str, Any],
+    injected_args: list[str] | None = None,
 ) -> Any:
     """Invoke a Python callable as a tool, passing the provided keyword arguments.
 
@@ -312,9 +313,22 @@ def invoke_python_tool(
     dispatch a Python function tool from a Java chat model without the Python side
     needing to know about Pemja's threading model. The return value is normalized into a
     ``ToolResponse`` and wrapped in an internal envelope. Application metadata
-    is passed through Pemja without JSON serialization.
+    is passed through Pemja without JSON serialization. Invalid arguments are returned
+    as a failed response, because Java cannot read the feedback from a Python exception.
+    ``injected_args`` names the arguments that must not be mentioned to the model.
     """
-    result = _compiled_function_tool(module, qual_name, ()).call(**kwargs)
+    from flink_agents.plan.actions.tool_result_utils import tool_execution_failure
+    from flink_agents.plan.exceptions import InvalidToolArgumentsError
+
+    tool = _compiled_function_tool(
+        module, qual_name, tuple(sorted(set(injected_args or ())))
+    )
+    try:
+        result = tool.call(**kwargs)
+    except InvalidToolArgumentsError as error:
+        if error.model_feedback is None:
+            raise
+        result = tool_execution_failure(None, error)
     return _encode_python_tool_result(result)
 
 

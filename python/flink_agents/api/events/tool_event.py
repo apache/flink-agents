@@ -138,8 +138,8 @@ class ToolResponseEvent(Event):
         The id of the request event.
     responses : List[ToolResponse]
         One response per requested call, in request order, including calls that
-        failed before the tool ran. Each carries its tool name and a non-empty
-        call ID that is unique within the event.
+        failed before the tool ran. Each carries a non-empty tool name and a
+        non-empty call ID that is unique within the event.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
     chat_request_id : UUID | None
@@ -171,6 +171,9 @@ class ToolResponseEvent(Event):
         responses = [ToolResponse.model_validate(r) for r in responses]
         if not all(r.call_id for r in responses):
             msg = "Tool response call_id must not be empty"
+            raise ValueError(msg)
+        if not all(r.tool_name for r in responses):
+            msg = "Tool response tool_name must not be empty"
             raise ValueError(msg)
         if len({r.call_id for r in responses}) != len(responses):
             msg = "Duplicate tool call ID in one response event"

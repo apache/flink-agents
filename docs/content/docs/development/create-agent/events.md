@@ -247,8 +247,8 @@ constructor would use the default limit of 3 or zero retries and wait time.
 
 `ToolResponseEvent.responses` is a list with one entry per requested call, in request
 order. Each entry has `call_id`, `tool_name`, `blocks`, `metadata`, and `error`, which is
-null when the call succeeded. `Event.fromJson` and `Event.from_json` reject earlier
-payloads that used maps keyed by call ID, and any unknown attribute.
+null when the call succeeded. The call ID and tool name must not be empty, and call IDs
+must be unique within the event.
 
 ### Restoring Typed Values
 

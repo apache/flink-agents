@@ -153,8 +153,12 @@ public class ToolResponse {
         return new ToolResponse(callId, toolName, blocks, metadata, error);
     }
 
-    /** Return a copy identifying the tool call this response answers. */
-    @Internal
+    /**
+     * Return a copy identifying the tool call this response answers, as a {@link
+     * org.apache.flink.agents.api.event.ToolResponseEvent} requires. Tools do not need to call
+     * this, because the framework identifies their responses.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ToolResponse withCall(String callId, String toolName) {
         return new ToolResponse(callId, toolName, blocks, metadata, error);
     }

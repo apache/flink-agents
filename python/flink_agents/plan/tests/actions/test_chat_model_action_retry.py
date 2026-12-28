@@ -980,7 +980,11 @@ class TestProcessToolResponsePromptArgsForwarding:
         tool_response_event = ToolResponseEvent(
             request_id=tool_request_event_id,
             responses=[
-                ToolResponse(call_id=tool_call_id, blocks=[TextBlock(text="42")])
+                ToolResponse(
+                    call_id=tool_call_id,
+                    tool_name="tool",
+                    blocks=[TextBlock(text="42")],
+                )
             ],
             chat_request_id=initial_request_id,
         )
@@ -1027,6 +1031,7 @@ class TestProcessToolResponsePromptArgsForwarding:
             responses=[
                 ToolResponse(
                     call_id=tool_call_id,
+                    tool_name="tool",
                     blocks=[TextBlock(text="Tool `query_order` execute failed.")],
                     error_message=(
                         "Missing config for injected tool parameter: tenant_id"
@@ -1532,8 +1537,8 @@ def test_hard_turn_limit_allows_last_batch_and_stops_next_normal_turn() -> None:
     result = ToolResponseEvent(
         request_id=batch.id,
         responses=[
-            ToolResponse(call_id="a", blocks=[TextBlock(text="A")]),
-            ToolResponse(call_id="b", blocks=[TextBlock(text="B")]),
+            ToolResponse(call_id="a", tool_name="tool", blocks=[TextBlock(text="A")]),
+            ToolResponse(call_id="b", tool_name="tool", blocks=[TextBlock(text="B")]),
         ],
         chat_request_id=batch.chat_request_id,
     )
@@ -1580,7 +1585,11 @@ def test_turn_budget_closes_with_structured_conversion_and_retries(valid: bool) 
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=events[0].id,
-                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
+                responses=[
+                    ToolResponse(
+                        call_id="a", tool_name="tool", blocks=[TextBlock(text="42")]
+                    )
+                ],
                 chat_request_id=events[0].chat_request_id,
             ),
             ctx,
@@ -1746,7 +1755,11 @@ def test_request_budget_replaces_global_limits(override, limited: bool) -> None:
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=batch.id,
-                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
+                responses=[
+                    ToolResponse(
+                        call_id="a", tool_name="tool", blocks=[TextBlock(text="42")]
+                    )
+                ],
                 chat_request_id=batch.chat_request_id,
             ),
             ctx,
@@ -1792,7 +1805,11 @@ def test_first_limit_stops_the_next_round(
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 request_id=batch.id,
-                responses=[ToolResponse(call_id="a", blocks=[TextBlock(text="42")])],
+                responses=[
+                    ToolResponse(
+                        call_id="a", tool_name="tool", blocks=[TextBlock(text="42")]
+                    )
+                ],
                 chat_request_id=batch.chat_request_id,
             ),
             ctx,
@@ -1840,7 +1857,9 @@ def test_token_usage_spans_rounds_missing_reports_and_retries(
                 ToolResponseEvent(
                     request_id=events[-1].id,
                     responses=[
-                        ToolResponse(call_id="a", blocks=[TextBlock(text="42")])
+                        ToolResponse(
+                            call_id="a", tool_name="tool", blocks=[TextBlock(text="42")]
+                        )
                     ],
                     chat_request_id=events[-1].chat_request_id,
                 ),
@@ -1879,7 +1898,11 @@ def test_closing_tool_request_fails_without_dispatch() -> None:
             ToolResponseEvent(
                 request_id=first.id,
                 responses=[
-                    ToolResponse(call_id="unexpected", blocks=[TextBlock(text="42")])
+                    ToolResponse(
+                        call_id="unexpected",
+                        tool_name="tool",
+                        blocks=[TextBlock(text="42")],
+                    )
                 ],
                 chat_request_id=first.chat_request_id,
             ),

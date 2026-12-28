@@ -52,7 +52,7 @@ def get_calls():
     return calls
 
 
-def call_java(adapter, class_name: str, payload: str) -> str:
+def call_java(adapter, class_name: str, payload: str, tenant: object = "tenant") -> str:
     from flink_agents.api.tools.tool_parameter_injection import InjectedArg
     from flink_agents.plan.function import JavaFunction
     from flink_agents.plan.tools.function_tool import FunctionTool
@@ -73,12 +73,12 @@ def call_java(adapter, class_name: str, payload: str) -> str:
     )
     tool.set_java_resource_adapter(adapter)
     arguments = json.loads(payload)
-    arguments["tenant_id"] = "tenant"
+    arguments["tenant_id"] = tenant
     result = tool.call(**arguments)
     return json.dumps(
         {
             "success": result.is_success(),
-            "result": result.get_text() if result.is_success() else None,
+            "result": result.get_text(),
             "error": result.error_message,
         }
     )

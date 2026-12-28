@@ -667,12 +667,16 @@ class BuiltInEventsTest {
             delimiter = '|',
             quoteCharacter = '~',
             value = {
-                "{\"call_id\":\"b\"},{\"call_id\":\"b\"} | Duplicate tool call ID",
-                "{} | call_id must not be empty",
-                "{\"call_id\":\"\"} | call_id must not be empty",
-                "{\"call_id\":123} | call_id must be a string"
+                "{\"call_id\":\"b\",\"tool_name\":\"t\"},{\"call_id\":\"b\",\"tool_name\":\"t\"}"
+                        + " | Duplicate tool call ID",
+                "{\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":\"\",\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":123,\"tool_name\":\"t\"} | call_id must be a string",
+                "{\"call_id\":\"b\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":\"\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":123} | tool_name must be a string"
             })
-    void fromJsonRejectsToolResponseWithInvalidCallIds(String responses, String reason) {
+    void fromJsonRejectsToolResponseWithoutAValidIdentity(String responses, String reason) {
         String json =
                 "{\"type\":\"_tool_response_event\",\"attributes\":{\"request_id\":\""
                         + REQUEST_ID

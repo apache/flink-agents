@@ -206,6 +206,7 @@ def test_java_function_tool_merges_adapter_injected_args() -> None:
         "add",
         ["int", "int"],
         {"a": 1, "b": 2, "tenant_id": "tenant", "request_id": "request"},
+        ["tenant_id", "request_id"],
     )
 
 
@@ -235,6 +236,7 @@ def test_java_function_tool_call_dispatches_through_adapter() -> None:
         "add",
         ["int", "int"],
         {"a": 377, "b": 688},
+        [],
     )
 
 
@@ -302,12 +304,12 @@ def test_java_tool_injection_declarations_only_affect_metadata() -> None:
         ["b"],
         ["a"],
     ]
-    for tool in [first, second, restored]:
+    for tool, injected in [(first, ["a"]), (second, ["b"]), (restored, ["a"])]:
         tool.call(a=1, b=2)
         adapter.invokeJavaTool.assert_called_with(
-            "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}
+            "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}, injected
         )
     function(a=1, b=2)
     direct_adapter.invokeJavaTool.assert_called_once_with(
-        "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}
+        "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}, []
     )

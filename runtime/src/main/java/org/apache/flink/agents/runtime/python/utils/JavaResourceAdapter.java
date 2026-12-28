@@ -286,15 +286,17 @@ public class JavaResourceAdapter {
      * <p>Arguments include the framework-resolved injection values. The owning Java function tool
      * validates and binds arguments before invocation, using the complete function signature. The
      * response uses an internal envelope to preserve explicit tool failures across the bridge.
+     * {@code injectedArgs} names the arguments that must not be mentioned to the model.
      */
     public Map<String, Object> invokeJavaTool(
             String className,
             String methodName,
             List<String> parameterTypes,
-            Map<String, Object> arguments)
+            Map<String, Object> arguments,
+            List<String> injectedArgs)
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
-        return invokeToolInstance(functionTool(method, List.of()), arguments);
+        return invokeToolInstance(functionTool(method, injectedArgs), arguments);
     }
 
     /** Invoke an already resolved tool in its original scope without another resource lookup. */

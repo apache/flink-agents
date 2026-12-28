@@ -44,8 +44,8 @@ import java.util.UUID;
  * Event carrying the results of a {@link ToolRequestEvent}.
  *
  * <p>{@code responses} has exactly one entry per requested call, in request order, including calls
- * that failed before the tool ran. Each entry carries its tool name and a non-empty call ID that is
- * unique within the event.
+ * that failed before the tool ran. Each entry carries a non-empty tool name and a non-empty call ID
+ * that is unique within the event.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
@@ -160,11 +160,8 @@ public class ToolResponseEvent extends Event {
         List<ToolResponse> responses = new ArrayList<>();
         for (Object value : (List<?>) attributes.get("responses")) {
             if (value instanceof Map) {
-                Object callId = ((Map<?, ?>) value).get("call_id");
-                // Jackson would convert a number to a string.
-                if (callId != null && !(callId instanceof String)) {
-                    throw new IllegalArgumentException("Tool response call_id must be a string");
-                }
+                requireString((Map<?, ?>) value, "call_id");
+                requireString((Map<?, ?>) value, "tool_name");
             }
             responses.add(
                     value instanceof ToolResponse
@@ -178,15 +175,27 @@ public class ToolResponseEvent extends Event {
     private static List<ToolResponse> validate(List<ToolResponse> responses) {
         Set<String> ids = new HashSet<>();
         for (ToolResponse response : responses) {
-            String callId = response.getCallId();
-            if (callId == null || callId.isEmpty()) {
-                throw new IllegalArgumentException("Tool response call_id must not be empty");
-            }
-            if (!ids.add(callId)) {
+            requireNonEmpty(response.getCallId(), "call_id");
+            requireNonEmpty(response.getToolName(), "tool_name");
+            if (!ids.add(response.getCallId())) {
                 throw new IllegalArgumentException("Duplicate tool call ID in one response event");
             }
         }
         // A mutable copy, because Kryo restores collections by adding entries.
         return new ArrayList<>(responses);
+    }
+
+    /** Rejects other types explicitly, because Jackson would convert a number to a string. */
+    private static void requireString(Map<?, ?> response, String field) {
+        Object value = response.get(field);
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("Tool response " + field + " must be a string");
+        }
+    }
+
+    private static void requireNonEmpty(String value, String field) {
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException("Tool response " + field + " must not be empty");
+        }
     }
 }

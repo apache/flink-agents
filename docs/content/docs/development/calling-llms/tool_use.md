@@ -212,8 +212,7 @@ ReActAgent reviewAnalysisReactAgent =
 
 Function tools validate arguments before execution. Unknown fields, incorrect types,
 and violated constraints produce a failed tool response without running the function.
-The model receives a generic failure message; the violation is kept in the response's
-`error`, as described in [Reporting failures](#reporting-failures).
+See [Reporting failures](#reporting-failures) for what the model is told.
 Validation uses the complete function signature, including injected parameters.
 Numeric strings and booleans are not converted to numbers.
 
@@ -548,9 +547,17 @@ ToolResponse.error("Database connection timed out after 30 seconds.")
 When a function tool raises an exception instead, the model receives only a generic
 message that the tool failed, and the exception message is kept in `error`. Return a
 `ToolResponse` as shown above when the model needs the reason to correct its call.
-An MCP tool behaves the same way, except that when the MCP server returns an error result
-(`isError`), its text is also shown to the model. Sub-agent failures always include the
-reason in the text sent to the model.
+
+Arguments that do not match the tool's schema are an exception: the model is told which
+of its arguments to correct and what was expected, for example
+`Invalid tool arguments: /limit: expected type integer`. The message does not contain
+argument values. A problem with an injected argument is not described to the model, which
+cannot correct it.
+
+For failures specific to other kinds of tools, see
+[MCP]({{< ref "docs/development/calling-llms/mcp#mcp-tool-failures" >}}),
+[sub-agents]({{< ref "docs/development/multi-agent/subagents#how-failures-surface" >}}), and
+[hooks]({{< ref "docs/development/calling-llms/hooks#hook-execution" >}}).
 
 A failed response requires at least one block. Say in the text that the call failed,
 because not every model integration forwards the failure status separately, and prefer
@@ -617,9 +624,8 @@ and tool name on each response, so tools do not need to: read them with `call_id
 
 Tool return values are converted to responses as described in
 [Tool response content and metadata](#tool-response-content-and-metadata).
-Both a returned `ToolResponse.error("reason")` and an ordinary tool exception are
-reported as failed responses in `ToolResponseEvent`, allowing the model to handle the
-failure. See [Reporting failures](#reporting-failures) for what the model receives.
+A failed call is reported as a failed response, as described in
+[Reporting failures](#reporting-failures), so it does not affect the other calls.
 Cancellation, interruption, and framework faults propagate to the runtime instead
 of being returned to the model as tool failures.
 
@@ -698,9 +704,3 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
   chat tool calls. The framework sets `chat_request_id` (`getChatRequestId()` in Java)
   on those to the ID of the `ChatRequestEvent`. Responses to direct requests do not have
   this attribute, which is what the condition above checks.
-
-When upgrading from a version that did not set `chat_request_id`, or whose tool
-responses were maps keyed by call ID, let pending tool calls finish before taking the
-savepoint used for the upgrade. Restored tool requests without the ID are treated as
-direct requests, so their responses cannot resume the original chat. Tool responses
-saved in the map format cannot be read.

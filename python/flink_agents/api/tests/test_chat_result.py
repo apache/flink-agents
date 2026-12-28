@@ -168,6 +168,7 @@ def test_tool_cycle_recovers_typed_results_with_original_id():
     assert restored_request.model == "local"
     response = ToolResponse(
         call_id="provider-id",
+        tool_name="tool",
         metadata={"private": 1},
         blocks=[TextBlock(text="public")],
     )

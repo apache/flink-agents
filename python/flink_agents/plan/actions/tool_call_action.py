@@ -367,8 +367,18 @@ def _record_tool_response(
 
 
 def _with_call(response: ToolResponse, call_id: str, name: str) -> ToolResponse:
-    """Identify the response outside the tool and its stored durable result."""
-    return response.model_copy(update={"call_id": call_id, "tool_name": name})
+    """Identify the response outside the tool and its stored durable result.
+
+    Building a new response validates it, so one that a hook made invalid with
+    ``model_copy`` fails only its own call.
+    """
+    return ToolResponse(
+        call_id=call_id,
+        tool_name=name,
+        blocks=response.blocks,
+        metadata=response.metadata,
+        error_message=response.error_message,
+    )
 
 
 def _record_execution_exception(

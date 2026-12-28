@@ -636,20 +636,24 @@ def test_from_json_treats_a_null_chat_request_id_as_absent(type_name: str) -> No
 
 
 @pytest.mark.parametrize(
-    ("call_ids", "reason"),
+    ("identities", "reason"),
     [
-        (["b", "b"], "Duplicate tool call ID"),
-        ([None], "call_id must not be empty"),
-        ([""], "call_id must not be empty"),
-        ([123], "valid string"),
+        ([("b", "lookup"), ("b", "lookup")], "Duplicate tool call ID"),
+        ([(None, "lookup")], "call_id must not be empty"),
+        ([("", "lookup")], "call_id must not be empty"),
+        ([(123, "lookup")], "valid string"),
+        ([("b", None)], "tool_name must not be empty"),
+        ([("b", "")], "tool_name must not be empty"),
     ],
 )
-def test_from_json_rejects_a_tool_response_with_invalid_call_ids(
-    call_ids: list[object], reason: str
+def test_from_json_rejects_a_tool_response_without_a_valid_identity(
+    identities: list[tuple[object, object]], reason: str
 ) -> None:
     attributes = {
         "request_id": str(uuid4()),
-        "responses": [{"call_id": call_id} for call_id in call_ids],
+        "responses": [
+            {"call_id": call_id, "tool_name": name} for call_id, name in identities
+        ],
     }
     with pytest.raises(
         ValueError, match="Malformed built-in event of type '_tool_response_event'"

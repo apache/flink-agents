@@ -244,7 +244,11 @@ def test_decision_signal_judges_answers_but_not_tool_requests():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                [ToolResponse(call_id="c", blocks=[TextBlock(text="found")])],
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -294,7 +298,11 @@ def test_unknown_tool_and_repeated_round_escalate():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                [ToolResponse(call_id="c", blocks=[TextBlock(text="found")])],
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -391,7 +399,11 @@ def test_cap_counts_hops_from_earlier_rounds():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                [ToolResponse(call_id="c", blocks=[TextBlock(text="found")])],
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,

@@ -37,6 +37,7 @@ from pydantic import TypeAdapter
 
 from flink_agents.api.chat_message import TextBlock
 from flink_agents.api.tools import ToolResponse
+from flink_agents.plan.exceptions import InvalidToolArgumentsError
 
 
 def to_tool_response(value: Any) -> ToolResponse:
@@ -69,9 +70,11 @@ def tool_execution_failure(
 ) -> ToolResponse:
     """Describe an exception the framework caught while preparing or running a tool.
 
-    The model sees only that the call failed. The reason stays in the application
-    diagnostic.
+    The model sees how to correct invalid arguments it supplied, and otherwise only
+    that the call failed. The reason stays in the application diagnostic.
     """
+    if isinstance(failure, InvalidToolArgumentsError) and failure.model_feedback:
+        return failed_response(failure.model_feedback, failure)
     subject = "Tool" if tool_name is None else f"Tool `{tool_name}`"
     return failed_response(f"{subject} execute failed.", failure)
 

@@ -245,7 +245,8 @@ public class JavaResourceAdapterTest {
                                 "tenant_id",
                                 "tenant-1",
                                 "request_id",
-                                "request-1"));
+                                "request-1"),
+                        List.of("tenant_id"));
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
@@ -265,7 +266,8 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "failingTool",
                         List.of(String.class.getName()),
-                        Map.of("value", "input"));
+                        Map.of("value", "input"),
+                        List.of());
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
@@ -340,7 +342,8 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "mediaResultTool",
                         List.of(),
-                        Map.of());
+                        Map.of(),
+                        List.of());
         org.apache.flink.agents.api.tools.ToolResponse restored =
                 org.apache.flink.agents.plan.resource.python.PythonToolResultConverter
                         .fromBridgeResult(wire);

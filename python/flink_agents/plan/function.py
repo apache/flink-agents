@@ -321,12 +321,20 @@ class JavaFunction(Function):
                 self.parameter_types,
                 list(args),
             )
+        return self.invoke_tool(kwargs, [])
+
+    def invoke_tool(self, arguments: dict[str, Any], injected_args: list[str]) -> Any:
+        """Invoke the Java method as a tool.
+
+        ``injected_args`` names the arguments that must not be mentioned to the model.
+        """
         return _decode_java_tool_result(
             self._j_resource_adapter.invokeJavaTool(
                 self.qualname,
                 self.method_name,
                 self.parameter_types,
-                kwargs,
+                arguments,
+                injected_args,
             )
         )
 

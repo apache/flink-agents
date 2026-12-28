@@ -41,6 +41,20 @@ class UncapturableException(RuntimeError):
     """A framework fault that must not become a response or a durable outcome."""
 
 
+class InvalidToolArgumentsError(ValueError):
+    """Tool arguments that do not match the tool's schema.
+
+    The message is the application diagnostic. ``model_feedback`` tells the model how
+    to correct the arguments it supplied. It never contains argument values or mentions
+    injected arguments, and is None when no visible argument is at fault.
+    """
+
+    def __init__(self, message: str, model_feedback: str | None = None) -> None:
+        """Pair the diagnostic with the text that may be shown to the model."""
+        super().__init__(message)
+        self.model_feedback = model_feedback
+
+
 def _is_pemja_object(value: Any) -> bool:
     cls = type(value)
     return cls.__name__ == "PyJObject" and cls.__module__.split(".")[0] == "pemja"
