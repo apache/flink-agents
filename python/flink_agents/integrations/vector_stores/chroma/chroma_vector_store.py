@@ -306,9 +306,12 @@ class ChromaVectorStore(CollectionManageableVectorStore):
             offset=kwargs.get("offset"),
             where_document=kwargs.get("where_document"),
         )
+        # Chroma treats metadata as optional: a document stored without any
+        # metadata comes back as None, which reads as empty metadata, the same
+        # way the query path reports it.
         return [
-            Document(id=rid, content=content, metadata=dict(metadata))
-            for rid, content, metadata in zip(
+            Document(id=rid, content=content, metadata=dict(meta or {}))
+            for rid, content, meta in zip(
                 results["ids"],
                 results["documents"],
                 results["metadatas"],
