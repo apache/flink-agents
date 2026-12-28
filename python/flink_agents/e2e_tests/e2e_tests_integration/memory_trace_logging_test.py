@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""E2e test: memory events and agent-run-begin events land in the TraceLog."""
+"""E2e test: memory events and opt-in agent_run STM snapshots land in the Trace Log."""
 
 import json
 import os
@@ -26,11 +26,12 @@ from pyflink.common import Configuration
 from pyflink.datastream import StreamExecutionEnvironment
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.core_options import AgentExecutionOptions, TraceLogOptions
+from flink_agents.api.core_options import TraceLogOptions
 from flink_agents.api.decorators import action
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
 
@@ -66,10 +67,10 @@ def _read_ordered_records(trace_log_dir: Path) -> list[dict]:
 
 
 def test_memory_trace_logging(tmp_path: Path) -> None:
-    """Default memory events plus an opt-in run-begin event land in the Trace Log."""
+    """Memory events and opt-in agent_run STM snapshots land in the Trace Log."""
     trace_log_dir = tmp_path / "trace_log"
 
-    # All inputs share one key so run-begin STM snapshots accumulate deterministically.
+    # All inputs share one key so run-start STM snapshots accumulate deterministically.
     inputs = [{"id": 7, "review": f"input-{i}"} for i in range(3)]
 
     config = Configuration()
@@ -78,12 +79,15 @@ def test_memory_trace_logging(tmp_path: Path) -> None:
 
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
     agents_env.get_config().set_str("trace-log.base-dir", str(trace_log_dir))
-    # Memory operation events stay at defaults; run-begin snapshots are opt-in.
-    agents_env.get_config().set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, True)
-    # VERBOSE keeps the full event payload.
+    # Memory operation events stay at defaults; run-start snapshots are opt-in.
+    agents_env.get_config().set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, True)
+    # VERBOSE keeps the full event and run-start snapshot attributes.
     agents_env.get_config().set(
         TraceLogOptions.TARGETS,
-        [TraceLogTarget.events(TraceLogLevel.VERBOSE)],
+        [
+            TraceLogTarget.events(TraceLogLevel.VERBOSE),
+            TraceLogTarget.agent_runs(TraceLogLevel.VERBOSE),
+        ],
     )
 
     input_datastream = env.from_collection(inputs)
@@ -96,38 +100,35 @@ def test_memory_trace_logging(tmp_path: Path) -> None:
     )
     list(output_datastream.execute_and_collect())
 
-    records = [
-        record
-        for record in _read_ordered_records(trace_log_dir)
-        if record["entityType"] == "event"
+    all_records = _read_ordered_records(trace_log_dir)
+    event_records = [r for r in all_records if r["entityType"] == "event"]
+    run_starts = [
+        r
+        for r in all_records
+        if r["entityType"] == "agent_run" and r["status"] == "started"
     ]
 
-    types = [r["entityName"] for r in records]
-    assert EventType.AgentRunBeginEvent in types
+    types = [r["entityName"] for r in event_records]
     assert EventType.ShortTermWriteEvent in types
 
-    write = next(r for r in records if r["entityName"] == EventType.ShortTermWriteEvent)
+    write = next(
+        r for r in event_records if r["entityName"] == EventType.ShortTermWriteEvent
+    )
     assert write["attributes"]["value"]["user.tier"] == "gold"
     assert write["attributes"]["key"] == "7"
 
-    begins = [r for r in records if r["entityName"] == EventType.AgentRunBeginEvent]
-    assert len(begins) == len(inputs)
-    assert {event["attributes"]["key"] for event in begins} == {"7"}
-    # First run-begin: empty STM; a later one contains the previous run's write.
-    assert begins[0]["attributes"]["value"] == {}
-    assert begins[-1]["attributes"]["value"].get("user.tier") == "gold"
+    assert len(run_starts) == len(inputs)
+    assert {r["businessKey"] for r in run_starts} == {"7"}
+    # First run start: empty STM; a later one contains the previous run's write.
+    assert run_starts[0]["attributes"]["shortTermMemory"] == {}
+    assert run_starts[-1]["attributes"]["shortTermMemory"].get("user.tier") == "gold"
 
     input_events = {
         record["entityMetadata"]["eventId"]: record
-        for record in records
+        for record in event_records
         if record["entityName"] == EventType.InputEvent
     }
-    assert {event["entityMetadata"]["upstreamEventId"] for event in begins} == set(
-        input_events
-    )
-    for begin in begins:
-        metadata = begin["entityMetadata"]
-        input_event = input_events[metadata["upstreamEventId"]]
-        assert begin["inputRunId"] == input_event["inputRunId"]
-        assert metadata["upstreamActionName"] == "agent_run_begin_action"
-        assert "producerExecutionId" not in metadata
+    assert {r["entityMetadata"]["rootEventId"] for r in run_starts} == set(input_events)
+    for run_start in run_starts:
+        input_event = input_events[run_start["entityMetadata"]["rootEventId"]]
+        assert run_start["inputRunId"] == input_event["inputRunId"]

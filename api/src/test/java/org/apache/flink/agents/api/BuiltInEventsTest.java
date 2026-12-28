@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -373,7 +372,6 @@ class BuiltInEventsTest {
                                         Map.of())),
                         new ToolRequestEvent(FIXED_ID, toolAttrs),
                         new ContextRetrievalRequestEvent(FIXED_ID, contextAttrs),
-                        new AgentRunBeginEvent(FIXED_ID, memoryAttrs),
                         new ShortTermWriteEvent(FIXED_ID, memoryAttrs),
                         new ModelRoutingEvent(FIXED_ID, routingAttrs()));
 
@@ -618,7 +616,6 @@ class BuiltInEventsTest {
                 ContextRetrievalResponseEvent.EVENT_TYPE,
                 attrs("request_id", REQUEST_ID, "query", "what is flink", "documents", List.of()));
         byType.put(ModelRoutingEvent.EVENT_TYPE, routingAttrs());
-        byType.put(AgentRunBeginEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermWriteEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermReadEvent.EVENT_TYPE, memoryAttrs());
         byType.put(SensoryWriteEvent.EVENT_TYPE, memoryAttrs());

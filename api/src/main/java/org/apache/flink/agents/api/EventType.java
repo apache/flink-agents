@@ -73,9 +73,6 @@ public final class EventType {
     @Experimental(since = ApiVersions.V1_0_0)
     public static final String LongTermSearchEvent = "_long_term_search_event";
 
-    @Experimental(since = ApiVersions.V1_0_0)
-    public static final String AgentRunBeginEvent = "_agent_run_begin_event";
-
     private static final Map<String, String> ALL_CONSTANTS =
             Map.ofEntries(
                     Map.entry("InputEvent", InputEvent),
@@ -95,8 +92,7 @@ public final class EventType {
                     Map.entry("SensoryReadEvent", SensoryReadEvent),
                     Map.entry("LongTermUpdateEvent", LongTermUpdateEvent),
                     Map.entry("LongTermGetEvent", LongTermGetEvent),
-                    Map.entry("LongTermSearchEvent", LongTermSearchEvent),
-                    Map.entry("AgentRunBeginEvent", AgentRunBeginEvent));
+                    Map.entry("LongTermSearchEvent", LongTermSearchEvent));
 
     /**
      * Returns the built-in event type constants as a name-to-value map for condition expressions.

@@ -72,6 +72,3 @@ class EventType:
     LongTermSearchEvent: Annotated[str, Experimental(since=V1_0_0)] = (
         "_long_term_search_event"
     )
-    AgentRunBeginEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        "_agent_run_begin_event"
-    )

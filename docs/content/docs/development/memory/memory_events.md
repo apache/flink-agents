@@ -30,7 +30,7 @@ When an action finishes, the framework folds the memory operations performed by 
 
 Memory events use the same event infrastructure as other Flink Agentic Streams events. They can be written to the [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}), observed by registered `EventListener`s, and used to trigger actions through normal event routing.
 
-The framework can also emit an **agent-run begin event** (`_agent_run_begin_event`) when an `InputEvent` starts a run for a key. This opt-in event is disabled by default. When enabled, it is emitted before any action in that run executes and carries the key's short-term memory **values** as a flat map. When recorded, Trace Log links it to the triggering `InputEvent` through the virtual Action `agent_run_begin_action`, so the Event and any Actions it triggers remain in the same Trace Tree. Object nodes and empty-object structure are outside the event contract.
+The framework can also attach a **short-term memory value snapshot** (`attributes.shortTermMemory`) to each `agent_run` `started` record in [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}). This opt-in behavior is disabled by default (`short-term-memory.snapshot-on-run-start: false`). When enabled and `agent_run` is selected by `trace-log.targets`, the operator scans the key's short-term memory values as a flat dot-key map before actions execute (and on recovered `agent_run` attempts). Object nodes and empty-object structure are outside the snapshot contract.
 
 ## When to Use
 
@@ -77,38 +77,39 @@ Memory event generation is controlled per operation kind. Each operation resolve
 | `memory.generate-event.long-term-update` | on | Long-term memory adds, updates, and deletes. |
 | `memory.generate-event.long-term-get` | on | Long-term memory gets. |
 | `memory.generate-event.long-term-search` | on | Long-term memory searches. |
-| `agent-run.begin-event` | false | Opt-in agent-run begin event. Independent of the `memory.generate-event` master switch. |
+| `short-term-memory.snapshot-on-run-start` | false | Opt-in short-term memory value snapshot attached to `agent_run` `started` Trace Log records. Independent of the `memory.generate-event` master switch. |
 
-The raw defaults of the eight `memory.generate-event*` options are unset; the on/off values above are the effective defaults after resolution. Registering an `EventListener` or subscribing an action to `_agent_run_begin_event` does not automatically enable the run-begin event. Set `agent-run.begin-event` to `true` when you need it.
+The raw defaults of the eight `memory.generate-event*` options are unset; the on/off values above are the effective defaults after resolution. Set `short-term-memory.snapshot-on-run-start` to `true` (with `agent_run` selected in `trace-log.targets`) when you need run-start short-term memory snapshots in the Trace Log.
 
 {{< tabs "Memory Event Configuration" >}}
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import AgentExecutionOptions, MemoryEventOptions
+from flink_agents.api.core_options import MemoryEventOptions
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 
 config = agents_env.get_config()
 # Turn everything off with the master switch...
 config.set(MemoryEventOptions.MEMORY_GENERATE_EVENT, False)
 # ...but keep short-term writes observable via the sub-key.
 config.set(MemoryEventOptions.SHORT_TERM_WRITE, True)
-# Opt in to the run-begin event through its independent switch.
-config.set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, True)
+# Opt in to run-start STM snapshots on agent_run started Trace Log records.
+config.set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, True)
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.configuration.MemoryEventOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 
 Configuration config = agentsEnv.getConfig();
 // Turn everything off with the master switch...
 config.set(MemoryEventOptions.MEMORY_GENERATE_EVENT, false);
 // ...but keep short-term writes observable via the sub-key.
 config.set(MemoryEventOptions.SHORT_TERM_WRITE, true);
-// Opt in to the run-begin event through its independent switch.
-config.set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, true);
+// Opt in to run-start STM snapshots on agent_run started Trace Log records.
+config.set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, true);
 ```
 {{< /tab >}}
 
@@ -118,8 +119,8 @@ agent:
   memory:
     generate-event: false
     generate-event.short-term-write: true
-  agent-run:
-    begin-event: true
+  short-term-memory:
+    snapshot-on-run-start: true
 ```
 {{< /tab >}}
 
@@ -127,7 +128,7 @@ agent:
 
 ## Event Types
 
-Flink Agentic Streams defines seven memory event types and one run-begin event:
+Flink Agentic Streams defines seven memory event types:
 
 | Event type | Typed class | Emitted for |
 |------------|-------------|-------------|
@@ -138,22 +139,19 @@ Flink Agentic Streams defines seven memory event types and one run-begin event:
 | `_long_term_update_event` | `LongTermUpdateEvent` | Long-term memory adds, updates, and deletes of one action |
 | `_long_term_get_event` | `LongTermGetEvent` | Long-term memory gets of one action |
 | `_long_term_search_event` | `LongTermSearchEvent` | Long-term memory searches of one action |
-| `_agent_run_begin_event` | `AgentRunBeginEvent` | Begin of one agent run (STM value snapshot) |
 
 The seven memory event classes (Java: `org.apache.flink.agents.api.event`, Python: `flink_agents.api.events.memory_event`) share the abstract `MemoryEvent` base, and each class pins its own event type constant. `MemoryEvent.fromEvent(event)` (Python: `MemoryEvent.from_event(event)`) reconstructs the matching subclass from a generic event.
-
-`AgentRunBeginEvent` is a lifecycle event rather than a `MemoryEvent` subclass. It has the same `key` and `value` attribute shape, but it is controlled by the opt-in `agent-run.begin-event` switch instead of the memory-event switches.
 
 `LongTermSearchEvent` exposes the search shape as `getResults()` in Java and `.results` in Python: memory set to query string to ordered hit list.
 
 ### Event Attributes
 
-All memory events and run-begin events are emitted for keyed streams and carry two common attributes:
+All memory events are emitted for keyed streams and carry two common attributes:
 
 | Attribute | Description |
 |-----------|-------------|
 | `key` | The key for this memory event, stored as text. Java keys and PyFlink keys with an explicit type normally use `String.valueOf`. PyFlink keys stored with pickle are decoded first and then converted with Python `str`. PyFlink byte-array keys with an explicit type use Python's bytes text directly and are not decoded with pickle. This value identifies the memory context. Flink does not use it to route records. |
-| `value` | An operation-specific folded JSON map. Short-term, sensory, and run-begin snapshots use dot-key flat paths; long-term events use structured memory-set/item/query maps described below. |
+| `value` | An operation-specific folded JSON map. Short-term and sensory events use dot-key flat paths; long-term events use structured memory-set/item/query maps described below. |
 
 The `key` and `value` fields belong to the Event's `attributes` map. When this Event is written to [Trace Log]({{< ref "docs/operations/monitoring#json-format" >}}), the JSON output separates those attributes from identity and relationship metadata. For example:
 
@@ -223,14 +221,14 @@ public static void onStmWrite(Event event, RunnerContext ctx) {
 
 ## Inspecting Memory Values from the Trace Log
 
-Short-term and sensory changes can be followed offline from the Trace Log if the job logs events at `VERBOSE` level. Write events may contain ambiguous `null` object markers, while run-begin events contain only value nodes, so these events are not a complete reconstruction format.
+Short-term and sensory changes can be followed offline from the Trace Log if the job logs Events and `agent_run` records at `VERBOSE` level. Write events may contain ambiguous `null` object markers, while run-start snapshots contain only value nodes, so these records are not a complete reconstruction format.
 
 **Short-term memory** for a key at time *t*:
 
-1. Locate the latest `_agent_run_begin_event` for that key at or before *t*. Its `value` is the short-term value snapshot at run begin.
+1. Locate the latest `agent_run` `started` record for that `businessKey` at or before *t*. Its `attributes.shortTermMemory` map is the short-term value snapshot at run start.
 2. Apply subsequent `_short_term_write_event` values for the same key in log order until *t*.
 
-Because `agent-run.begin-event` is disabled by default, the Trace Log has no built-in short-term value snapshot unless you opt in.
+Because `short-term-memory.snapshot-on-run-start` is disabled by default, the Trace Log has no built-in short-term value snapshot unless you opt in.
 
 **Sensory memory** starts empty at each run begin. Apply that run's `_sensory_write_event` values in log order until *t*.
 
@@ -242,12 +240,12 @@ Because `agent-run.begin-event` is disabled by default, the Trace Log has no bui
 - **Durable execution.** A long-term memory operation wrapped in `durable_execute` is not recorded again when the durable result is replayed from state. The generated events describe operations that actually executed in the current attempt.
 - **Observation failures.** Unsupported short-term or sensory values are omitted. Invalid long-term records are skipped individually after a valid batch is parsed, but a bridge, batch-serialization, or malformed-payload failure drops the current partition key's LTM observation batch. Warnings do not include observed values. These failures do not fail the action or roll back a completed long-term backend operation.
 - **Failed actions.** A failed action does not reach the memory-event emission boundary. The operator task fails and recovery rebuilds the interpreter, so queued actions do not continue in the same interpreter instance after the failure.
-- **Performance.** When enabled, the run-begin event scans the key's short-term memory on every input. Keep it disabled when you do not need offline value inspection.
+- **Performance.** When `short-term-memory.snapshot-on-run-start` is enabled and `agent_run` is selected by `trace-log.targets`, each run start scans the key's short-term memory. Keep it disabled when you do not need offline value inspection.
 
 {{< hint warning >}}
-**At-least-once on recovery.** After a failure, replayed completed actions can re-log their persisted output events, including generated memory events. A replayed input can also re-emit its run-begin event with restored short-term memory. Trace Log consumers should tolerate duplicates.
+**At-least-once on recovery.** After a failure, replayed completed actions can re-log their persisted output events, including generated memory events. A recovered `agent_run` `started` attempt also records the restored short-term memory snapshot when enabled. Trace Log consumers should tolerate duplicates.
 {{< /hint >}}
 
 {{< hint warning >}}
-**Short-term memory TTL.** With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `agent-run.begin-event` introduces an additional source of reads: each input scans the key's short-term memory to produce the run-begin snapshot, which may extend the lifetime of the scanned entries even though only value nodes are included in the event. Leave `agent-run.begin-event` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
+**Short-term memory TTL.** With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `short-term-memory.snapshot-on-run-start` when `agent_run` is selected by `trace-log.targets` introduces an additional source of reads: each run start scans the key's short-term memory to produce the snapshot, which may extend the lifetime of the scanned entries even though only value nodes are included. Leave `short-term-memory.snapshot-on-run-start` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
 {{< /hint >}}

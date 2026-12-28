@@ -61,7 +61,6 @@ from flink_agents.api.events.memory_event import (
     ShortTermWriteEvent,
 )
 from flink_agents.api.events.model_routing_event import ModelRoutingEvent
-from flink_agents.api.events.run_event import AgentRunBeginEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 
 
@@ -115,7 +114,6 @@ def _category_fixtures() -> list[Event]:
             vector_store="test-store",
             max_results=5,
         ),
-        AgentRunBeginEvent(key="user-42", value={"user.tier": "gold"}),
         ShortTermWriteEvent(key="user-42", value={"user.tier": "gold"}),
     ]
 
@@ -419,7 +417,6 @@ def _valid_attributes_by_type() -> dict:
             "query": "what is flink",
             "documents": [],
         },
-        AgentRunBeginEvent.EVENT_TYPE: _memory_attrs(),
         ShortTermWriteEvent.EVENT_TYPE: _memory_attrs(),
         ShortTermReadEvent.EVENT_TYPE: _memory_attrs(),
         SensoryWriteEvent.EVENT_TYPE: _memory_attrs(),

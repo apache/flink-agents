@@ -43,7 +43,6 @@ import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -593,23 +592,17 @@ public class ActionStateSerdeTest {
         value.put("bytes", new byte[] {1, 2, 3});
         value.put("pojo", new ObservationValuePojo("hello", 7));
         state.addEvent(new ShortTermWriteEvent("user-42", value));
-        state.addEvent(new AgentRunBeginEvent("user-42", value));
 
         MemoryEvent liveMemory = (MemoryEvent) state.getOutputEvents().get(0);
-        AgentRunBeginEvent liveRunBegin = (AgentRunBeginEvent) state.getOutputEvents().get(1);
 
         ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
 
-        assertEquals(2, restored.getOutputEvents().size());
+        assertEquals(1, restored.getOutputEvents().size());
         MemoryEvent memory = (MemoryEvent) restored.getOutputEvents().get(0);
-        AgentRunBeginEvent runBegin = (AgentRunBeginEvent) restored.getOutputEvents().get(1);
 
         assertEquals(liveMemory.getValue(), memory.getValue());
-        assertEquals(liveRunBegin.getValue(), runBegin.getValue());
         assertEquals("AQID", memory.getValue().get("bytes"));
         assertEquals(Map.of("name", "hello", "count", 7), memory.getValue().get("pojo"));
-        assertEquals("AQID", runBegin.getValue().get("bytes"));
-        assertEquals(Map.of("name", "hello", "count", 7), runBegin.getValue().get("pojo"));
     }
 
     public static class ObservationValuePojo {
@@ -809,7 +802,6 @@ public class ActionStateSerdeTest {
                 new ModelRoutingEvent(id, "router", List.of("a", "b"), "a", "rule", true)
                         .withReason("cheap")
                         .withMetadata(immutable),
-                new AgentRunBeginEvent("key", immutable),
                 new ShortTermWriteEvent("key", immutable),
                 new ShortTermReadEvent("key", immutable),
                 new SensoryWriteEvent("key", immutable),

@@ -459,6 +459,8 @@ An `agent_run` record tracks one processing attempt of an Agent Run (started by 
 | `rootEventId`, `rootEventType` | ID and routing type of the Event that started the run. |
 | `recovered`, `originalStartedAt`, `previousExecutionId` | Added when an active run resumes from a checkpoint, recording the initial start timestamp and the interrupted attempt's `executionId`. |
 
+When `short-term-memory.snapshot-on-run-start` is enabled and `agent_run` is selected by `trace-log.targets`, each `agent_run` `started` record includes `attributes.shortTermMemory` with the key's short-term memory values as a flat dot-key map (truncated at `STANDARD`, full at `VERBOSE`).
+
 If a task fails or cancels mid-run, the interrupted attempt may have only a `started` record. When restored from a checkpoint, the run keeps its `inputRunId` and starts a new attempt (`executionId`), and any restored Actions likewise receive new `executionId`s (with `recovered: true` and `previousExecutionId` if they had already started).
 
 An LLM call uses its configured ChatModel Resource as `entityName`:

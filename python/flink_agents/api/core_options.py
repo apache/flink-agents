@@ -579,21 +579,6 @@ class AgentExecutionOptions:
         ),
     )
 
-    # Lifecycle events.
-
-    AGENT_RUN_BEGIN_EVENT: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
-        ConfigOption(
-            key="agent-run.begin-event",
-            config_type=bool,
-            default=False,
-            description=(
-                "Emit an AgentRunBeginEvent with a short-term memory value snapshot "
-                "before running the Actions triggered by each input. Independent of "
-                "memory.generate-event."
-            ),
-        )
-    )
-
 
 @experimental(since=V1_0_0)
 class ReActLoopBudgetOptions:

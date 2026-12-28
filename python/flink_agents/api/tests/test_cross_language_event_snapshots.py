@@ -59,7 +59,6 @@ from flink_agents.api.events.decision_event import (
 )
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.memory_event import MemoryEvent, ShortTermWriteEvent
-from flink_agents.api.events.run_event import AgentRunBeginEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.memory_object import MemoryType
 from flink_agents.api.memory_reference import MemoryRef
@@ -720,40 +719,6 @@ def test_python_can_deserialize_short_term_write_event_from_java_snapshot() -> N
     assert typed.id == _FIXED_EVENT_ID
     assert typed.key == "user-42"
     assert typed.value == {"user.tier": "gold", "profile.m_a01": None}
-
-
-# ── Agent-run lifecycle events ─────────────────────────────────────────
-
-
-def _build_agent_run_begin_event() -> AgentRunBeginEvent:
-    return _force_id(
-        AgentRunBeginEvent(
-            key="user-42",
-            value={"user.tier": "gold", "user.address.city": "SF"},
-        ),
-        _FIXED_EVENT_ID,
-    )
-
-
-def test_regenerate_agent_run_begin_event_python_snapshot() -> None:
-    if not _regenerate_enabled():
-        pytest.skip("Set REGENERATE_SNAPSHOTS=1 to refresh.")
-    _write_python_snapshot("agent_run_begin_event.json", _build_agent_run_begin_event())
-
-
-def test_agent_run_begin_event_python_snapshot_is_stable() -> None:
-    _assert_python_snapshot_stable(
-        "agent_run_begin_event.json", _build_agent_run_begin_event()
-    )
-
-
-def test_python_can_deserialize_agent_run_begin_event_from_java_snapshot() -> None:
-    base = _read_java_snapshot("agent_run_begin_event.json")
-    typed = AgentRunBeginEvent.from_event(base)
-
-    assert typed.id == _FIXED_EVENT_ID
-    assert typed.key == "user-42"
-    assert typed.value == {"user.tier": "gold", "user.address.city": "SF"}
 
 
 # ── Generic Event with primitive attributes (user-authored axis) ───────

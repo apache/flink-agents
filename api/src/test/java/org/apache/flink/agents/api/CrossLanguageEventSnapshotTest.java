@@ -34,7 +34,6 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -773,40 +772,6 @@ class CrossLanguageEventSnapshotTest {
         assertEquals("gold", typed.getValue().get("user.tier"));
         assertTrue(typed.getValue().containsKey("profile.m_a01"));
         assertEquals(null, typed.getValue().get("profile.m_a01"));
-    }
-
-    // ── Agent-run lifecycle events ─────────────────────────────────────────
-
-    private static AgentRunBeginEvent buildAgentRunBeginEvent() {
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("user.tier", "gold");
-        value.put("user.address.city", "SF");
-        Map<String, Object> attrs = new LinkedHashMap<>();
-        attrs.put("key", "user-42");
-        attrs.put("value", value);
-        return new AgentRunBeginEvent(FIXED_EVENT_ID, attrs);
-    }
-
-    @Test
-    void regenerateAgentRunBeginEventJavaSnapshot() throws Exception {
-        assumeTrue(regenerateRequested(), "Set -Dregenerate.snapshots=true to refresh.");
-        writeJavaSnapshot("agent_run_begin_event.json", buildAgentRunBeginEvent());
-    }
-
-    @Test
-    void agentRunBeginEventJavaSnapshotIsStable() throws Exception {
-        assertJavaSnapshotStable("agent_run_begin_event.json", buildAgentRunBeginEvent());
-    }
-
-    @Test
-    void javaCanDeserializeAgentRunBeginEventFromPythonSnapshot() throws Exception {
-        Event base = readPythonSnapshot("agent_run_begin_event.json");
-        AgentRunBeginEvent typed = AgentRunBeginEvent.fromEvent(base);
-
-        assertEquals(FIXED_EVENT_ID, typed.getId());
-        assertEquals("user-42", typed.getKey());
-        assertEquals("gold", typed.getValue().get("user.tier"));
-        assertEquals("SF", typed.getValue().get("user.address.city"));
     }
 
     // ── Generic Event with primitive attributes (user-authored axis) ───────

@@ -66,7 +66,6 @@ public class MemoryEventTest {
         assertTrue(MemoryEvent.isMemoryType("_long_term_get_event"));
         assertTrue(MemoryEvent.isMemoryType("_long_term_search_event"));
         assertFalse(MemoryEvent.isMemoryType("_input_event"));
-        assertFalse(MemoryEvent.isMemoryType("_agent_run_begin_event"));
         assertFalse(MemoryEvent.isMemoryType(null));
     }
 
