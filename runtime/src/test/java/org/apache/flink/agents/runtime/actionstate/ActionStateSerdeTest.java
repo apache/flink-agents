@@ -74,14 +74,18 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Vector;
 import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
@@ -865,6 +869,22 @@ public class ActionStateSerdeTest {
 
         assertInstanceOf(OrderEvent.class, restored);
         assertEquals(new BigDecimal("1.10"), restored.getAttr("total"));
+    }
+
+    @Test
+    void mutableCollectionsKeepTheirTypeAndOrder() {
+        List<Integer> values = List.of(3, 1, 2);
+        for (Collection<Integer> collection :
+                List.of(
+                        new LinkedHashSet<>(values),
+                        new ArrayDeque<>(values),
+                        new Vector<>(values))) {
+            Object restored =
+                    roundTrip(new Event("step", Map.of("value", collection))).getAttr("value");
+
+            assertEquals(collection.getClass(), restored.getClass());
+            assertEquals(values, new ArrayList<>((Collection<?>) restored));
+        }
     }
 
     private static Map<String, Object> attributeTypes(Event event) {

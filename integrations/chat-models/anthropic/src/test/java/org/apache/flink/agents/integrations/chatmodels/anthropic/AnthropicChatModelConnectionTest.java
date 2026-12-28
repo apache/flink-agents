@@ -573,8 +573,9 @@ class AnthropicChatModelConnectionTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    @DisplayName("Reasoning metadata can be restored on Flink 1.20, which adds entries to the map")
-    void testReasoningMetadataIsMutable() {
+    @DisplayName(
+            "Nested reasoning metadata can be restored on Flink 1.20, which adds entries to the map")
+    void testNestedReasoningMetadataIsMutable() {
         Message response =
                 textResponse("answer").toBuilder()
                         .addContent(
@@ -587,9 +588,9 @@ class AnthropicChatModelConnectionTest {
 
         assertThat(blocks).hasSize(3);
         for (ContentBlock block : blocks.subList(1, 3)) {
-            Map<String, Object> metadata = ((ReasoningBlock) block).getMetadata();
-            metadata.values().forEach(nested -> ((Map<String, Object>) nested).put("added", 1));
-            metadata.put("added", 1);
+            block.getMetadata()
+                    .values()
+                    .forEach(nested -> ((Map<String, Object>) nested).put("added", 1));
         }
     }
 

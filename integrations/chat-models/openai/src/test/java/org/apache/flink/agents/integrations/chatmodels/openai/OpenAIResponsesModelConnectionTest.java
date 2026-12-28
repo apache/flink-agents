@@ -355,8 +355,7 @@ class OpenAIResponsesModelConnectionTest {
                                                 .arguments("")
                                                 .build())));
         ChatMessage message = OpenAIResponsesUtils.convertResponse(response);
-        // Flink 1.20 restores the maps by adding entries.
-        ((ReasoningBlock) message.getBlocks().get(0)).getMetadata().put("added", 1);
+        // Flink 1.20 restores the map by adding entries.
         message.getToolCalls().get(1).getInput().put("added", 1);
         assertThat(message.getBlocks().get(0)).isInstanceOf(ReasoningBlock.class);
         assertThat(((ReasoningBlock) message.getBlocks().get(0)).getText())

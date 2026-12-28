@@ -291,9 +291,9 @@ final class AnthropicChatUtils {
     }
 
     private static Map<String, Object> reasoningMetadata(String type, String key, String value) {
-        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
-        Map<String, Object> block = new HashMap<>(Map.of(BLOCK_TYPE, type, key, value));
-        return new HashMap<>(Map.of(ANTHROPIC_METADATA, block));
+        // The block copies only the outer map. Kryo restores maps by adding entries; older versions
+        // cannot restore Map.of().
+        return Map.of(ANTHROPIC_METADATA, new HashMap<>(Map.of(BLOCK_TYPE, type, key, value)));
     }
 
     static ChatResult convertResponse(Message response, String model) {

@@ -233,8 +233,10 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
 - **Replay from an ActionStateStore:** attribute values that a Java Action sent keep their
   original types, so with an ActionStateStore they must also be serializable by Flink's
   Kryo serializer. Use mutable collections such as `ArrayList` and `HashMap` in your
-  payloads, including tool-call inputs. Recovery fails for wrappers such as
-  `Collections.unmodifiableList()` and, on Flink 1.20, for `List.of()` and `Map.of()`.
+  payloads, including tool-call inputs. Recovery fails for `EnumMap`,
+  `List.subList()` and wrappers such as `Collections.unmodifiableList()` or
+  `Collections.synchronizedList()`. On Flink 1.20 it also fails for `List.of()`, `Set.of()`
+  and `Map.of()`.
 
 ### Built-in Event attributes
 

@@ -167,6 +167,38 @@ public class ActionStateUtilTest {
         }
     }
 
+    /** Payload whose set elements carry their class. */
+    static class Orders {
+        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        public Set<Object> orders;
+
+        Orders(Object... orders) {
+            this.orders = new LinkedHashSet<>(List.of(orders));
+        }
+    }
+
+    static class Buy {
+        public int amount = 1;
+    }
+
+    static class Sell {
+        public int amount = 1;
+    }
+
+    @Test
+    void setElementTypesArePartOfTheKey() throws Exception {
+        Action action = new NoOpAction("work-action");
+        Event event = occurrence(new Event("step", Map.of("value", new Orders(new Buy()))));
+        String buy = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+        event.setAttr("value", new Orders(new Sell()));
+        assertNotEquals(buy, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+
+        event.setAttr("value", new Orders(new Buy(), new Sell()));
+        String both = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+        event.setAttr("value", new Orders(new Sell(), new Buy()));
+        assertEquals(both, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+    }
+
     @Test
     public void testDeriveRootEventOccurrenceIdIsReplayStableAndKeySensitive() {
         String a = RuntimeIdentity.deriveRootEventOccurrenceId("business-key-identity", 1L);

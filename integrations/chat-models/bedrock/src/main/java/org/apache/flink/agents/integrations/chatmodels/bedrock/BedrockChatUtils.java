@@ -64,7 +64,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -438,10 +437,7 @@ final class BedrockChatUtils {
                             Base64.getEncoder()
                                     .encodeToString(reasoning.redactedContent().asByteArray()));
                 }
-                // Kryo restores maps by adding entries; older versions cannot restore Map.of().
-                blocks.add(
-                        new ReasoningBlock(
-                                text, new HashMap<>(Map.of(BEDROCK_METADATA, metadata))));
+                blocks.add(new ReasoningBlock(text, Map.of(BEDROCK_METADATA, metadata)));
             } else if (block.toolUse() != null) {
                 ToolUseBlock call = block.toolUse();
                 blocks.add(

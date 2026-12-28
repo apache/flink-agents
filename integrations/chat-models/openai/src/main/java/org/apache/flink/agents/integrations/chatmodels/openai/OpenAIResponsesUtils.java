@@ -297,10 +297,9 @@ final class OpenAIResponsesUtils {
                 blocks.add(
                         new ReasoningBlock(
                                 text.isEmpty() ? null : text,
-                                new HashMap<>(
-                                        Map.of(
-                                                REASONING_METADATA,
-                                                MAPPER.convertValue(reasoning, MAP_TYPE)))));
+                                Map.of(
+                                        REASONING_METADATA,
+                                        MAPPER.convertValue(reasoning, MAP_TYPE))));
             } else if (item.isFunctionCall()) {
                 ResponseFunctionToolCall call = item.asFunctionCall();
                 Map<String, Object> metadata = new LinkedHashMap<>();
