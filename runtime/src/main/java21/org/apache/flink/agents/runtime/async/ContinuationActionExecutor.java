@@ -279,8 +279,9 @@ public class ContinuationActionExecutor {
 
     /** Stops async work without waiting for worker exit cleanup. */
     public void shutdown() {
-        submissions.forEach(future -> future.cancel(true));
+        // Stop dequeuing work before cancellation releases an occupied worker.
         asyncExecutor.shutdownNow();
+        submissions.forEach(future -> future.cancel(true));
     }
 
     public void close() {
