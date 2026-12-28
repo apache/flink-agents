@@ -96,6 +96,18 @@ class TraceLogTarget:
         return TraceLogTarget.entity("event", level=level)
 
     @staticmethod
+    def agent_runs(level: TraceLogLevel | None = None) -> TraceLogTarget:
+        """Select all Agent Runs."""
+        return TraceLogTarget.entity("agent_run", level=level)
+
+    @staticmethod
+    def agent_run(name: str, level: TraceLogLevel | None = None) -> TraceLogTarget:
+        """Select Agent Runs by exact name or namespace."""
+        return TraceLogTarget.entity(
+            "agent_run", _required_string(name, "entityName"), level
+        )
+
+    @staticmethod
     def actions(level: TraceLogLevel | None = None) -> TraceLogTarget:
         """Select all Actions."""
         return TraceLogTarget.entity("action", level=level)
@@ -173,7 +185,7 @@ class TraceLogTarget:
 
 _TARGET_FIELDS = {"scope", "level"}
 _SCOPE_FIELDS = {"entityType", "entityName"}
-_CATEGORIES = {"event", "action", "tool", "llm", "parser", "subagent"}
+_CATEGORIES = {"event", "agent_run", "action", "tool", "llm", "parser", "subagent"}
 
 
 def _invalid(message: str) -> ValueError:

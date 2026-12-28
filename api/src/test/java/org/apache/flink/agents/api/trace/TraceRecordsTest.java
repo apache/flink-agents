@@ -34,7 +34,9 @@ class TraceRecordsTest {
         IllegalArgumentException root = new IllegalArgumentException("root");
         RuntimeException error = new RuntimeException("outer", root);
 
-        TraceRecord record = TraceRecords.failed(context, error, "action_execution_failed");
+        TraceRecord record =
+                TraceRecords.failed(
+                        context, "2026-01-01T00:00:01Z", 10.0, error, "action_execution_failed");
 
         assertThat(record.getAttributes().get("errorType")).isEqualTo(root.getClass().getName());
         assertThat(record.getAttributes().get("errorMessage")).isEqualTo("root");
@@ -51,7 +53,10 @@ class TraceRecordsTest {
 
         TraceRecord record =
                 assertTimeoutPreemptively(
-                        Duration.ofSeconds(1), () -> TraceRecords.failed(context, first, null));
+                        Duration.ofSeconds(1),
+                        () ->
+                                TraceRecords.failed(
+                                        context, "2026-01-01T00:00:01Z", 10.0, first, null));
 
         assertThat(record.getAttributes().get("errorType")).isEqualTo(first.getClass().getName());
         assertThat(record.getAttributes().get("errorMessage")).isEqualTo("first");

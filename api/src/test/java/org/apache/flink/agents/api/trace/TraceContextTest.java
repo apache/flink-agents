@@ -21,7 +21,6 @@ package org.apache.flink.agents.api.trace;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -33,16 +32,20 @@ class TraceContextTest {
 
     @Test
     void eventAndActionContextsDescribeTheirOwnEntitiesWithinOneRun() {
-        TraceContext run = TraceContext.forInputRun("order-1", "order-agent");
+        TraceContext run =
+                TraceContext.forAgentRun("run-1", "order-1", "order-agent", "attempt-1", Map.of());
         TraceContext input = TraceContext.forEvent(run, "InputEvent", "event-1", null, null);
-        TraceContext action = TraceContext.forAction(input, "create_order", "event-1");
+        TraceContext action = TraceContext.forAction(run, "create_order", "event-1");
         TraceContext output =
                 TraceContext.forEvent(action, "OrderCreated", "event-2", "event-1", "create_order");
-        TraceContext nextAction = TraceContext.forAction(output, "ship_order", "event-2");
+        TraceContext nextAction =
+                TraceContext.forAction(output, run.getExecutionId(), "ship_order", "event-2");
+        TraceContext replayedAction = action.restartAction(true, "attempt-2");
 
         assertThat(input.getInputRunId()).isEqualTo(run.getInputRunId());
         assertThat(input.getEntityMetadata()).containsOnlyKeys("eventId");
         assertThat(input.getExecutionId()).isNull();
+        assertThat(action.getParentExecutionId()).isEqualTo("attempt-1");
         assertThat(action.getEntityMetadata()).containsEntry("triggerEventId", "event-1");
         assertThat(output.getEntityType()).isEqualTo("event");
         assertThat(output.getEntityName()).isEqualTo("OrderCreated");
@@ -58,15 +61,21 @@ class TraceContextTest {
                 .doesNotContainKey("triggerEventId");
         assertThat(nextAction.getInputRunId()).isEqualTo(run.getInputRunId());
         assertThat(nextAction.getExecutionId()).isNotEqualTo(action.getExecutionId());
-        assertThat(nextAction.getParentExecutionId()).isNull();
+        assertThat(nextAction.getParentExecutionId()).isEqualTo("attempt-1");
         assertThat(nextAction.getEntityMetadata()).containsEntry("triggerEventId", "event-2");
+        assertThat(replayedAction.getParentExecutionId()).isEqualTo("attempt-2");
+        assertThat(replayedAction.getEntityMetadata())
+                .containsEntry("recovered", true)
+                .containsEntry("previousExecutionId", action.getExecutionId());
     }
 
     @Test
     void childExecutionsKeepContainmentSeparateFromEventFlow() {
         TraceContext action =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("key", "agent"), "classify", "input");
+                        TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of()),
+                        "classify",
+                        "input");
         TraceContext tool =
                 action.childExecution("tool-1", "tool", "search", Map.of("toolCallId", "call-1"));
 
@@ -78,38 +87,41 @@ class TraceContextTest {
                 .containsExactlyEntriesOf(Map.of("toolCallId", "call-1"));
         assertThatThrownBy(() -> action.childExecution("tool-1", "event", "OrderCreated", null))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> action.childExecution("run-1", "agent_run", "agent", null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void separateInputsForTheSameBusinessKeyHaveSeparateRuns() {
-        TraceContext first = TraceContext.forInputRun("key", "agent");
-        TraceContext second = TraceContext.forInputRun("key", "agent");
+    void unnamedAgentRunUsesFallbackEntityNameAndNoParent() {
+        TraceContext unnamedRun =
+                TraceContext.forAgentRun("run-1", "key", null, "attempt-1", Map.of());
 
-        assertThat(second.getInputRunId()).isNotEqualTo(first.getInputRunId());
-        assertThat(first.getExecutionId()).isNull();
-        assertThat(first.getEntityType()).isNull();
+        assertThat(unnamedRun.getEntityName()).isEqualTo("_agent_run");
+        assertThat(unnamedRun.getParentExecutionId()).isNull();
     }
 
     @Test
     void childExecutionRequiresAnExecutionParent() {
-        TraceContext run = TraceContext.forInputRun("key", "agent");
+        TraceContext run = TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of());
         TraceContext event = TraceContext.forEvent(run, "InputEvent", "input", null, null);
 
-        for (TraceContext context : List.of(run, event)) {
-            assertThatThrownBy(
-                            () ->
-                                    context.childExecution(
-                                            UUID.randomUUID().toString(), "tool", "search", null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("parent execution");
-        }
+        assertThatThrownBy(
+                        () ->
+                                event.childExecution(
+                                        UUID.randomUUID().toString(), "tool", "search", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("parent execution");
     }
 
     @Test
     void frameworkEventCanHaveSourceReferencesWithoutAProducingExecution() {
         TraceContext context =
                 TraceContext.forEvent(
-                        TraceContext.forInputRun("key", null), "RunBegin", "begin", "input", null);
+                        TraceContext.forAgentRun("run-1", "key", null, "attempt-1", Map.of()),
+                        "RunBegin",
+                        "begin",
+                        "input",
+                        null);
 
         assertThat(context.getEntityMetadata())
                 .containsEntry("upstreamEventId", "input")

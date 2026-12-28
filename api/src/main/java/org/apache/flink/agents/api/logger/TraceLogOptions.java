@@ -21,7 +21,6 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
-import java.util.Collections;
 import java.util.List;
 
 /** Trace log output, target selection and attribute limits. */
@@ -57,13 +56,14 @@ public final class TraceLogOptions {
             (ConfigOption)
                     ConfigOption.builder("trace-log.targets", List.class)
                             .defaultValue(
-                                    Collections.singletonList(
-                                            TraceLogTarget.events(TraceLogLevel.STANDARD)))
+                                    List.of(
+                                            TraceLogTarget.events(TraceLogLevel.STANDARD),
+                                            TraceLogTarget.agentRuns(TraceLogLevel.STANDARD)))
                             .description(
                                     "Select Trace Log entities and their recording levels. Each target "
-                                            + "requires scope and may specify level. Defaults to events at STANDARD "
-                                            + "level. An explicit list replaces the default. An empty list disables "
-                                            + "recording.")
+                                            + "requires scope and may specify level. Defaults to events and agent runs at "
+                                            + "STANDARD level. An explicit list replaces the default. An empty list "
+                                            + "disables recording.")
                             .build();
 
     public static final ConfigOption<Integer> MAX_STRING_LENGTH =

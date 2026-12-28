@@ -284,7 +284,9 @@ public class AgentConfigurationTest {
     void traceLogDefaultsAndEmptyTargetsSurvivePlanJson() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
         assertEquals(
-                List.of(TraceLogTarget.events(TraceLogLevel.STANDARD)),
+                List.of(
+                        TraceLogTarget.events(TraceLogLevel.STANDARD),
+                        TraceLogTarget.agentRuns(TraceLogLevel.STANDARD)),
                 config.get(TraceLogOptions.TARGETS));
         assertEquals(LoggerType.SLF4J, config.get(TraceLogOptions.OUTPUT_TYPE));
 
