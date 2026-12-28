@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.integrations.chatmodels.ollama;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -60,8 +62,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.HOST;
 import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.TIMEOUT;
@@ -242,23 +244,52 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
     }
 
     /**
+     * Converts framework chat messages into {@link OllamaChatMessage} instances in conversation
+     * order, populating {@code tool_name} on each {@code TOOL} message whose {@code call_id}
+     * matches a prior assistant {@link ToolCallBlock}.
+     */
+    private List<OllamaChatMessage> convertToOllamaChatMessages(List<ChatMessage> messages) {
+        final List<OllamaChatMessage> ollamaMessages = new ArrayList<>(messages.size());
+        final Map<String, String> toolCallNames = new HashMap<>();
+        for (ChatMessage message : messages) {
+            ollamaMessages.add(convertToOllamaChatMessage(message, toolCallNames));
+        }
+        return ollamaMessages;
+    }
+
+    /**
      * Convert a framework ChatMessage into an {@link OllamaChatMessage}, mapping roles accordingly.
      *
      * @param message the framework message
+     * @param toolCallNames prior tool call IDs mapped to their tool names in conversation order
      * @return the corresponding Ollama message
      * @throws RuntimeException if the role cannot be mapped to an Ollama role
      * @throws UnsupportedContentBlockException if the message has media Ollama cannot take
      */
-    private OllamaChatMessage convertToOllamaChatMessages(ChatMessage message) {
+    private OllamaChatMessage convertToOllamaChatMessage(
+            ChatMessage message, Map<String, String> toolCallNames) {
         final MessageRole role = message.getRole();
         try {
             final OllamaChatMessageRole ollamaRole =
                     OllamaChatMessageRole.getRole(role.name().toLowerCase());
             final List<byte[]> images = toOllamaImages(message);
-            final OllamaChatMessage ollamaMessage =
-                    new OllamaChatMessage(ollamaRole, ollamaText(message));
+            final String text = ollamaText(message);
+            final OllamaChatMessage ollamaMessage;
+            if (role == MessageRole.TOOL) {
+                final ToolResultBlock toolResult = (ToolResultBlock) message.getBlocks().get(0);
+                final String toolName = toolCallNames.get(toolResult.getCallId());
+                ollamaMessage =
+                        toolName != null
+                                ? new ToolResultOllamaChatMessage(ollamaRole, text, toolName)
+                                : new OllamaChatMessage(ollamaRole, text);
+            } else {
+                ollamaMessage = new OllamaChatMessage(ollamaRole, text);
+            }
             final List<ToolCallBlock> toolCalls = message.getToolCalls();
             if (!toolCalls.isEmpty()) {
+                for (ToolCallBlock call : toolCalls) {
+                    toolCallNames.put(call.getCallId(), call.getName());
+                }
                 // Without the calls, the history shows tool results the model never requested.
                 ollamaMessage.setToolCalls(toOllamaToolCalls(toolCalls));
             }
@@ -509,10 +540,7 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
         }
 
         final List<Tools.Tool> ollamaTools = this.convertToOllamaTools(tools);
-        final List<OllamaChatMessage> ollamaChatMessages =
-                messages.stream()
-                        .map(this::convertToOllamaChatMessages)
-                        .collect(Collectors.toList());
+        final List<OllamaChatMessage> ollamaChatMessages = convertToOllamaChatMessages(messages);
 
         final String modelName = (String) modelParams.get("model");
         final OllamaChatRequest chatRequest =
@@ -608,5 +636,53 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                             toArgumentsMap(call.getFunction().getArguments())));
         }
         return result;
+    }
+
+    /**
+     * {@link OllamaChatMessage} carrying {@code tool_name}, which ollama4j 1.1.5 omits from its
+     * message model even though Ollama's {@code /api/chat} protocol uses {@code tool_name} on
+     * {@code role="tool"} messages to associate tool results with their tool calls.
+     */
+    static final class ToolResultOllamaChatMessage extends OllamaChatMessage {
+
+        @JsonProperty("tool_name")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private final String toolName;
+
+        ToolResultOllamaChatMessage(OllamaChatMessageRole role, String response, String toolName) {
+            super(role, response);
+            this.toolName = toolName;
+        }
+
+        @JsonProperty("tool_name")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String getToolName() {
+            return toolName;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof ToolResultOllamaChatMessage)) {
+                return false;
+            }
+            if (!super.equals(o)) {
+                return false;
+            }
+            ToolResultOllamaChatMessage that = (ToolResultOllamaChatMessage) o;
+            return Objects.equals(toolName, that.toolName);
+        }
+
+        @Override
+        protected boolean canEqual(Object other) {
+            return other instanceof ToolResultOllamaChatMessage;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(super.hashCode(), toolName);
+        }
     }
 }

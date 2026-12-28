@@ -21,14 +21,18 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.github.ollama4j.models.chat.OllamaChatRequest;
 import io.github.ollama4j.tools.Tools;
 import io.github.ollama4j.utils.Utils;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -44,11 +48,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -351,6 +359,178 @@ class OllamaChatModelConnectionTest {
                         wire.at("/messages/0/tool_calls").isMissingNode()
                                 || wire.at("/messages/0/tool_calls").isNull())
                 .isTrue();
+    }
+
+    @Test
+    @DisplayName(
+            "Parallel tool results populate tool_name by call_id regardless of result ordering")
+    void buildRequestPopulatesToolNameForParallelToolResultsRegardlessOfOrder() {
+        List<ChatMessage> history =
+                List.of(
+                        ChatMessage.system("Be concise."),
+                        ChatMessage.user("Weather and time in Tokyo?"),
+                        ChatMessage.assistant(
+                                List.of(
+                                        new ToolCallBlock(
+                                                "call-1", "get_weather", Map.of("city", "Tokyo")),
+                                        new ToolCallBlock(
+                                                "call-2", "get_time", Map.of("city", "Tokyo")))),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-2", List.of(TextBlock.of("15:00")), false)),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-1", List.of(TextBlock.of("22C")), false)));
+
+        OllamaChatRequest request =
+                connection().buildRequest(history, List.of(), params("qwen3:4b"), null);
+        JsonNode wire = Utils.getObjectMapper().valueToTree(request);
+
+        for (int i = 0; i < 3; i++) {
+            JsonNode msg = wire.at("/messages/" + i);
+            assertThat(msg.has("tool_name")).as("message %d has tool_name", i).isFalse();
+            assertThat(msg.has("toolName")).as("message %d has toolName", i).isFalse();
+        }
+        assertThat(wire.at("/messages/3/content").asText()).isEqualTo("15:00");
+        assertThat(wire.at("/messages/3/tool_name").asText()).isEqualTo("get_time");
+        assertThat(wire.at("/messages/3").has("toolName")).isFalse();
+        assertThat(wire.at("/messages/4/content").asText()).isEqualTo("22C");
+        assertThat(wire.at("/messages/4/tool_name").asText()).isEqualTo("get_weather");
+        assertThat(wire.at("/messages/4").has("toolName")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Reused call_id across turns resolves against the prior assistant turn")
+    void buildRequestResolvesReusedCallIdAgainstPriorTurn() {
+        List<ChatMessage> history =
+                List.of(
+                        ChatMessage.user("Search and summarize Flink Agents."),
+                        ChatMessage.assistant(
+                                List.of(
+                                        new ToolCallBlock(
+                                                "call-1", "search", Map.of("q", "flink")))),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-1", List.of(TextBlock.of("raw docs")), false)),
+                        ChatMessage.assistant(
+                                List.of(
+                                        new ToolCallBlock(
+                                                "call-1",
+                                                "summarize",
+                                                Map.of("text", "raw docs")))),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-1", List.of(TextBlock.of("summary")), false)));
+
+        OllamaChatRequest request =
+                connection().buildRequest(history, List.of(), params("qwen3:4b"), null);
+        JsonNode wire = Utils.getObjectMapper().valueToTree(request);
+
+        assertThat(wire.at("/messages/2/tool_name").asText()).isEqualTo("search");
+        assertThat(wire.at("/messages/4/tool_name").asText()).isEqualTo("summarize");
+    }
+
+    @Test
+    @DisplayName("Error tool results keep tool_name and unmatched tool results omit it")
+    void buildRequestHandlesErrorAndUnmatchedToolResults() {
+        List<ChatMessage> history =
+                List.of(
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-later",
+                                        List.of(TextBlock.of("early orphan")),
+                                        false)),
+                        ChatMessage.assistant(
+                                List.of(
+                                        new ToolCallBlock("call-later", "later_tool", Map.of()),
+                                        new ToolCallBlock("call-err", "failing_tool", Map.of()))),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-err", List.of(TextBlock.of("boom")), true)),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-missing", List.of(TextBlock.of("orphan")), false)));
+
+        OllamaChatRequest request =
+                connection().buildRequest(history, List.of(), params("qwen3:4b"), null);
+        JsonNode wire = Utils.getObjectMapper().valueToTree(request);
+
+        assertThat(wire.at("/messages/0/content").asText()).isEqualTo("early orphan");
+        assertThat(wire.at("/messages/0").has("tool_name")).isFalse();
+        assertThat(wire.at("/messages/2/content").asText()).isEqualTo("boom");
+        assertThat(wire.at("/messages/2/tool_name").asText()).isEqualTo("failing_tool");
+        assertThat(wire.at("/messages/2").has("toolName")).isFalse();
+        assertThat(wire.at("/messages/3/content").asText()).isEqualTo("orphan");
+        assertThat(wire.at("/messages/3").has("tool_name")).isFalse();
+    }
+
+    @Test
+    @DisplayName("chat() sends tool_name in the /api/chat HTTP request body")
+    void chatSendsToolNameOverHttpWire() throws Exception {
+        AtomicReference<byte[]> capturedBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/api/chat",
+                exchange -> {
+                    capturedBody.set(exchange.getRequestBody().readAllBytes());
+                    byte[] response =
+                            ("{\"model\":\"qwen3:4b\","
+                                            + "\"message\":{\"role\":\"assistant\","
+                                            + "\"content\":\"Tokyo is 22C at 15:00.\"},"
+                                            + "\"done\":true,\"done_reason\":\"stop\"}\n")
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson");
+                    exchange.sendResponseHeaders(200, response.length);
+                    try (OutputStream out = exchange.getResponseBody()) {
+                        out.write(response);
+                    }
+                });
+        server.start();
+        String host = "http://127.0.0.1:" + server.getAddress().getPort();
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
+                        .addInitialArgument("host", host)
+                        .build();
+        OllamaChatModelConnection conn = new OllamaChatModelConnection(desc, NOOP);
+        try {
+            List<ChatMessage> history =
+                    List.of(
+                            ChatMessage.user("Weather and time in Tokyo?"),
+                            ChatMessage.assistant(
+                                    List.of(
+                                            new ToolCallBlock(
+                                                    "call-1",
+                                                    "get_weather",
+                                                    Map.of("city", "Tokyo")),
+                                            new ToolCallBlock(
+                                                    "call-2",
+                                                    "get_time",
+                                                    Map.of("city", "Tokyo")))),
+                            ChatMessage.tool(
+                                    new ToolResultBlock(
+                                            "call-2", List.of(TextBlock.of("15:00")), false)),
+                            ChatMessage.tool(
+                                    new ToolResultBlock(
+                                            "call-1", List.of(TextBlock.of("22C")), false)));
+
+            ChatResult result = conn.chat(history, List.of(), params("qwen3:4b"));
+            assertThat(result.getText()).isEqualTo("Tokyo is 22C at 15:00.");
+        } finally {
+            conn.close();
+            server.stop(0);
+        }
+
+        JsonNode wire = MAPPER.readTree(capturedBody.get());
+        assertThat(wire.at("/messages/0").has("tool_name")).isFalse();
+        assertThat(wire.at("/messages/1").has("tool_name")).isFalse();
+        assertThat(wire.at("/messages/2/role").asText()).isEqualTo("tool");
+        assertThat(wire.at("/messages/2/content").asText()).isEqualTo("15:00");
+        assertThat(wire.at("/messages/2/tool_name").asText()).isEqualTo("get_time");
+        assertThat(wire.at("/messages/2").has("toolName")).isFalse();
+        assertThat(wire.at("/messages/3/role").asText()).isEqualTo("tool");
+        assertThat(wire.at("/messages/3/content").asText()).isEqualTo("22C");
+        assertThat(wire.at("/messages/3/tool_name").asText()).isEqualTo("get_weather");
+        assertThat(wire.at("/messages/3").has("toolName")).isFalse();
     }
 
     @Test
