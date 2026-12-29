@@ -17,7 +17,7 @@
 ################################################################################
 import re
 from dataclasses import dataclass
-from typing import Dict
+from typing import Any, Dict
 
 import yaml
 
@@ -32,24 +32,30 @@ class ParsedMarkdown:
 
     Attributes:
     ----------
-    metadata : Dict[str, str]
+    metadata : Dict[str, Any]
         YAML metadata extracted from frontmatter.
     content : str
         Markdown content (without frontmatter).
     """
 
-    metadata: Dict[str, str]
+    metadata: Dict[str, Any]
     content: str
 
 
 class MarkdownSkillParser:
     """Utility for parsing Markdown files with YAML frontmatter."""
 
-    # Pattern to match frontmatter: starts with ---, ends with ---
-    # Group 1: frontmatter content (non-greedy)
-    # Group 2: remaining content
+    # Pattern to match YAML frontmatter delimited by standalone --- lines.
+    # Group 1 (optional): frontmatter lines (lazy so empty frontmatter stops at
+    # the immediate closing ---)
+    # Group 2: remaining markdown content (blank lines right after the closing
+    # --- are skipped without stripping indentation from the first content line)
     FRONTMATTER_PATTERN = re.compile(
-        r"^---\s*[\r\n]+(.*?)[\r\n]*---(?:\s*[\r\n]+)?(.*)", re.DOTALL
+        r"^---[ \t]*(?:\r\n|\n|\r)"
+        r"(?:(.*?)(?:\r\n|\n|\r))??"
+        r"---[ \t]*(?:(?:\r\n|\n|\r)(?:[ \t]*(?:\r\n|\n|\r))*|$)"
+        r"(.*)",
+        re.DOTALL,
     )
 
     @classmethod
@@ -65,7 +71,7 @@ class MarkdownSkillParser:
             ParsedMarkdown containing metadata and content.
 
         Raises:
-            ValueError: If YAML syntax is invalid.
+            ValueError: If YAML syntax is invalid or frontmatter is not a mapping.
         """
         if not markdown:
             return ParsedMarkdown(metadata={}, content="")
@@ -76,7 +82,7 @@ class MarkdownSkillParser:
             # No frontmatter found, treat entire content as markdown
             return ParsedMarkdown(metadata={}, content=markdown)
 
-        yaml_content = matcher.group(1).strip()
+        yaml_content = (matcher.group(1) or "").strip()
         markdown_content = matcher.group(2)
 
         if not yaml_content:
@@ -84,12 +90,20 @@ class MarkdownSkillParser:
 
         try:
             metadata = yaml.safe_load(yaml_content)
-            return ParsedMarkdown(metadata=metadata, content=markdown_content)
-        except ValueError:
-            raise
         except Exception as e:
             msg = f"Invalid YAML frontmatter syntax: {e}"
             raise ValueError(msg) from e
+
+        if metadata is None:
+            return ParsedMarkdown(metadata={}, content=markdown_content)
+        if not isinstance(metadata, dict):
+            msg = (
+                "Invalid YAML frontmatter syntax: expected a YAML mapping, "
+                f"got {type(metadata).__name__}."
+            )
+            raise ValueError(msg)  # noqa: TRY004 - invalid frontmatter content, not argument type
+
+        return ParsedMarkdown(metadata=metadata, content=markdown_content)
 
 
 class SkillParser:
@@ -122,14 +136,14 @@ class SkillParser:
         name = metadata.get("name")
         description = metadata.get("description")
 
-        if not name:
+        if not isinstance(name, str) or not name.strip():
             msg = "The SKILL.md must have a YAML frontmatter including 'name' field."
             raise ValueError(msg)
-        if not description:
+        if not isinstance(description, str) or not description.strip():
             msg = "The SKILL.md must have a YAML frontmatter including 'description' field."
             raise ValueError(msg)
 
-        if not parsed.content:
+        if not parsed.content.strip():
             msg = "The SKILL.md must have a markdown content after YAML frontmatter."
             raise ValueError(msg)
 
