@@ -578,6 +578,15 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             finish_reason=choice.finish_reason,
         )
 
+    @override
+    def close(self) -> None:
+        """Close the underlying Azure OpenAI client."""
+        if self._client is not None:
+            try:
+                self._client.close()
+            finally:
+                self._client = None
+
 
 class AzureOpenAIChatModelSetup(BaseChatModelSetup):
     """Configure a deployment and optional model parameters for Azure OpenAI.
