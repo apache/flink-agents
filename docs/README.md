@@ -38,6 +38,14 @@ Then build the docs from source:
 $ ./build_docs.sh
 ```
 
+# Publish documentation
+
+[Build Documentation](https://github.com/apache/flink-agentic-streams/actions/workflows/docs.yml)
+publishes `main` and the current stable release daily. To rebuild a historical
+version, select **Run workflow**, keep **Use workflow from** set to `main`,
+and choose the release under **Documentation branch to publish**. Only the
+selected branch and its configured alias, if any, are published.
+
 # Contribute
 
 ## Markdown

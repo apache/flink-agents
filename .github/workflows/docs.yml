@@ -19,6 +19,18 @@ on:
   schedule:
     - cron: '0 0 * * *' # Deploy every day
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Documentation branch to publish
+        type: choice
+        required: true
+        default: main
+        options:
+          - main
+          - release-0.4
+          - release-0.3
+          - release-0.2
+          - release-0.1
 
 jobs:
   build-documentation:
@@ -29,12 +41,11 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        branch:
-          - release-0.4
-          - release-0.3
-          - main
-          - release-0.2
-          - release-0.1
+        # Schedule only main and the stable release. Manual runs publish one branch.
+        branch: >-
+          ${{ github.event_name == 'schedule'
+              && fromJSON('["main", "release-0.4"]')
+              || fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
 
     steps:
       - uses: actions/checkout@v3
