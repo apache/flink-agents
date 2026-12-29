@@ -286,7 +286,7 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
         except ModuleNotFoundError as exc:
             if exc.name != "litellm":
                 raise
-            msg = "Install flink-agents[litellm] to use the LiteLLM Router."
+            msg = "Install flink-agentic-streams[litellm] to use the LiteLLM Router."
             raise ImportError(msg) from exc
 
         # Nested configuration is mutable. Check it again and retain the output

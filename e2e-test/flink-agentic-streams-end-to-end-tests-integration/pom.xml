@@ -21,12 +21,12 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-e2e-tests</artifactId>
+        <artifactId>flink-agentic-streams-e2e-tests</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-end-to-end-tests-integration</artifactId>
-    <name>Flink Agents : E2E Tests: Integration</name>
+    <artifactId>flink-agentic-streams-end-to-end-tests-integration</artifactId>
+    <name>Flink Agentic Streams : E2E Tests: Integration</name>
 
     <properties>
         <flink.1.20.version>1.20.6</flink.1.20.version>
@@ -36,26 +36,26 @@ under the License.
         <flink.2.3.version>2.3.1</flink.2.3.version>
 
         <flink.version>${flink.2.3.version}</flink.version>
-        <flink.agents.dist.artifactId>flink-agents-dist-flink-2.3</flink.agents.dist.artifactId>
+        <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-2.3</flink.agents.dist.artifactId>
     </properties>
 
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-external-subagent-test-fixtures</artifactId>
+            <artifactId>flink-agentic-streams-external-subagent-test-fixtures</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
             <exclusions>
                 <!-- Use the API bundled in the distribution under test. -->
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
             <type>test-jar</type>
             <scope>test</scope>
@@ -97,37 +97,37 @@ under the License.
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-anthropic</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-anthropic</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-openai</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-ollama</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-ollama</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-openai</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-elasticsearch</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-elasticsearch</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-pgvector</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-pgvector</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -202,7 +202,7 @@ under the License.
             <id>flink-1.20</id>
             <properties>
                 <flink.version>${flink.1.20.version}</flink.version>
-                <flink.agents.dist.artifactId>flink-agents-dist-flink-1.20</flink.agents.dist.artifactId>
+                <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-1.20</flink.agents.dist.artifactId>
                 <flink.log4j2.version>2.24.3</flink.log4j2.version>
             </properties>
         </profile>
@@ -212,7 +212,7 @@ under the License.
             <id>flink-2.0</id>
             <properties>
                 <flink.version>${flink.2.0.version}</flink.version>
-                <flink.agents.dist.artifactId>flink-agents-dist-flink-2.0</flink.agents.dist.artifactId>
+                <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-2.0</flink.agents.dist.artifactId>
                 <flink.log4j2.version>2.24.3</flink.log4j2.version>
             </properties>
         </profile>
@@ -222,7 +222,7 @@ under the License.
             <id>flink-2.1</id>
             <properties>
                 <flink.version>${flink.2.1.version}</flink.version>
-                <flink.agents.dist.artifactId>flink-agents-dist-flink-2.1</flink.agents.dist.artifactId>
+                <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-2.1</flink.agents.dist.artifactId>
                 <flink.log4j2.version>2.24.3</flink.log4j2.version>
             </properties>
         </profile>
@@ -232,7 +232,7 @@ under the License.
             <id>flink-2.2</id>
             <properties>
                 <flink.version>${flink.2.2.version}</flink.version>
-                <flink.agents.dist.artifactId>flink-agents-dist-flink-2.2</flink.agents.dist.artifactId>
+                <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-2.2</flink.agents.dist.artifactId>
                 <flink.log4j2.version>2.24.3</flink.log4j2.version>
             </properties>
         </profile>
@@ -246,7 +246,7 @@ under the License.
             <id>flink-2.3</id>
             <properties>
                 <flink.version>${flink.2.3.version}</flink.version>
-                <flink.agents.dist.artifactId>flink-agents-dist-flink-2.3</flink.agents.dist.artifactId>
+                <flink.agents.dist.artifactId>flink-agentic-streams-dist-flink-2.3</flink.agents.dist.artifactId>
             </properties>
         </profile>
     </profiles>

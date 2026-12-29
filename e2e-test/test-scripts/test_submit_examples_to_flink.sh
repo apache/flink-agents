@@ -158,9 +158,9 @@ install_flink_distribution() {
     local install_dir="$1"
 
     # Reuse install.sh's download, archive validation, and extraction logic,
-    # but stop before it installs a released Flink Agents JAR. This E2E test
+    # but stop before it installs a released Flink Agentic Streams JAR. This E2E test
     # must run the artifacts built from the current checkout, which may support
-    # a newer Flink version than the latest published Flink Agents release.
+    # a newer Flink version than the latest published Flink Agentic Streams release.
     FLINK_AGENTS_INSTALL_SH_NO_RUN=1 \
         FLINK_VERSION="$FLINK_VERSION" \
         INSTALL_FLINK=Yes \
@@ -235,18 +235,18 @@ install_built_python_package() {
         "$wheel" "apache-flink==$FLINK_VERSION"
 
     if ! "$VENV_DIR/bin/python" -c 'import flink_agentic_streams, pyflink' >/dev/null 2>&1; then
-        log_error "Current Flink Agents wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
+        log_error "Current Flink Agentic Streams wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
         return 1
     fi
 
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
     export PYFLINK_CLIENT_EXECUTABLE="$VENV_DIR/bin/python"
-    log_ok "Activated current Flink Agents and PyFlink venv: $VENV_DIR"
+    log_ok "Activated current Flink Agentic Streams and PyFlink venv: $VENV_DIR"
 }
 
 build_project() {
-    log_section "Step 2: build flink-agents (Java + Python)"
+    log_section "Step 2: build flink-agentic-streams (Java + Python)"
     (
         cd "$ROOT_DIR"
         SKIP_SPOTLESS_CHECK=true bash tools/build.sh
@@ -257,7 +257,7 @@ build_project() {
 
 locate_examples_jar() {
     log_section "Step 3: locate examples jar"
-    EXAMPLES_JAR=$(find "$ROOT_DIR/examples/target" -name "flink-agents-examples-*.jar" \
+    EXAMPLES_JAR=$(find "$ROOT_DIR/examples/target" -name "flink-agentic-streams-examples-*.jar" \
         ! -name "*sources*" ! -name "*javadoc*" ! -name "original-*" | head -n 1)
     [[ -n "$EXAMPLES_JAR" ]] || { log_error "Examples JAR not found after build"; exit 1; }
     log_ok "Examples JAR: $(basename "$EXAMPLES_JAR")"
@@ -272,15 +272,15 @@ stage_dist_jars() {
     log_info "Detected project version: $project_version"
 
     # The flink-version uber jar already bundles the common deps.
-    local flink_jar="$ROOT_DIR/dist/flink-${FLINK_MAJOR_MINOR}/target/flink-agents-dist-flink-${FLINK_MAJOR_MINOR}-${project_version}.jar"
+    local flink_jar="$ROOT_DIR/dist/flink-${FLINK_MAJOR_MINOR}/target/flink-agentic-streams-dist-flink-${FLINK_MAJOR_MINOR}-${project_version}.jar"
 
     if [[ ! -f "$flink_jar" ]]; then
         log_error "Flink dist jar not found: $flink_jar"
         exit 1
     fi
 
-    # Remove any pre-existing flink-agents-dist jars to avoid classpath conflicts
-    rm -f "$FLINK_HOME/lib/"/flink-agents-dist-*.jar
+    # Remove both old and new distribution JARs to avoid classpath conflicts
+    rm -f "$FLINK_HOME/lib/"/flink-{agents,agentic-streams}-dist-*.jar
     cp "$flink_jar"  "$FLINK_HOME/lib/"
     log_ok "Staged: $(basename "$flink_jar")"
 }

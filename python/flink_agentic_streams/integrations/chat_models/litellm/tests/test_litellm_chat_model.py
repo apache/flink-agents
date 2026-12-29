@@ -96,7 +96,7 @@ def test_missing_sdk(monkeypatch):
     connection = LiteLLMRouterChatModelConnection(
         model_list=[{"model_name": "primary"}]
     )
-    with pytest.raises(ImportError, match=r"flink-agents\[litellm\]"):
+    with pytest.raises(ImportError, match=r"flink-agentic-streams\[litellm\]"):
         connection.open()
 
 

@@ -518,11 +518,11 @@ A truncated field changes JSON type. Consumers requiring the full attribute sche
 
 ### Trace Tree Reader
 
-The `flink-agents-trace-tree` command is installed with the Python wheel. It rebuilds Event causal trees from Trace Log records. Pass a file, or a directory containing `traces-*.log` or `*.trace-log.log` files; both JSONL and pretty-printed JSON are supported.
+The `flink-agentic-streams-trace-tree` command is installed with the Python wheel. It rebuilds Event causal trees from Trace Log records. Pass a file, or a directory containing `traces-*.log` or `*.trace-log.log` files; both JSONL and pretty-printed JSON are supported.
 
 ```bash
-flink-agents-trace-tree /path/to/trace-logs --format text
-flink-agents-trace-tree /path/to/traces-job-task-0.log --format json
+flink-agentic-streams-trace-tree /path/to/trace-logs --format text
+flink-agentic-streams-trace-tree /path/to/traces-job-task-0.log --format json
 ```
 
 For an InputEvent handled by `process_order` that sends an OutputEvent, the text view is:

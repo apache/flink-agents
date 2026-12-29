@@ -42,7 +42,7 @@ def test_python_agent_calls_java_embedding_resources(
     test_jars = list(
         (
             root
-            / "e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target"
+            / "e2e-test/flink-agentic-streams-end-to-end-tests-resource-cross-language/target"
         ).glob("*-tests.jar")
     )
     assert len(test_jars) == 1, (

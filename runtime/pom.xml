@@ -21,29 +21,29 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-runtime</artifactId>
-    <name>Flink Agents : Runtime</name>
+    <artifactId>flink-agentic-streams-runtime</artifactId>
+    <name>Flink Agentic Streams : Runtime</name>
 
     <dependencies>
         <!-- flink agents -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-plan</artifactId>
+            <artifactId>flink-agentic-streams-plan</artifactId>
             <version>${project.version}</version>
         </dependency>
 
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-mcp</artifactId>
+            <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>

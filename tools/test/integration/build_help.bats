@@ -24,7 +24,7 @@ BUILD_SCRIPT="${BATS_TEST_DIRNAME}/../../build.sh"
     run "${FLINK_AGENTS_SUT_BASH:-bash}" "$BUILD_SCRIPT" --help
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Build Flink Agents Java and Python artifacts"* ]] || false
+    [[ "$output" == *"Build Flink Agentic Streams Java and Python artifacts"* ]] || false
     [[ "$output" == *"Usage:"* ]] || false
     [[ "$output" == *"--java"* ]] || false
     [[ "$output" == *"--python"* ]] || false

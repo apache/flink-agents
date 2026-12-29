@@ -29,19 +29,19 @@ def cross_language_test_jar() -> Path:
     jar_dir = (
         repo_root
         / "e2e-test"
-        / "flink-agents-end-to-end-tests-resource-cross-language"
+        / "flink-agentic-streams-end-to-end-tests-resource-cross-language"
         / "target"
     )
     test_jars = sorted(
         jar_dir.glob(
-            "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
+            "flink-agentic-streams-end-to-end-tests-resource-cross-language-*-tests.jar"
         )
     )
     if len(test_jars) > 1:
         message = (
             "Multiple cross-language test JARs found; remove stale JARs or run "
             "'mvn clean package -DskipTests -pl "
-            "e2e-test/flink-agents-end-to-end-tests-resource-cross-language'. "
+            "e2e-test/flink-agentic-streams-end-to-end-tests-resource-cross-language'. "
             f"Found: {', '.join(jar.name for jar in test_jars)}"
         )
         raise RuntimeError(message)
@@ -49,6 +49,6 @@ def cross_language_test_jar() -> Path:
         pytest.skip(
             "Cross-language test-jar is missing; run "
             "'mvn package -DskipTests -pl e2e-test/"
-            "flink-agents-end-to-end-tests-resource-cross-language' first."
+            "flink-agentic-streams-end-to-end-tests-resource-cross-language' first."
         )
     return test_jars[0]
