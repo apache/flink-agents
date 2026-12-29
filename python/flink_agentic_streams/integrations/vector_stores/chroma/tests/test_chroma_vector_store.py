@@ -41,6 +41,9 @@ from flink_agentic_streams.api.resource import (  # noqa: E402
 )
 from flink_agentic_streams.api.resource_context import ResourceContext  # noqa: E402
 from flink_agentic_streams.api.stability import Experimental  # noqa: E402
+from flink_agentic_streams.api.tests.model_configurations import (  # noqa: E402
+    EmbeddingSetupConfiguration,
+)
 from flink_agentic_streams.api.vector_stores.vector_store import (  # noqa: E402
     Document,
     VectorStoreQuery,
@@ -85,7 +88,7 @@ def test_chroma_collection_overrides_stay_local() -> None:
     store = ChromaVectorStore(
         collection="docs",
         collection_metadata={"source": "default"},
-        embedding_model=MockEmbeddingModel(name="mock"),
+        embedding_model=MockEmbeddingModel(connection="mock", model="mock"),
     )
     doc = Document(content="text", embedding=[1.0])
     with patch.object(chromadb, "EphemeralClient") as factory:
@@ -295,9 +298,7 @@ def test_chroma_validation_errors_do_not_expose_api_key() -> None:
 
 
 class MockEmbeddingModel(BaseEmbeddingModelSetup):
-    name: str
-    connection: str = "mock"
-    model: str = "mock"
+    _setup_configuration = EmbeddingSetupConfiguration
 
     def open(self) -> None:
         pass
@@ -379,7 +380,7 @@ def test_client_is_initialized_once_under_concurrent_access(
 @pytest.mark.integration
 def test_local_chroma_vector_store() -> None:
     """Test ChromaDB vector store with embedding model integration."""
-    embedding_model = MockEmbeddingModel(name="mock_embeddings")
+    embedding_model = MockEmbeddingModel(connection="mock", model="mock_embeddings")
 
     def get_resource(name: str, resource_type: ResourceType) -> Resource:
         if resource_type == ResourceType.EMBEDDING_MODEL:
@@ -412,7 +413,7 @@ def test_local_chroma_vector_store() -> None:
 @pytest.mark.integration
 def test_collection_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
-    embedding_model = MockEmbeddingModel(name="mock_embeddings")
+    embedding_model = MockEmbeddingModel(connection="mock", model="mock_embeddings")
 
     def get_resource(name: str, resource_type: ResourceType) -> Resource:
         if resource_type == ResourceType.EMBEDDING_MODEL:
@@ -462,7 +463,7 @@ def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> No
 @pytest.mark.integration
 def test_document_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
-    embedding_model = MockEmbeddingModel(name="mock_embeddings")
+    embedding_model = MockEmbeddingModel(connection="mock", model="mock_embeddings")
 
     def get_resource(name: str, resource_type: ResourceType) -> Resource:
         if resource_type == ResourceType.EMBEDDING_MODEL:
@@ -573,7 +574,9 @@ def _filter_test_store(collection: str) -> ChromaVectorStore:
     """Build a small ChromaVectorStore populated with three documents
     spanning enough metadata to exercise each filter shape.
     """
-    embedding_model = _FixedVecEmbeddingModel(name="mock_embeddings")
+    embedding_model = _FixedVecEmbeddingModel(
+        connection="mock", model="mock_embeddings"
+    )
 
     def get_resource(name: str, resource_type: ResourceType) -> Resource:
         if resource_type == ResourceType.EMBEDDING_MODEL:
@@ -777,7 +780,7 @@ def test_update_document() -> None:
 @pytest.mark.skipif(api_key is None, reason="TEST_API_KEY is not set")
 def test_cloud_chroma_vector_store() -> None:
     """Test cloud ChromaDB vector store with embedding model integration."""
-    embedding_model = MockEmbeddingModel(name="mock_embeddings")
+    embedding_model = MockEmbeddingModel(connection="mock", model="mock_embeddings")
 
     def get_resource(name: str, resource_type: ResourceType) -> Resource:
         if resource_type == ResourceType.EMBEDDING_MODEL:

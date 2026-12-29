@@ -36,7 +36,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.DurableFuture;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
@@ -225,7 +225,7 @@ class ChatCallIntegrationTest {
         }
     }
 
-    public static class TestModel extends BaseChatModelSetup {
+    public static class TestModel extends TestingChatSetup {
         public TestModel(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }

@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Tests for how {@link BaseChatModelSetup} renders its bound prompt. */
 class BaseChatModelSetupPromptTest {
 
-    private static class StubChatSetup extends BaseChatModelSetup {
+    private static class StubChatSetup extends TestingChatSetup {
         StubChatSetup(ResourceDescriptor descriptor, Map<String, Resource> resources) {
             super(descriptor, TestResourceContexts.fromGetResource((n, t) -> resources.get(n)));
         }

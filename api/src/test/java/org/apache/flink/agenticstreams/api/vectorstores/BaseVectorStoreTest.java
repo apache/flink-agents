@@ -22,7 +22,6 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
-import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 
@@ -53,7 +52,7 @@ class BaseVectorStoreTest {
         return mock(
                 BaseVectorStore.class,
                 withSettings()
-                        .useConstructor(new ResourceDescriptor("test", arguments), context)
+                        .useConstructor(new BaseVectorStoreConfiguration(arguments), context)
                         .defaultAnswer(CALLS_REAL_METHODS));
     }
 
@@ -65,10 +64,10 @@ class BaseVectorStoreTest {
     }
 
     @Test
-    void descriptorDefersModelLookupUntilOpen() throws Exception {
+    void configurationDefersModelLookupUntilOpen() throws Exception {
         var missing = new IllegalArgumentException("Missing model");
         when(context.getResource("missing", ResourceType.EMBEDDING_MODEL)).thenThrow(missing);
-        var store = newStore(Map.of("embedding_model", "missing", "collection", "docs"));
+        var store = newStore(Map.of("embedding_model", "missing"));
 
         verifyNoInteractions(context);
         assertThatThrownBy(store::open).isSameAs(missing);

@@ -56,6 +56,7 @@ from flink_agentic_streams.api.events.tool_event import (
 from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.e2e_tests.e2e_tests_integration.internal_subagent_test import (
     InputKeySelector,
 )
@@ -63,6 +64,8 @@ from flink_agentic_streams.e2e_tests.e2e_tests_integration.internal_subagent_tes
 
 class Model(BaseChatModelSetup):
     """Asks for the echo tool once, then reports what it was shown."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     def open(self) -> None:
         """Resolve tools without opening an external connection."""

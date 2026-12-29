@@ -30,7 +30,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
@@ -164,7 +164,7 @@ public class ReActLoopBudgetCrossLanguageTest {
         }
     }
 
-    public static class Setup extends BaseChatModelSetup {
+    public static class Setup extends TestingChatSetup {
         public Setup(ResourceDescriptor descriptor, ResourceContext ctx) {
             super(descriptor, ctx);
         }

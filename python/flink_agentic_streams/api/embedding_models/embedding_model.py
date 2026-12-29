@@ -24,7 +24,6 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -264,35 +263,21 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         description=BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
-    # Provider setups that declare their parameters set this to their configuration;
-    # construction then parses and validates every argument through it.
-    _setup_configuration: ClassVar[
-        type[BaseEmbeddingModelSetupConfiguration] | None
-    ] = None
+    _setup_configuration: ClassVar[type[BaseEmbeddingModelSetupConfiguration]]
 
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        config = cls._setup_configuration
+        config = getattr(cls, "_setup_configuration", None)
         if config is None:
-            return values
+            msg = f"{cls.__name__} must declare _setup_configuration."
+            raise TypeError(msg)
         parsed = config._parse_resource_arguments(values)
         for key in config.OPTIONS:
             if key not in cls.model_fields:
                 msg = f"Missing embedding setup field for request option: {key}"
                 raise ValueError(msg)
         return parsed
-
-    @field_validator("model")
-    @classmethod
-    def _validate_legacy_model(cls, value: str) -> str:
-        """Check setups that do not yet validate the model through a request option."""
-        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
-            return value
-        if not value.strip():
-            msg = "Embedding model setup model must not be blank."
-            raise ValueError(msg)
-        return value
 
     @classmethod
     @override
@@ -304,8 +289,6 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def model_kwargs(self) -> Dict[str, Any]:
         """Return a fresh flat map of request options and provider extras."""
         config = self._setup_configuration
-        if config is None:
-            raise NotImplementedError
         parameters = self.additional_kwargs.copy()
         for key in config.OPTIONS:
             value = getattr(self, key)
@@ -316,8 +299,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one request before provider-specific combination checks."""
         if overrides:
-            config = self._setup_configuration or BaseEmbeddingModelSetupConfiguration
-            overrides = config.parse_parameters(overrides)
+            overrides = self._setup_configuration.parse_parameters(overrides)
         return {**self.model_kwargs, **overrides}
 
     @override

@@ -17,7 +17,7 @@
  */
 package org.apache.flink.agenticstreams.runtime.utils;
 
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 
@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Model scope for tests that send tool requests directly without invoking a chat model. */
-public class ToolCallTestModel extends BaseChatModelSetup {
+public class ToolCallTestModel extends TestingChatSetup {
     public ToolCallTestModel(ResourceDescriptor descriptor, ResourceContext context) {
         super(descriptor, context);
     }

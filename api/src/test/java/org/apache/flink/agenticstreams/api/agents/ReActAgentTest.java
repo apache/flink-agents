@@ -29,6 +29,7 @@ import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.chat.model.StructuredOutputStrategy;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
@@ -463,7 +464,7 @@ public class ReActAgentTest {
     }
 
     /** An opened setup bound to the given connection. */
-    private static class SchemaSetup extends BaseChatModelSetup {
+    private static class SchemaSetup extends TestingChatSetup {
         SchemaSetup(StructuredOutputStrategy strategy, BaseChatModelConnection connection) {
             super(
                     ResourceDescriptor.Builder.newBuilder("SchemaSetup")

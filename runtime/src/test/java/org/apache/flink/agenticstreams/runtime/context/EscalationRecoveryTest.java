@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualitySignal;
@@ -459,7 +460,7 @@ class EscalationRecoveryTest {
             long promptTokens,
             long completionTokens,
             AtomicInteger renders) {
-        return new BaseChatModelSetup(
+        return new TestingChatSetup(
                 new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
             public List<ChatMessage> prepareRequestMessages(

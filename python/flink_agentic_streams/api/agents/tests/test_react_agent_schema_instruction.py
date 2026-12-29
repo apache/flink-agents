@@ -42,11 +42,10 @@ from flink_agentic_streams.api.events.chat_event import ChatRequestEvent
 from flink_agentic_streams.api.events.event import Event, InputEvent
 from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
 
-_CHAT_MODEL_CLASS = (
-    "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
-)
+_CHAT_MODEL_CLASS = "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
 
 # Pinned as a literal, identical to the Java test's, so the two languages cannot drift.
 _NATIVE_SCHEMA_INSTRUCTION = (
@@ -87,6 +86,8 @@ class _CapableConnection(BaseChatModelConnection):
 
 
 class _OpenedSetup(BaseChatModelSetup):
+    _setup_configuration = ChatSetupConfiguration
+
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         return {"model": self.model}

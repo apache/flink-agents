@@ -46,12 +46,4 @@ public class BaseVectorStoreConfiguration extends ResourceConfiguration {
     protected BaseVectorStoreConfiguration(@Nullable Map<String, Object> arguments) {
         super(arguments == null ? Map.of() : arguments);
     }
-
-    /** Stores that parse their own options pass only the shared arguments to the base class. */
-    static BaseVectorStoreConfiguration extractCommonConfiguration(
-            @Nullable Map<String, Object> arguments) {
-        String key = EMBEDDING_MODEL.getKey();
-        Object model = arguments == null ? null : arguments.get(key);
-        return new BaseVectorStoreConfiguration(model == null ? Map.of() : Map.of(key, model));
-    }
 }

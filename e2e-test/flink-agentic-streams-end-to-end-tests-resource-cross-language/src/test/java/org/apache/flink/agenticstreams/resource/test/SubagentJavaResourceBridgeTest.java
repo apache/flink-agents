@@ -24,7 +24,7 @@ import org.apache.flink.agenticstreams.api.OutputEvent;
 import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingResult;
@@ -73,7 +73,7 @@ public class SubagentJavaResourceBridgeTest {
     private static final String CHILD_TOOL = "_subagent_child";
 
     /** Supplies model scope for directly emitted tool requests without a provider connection. */
-    public static class ToolRequestModel extends BaseChatModelSetup {
+    public static class ToolRequestModel extends TestingChatSetup {
         public ToolRequestModel(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }

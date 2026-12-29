@@ -23,6 +23,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.decision.BaseDecisionModelSetup;
 import org.apache.flink.agenticstreams.api.decision.DecisionResult;
@@ -210,7 +211,7 @@ class DecisionRoutingRecoveryTest {
     }
 
     private BaseChatModelSetup chatModel() {
-        return new BaseChatModelSetup(
+        return new TestingChatSetup(
                 new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
             public Map<String, Object> getParameters() {

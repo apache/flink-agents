@@ -38,6 +38,7 @@ from flink_agentic_streams.api.chat_models.chat_model import (
 )
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL, Skills
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.plan.agent_plan import AgentPlan
 from flink_agentic_streams.plan.configuration import AgentConfiguration
@@ -66,6 +67,8 @@ class StubConnection(BaseChatModelConnection):
 
 class StubChatModelSetup(BaseChatModelSetup):
     """Built by the plan's provider from its import path."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

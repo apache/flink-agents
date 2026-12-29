@@ -73,6 +73,7 @@ from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import ResourceDescriptor
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools import InjectedArg
 from flink_agentic_streams.api.tools.tool import Tool as BaseTool
 
@@ -374,6 +375,8 @@ class RecoveryMockChatConnection(BaseChatModelConnection):
 
 class RecoveryMockChatModel(BaseChatModelSetup):
     """Mock chat model setup for the checkpoint recovery agent."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

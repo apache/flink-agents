@@ -26,7 +26,7 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
 import org.apache.flink.agenticstreams.api.annotation.Tool;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
@@ -105,7 +105,7 @@ public class ResourceCacheTest {
     }
 
     /** Test chat model instantiated from a descriptor. */
-    public static class TestChatModel extends BaseChatModelSetup {
+    public static class TestChatModel extends TestingChatSetup {
         private ClassLoader openClassLoader;
 
         public TestChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {

@@ -20,13 +20,16 @@ from typing import Any, Dict
 from typing_extensions import override
 
 from flink_agentic_streams.api.chat_message import MediaBlock, TextBlock
+from flink_agentic_streams.api.configuration import NonBlank
 from flink_agentic_streams.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
+    BaseEmbeddingModelSetupConfiguration,
     EmbeddingContent,
     EmbeddingResult,
     EmbeddingTokenUsage,
 )
+from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.plan.resource.java.java_resource_adapter import (
     JavaResourceAdapter,
 )
@@ -112,11 +115,18 @@ class JavaEmbeddingModelConnection(BaseEmbeddingModelConnection):
         )
 
 
+class _JavaEmbeddingModelSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
+    """Only the Java setup selects the effective model and request parameters."""
+
+    MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
+
+
 class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
     """Java-based implementation of EmbeddingModelSetup that wraps a Java embedding
     model object and preserves vectors and usage across the language boundary.
     """
 
+    _setup_configuration = _JavaEmbeddingModelSetupConfiguration
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
 
@@ -130,10 +140,14 @@ class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
             j_resource_adapter: The Java resource adapter for method invocation
             **kwargs: Additional keyword arguments
         """
-        connection = kwargs.pop("connection", "")
-        kwargs["model"] = j_resource.getModel()
-        super().__init__(connection=connection, **kwargs)
-
+        # A model obtained from a vector store has no separate descriptor here.
+        super().__init__(
+            connection=kwargs["connection"]
+            if "connection" in kwargs
+            else j_resource.getConnectionName(),
+            model=j_resource.getModel(),
+            resource_context=kwargs.get("resource_context"),
+        )
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter
 

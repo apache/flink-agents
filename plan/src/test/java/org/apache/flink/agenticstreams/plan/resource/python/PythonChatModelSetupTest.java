@@ -190,7 +190,17 @@ public class PythonChatModelSetupTest {
         when(mockAdapter.invoke("python_java_utils.get_model_name", mockChatModelSetup))
                 .thenReturn("effective");
         ResourceDescriptor descriptor =
-                new ResourceDescriptor("test", Map.of("connection", "server", "model", original));
+                new ResourceDescriptor(
+                        "test",
+                        Map.of(
+                                "connection",
+                                "server",
+                                "model",
+                                original,
+                                "temperature",
+                                0.3,
+                                "additional_kwargs",
+                                Map.of("seed", 1)));
         PythonChatModelSetup setup =
                 new PythonChatModelSetup(
                         mockAdapter, mockChatModelSetup, descriptor, mockGetResource);

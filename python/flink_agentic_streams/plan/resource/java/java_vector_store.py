@@ -25,6 +25,7 @@ from flink_agentic_streams.api.embedding_models.embedding_model import (
 )
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     CollectionManageableVectorStore,
     Document,
     _maybe_cast_to_list,
@@ -38,9 +39,14 @@ from flink_agentic_streams.plan.resource.java.java_resource_adapter import (
 )
 
 
+class _JavaVectorStoreConfiguration(BaseVectorStoreConfiguration):
+    """The only shared input is the model already bound to the Java store."""
+
+
 class JavaVectorStore(BaseVectorStore):
     """Wrap a vector store already opened by the Java resource cache."""
 
+    _store_configuration = _JavaVectorStoreConfiguration
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
 
@@ -51,8 +57,9 @@ class JavaVectorStore(BaseVectorStore):
         model = j_resource_adapter.getVectorStoreEmbeddingModel(j_resource)
         if model is not None and not isinstance(model, BaseEmbeddingModelSetup):
             model = JavaEmbeddingModelSetup(model, j_resource_adapter)
-        kwargs["embedding_model"] = model
-        super().__init__(**kwargs)
+        super().__init__(
+            embedding_model=model, resource_context=kwargs.get("resource_context")
+        )
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter

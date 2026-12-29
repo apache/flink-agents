@@ -33,6 +33,7 @@ from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.api.subagent import SubagentSetup
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agentic_streams.runtime.subagent_tool import SubagentTool
 
@@ -60,6 +61,8 @@ class _RecordingConnection(BaseChatModelConnection):
 
 class _StubSetup(BaseChatModelSetup):
     """Setup whose model parameters are irrelevant to these tests."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

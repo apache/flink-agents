@@ -50,7 +50,7 @@ class BaseChatModelSetupTokenMetricsTest {
     private Counter mockCompletionTokensCounter;
 
     /** Test implementation of BaseChatModelSetup for testing purposes. */
-    private static class TestChatModelSetup extends BaseChatModelSetup {
+    private static class TestChatModelSetup extends TestingChatSetup {
 
         public TestChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);

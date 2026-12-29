@@ -37,6 +37,7 @@ import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelCon
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingTokenUsage;
+import org.apache.flink.agenticstreams.api.embedding.model.TestingEmbeddingSetup;
 import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -236,7 +237,7 @@ public class EmbeddingAsyncCrossLanguageTest {
         }
     }
 
-    public static class BarrierSetup extends BaseEmbeddingModelSetup {
+    public static class BarrierSetup extends TestingEmbeddingSetup {
         public BarrierSetup(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }

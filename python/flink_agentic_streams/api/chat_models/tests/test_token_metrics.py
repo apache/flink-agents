@@ -27,10 +27,13 @@ from flink_agentic_streams.api.chat_models.chat_model import (
 from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.metric_group import Counter, MetricGroup
 from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 
 
 class TestChatModelSetup(BaseChatModelSetup):
     """Test implementation of BaseChatModelConnection for testing purposes."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

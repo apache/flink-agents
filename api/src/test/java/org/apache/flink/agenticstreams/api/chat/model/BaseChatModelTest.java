@@ -89,7 +89,7 @@ class BaseChatModelTest {
     private Prompt conversationPrompt;
 
     /** Test implementation of BaseChatModel for testing purposes. */
-    private static class TestChatModel extends BaseChatModelSetup {
+    private static class TestChatModel extends TestingChatSetup {
         private String responsePrefix = "Test Response: ";
 
         public TestChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -358,7 +358,7 @@ class BaseChatModelTest {
     }
 
     /** Subclass that exposes setters so we can inject the connection and prompt directly. */
-    private static class RecordingChatModelSetup extends BaseChatModelSetup {
+    private static class RecordingChatModelSetup extends TestingChatSetup {
         private final Map<String, Object> parameters;
 
         RecordingChatModelSetup(BaseChatModelConnection connection, Prompt prompt) {
@@ -980,7 +980,7 @@ class BaseChatModelTest {
         IllegalArgumentException error =
                 assertThrows(
                         IllegalArgumentException.class, () -> new TestChatModel(descriptor, null));
-        assertEquals("Chat model setup model must not be blank.", error.getMessage());
+        assertEquals("model: value must not be blank", error.getMessage());
     }
 
     @Test

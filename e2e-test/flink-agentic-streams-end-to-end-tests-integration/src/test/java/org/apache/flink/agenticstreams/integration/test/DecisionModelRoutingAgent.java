@@ -29,7 +29,7 @@ import org.apache.flink.agenticstreams.api.annotation.DecisionModelSetup;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
@@ -116,7 +116,7 @@ public class DecisionModelRoutingAgent extends Agent {
     }
 
     /** Chat model setup bound to an {@link EchoChatConnection}. */
-    public static class EchoChatModel extends BaseChatModelSetup {
+    public static class EchoChatModel extends TestingChatSetup {
         public EchoChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }

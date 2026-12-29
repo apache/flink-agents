@@ -41,6 +41,7 @@ from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.skills import SkillSourceSpec
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool, ToolType
 
 
@@ -49,6 +50,8 @@ class _MinimalChatModelSetup(BaseChatModelSetup):
 
     Used to assert the `model` field is inherited from `BaseChatModelSetup`.
     """
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
@@ -59,26 +62,21 @@ class _MinimalChatModelSetup(BaseChatModelSetup):
 @pytest.mark.parametrize(
     ("overrides", "expected_model", "expected_tools"),
     [
-        ({}, "provider-model", ["provider-tool"]),
-        ({"model": "other"}, "other", ["provider-tool"]),
-        ({"tools": []}, "provider-model", []),
+        ({}, "default", []),
+        ({"model": "other"}, "other", []),
+        ({"tools": ["search"]}, "default", ["search"]),
     ],
 )
 def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
     overrides, expected_model, expected_tools
 ):
-    class ProviderSetup(_MinimalChatModelSetup):
-        model: str = "provider-model"
-        tools: List[str] = Field(default_factory=lambda: ["provider-tool"])
-        temperature: float = 0.5
-
     arguments = {
         "connection": "server",
         "structured_output_strategy": "auto",
         "temperature": 0.7,
         **overrides,
     }
-    setup = ProviderSetup(**arguments)
+    setup = _ProviderSetup(**arguments)
     assert setup.model == expected_model
     assert setup.tools == expected_tools
     assert setup.temperature == 0.7
@@ -176,7 +174,15 @@ def test_rejects_additional_kwargs_at_call_time(extras):
         setup.chat([], tools=[], additional_kwargs=extras)
 
 
-def test_custom_setup_validates_chat_overrides_without_configuration() -> None:
+def test_chat_setup_requires_configuration() -> None:
+    class MissingConfiguration(BaseChatModelSetup):
+        pass
+
+    with pytest.raises(TypeError, match="_setup_configuration"):
+        MissingConfiguration(connection="c", model="m")
+
+
+def test_custom_setup_validates_chat_overrides() -> None:
     setup = _MinimalChatModelSetup(connection="c", model="m")
     connection = MagicMock(spec=BaseChatModelConnection)
     setup._resolved_connection = connection
@@ -360,6 +366,8 @@ class _RecordingConnection(BaseChatModelConnection):
 
 class _RecordingChatModelSetup(BaseChatModelSetup):
     """Subclass that lets tests inject a connection without calling open()."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     setup_params: Dict[str, Any] = Field(default_factory=dict)
 
@@ -750,8 +758,8 @@ def _build_structured_setup(
         connection="c",
         model="m",
         structured_output_strategy=strategy,
-        setup_params=_SETUP_PARAMS,
     )
+    setup.setup_params = dict(_SETUP_PARAMS)
     connection = _StructuredRecordingConnection(support=support)
     setup._resolved_connection = connection
     return setup, connection

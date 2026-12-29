@@ -66,6 +66,7 @@ from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.api.subagent import InternalSubagentResourceDescriptorBuilder
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
@@ -83,6 +84,8 @@ class InputKeySelector(KeySelector):
 
 class ScriptedModelSetup(BaseChatModelSetup):
     """A setup whose behavior lives entirely in its scripted connection."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> dict[str, Any]:

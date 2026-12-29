@@ -26,7 +26,6 @@ from pydantic import (
     PrivateAttr,
     TypeAdapter,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -573,24 +572,6 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                     ) from error
         super().__init__(normalized)
 
-    @staticmethod
-    def _common_arguments(arguments: Mapping[str, Any]) -> Dict[str, Any]:
-        # TODO: Remove this helper and the fallback in _parse_setup_options once all
-        # providers and cross-language wrappers supply a concrete setup configuration.
-        options = [
-            value
-            for value in vars(BaseChatModelSetupConfiguration).values()
-            if isinstance(value, ResourceOption)
-        ]
-        common = {
-            option.get_key(): arguments[option.get_key()]
-            for option in options
-            if option.get_key() in arguments
-        }
-        parsed = BaseChatModelSetupConfiguration.from_arguments(common)._as_arguments()
-        # Leave omitted fields to provider defaults and Pydantic.
-        return {key: parsed[key] for key in common}
-
 
 @stable(since=V1_0_0)
 class BaseChatModelSetup(Resource):
@@ -654,39 +635,23 @@ class BaseChatModelSetup(Resource):
         ),
     )
 
-    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
-
-    # TODO: Remove this validator once all setups parse model through a ResourceOption.
-    @field_validator("model")
-    @classmethod
-    def _validate_legacy_model(cls, model: str) -> str:
-        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
-            return model
-        if not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        return model
+    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration]]
 
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        if cls._setup_configuration is not None:
-            return cls._setup_configuration._parse_resource_arguments(
-                values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
-            )
-        if not isinstance(values, Mapping):
-            return values
-        return {
-            **values,
-            **BaseChatModelSetupConfiguration._common_arguments(values),
-        }
+        config = getattr(cls, "_setup_configuration", None)
+        if config is None:
+            msg = f"{cls.__name__} must declare _setup_configuration."
+            raise TypeError(msg)
+        return config._parse_resource_arguments(
+            values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
+        )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return a fresh, flat map of effective setup parameters for the connection."""
         config = self._setup_configuration
-        if config is None:
-            raise NotImplementedError
         parameters = self.additional_kwargs.copy()
         for key in config.OPTIONS:
             value = getattr(self, key)
@@ -864,8 +829,7 @@ class BaseChatModelSetup(Resource):
             messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
         if kwargs:
-            config = self._setup_configuration or BaseChatModelSetupConfiguration
-            kwargs = config.parse_parameters(kwargs)
+            kwargs = self._setup_configuration.parse_parameters(kwargs)
         merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)
         connection = self._get_connection()

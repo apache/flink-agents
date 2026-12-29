@@ -26,7 +26,7 @@ import org.apache.flink.agenticstreams.api.annotation.ToolParam;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -80,7 +80,7 @@ public class ChatCallDeadlockTest {
      * because {@code chat.async} and {@code tool-call.async} keep their defaults. Under the
      * deadlock that worker is never granted.
      */
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext ctx) {
             super(descriptor, ctx);
         }

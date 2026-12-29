@@ -52,6 +52,7 @@ from flink_agentic_streams.api.tools.function_tool import (
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     Document,
     VectorStoreQueryResult,
 )
@@ -271,6 +272,8 @@ def custom_tool_plan(model_class: str) -> str:
 
 class SearchStore(BaseVectorStore):
     """Check the query forwarded by the Java tool using the local embedding fixture."""
+
+    _store_configuration = BaseVectorStoreConfiguration
 
     @property
     def store_kwargs(self) -> dict[str, Any]:

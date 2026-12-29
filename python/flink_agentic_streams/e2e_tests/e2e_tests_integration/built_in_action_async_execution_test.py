@@ -43,6 +43,7 @@ from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 
 # The two keys run on one subtask. A serial implementation cannot pass either
 # rendezvous. Bound the waits so a regression fails instead of hanging.
@@ -52,6 +53,8 @@ _tool_calls = Barrier(2, timeout=10)
 
 class SlowMockChatModel(BaseChatModelSetup):
     """Mock ChatModel with slow connection."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     def open(self) -> None:
         """Resolve tools without opening an external connection."""
