@@ -102,6 +102,7 @@ import org.apache.flink.streaming.runtime.tasks.ProcessingTimeService;
 import org.apache.flink.streaming.runtime.tasks.StreamTask;
 import org.apache.flink.streaming.runtime.tasks.mailbox.MailboxExecutorImpl;
 import org.apache.flink.streaming.runtime.tasks.mailbox.MailboxProcessor;
+import org.apache.flink.streaming.runtime.watermarkstatus.WatermarkStatus;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.function.ThrowingRunnable;
 import org.slf4j.Logger;
@@ -315,6 +316,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
     /** Root Event IDs of unfinished runs triggered while processing the pending watermark. */
     private final Set<String> watermarkTimerEvents = new LinkedHashSet<>();
+
+    /** Mailbox-owned IDLE transition waiting for admitted runs and their watermarks to drain. */
+    private transient boolean pendingIdle;
 
     private transient boolean processingWatermarks;
     private transient boolean eventTimersNeedCheck;
@@ -552,6 +556,19 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         processPendingWatermarks();
     }
 
+    @Override
+    public void processWatermarkStatus(WatermarkStatus status) throws Exception {
+        if (status.isIdle() && inFlightInputRecords > 0) {
+            // Flink's network output drops watermarks after IDLE.
+            pendingIdle = true;
+        } else if (status.isActive() && pendingIdle) {
+            // Downstream never saw IDLE, so it is still active.
+            pendingIdle = false;
+        } else {
+            super.processWatermarkStatus(status);
+        }
+    }
+
     /** Advances event time after earlier inputs finish, then waits for the triggered runs. */
     private void processPendingWatermarks() throws Exception {
         if (processingWatermarks) {
@@ -576,6 +593,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 }
                 Watermark next = eventRouter.pollEligibleWatermark();
                 if (next == null) {
+                    if (pendingIdle && inFlightInputRecords == 0) {
+                        pendingIdle = false;
+                        super.processWatermarkStatus(WatermarkStatus.IDLE);
+                    }
                     return;
                 }
                 pendingTimerWatermark = next;

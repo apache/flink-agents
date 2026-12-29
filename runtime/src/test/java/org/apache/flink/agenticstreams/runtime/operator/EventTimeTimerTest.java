@@ -38,6 +38,7 @@ import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.runtime.tasks.mailbox.TaskMailbox;
+import org.apache.flink.streaming.runtime.watermarkstatus.WatermarkStatus;
 import org.apache.flink.streaming.util.AbstractStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.Test;
@@ -192,6 +193,7 @@ public class EventTimeTimerTest {
             h.processElement(new StreamRecord<>(9L, 1));
             CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
             h.processWatermark(new Watermark(10));
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
             assertThat(h.getOutput()).isEmpty();
             h.setProcessingTime(100);
             drain(h);
@@ -199,13 +201,14 @@ public class EventTimeTimerTest {
                     .containsExactly(
                             new StreamRecord<>("input-done", 1),
                             new StreamRecord<>("tick:10", 10),
-                            new Watermark(10));
+                            new Watermark(10),
+                            WatermarkStatus.IDLE);
         }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void holdsSuccessiveWatermarksUntilTimerRunFinishes(boolean parallel) throws Exception {
+    void holdsSuccessiveWatermarksAndIdleUntilTimerRunFinishes(boolean parallel) throws Exception {
         try (var h = harness(parallel)) {
             h.open();
             h.processElement(new StreamRecord<>(4L));
@@ -213,6 +216,7 @@ public class EventTimeTimerTest {
             h.processWatermark(new Watermark(10));
             CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
             h.processWatermark(new Watermark(20));
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
             assertThat(h.getOutput()).isEmpty();
             h.setProcessingTime(100);
             drain(h);
@@ -220,7 +224,66 @@ public class EventTimeTimerTest {
                     .containsExactly(
                             new StreamRecord<>("release", 10),
                             new Watermark(10),
-                            new Watermark(20));
+                            new Watermark(20),
+                            WatermarkStatus.IDLE);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void idleWaitsForQueuedInputsButNotForFutureEventTimers(boolean parallel) throws Exception {
+        try (var h = harness(parallel)) {
+            h.open();
+            h.processElement(new StreamRecord<>(9L, 1));
+            CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
+            // Both inputs share a key, so the second replaces the same future "timer".
+            h.processElement(new StreamRecord<>(9L, 2));
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
+            assertThat(h.getOutput()).isEmpty();
+
+            h.setProcessingTime(100);
+            CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
+            assertThat(h.getOutput()).containsExactly(new StreamRecord<>("input-done", 1));
+            h.setProcessingTime(200);
+            drain(h);
+            assertThat(h.getOutput())
+                    .containsExactly(
+                            new StreamRecord<>("input-done", 1),
+                            new StreamRecord<>("input-done", 2),
+                            WatermarkStatus.IDLE);
+            h.getOutput().clear();
+            h.processWatermarkStatus(WatermarkStatus.ACTIVE);
+            h.processWatermark(new Watermark(10));
+            drain(h);
+            assertThat(h.getOutput())
+                    .containsExactly(
+                            WatermarkStatus.ACTIVE,
+                            new StreamRecord<>("tick:10", 10),
+                            new Watermark(10));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void activeCancelsIdleWhileAnInputHoldsAWatermark(boolean parallel) throws Exception {
+        try (var h = harness(parallel)) {
+            h.open();
+            h.processElement(new StreamRecord<>(9L, 1));
+            CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
+            h.processWatermark(new Watermark(10));
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
+            h.processWatermarkStatus(WatermarkStatus.ACTIVE);
+            assertThat(h.getOutput()).isEmpty();
+
+            h.setProcessingTime(100);
+            drain(h);
+            assertThat(h.getOutput())
+                    .containsExactly(
+                            new StreamRecord<>("input-done", 1),
+                            new StreamRecord<>("tick:10", 10),
+                            new Watermark(10));
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
+            assertThat(h.getOutput()).endsWith(WatermarkStatus.IDLE);
         }
     }
 
@@ -500,11 +563,15 @@ public class EventTimeTimerTest {
             drain(h);
             h.processWatermark(new Watermark(10));
             CurrentRunTimerTest.pumpUntil(h, () -> started.getCount() == 0);
+            h.processWatermarkStatus(WatermarkStatus.IDLE);
             assertThat(h.getOutput()).isEmpty();
             release.countDown();
             drain(h);
             assertThat(h.getOutput())
-                    .containsExactly(new StreamRecord<>("tick:10", 10), new Watermark(10));
+                    .containsExactly(
+                            new StreamRecord<>("tick:10", 10),
+                            new Watermark(10),
+                            WatermarkStatus.IDLE);
         } finally {
             release.countDown();
         }
