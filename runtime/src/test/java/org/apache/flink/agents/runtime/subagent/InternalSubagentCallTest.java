@@ -375,7 +375,7 @@ public class InternalSubagentCallTest {
 
     public static void receiveChildTool(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        ctx.sendEvent(new OutputEvent(response.getResponses().get("call-1").getText()));
+        ctx.sendEvent(new OutputEvent(response.getResponses().get(0).getText()));
     }
 
     @Test

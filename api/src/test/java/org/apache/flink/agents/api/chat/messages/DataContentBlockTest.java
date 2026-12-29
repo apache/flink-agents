@@ -48,7 +48,7 @@ class DataContentBlockTest {
                         new TextBlock("after"));
         ToolResultBlock result = new ToolResultBlock("call", blocks, false);
         ToolResponse response = ToolResponse.success(blocks);
-        assertThat(response.toResultBlock("call")).isEqualTo(result);
+        assertThat(response.withCall("call", "tool").toResultBlock()).isEqualTo(result);
         assertThat(result.getText()).isEqualTo("beforeafter");
         assertThat(mapper.readValue(mapper.writeValueAsString(result), ToolResultBlock.class))
                 .isEqualTo(result);

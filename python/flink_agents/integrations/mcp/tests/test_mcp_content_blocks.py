@@ -41,6 +41,7 @@ from flink_agents.api.chat_message import (
     DocumentBlock,
     ImageBlock,
     TextBlock,
+    ToolResultBlock,
     UnsupportedContentBlockError,
     VideoBlock,
 )
@@ -217,8 +218,7 @@ def test_tool_call_returns_blocks_in_order() -> None:
             DocumentBlock.from_base64("application/pdf", PDF),
             ImageBlock.from_base64("image/png; name=chart", IMAGE),
             TextBlock(text="notes"),
-        ],
-        tool_name="lookup",
+        ]
     )
 
 
@@ -252,21 +252,22 @@ def test_tool_error_reports_text_and_leaves_out_media() -> None:
         "Error calling MCP tool 'lookup': "
         "MCP tool 'lookup' returned an error: business failure\ntry again later"
     )
+    assert response.blocks == (TextBlock(text=response.error_message),)
 
 
 def test_blob_without_media_type_fails_the_call() -> None:
     response = _call_tool(CallToolResult(content=[_blob("file:///report.bin", None)]))
 
     assert response.is_error()
+    assert response.blocks == (TextBlock(text="Error calling MCP tool 'lookup'."),)
     assert response.error_message == (
-        "Error calling MCP tool 'lookup': "
         "An embedded MCP blob resource has no media type (mimeType)."
     )
 
 
 def test_image_result_fails_text_only_provider() -> None:
     response = _call_tool(CallToolResult(content=[_image()]))
-    message = ChatMessage.tool(response.to_result_block("call"))
+    message = ChatMessage.tool(ToolResultBlock(call_id="call", blocks=response.blocks))
     connection = WatsonxChatModelConnection(
         url="https://us-south.ml.cloud.ibm.com",
         api_key="fake-key",

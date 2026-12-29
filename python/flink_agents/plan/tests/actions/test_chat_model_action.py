@@ -32,12 +32,12 @@ from flink_agents.api.chat_message import (
     ImageBlock,
     MessageRole,
     TextBlock,
+    ToolResultBlock,
 )
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event
 from flink_agents.api.memory_object import MemoryType
-from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.trace import ExecutionReporter
 from flink_agents.plan.actions.chat_model_action import (
     _TOOL_CALL_CONTEXT,
@@ -159,7 +159,9 @@ def test_tool_round_preserves_message_order_after_normalization():
     _save_tool_request_event_context(
         mem, event_id, [initial], chat_id, "ollama", None, None
     )
-    extra = ChatMessage.tool(ToolResponse.text("result").to_result_block("call"))
+    extra = ChatMessage.tool(
+        ToolResultBlock(call_id="call", blocks=[TextBlock(text="result")])
+    )
     context = _get_tool_request_event_context(mem, event_id, chat_id, [extra])
     assert context["messages"] == [initial, extra]
     assert _get_tool_request_event_context(mem, event_id, chat_id, []) is None

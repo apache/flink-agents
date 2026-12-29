@@ -137,8 +137,8 @@ class StandaloneToolAgent(Agent):
         ctx.send_event(
             OutputEvent(
                 output=(
-                    f"DIRECT:{response.responses['direct-call'].get_text()}:"
-                    f"{response.user_context}:{response.success}"
+                    f"DIRECT:{response.responses[0].get_text()}:"
+                    f"{response.user_context}:{response.responses[0].is_success()}"
                 )
             )
         )
@@ -211,9 +211,7 @@ def _run(mode: str, tmp_path: Path) -> list[str]:
 
 
 def test_direct_tool_call_without_a_registered_model(tmp_path: Path) -> None:
-    assert _run("direct", tmp_path) == [
-        "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}"
-    ]
+    assert _run("direct", tmp_path) == ["DIRECT:echo:direct:{'origin': 'app'}:True"]
 
 
 def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> None:
@@ -222,14 +220,14 @@ def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> N
 
     assert len(outputs) == 1
     assert outputs[0].startswith("DIRECT:")
-    assert outputs[0].endswith(":{'origin': 'app'}:{'direct-call': False}")
+    assert outputs[0].endswith(":{'origin': 'app'}:False")
 
 
 def test_standalone_request_and_chat_in_one_job_both_finish(tmp_path: Path) -> None:
     """The chat sees only its own tool result: 3 messages, none from the direct call."""
     assert _run("mixed", tmp_path) == sorted(
         [
-            "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}",
+            "DIRECT:echo:direct:{'origin': 'app'}:True",
             "CHATTOOL:True",
             "CHAT:answer:3:echo:chat",
         ]

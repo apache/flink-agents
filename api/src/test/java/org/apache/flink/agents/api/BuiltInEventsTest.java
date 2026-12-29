@@ -43,10 +43,12 @@ import org.apache.flink.agents.api.event.ShortTermReadEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
@@ -608,7 +610,7 @@ class BuiltInEventsTest {
                 ToolRequestEvent.EVENT_TYPE, attrs("model", "test-model", "tool_calls", List.of()));
         byType.put(
                 ToolResponseEvent.EVENT_TYPE,
-                attrs("request_id", REQUEST_ID, "responses", Map.of()));
+                attrs("request_id", REQUEST_ID, "responses", List.of()));
         byType.put(
                 ContextRetrievalRequestEvent.EVENT_TYPE,
                 attrs("query", "what is flink", "vector_store", "test-store", "max_results", 5));
@@ -652,13 +654,58 @@ class BuiltInEventsTest {
 
     @Test
     void toolResponseOmitsTimestampAndRejectsItOnRestore() {
-        ToolResponseEvent response =
-                new ToolResponseEvent(REQUEST_ID, Map.of(), Map.of(), Map.of());
+        ToolResponseEvent response = new ToolResponseEvent(REQUEST_ID, List.of());
         assertThat(response.getAttributes()).doesNotContainKey("timestamp");
         response.setAttr("timestamp", 123L);
         assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unknown attribute 'timestamp'");
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "{\"call_id\":\"b\",\"tool_name\":\"t\"},{\"call_id\":\"b\",\"tool_name\":\"t\"}"
+                        + " | Duplicate tool call ID",
+                "{\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":\"\",\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":123,\"tool_name\":\"t\"} | call_id must be a string",
+                "{\"call_id\":\"b\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":\"\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":123} | tool_name must be a string"
+            })
+    void fromJsonRejectsToolResponseWithoutAValidIdentity(String responses, String reason) {
+        String json =
+                "{\"type\":\"_tool_response_event\",\"attributes\":{\"request_id\":\""
+                        + REQUEST_ID
+                        + "\",\"responses\":["
+                        + responses
+                        + "]}}";
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'")
+                .hasStackTraceContaining(reason);
+    }
+
+    @Test
+    void toolResponseRejectsDuplicateCallIdsOnConstruction() {
+        ToolResponse response = ToolResponse.text("ok").withCall("b", "lookup");
+        assertThatThrownBy(() -> new ToolResponseEvent(REQUEST_ID, List.of(response, response)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate tool call ID in one response event");
+    }
+
+    @Test
+    void toolResponseRejectsTheOldPerCallMapsOnRestore() {
+        Event old = new Event(ToolResponseEvent.EVENT_TYPE, new LinkedHashMap<>());
+        old.setAttr("request_id", REQUEST_ID);
+        old.setAttr("responses", new LinkedHashMap<>());
+        old.setAttr("success", new LinkedHashMap<>());
+        old.setAttr("error", new LinkedHashMap<>());
+        assertThatThrownBy(() -> ToolResponseEvent.fromEvent(old))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     static Stream<String> builtInEventTypes() {
@@ -872,7 +919,7 @@ class BuiltInEventsTest {
                             "_tool_response_event",
                             "\"request_id\":\""
                                     + UUID.randomUUID()
-                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + "\",\"responses\":[],\"chat_request_id\":"
                                     + value));
         }
         return cases.build();
@@ -892,7 +939,7 @@ class BuiltInEventsTest {
                                 "{\"type\":\"_tool_response_event\",\"attributes\":"
                                         + "{\"request_id\":\""
                                         + UUID.randomUUID()
-                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+                                        + "\",\"responses\":[],\"chat_request_id\":null}}");
         assertThat(request.getChatRequestId()).isNull();
         assertThat(response.getChatRequestId()).isNull();
         assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");

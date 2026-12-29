@@ -35,6 +35,7 @@ import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBu
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
@@ -66,6 +67,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.tuple;
 
 /** Preparation failures retain their durable positions through real tool dispatch and recovery. */
 @Timeout(30)
@@ -230,10 +232,11 @@ public class SubagentPreparationRecoveryTest {
 
     public static void receive(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        assertThat(response.getSuccess()).containsEntry("call-1", mode.equals("internal"));
-        assertThat(response.getSuccess()).containsEntry("call-2", true);
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("call-1", mode.equals("internal")), tuple("call-2", true));
         if (!mode.equals("internal")) {
-            assertThat(response.getError().get("call-1")).contains("unavailable");
+            assertThat(response.getResponses().get(0).getError()).contains("unavailable");
         }
         ctx.sendEvent(new OutputEvent("done"));
     }

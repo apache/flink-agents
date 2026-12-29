@@ -2113,11 +2113,9 @@ def test_tool_arguments_do_not_bind_durable_options_on_execution_or_replay(
             _run_async(process_tool_request(request, ctx))
         finally:
             _close_runner_context(runner)
-        response = events[0]
-        assert all(response.success.values()), response.error
-        assert {
-            key: result.get_text() for key, result in response.responses.items()
-        } == arguments
+        responses = events[0].responses
+        assert all(r.is_success() for r in responses), responses
+        assert {r.call_id: r.get_text() for r in responses} == arguments
         assert [entry.function_id for entry in store.call_results] == [
             f"tool-call:{key}" for key in arguments
         ]

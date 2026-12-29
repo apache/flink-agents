@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolExecutionMetadataProvider;
@@ -90,13 +91,15 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
     /**
      * Call the MCP tool with the given parameters.
      *
+     * <p>The text of an error result ({@code isError}) returned by the MCP server is shown to the
+     * model. For any other failure, such as a lost connection or a JSON-RPC error, the model sees
+     * only that the call failed, and the reason is kept in {@link ToolResponse#getError()}.
+     *
      * @param parameters The tool parameters
      * @return The tool response
      */
     @Override
     public ToolResponse call(ToolParameters parameters) {
-        long startTime = System.currentTimeMillis();
-
         try {
             Map<String, Object> arguments = new HashMap<>();
             for (String paramName : parameters.getParameterNames()) {
@@ -105,15 +108,18 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider, MCPS
 
             List<DataContentBlock> blocks = mcpServer.callTool(metadata.getName(), arguments);
 
-            long executionTime = System.currentTimeMillis() - startTime;
-
-            return ToolResponse.success(blocks, executionTime, metadata.getName());
-
+            return ToolResponse.success(blocks);
+        } catch (MCPServer.ToolErrorException e) {
+            return ToolResponse.error(
+                    "Error calling MCP tool '" + metadata.getName() + "': " + e.getMessage());
         } catch (Exception e) {
-            long executionTime = System.currentTimeMillis() - startTime;
-            String errorMessage =
-                    "Error calling MCP tool '" + metadata.getName() + "': " + e.getMessage();
-            return ToolResponse.error(errorMessage, executionTime, metadata.getName());
+            return ToolResponse.error(e)
+                    .withBlocks(
+                            List.of(
+                                    new TextBlock(
+                                            "Error calling MCP tool '"
+                                                    + metadata.getName()
+                                                    + "'.")));
         }
     }
 

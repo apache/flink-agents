@@ -33,6 +33,7 @@ import com.networknt.schema.SpecificationVersion;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.plan.exceptions.InvalidToolArgumentsException;
 
 import javax.annotation.Nullable;
 
@@ -46,6 +47,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /** Compiled metadata, validation and native binding for one Java function tool. */
 public final class FunctionSchema {
@@ -53,6 +56,10 @@ public final class FunctionSchema {
     private static final SchemaRegistry VALIDATORS =
             SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
 
+    private static final String FEEDBACK_PREFIX = "Invalid tool arguments: ";
+    private static final int MAX_FEEDBACK_PROBLEMS = 10;
+
+    private final Set<String> hiddenNames;
     private final List<String> names = new ArrayList<>();
     private final List<JavaType> types = new ArrayList<>();
     private final ObjectNode schema;
@@ -67,7 +74,7 @@ public final class FunctionSchema {
         if (!Modifier.isStatic(method.getModifiers())) {
             throw new IllegalArgumentException("Function tools require static methods");
         }
-        Set<String> hiddenNames = new HashSet<>(injectedNames);
+        hiddenNames = new HashSet<>(injectedNames);
         hiddenNames.addAll(FunctionTool.getInjectedArgs(method).keySet());
         schema = objectSchema();
         ObjectNode properties = (ObjectNode) schema.get("properties");
@@ -125,8 +132,10 @@ public final class FunctionSchema {
         applyDefaults(input, schema);
         List<Error> errors = validator.validate(input);
         if (!errors.isEmpty()) {
-            throw new IllegalArgumentException(
-                    errors.stream().map(FunctionSchema::errorMessage).sorted().findFirst().get());
+            throw new InvalidToolArgumentsException(
+                    errors.stream().map(FunctionSchema::errorMessage).sorted().findFirst().get(),
+                    feedback(errors),
+                    null);
         }
         Object[] result = new Object[names.size()];
         for (int i = 0; i < names.size(); i++) {
@@ -134,23 +143,75 @@ public final class FunctionSchema {
             try {
                 result[i] = MAPPER.convertValue(input.get(name), types.get(i));
             } catch (IllegalArgumentException error) {
-                throw new IllegalArgumentException(
-                        "BINDING_ERROR /" + name + ": " + error.getMessage(), error);
+                throw new InvalidToolArgumentsException(
+                        "BINDING_ERROR /" + name + ": " + error.getMessage(),
+                        hiddenNames.contains(name)
+                                ? null
+                                : FEEDBACK_PREFIX
+                                        + pointer(List.of(name))
+                                        + ": cannot be converted to the parameter type",
+                        error);
             }
         }
         return result;
     }
 
     private static String errorMessage(Error error) {
-        StringBuilder path = new StringBuilder();
+        return "INVALID_ARGUMENT " + pointer(path(error)) + ": " + error.getKeyword();
+    }
+
+    private static List<String> path(Error error) {
+        List<String> path = new ArrayList<>();
         for (int i = 0; i < error.getInstanceLocation().getNameCount(); i++) {
-            path.append('/')
-                    .append(
-                            String.valueOf(error.getInstanceLocation().getElement(i))
-                                    .replace("~", "~0")
-                                    .replace("/", "~1"));
+            path.add(String.valueOf(error.getInstanceLocation().getElement(i)));
         }
-        return "INVALID_ARGUMENT " + (path.length() == 0 ? "/" : path) + ": " + error.getKeyword();
+        return path;
+    }
+
+    private static String pointer(List<String> path) {
+        return path.stream()
+                .map(part -> part.replace("~", "~0").replace("/", "~1"))
+                .collect(Collectors.joining("/", "/", ""));
+    }
+
+    /** Describe the violations in arguments that the model can see, without their values. */
+    @Nullable
+    private String feedback(List<Error> errors) {
+        Set<String> problems = new TreeSet<>();
+        for (Error error : errors) {
+            List<String> path = path(error);
+            String expectation;
+            if (error.getKeyword().equals("required")) {
+                path.add(error.getProperty());
+                expectation = "missing required argument";
+            } else if (error.getKeyword().equals("additionalProperties")) {
+                path.add(error.getProperty());
+                expectation = "unexpected argument";
+            } else {
+                expectation = expectation(error.getKeyword(), error.getSchemaNode());
+            }
+            if (path.isEmpty() || !hiddenNames.contains(path.get(0))) {
+                problems.add(pointer(path) + ": " + expectation);
+            }
+        }
+        return problems.isEmpty()
+                ? null
+                : problems.stream()
+                        .limit(MAX_FEEDBACK_PROBLEMS)
+                        .collect(Collectors.joining("; ", FEEDBACK_PREFIX, ""));
+    }
+
+    private static String expectation(String keyword, JsonNode constraint) {
+        if (!keyword.equals("type")) {
+            return "must satisfy " + keyword + " " + constraint;
+        }
+        List<String> types = new ArrayList<>();
+        if (constraint.isArray()) {
+            constraint.forEach(type -> types.add(type.asText()));
+        } else {
+            types.add(constraint.asText());
+        }
+        return "expected type " + String.join(" or ", types);
     }
 
     private static ObjectNode objectSchema() {

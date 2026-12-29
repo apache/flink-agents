@@ -32,12 +32,21 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
 
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
-/** Event representing a result from tool call */
+/**
+ * Event carrying the results of a {@link ToolRequestEvent}.
+ *
+ * <p>{@code responses} has exactly one entry per requested call, in request order, including calls
+ * that failed before the tool ran. Each entry carries a non-empty tool name and a non-empty call ID
+ * that is unique within the event.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
 
@@ -46,29 +55,17 @@ public class ToolResponseEvent extends Event {
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
                     BuiltInAttribute.requiredUuid("request_id"),
-                    BuiltInAttribute.required("responses", Map.class),
-                    BuiltInAttribute.optional("success", Map.class),
-                    BuiltInAttribute.optional("error", Map.class),
+                    BuiltInAttribute.requiredList(
+                            "responses", "a tool response", Map.class, ToolResponse.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
                     BuiltInAttribute.optionalUuid(ChatRequestId.ATTRIBUTE));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public ToolResponseEvent(
-            UUID requestId,
-            Map<String, ToolResponse> responses,
-            Map<String, Boolean> success,
-            Map<String, String> error) {
+    public ToolResponseEvent(UUID requestId, List<ToolResponse> responses) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
-        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
-        setAttr("responses", copyOf(responses));
-        setAttr("success", copyOf(success));
-        setAttr("error", copyOf(error));
-    }
-
-    private static <T> Map<String, T> copyOf(@Nullable Map<String, T> map) {
-        return map == null ? null : new LinkedHashMap<>(map);
+        setAttr("responses", validate(responses));
     }
 
     @JsonCreator
@@ -92,7 +89,6 @@ public class ToolResponseEvent extends Event {
 
     /**
      * Attaches application-defined data from the originating tool request. {@code null} omits it.
-     * Per-call success and error maps are independent of this value.
      */
     @Experimental(since = ApiVersions.V1_0_0)
     public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
@@ -116,22 +112,11 @@ public class ToolResponseEvent extends Event {
         return (UUID) val;
     }
 
+    /** Returns one response per requested call, in request order. */
     @JsonIgnore
     @SuppressWarnings("unchecked")
-    public Map<String, ToolResponse> getResponses() {
-        return (Map<String, ToolResponse>) getAttr("responses");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, Boolean> getSuccess() {
-        return (Map<String, Boolean>) getAttr("success");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, String> getError() {
-        return (Map<String, String>) getAttr("error");
+    public List<ToolResponse> getResponses() {
+        return Collections.unmodifiableList((List<ToolResponse>) getAttr("responses"));
     }
 
     /**
@@ -161,47 +146,56 @@ public class ToolResponseEvent extends Event {
         return "ToolResponseEvent{"
                 + "requestId="
                 + getRequestId()
-                + ", response="
+                + ", responses="
                 + getResponses()
-                + ", success="
-                + getAttr("success")
                 + '}';
     }
 
     /** Converts nested attributes back to their typed forms. */
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
         Object rawId = attributes.get("request_id");
         if (rawId instanceof String) {
             attributes.put("request_id", UUID.fromString((String) rawId));
         }
-        Map<String, ?> rawResponses = (Map<String, ?>) attributes.get("responses");
-        if (rawResponses != null) {
-            Object rawSuccess = attributes.get("success");
-            Map<?, ?> success = rawSuccess instanceof Map ? (Map<?, ?>) rawSuccess : Map.of();
-            Map<String, ToolResponse> responses = new LinkedHashMap<>();
-            for (Map.Entry<String, ?> entry : rawResponses.entrySet()) {
-                Object v = entry.getValue();
-                if (v instanceof ToolResponse) {
-                    responses.put(entry.getKey(), (ToolResponse) v);
-                } else if (v instanceof Map) {
-                    responses.put(entry.getKey(), MAPPER.convertValue(v, ToolResponse.class));
-                } else if (Boolean.FALSE.equals(success.get(entry.getKey()))) {
-                    // The Python runtime records a failed call as the text it shows the model in
-                    // `responses`, with `success` false and the diagnostic in `error`. Keep that
-                    // text as the error so Java consumers show the model the same thing.
-                    responses.put(entry.getKey(), ToolResponse.error(String.valueOf(v)));
-                } else {
-                    responses.put(
-                            entry.getKey(),
-                            ToolResponse.text(
-                                    v instanceof String
-                                            ? (String) v
-                                            : MAPPER.valueToTree(v).toString()));
-                }
+        List<ToolResponse> responses = new ArrayList<>();
+        for (Object value : (List<?>) attributes.get("responses")) {
+            if (value instanceof Map) {
+                requireString((Map<?, ?>) value, "call_id");
+                requireString((Map<?, ?>) value, "tool_name");
             }
-            attributes.put("responses", responses);
+            responses.add(
+                    value instanceof ToolResponse
+                            ? (ToolResponse) value
+                            : MAPPER.convertValue(value, ToolResponse.class));
         }
+        attributes.put("responses", validate(responses));
         return attributes;
+    }
+
+    private static List<ToolResponse> validate(List<ToolResponse> responses) {
+        Set<String> ids = new HashSet<>();
+        for (ToolResponse response : responses) {
+            requireNonEmpty(response.getCallId(), "call_id");
+            requireNonEmpty(response.getToolName(), "tool_name");
+            if (!ids.add(response.getCallId())) {
+                throw new IllegalArgumentException("Duplicate tool call ID in one response event");
+            }
+        }
+        // A mutable copy, because Kryo restores collections by adding entries.
+        return new ArrayList<>(responses);
+    }
+
+    /** Rejects other types explicitly, because Jackson would convert a number to a string. */
+    private static void requireString(Map<?, ?> response, String field) {
+        Object value = response.get(field);
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("Tool response " + field + " must be a string");
+        }
+    }
+
+    private static void requireNonEmpty(String value, String field) {
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException("Tool response " + field + " must not be empty");
+        }
     }
 }

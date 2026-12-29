@@ -209,8 +209,13 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
     }
 
     @Override
-    public Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs) {
-        return interpreterManager.invoke(INVOKE_PYTHON_TOOL, module, qualName, kwargs);
+    public Object invokePythonTool(
+            String module,
+            String qualName,
+            Map<String, Object> kwargs,
+            java.util.List<String> injectedArgs) {
+        return interpreterManager.invoke(
+                INVOKE_PYTHON_TOOL, module, qualName, kwargs, injectedArgs);
     }
 
     @Override

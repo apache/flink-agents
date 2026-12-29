@@ -74,6 +74,7 @@ import java.util.concurrent.ExecutionException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 
 /** Tests for dispatching a tool call to an {@code AGENT} resource. */
@@ -104,8 +105,9 @@ class ToolCallActionSubagentTest {
             assertThat(ctx.durableExecutions).isZero();
         } else {
             ToolCallAction.processToolRequest(toolRequest("search"), ctx);
-            assertThat(ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getSuccess())
-                    .containsEntry("call-1", true);
+            assertThat(ToolResponseEvent.fromEvent(ctx.sentEvents.get(0)).getResponses())
+                    .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                    .containsExactly(tuple("call-1", true));
         }
     }
 
@@ -143,10 +145,10 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
-        assertThat(response.getResponses().get("call-1").getText())
+        assertThat(response.getResponses().get(0).isSuccess()).isTrue();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("{\"verdict\":\"approved\",\"findings\":[\"style\"]}");
-        assertThat(response.getError()).doesNotContainKey("call-1");
+        assertThat(response.getResponses().get(0).getError()).isNull();
     }
 
     @Test
@@ -187,10 +189,10 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("Tool _subagent_reviewer execution failed: upstream refused");
-        assertThat(response.getError()).containsEntry("call-1", "upstream refused");
+        assertThat(response.getResponses().get(0).getError()).isEqualTo("upstream refused");
     }
 
     @Test
@@ -202,10 +204,10 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("Tool _subagent_reviewer execution failed: mailbox is full");
-        assertThat(response.getError()).containsEntry("call-1", "mailbox is full");
+        assertThat(response.getResponses().get(0).getError()).isEqualTo("mailbox is full");
     }
 
     @Test
@@ -217,11 +219,11 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .startsWith("Tool _subagent_reviewer execution failed")
                 .contains("result.handle");
-        assertThat(response.getError().get("call-1")).contains("result.handle");
+        assertThat(response.getResponses().get(0).getError()).contains("result.handle");
     }
 
     /** A declared result type is what admits a result JSON cannot express on its own. */
@@ -234,8 +236,8 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
-        assertThat(response.getResponses().get("call-1").getText())
+        assertThat(response.getResponses().get(0).isSuccess()).isTrue();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("{\"approved\":true,\"note\":\"clean\"}");
     }
 
@@ -251,16 +253,16 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent delegated = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(delegated.getSuccess()).containsEntry("call-1", true);
-        assertThat(delegated.getResponses().get("call-1").getText()).isEqualTo("done");
+        assertThat(delegated.getResponses().get(0).isSuccess()).isTrue();
+        assertThat(delegated.getResponses().get(0).getText()).isEqualTo("done");
         // A sub-agent call resolves through the setup, which owns its own durable execution.
         assertThat(ctx.durableExecutions).isZero();
 
         ToolCallAction.processToolRequest(toolRequest("reviewer"), ctx);
 
         ToolResponseEvent direct = ToolResponseEvent.fromEvent(ctx.sentEvents.get(1));
-        assertThat(direct.getSuccess()).containsEntry("call-1", true);
-        assertThat(direct.getResponses().get("call-1").getText()).isEqualTo("reviewer called");
+        assertThat(direct.getResponses().get(0).isSuccess()).isTrue();
+        assertThat(direct.getResponses().get(0).getText()).isEqualTo("reviewer called");
         assertThat(ctx.durableExecutions).isOne();
     }
 
@@ -272,10 +274,10 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("Failed to resolve tool _subagent_reviewer.");
-        assertThat(response.getError().get("call-1"))
+        assertThat(response.getResponses().get(0).getError())
                 .isEqualTo(
                         "Sub-agent reviewer must resolve to a SubagentSetup, but was "
                                 + StubTool.class.getName()
@@ -293,8 +295,8 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("queryOrder"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", true);
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("queryOrder called");
+        assertThat(response.getResponses().get(0).isSuccess()).isTrue();
+        assertThat(response.getResponses().get(0).getText()).isEqualTo("queryOrder called");
         assertThat(ctx.durableExecutions).isOne();
     }
 
@@ -315,11 +317,11 @@ class ToolCallActionSubagentTest {
 
         assertThat(ops).containsExactly("submit:a", "submit:b", "await:a", "await:b");
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess())
-                .containsEntry("call-1", true)
-                .containsEntry("call-2", true);
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("a done");
-        assertThat(response.getResponses().get("call-2").getText()).isEqualTo("b done");
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("call-1", true), tuple("call-2", true));
+        assertThat(response.getResponses().get(0).getText()).isEqualTo("a done");
+        assertThat(response.getResponses().get(1).getText()).isEqualTo("b done");
         assertSubagentReports(ctx.reports, "a", "b");
     }
 
@@ -386,13 +388,13 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(mixedRequest("reviewer", "alpha", "beta"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess())
-                .containsEntry("call-1", true)
-                .containsEntry("call-2", true)
-                .containsEntry("call-3", true);
-        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("agent-result");
-        assertThat(response.getResponses().get("call-2").getText()).isEqualTo("alpha called");
-        assertThat(response.getResponses().get("call-3").getText()).isEqualTo("beta called");
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(
+                        tuple("call-1", true), tuple("call-2", true), tuple("call-3", true));
+        assertThat(response.getResponses().get(0).getText()).isEqualTo("agent-result");
+        assertThat(response.getResponses().get(1).getText()).isEqualTo("alpha called");
+        assertThat(response.getResponses().get(2).getText()).isEqualTo("beta called");
     }
 
     /**
@@ -412,11 +414,11 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .startsWith("Tool _subagent_reviewer execution failed")
                 .contains("cycle detected");
-        assertThat(response.getError().get("call-1")).contains("cycle detected");
+        assertThat(response.getResponses().get(0).getError()).contains("cycle detected");
     }
 
     /**
@@ -434,8 +436,8 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(toolRequest("_subagent_reviewer"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .startsWith("Tool _subagent_reviewer execution failed");
     }
 
@@ -455,12 +457,12 @@ class ToolCallActionSubagentTest {
         ToolCallAction.processToolRequest(twoSubagentRequest("a", "b"), ctx);
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess())
-                .containsEntry("call-1", false)
-                .containsEntry("call-2", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses())
+                .extracting(ToolResponse::getCallId, ToolResponse::isSuccess)
+                .containsExactly(tuple("call-1", false), tuple("call-2", false));
+        assertThat(response.getResponses().get(0).getText())
                 .startsWith("Tool _subagent_a execution failed");
-        assertThat(response.getResponses().get("call-2").getError())
+        assertThat(response.getResponses().get(1).getText())
                 .startsWith("Tool _subagent_b execution failed");
     }
 
@@ -506,10 +508,11 @@ class ToolCallActionSubagentTest {
                             assertThat(report.entityName).isEqualTo("_subagent_missing");
                         });
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
-        assertThat(response.getSuccess()).containsEntry("call-1", false);
-        assertThat(response.getResponses().get("call-1").getError())
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getText())
                 .isEqualTo("Failed to resolve tool _subagent_missing.");
-        assertThat(response.getError()).containsEntry("call-1", "Resource does not exist: missing");
+        assertThat(response.getResponses().get(0).getError())
+                .isEqualTo("Resource does not exist: missing");
     }
 
     private static void assertSubagentReports(

@@ -64,11 +64,11 @@ def raw_python_tool(value: str) -> dict[str, object]:
 
 
 def failed_python_tool(value: str) -> ToolResponse:
-    return ToolResponse.error(value, execution_time_ms=7, tool_name="failed")
+    return ToolResponse.error(value)
 
 
 def successful_python_tool(value: str) -> ToolResponse:
-    return ToolResponse.text(value, execution_time_ms=5, tool_name="successful")
+    return ToolResponse.text(value)
 
 
 class _PromptBridge:
@@ -116,11 +116,8 @@ def _assert_failed_tool_result(result: dict[str, Any]) -> None:
     assert result == {
         "__flink_agents_tool_result__": "response",
         "metadata": {},
-        "success": False,
         "error": "failed",
-        "execution_time_ms": 7,
-        "tool_name": "failed",
-        "blocks": [],
+        "blocks": [{"type": "text", "text": "failed"}],
     }
 
 
@@ -130,10 +127,7 @@ def test_invoke_python_tool_preserves_explicit_success() -> None:
     assert result == {
         "__flink_agents_tool_result__": "response",
         "metadata": {},
-        "success": True,
         "error": None,
-        "execution_time_ms": 5,
-        "tool_name": "successful",
         "blocks": [{"type": "text", "text": "ok"}],
     }
 
@@ -264,9 +258,8 @@ def test_tool_bridge_preserves_explicit_blocks_in_both_directions() -> None:
     assert wire["blocks"][1]["type"] == "image"
     assert wire["metadata"]["diagnostics"] == b"\xff"
     assert "result" not in wire
-    assert response.to_result_block("id").metadata == {}
     assert _decode_java_tool_result(wire) == response
-    assert response.to_result_block("id").text == "visible"
+    assert response.get_text() == "visible"
 
 
 @pytest.mark.parametrize("model", [None, "selected-model"])

@@ -789,11 +789,9 @@ public class ActionStateSerdeTest {
                         .withUserContext(immutable),
                 new ToolResponseEvent(
                                 id,
-                                Map.of(
-                                        "call-1", ToolResponse.text("result"),
-                                        "call-2", ToolResponse.error("boom")),
-                                Map.of("call-1", true, "call-2", false),
-                                Map.of("call-2", "boom"))
+                                List.of(
+                                        ToolResponse.text("result").withCall("call-1", "tool"),
+                                        ToolResponse.error("boom").withCall("call-2", "tool")))
                         .withChatRequestId(id)
                         .withUserContext(immutable),
                 new ContextRetrievalRequestEvent("query", "store").withUserContext(immutable),
@@ -872,20 +870,22 @@ public class ActionStateSerdeTest {
     }
 
     @Test
-    void toolResponsesKeepTheirOrderAndOptionalAttributes() {
-        Map<String, ToolResponse> responses = new LinkedHashMap<>();
-        for (String id : List.of("c", "a", "b")) {
-            responses.put(id, ToolResponse.text(id));
+    void toolResponsesKeepTheirOrderAndOptionalDiagnostics() {
+        List<String> order = List.of("c", "a", "b");
+        List<ToolResponse> responses = new ArrayList<>();
+        for (String id : order) {
+            responses.add(ToolResponse.text(id).withCall(id, "tool"));
         }
-        ToolResponseEvent event = new ToolResponseEvent(UUID.randomUUID(), responses, null, null);
+        ToolResponseEvent event = new ToolResponseEvent(UUID.randomUUID(), responses);
 
         ToolResponseEvent restored = (ToolResponseEvent) roundTrip(event);
 
-        List<String> order = new ArrayList<>(responses.keySet());
-        assertEquals(order, new ArrayList<>(event.getResponses().keySet()));
-        assertEquals(order, new ArrayList<>(restored.getResponses().keySet()));
-        assertNull(restored.getSuccess());
-        assertNull(restored.getError());
+        assertEquals(
+                order,
+                restored.getResponses().stream()
+                        .map(ToolResponse::getCallId)
+                        .collect(Collectors.toList()));
+        restored.getResponses().forEach(response -> assertNull(response.getError()));
     }
 
     @Test
@@ -982,9 +982,7 @@ public class ActionStateSerdeTest {
         originalState.addEvent(
                 new ToolResponseEvent(
                         requestId,
-                        Map.of("call-1", ToolResponse.text("result")),
-                        Map.of("call-1", true),
-                        Map.of()));
+                        List.of(ToolResponse.text("result").withCall("call-1", "tool"))));
         originalState.addEvent(
                 new ContextRetrievalRequestEvent("query text", "myVectorStore").withMaxResults(5));
         originalState.addEvent(
@@ -1015,7 +1013,7 @@ public class ActionStateSerdeTest {
 
         ToolResponseEvent toolResponse = (ToolResponseEvent) outputEvents.get(3);
         assertEquals(requestId, toolResponse.getRequestId());
-        assertEquals("result", toolResponse.getResponses().get("call-1").getText());
+        assertEquals("result", toolResponse.getResponses().get(0).getText());
 
         ContextRetrievalResponseEvent retrievalResponse =
                 (ContextRetrievalResponseEvent) outputEvents.get(5);
@@ -1039,16 +1037,12 @@ public class ActionStateSerdeTest {
         originalState.addEvent(
                 new ToolResponseEvent(
                                 requestId,
-                                Map.of("call-1", ToolResponse.text("result")),
-                                Map.of("call-1", true),
-                                Map.of())
+                                List.of(ToolResponse.text("result").withCall("call-1", "tool")))
                         .withChatRequestId(chatRequestId));
         originalState.addEvent(
                 new ToolResponseEvent(
                         requestId,
-                        Map.of("call-1", ToolResponse.text("result")),
-                        Map.of("call-1", true),
-                        Map.of()));
+                        List.of(ToolResponse.text("result").withCall("call-1", "tool"))));
         originalState.addEvent(
                 new ToolRequestEvent("myModel", List.of(call))
                         .withChatRequestId(chatRequestId)

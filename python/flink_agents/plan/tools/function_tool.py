@@ -185,7 +185,9 @@ class FunctionTool(Tool):
                 if parameter.kind is parameter.POSITIONAL_ONLY:
                     positional.append(values.pop(name))
             return self.func(*positional, **values)
-        return self.func(**kwargs)
+        if not self.func.is_bound:
+            return self.func(**kwargs)
+        return self.func.invoke_tool(kwargs, list(self.injected_args))
 
 
 def _parse_injected_args_json(payload: str | None) -> dict[str, InjectedArg]:

@@ -35,7 +35,10 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from flink_agents.api.chat_message import TextBlock
+from flink_agents.api.hooks import CallRejectedError
 from flink_agents.api.tools import ToolResponse
+from flink_agents.plan.exceptions import InvalidToolArgumentsError
 
 
 def to_tool_response(value: Any) -> ToolResponse:
@@ -61,6 +64,30 @@ def to_tool_response(value: Any) -> ToolResponse:
     except (TypeError, ValueError):
         text = str(value)
     return ToolResponse.text(text)
+
+
+def tool_execution_failure(
+    tool_name: str | None, failure: BaseException
+) -> ToolResponse:
+    """Describe an exception the framework caught while preparing or running a tool.
+
+    The model sees explicit rejections and feedback on its own arguments.
+    Unexpected exceptions stay in the application diagnostic.
+    """
+    if isinstance(failure, CallRejectedError):
+        return ToolResponse.error(str(failure))
+    if isinstance(failure, InvalidToolArgumentsError) and failure.model_feedback:
+        return failed_response(failure.model_feedback, failure)
+    subject = "Tool" if tool_name is None else f"Tool `{tool_name}`"
+    return failed_response(f"{subject} execute failed.", failure)
+
+
+def failed_response(model_text: str, failure: BaseException) -> ToolResponse:
+    """Pair model-facing text with an exception kept as the application diagnostic."""
+    return ToolResponse(
+        blocks=[TextBlock(text=model_text)],
+        error_message=str(failure) or type(failure).__name__,
+    )
 
 
 def _tool_result_json_default(value: Any) -> str:

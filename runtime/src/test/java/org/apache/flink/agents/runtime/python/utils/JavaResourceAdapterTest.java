@@ -241,15 +241,14 @@ public class JavaResourceAdapterTest {
                                 "tenant_id",
                                 "tenant-1",
                                 "request_id",
-                                "request-1"));
+                                "request-1"),
+                        List.of("tenant_id"));
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", true)
                 .containsEntry(
                         "blocks",
-                        List.of(Map.of("type", "text", "text", "tenant-1:request-1:order-1")))
-                .containsEntry("execution_time_ms", 0L);
+                        List.of(Map.of("type", "text", "text", "tenant-1:request-1:order-1")));
         assertThat(result.get("error")).isNull();
     }
 
@@ -263,13 +262,20 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "failingTool",
                         List.of(String.class.getName()),
-                        Map.of("value", "input"));
+                        Map.of("value", "input"),
+                        List.of());
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", false)
                 .containsEntry("error", "tool rejected input")
-                .containsEntry("execution_time_ms", 0L);
+                .containsEntry(
+                        "blocks",
+                        List.of(
+                                Map.of(
+                                        "type",
+                                        "text",
+                                        "text",
+                                        "Tool failingTool execution failed.")));
         assertThat(result).doesNotContainKey("result");
     }
 
@@ -300,15 +306,16 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "mediaResultTool",
                         List.of(),
-                        Map.of());
+                        Map.of(),
+                        List.of());
         org.apache.flink.agents.api.tools.ToolResponse restored =
                 org.apache.flink.agents.plan.resource.python.PythonToolResultConverter
                         .fromBridgeResult(wire);
         assertThat(restored.getBlocks()).hasSize(2);
         assertThat((byte[]) restored.getMetadata().get("internal")).containsExactly((byte) 0xff);
-        assertThat(restored.toResultBlock("id").getMetadata()).isEmpty();
+        assertThat(restored.withCall("id", "tool").toResultBlock().getMetadata()).isEmpty();
         assertThat(restored.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
-        assertThat(restored.toResultBlock("id").getText()).isEqualTo("visible");
+        assertThat(restored.withCall("id", "tool").toResultBlock().getText()).isEqualTo("visible");
     }
 
     @Test

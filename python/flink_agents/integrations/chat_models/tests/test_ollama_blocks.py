@@ -75,7 +75,9 @@ def test_tool_roundtrip_does_not_replay_reasoning_or_execution_data():
             *response.message.blocks[1:],
         ]
     )
-    result = ToolResponse.text('{"answer": 2}').to_result_block(call.call_id)
+    result = ToolResponse(
+        call_id=call.call_id, blocks=[TextBlock(text='{"answer": 2}')]
+    ).to_result_block()
     conn.chat(
         [history, ChatMessage.tool(result)],
         model="local",

@@ -86,7 +86,12 @@ from flink_agents.integrations.mcp.auth import (
     CustomAuth,
     MCPAuth,
 )
-from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
+from flink_agents.integrations.mcp.mcp import (
+    _EXCEPTION_GROUP_TYPES,
+    MCPPrompt,
+    MCPServer,
+    MCPTool,
+)
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
@@ -922,6 +927,44 @@ def test_mcp_protocol_error_maps_to_tool_failure() -> None:
     assert "business failure" in response.error_message
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (McpError(ErrorData(code=-32602, message="bad cursor")), "bad cursor"),
+        (TimeoutError(), "TimeoutError"),
+        (
+            _EXCEPTION_GROUP_TYPES[0](
+                "unhandled errors",
+                [
+                    ValueError("first"),
+                    _EXCEPTION_GROUP_TYPES[0]("nested", [OSError("second")]),
+                ],
+            ),
+            "first; second",
+        ),
+    ],
+    ids=["protocol", "no-message", "nested-group"],
+)
+def test_other_failures_hide_the_reason_from_the_model(
+    failure: Exception, reason: str
+) -> None:
+    @asynccontextmanager
+    async def get_session(server: MCPServer) -> AsyncIterator[Mock]:
+        yield Mock(call_tool=Mock(side_effect=failure))
+
+    tool = MCPTool(
+        metadata=ToolMetadata(name="lookup", description="", args_schema={}),
+        mcp_server=MCPServer(endpoint="http://localhost/mcp", max_retries=0),
+    )
+    with patch.object(MCPServer, "_get_session", get_session):
+        response = tool.call()
+
+    assert response == ToolResponse(
+        blocks=[TextBlock(text="Error calling MCP tool 'lookup'.")],
+        error_message=reason,
+    )
+
+
 def test_mcp_tool_success_returns_text_blocks() -> None:
     tool = MCPTool(
         metadata=ToolMetadata(
@@ -932,7 +975,7 @@ def test_mcp_tool_success_returns_text_blocks() -> None:
         mcp_server=_ProtocolSuccessServer(endpoint="http://localhost/mcp"),
     )
 
-    assert tool.call(query="flink") == ToolResponse.text("result", tool_name="lookup")
+    assert tool.call(query="flink") == ToolResponse.text("result")
 
 
 @pytest.mark.parametrize(
