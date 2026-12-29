@@ -1,5 +1,5 @@
 ---
-title: 尝试 Flink Agents
+title: 尝试 Flink Agentic Streams
 icon: <i class="fa fa-rocket title appetizer" aria-hidden="true"></i>
 bold: true
 bookCollapseSection: true

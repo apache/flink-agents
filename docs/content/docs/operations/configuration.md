@@ -22,7 +22,7 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-## How to configure Flink Agents
+## How to configure Flink Agentic Streams
 
 Set options through `AgentsExecutionEnvironment` or the `agent` section of a
 Flink YAML configuration file. Values set on the environment override values loaded
@@ -40,7 +40,7 @@ For dynamic keys, use `get_str` and `set_str` in Python or `getString` and `setS
 {{< tab "python" >}}
 
 ```python
-# Get Flink Agents execution environment
+# Get Flink Agentic Streams execution environment
 env = StreamExecutionEnvironment.get_execution_environment()
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 
@@ -60,7 +60,7 @@ tenant = config.get_str("tenant_id", "default")
 {{< tab "java" >}}
 
 ```java
-// Get Flink Agents execution environment
+// Get Flink Agentic Streams execution environment
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 
 // Get configuration object
@@ -80,12 +80,12 @@ String tenant = config.getString("tenant_id", "default");
 
 ### Setting via the Flink YAML configuration file
 
-Flink Agents reads its settings from the same configuration file used by Flink,
+Flink Agentic Streams reads its settings from the same configuration file used by Flink,
 with agent-specific keys prefixed by `agent.`.
 
 #### Format
 
-In `config.yaml`, nest Flink Agents settings under the `agent` key:
+In `config.yaml`, nest Flink Agentic Streams settings under the `agent` key:
 
 ```yaml
 agent:
@@ -117,7 +117,7 @@ Moving `agent.chat.async: false` before the `agent` block makes the final value 
 
 #### Loading Behavior
 
-When creating an `AgentsExecutionEnvironment` for a Flink job, Flink Agents loads
+When creating an `AgentsExecutionEnvironment` for a Flink job, Flink Agentic Streams loads
 the `agent` section from the configuration directory specified by `FLINK_CONF_DIR`.
 Set this environment variable before creating the environment:
 
@@ -396,7 +396,7 @@ When reusing checkpoints or savepoints with this store:
 - Keep the original cluster, database, table, and bucket layout. Do not change the
   bucket count, recreate the table, or switch to a replacement table. A replacement
   with the same name and bucket count may not be detected during recovery.
-- Preserve the append-only log table type and the schema used by Flink Agents,
+- Preserve the append-only log table type and the schema used by Flink Agentic Streams,
   including column types and order.
 - Log retention changes and manual truncation must preserve the records needed
   by every recovery point you intend to retain. See

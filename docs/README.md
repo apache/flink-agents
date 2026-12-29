@@ -1,12 +1,12 @@
-This README gives an overview of how to build and contribute to the documentation of Flink Agents.
+This README gives an overview of how to build and contribute to the documentation of Flink Agentic Streams.
 
-The documentation is included with the source of Flink Agents in order to ensure that you always have docs corresponding to your checked-out version.
+The documentation is included with the source of Flink Agentic Streams in order to ensure that you always have docs corresponding to your checked-out version.
 
 # Requirements
 
 ### Build the documentation and serve it locally
 
-The Flink Agents documentation uses [Hugo](https://gohugo.io/getting-started/installing/) to generate HTML files.  More specifically, it uses the *extended version* of Hugo with Sass/SCSS support. 
+The Flink Agentic Streams documentation uses [Hugo](https://gohugo.io/getting-started/installing/) to generate HTML files.  More specifically, it uses the *extended version* of Hugo with Sass/SCSS support. 
 
 To build the documentation, you can install Hugo locally or use a Docker image. 
 
@@ -89,11 +89,11 @@ The ToC can be omitted by adding the following to the front matter of the page:
 
 ### ShortCodes 
 
-Flink Agents uses [shortcodes](https://gohugo.io/content-management/shortcodes/) to add custom functionality
+Flink Agentic Streams uses [shortcodes](https://gohugo.io/content-management/shortcodes/) to add custom functionality
 to its documentation markdown. For example:
 
     {{< version >}}
 
-Interpolates the current Flink Agents version.
+Interpolates the current Flink Agentic Streams version.
 
 Its implementation and documentation can be found at ./layouts/shortcodes/version.html. Please refer to ./layouts/shortcodes/ for other shortcodes available.

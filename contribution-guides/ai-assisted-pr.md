@@ -174,5 +174,5 @@ unremarkable; read them for shape rather than as templates to copy.
 
 | Pull request | What it shows |
 |---|---|
-| [#952](https://github.com/apache/flink-agents/pull/952) | The fields folded into the template's sections on a small change: runtime flow and key decisions under `Purpose of change`, then behavioral contracts and failure behavior grouped under a single heading of their own. |
-| [#965](https://github.com/apache/flink-agents/pull/965) | An interaction table crossing the independent conditions the change combines, on a large, two-language change, and implementation detail relocated into a `<details>` block at the end of `Tests`. |
+| [#952](https://github.com/apache/flink-agentic-streams/pull/952) | The fields folded into the template's sections on a small change: runtime flow and key decisions under `Purpose of change`, then behavioral contracts and failure behavior grouped under a single heading of their own. |
+| [#965](https://github.com/apache/flink-agentic-streams/pull/965) | An interaction table crossing the independent conditions the change combines, on a large, two-language change, and implementation detail relocated into a `<details>` block at the end of `Tests`. |

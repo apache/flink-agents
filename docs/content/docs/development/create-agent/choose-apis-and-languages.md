@@ -22,11 +22,11 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-Flink Agents provides Java, Python, and YAML APIs for defining an Agent. All three
+Flink Agentic Streams provides Java, Python, and YAML APIs for defining an Agent. All three
 APIs use the same core concepts: Actions process Events and use Resources.
 
 Actions and Resources can be implemented in Java or Python and used across languages
-where supported. Flink Agents aims to keep its APIs and component behavior consistent
+where supported. Flink Agentic Streams aims to keep its APIs and component behavior consistent
 across languages. However, language features, runtime requirements, and available
 ecosystem integrations may lead to differences in capabilities and setup.
 
@@ -79,17 +79,17 @@ from either type of job.
 
 For a Java Flink job, add the
 [Maven dependencies]({{< ref "docs/get-started/setup#maven-dependencies" >}})
-and [Flink Agents Java runtime JAR]({{< ref "docs/get-started/setup#install-flink-agents-java-library-java-flink-jobs" >}}).
+and [Flink Agentic Streams Java runtime JAR]({{< ref "docs/get-started/setup#install-flink-agentic-streams-java-library-java-flink-jobs" >}}).
 For a PyFlink job, install the
-[Python package]({{< ref "docs/get-started/setup#install-flink-agents-package" >}})
+[Python package]({{< ref "docs/get-started/setup#install-flink-agentic-streams-package" >}})
 and configure [PYTHONPATH]({{< ref "docs/get-started/setup#configure-pythonpath" >}}).
 `AgentsExecutionEnvironment.get_execution_environment(env=...)` registers the Flink
-Agents JARs bundled with the Python package.
+Agentic Streams JARs bundled with the Python package.
 
 When using components implemented in the other language, provide their dependencies
 as well. For a PyFlink job that uses Java components, add the required application and
 provider JARs. For a Java Flink job that uses Python components, install the Flink
-Agents Python package, component modules, and provider dependencies in the Python
+Agentic Streams Python package, component modules, and provider dependencies in the Python
 environment used for submission and on the Flink workers.
 
 See [Integrate with Flink]({{< ref "docs/development/integrate_with_flink" >}}) for
@@ -221,7 +221,7 @@ subclasses require explicit reconstruction. See
 for examples of restoring Event and payload types.
 
 {{< hint info >}}
-Flink Agents uses a Java runtime. Data from the Python API crosses the Python-Java
+Flink Agentic Streams uses a Java runtime. Data from the Python API crosses the Python-Java
 boundary even when every Action and Resource is implemented in Python. The rules in
 this section therefore apply to every Python Agent.
 {{< /hint >}}

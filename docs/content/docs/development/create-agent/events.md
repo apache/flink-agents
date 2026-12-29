@@ -288,7 +288,7 @@ ReviewData review = new ObjectMapper().convertValue(
 
 ## Built-in Events and Actions
 
-Flink Agents provides built-in Actions for common operations such as calling chat
+Flink Agentic Streams provides built-in Actions for common operations such as calling chat
 models, executing tools, and retrieving context. These Actions are registered with
 your Agent by default, so you do not need to implement or register them yourself.
 

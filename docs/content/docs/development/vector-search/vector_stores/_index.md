@@ -35,7 +35,7 @@ This page covers semantic search using vector stores. Additional query modes (ke
 Vector stores enable efficient storage, indexing, and retrieval of high-dimensional embedding vectors alongside their associated documents. They provide the foundation for semantic search capabilities in AI applications by allowing fast similarity searches across large document collections.
 
 ### Use Case
-In Flink Agents, vector stores are essential for:
+In Flink Agentic Streams, vector stores are essential for:
 - **Document Retrieval**: Finding relevant documents based on semantic similarity
 - **Knowledge Base Search**: Querying large collections of information using natural language
 - **Retrieval-Augmented Generation (RAG)**: Providing context to language models from vector-indexed knowledge
@@ -102,7 +102,7 @@ Vector stores use structured query objects for consistent interfaces:
 ```python
 # Create a semantic search query
 query = VectorStoreQuery(
-    query_text="What is Apache Flink Agents?",
+    query_text="What is Apache Flink Agentic Streams?",
     limit=3,
     collection_name="my_collection",        # optional: defaults to the store's collection
     filters={"category": "docs"},           # optional: unified equality filter
@@ -116,14 +116,14 @@ query = VectorStoreQuery(
 ```java
 // Simple semantic-search query (defaults to default collection, no filter)
 VectorStoreQuery query = new VectorStoreQuery(
-        "What is Apache Flink Agents?", // query text
+        "What is Apache Flink Agentic Streams?", // query text
         3                                // limit
 );
 
 // Query with filters and explicit collection
 VectorStoreQuery filteredQuery = new VectorStoreQuery(
         VectorStoreQueryMode.SEMANTIC,
-        "What is Apache Flink Agents?",
+        "What is Apache Flink Agentic Streams?",
         3,
         "my_collection",
         Map.of("category", "docs"),      // unified equality filter

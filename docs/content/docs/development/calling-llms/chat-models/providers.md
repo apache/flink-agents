@@ -49,14 +49,14 @@ IBM watsonx.ai, Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
   precedence before validation.
 - Model parameters cannot contain `messages`, `tools`, or `output_schema`.
 - Pass overrides directly to `chat()` for a single call. Each override replaces
-  the entire value, including maps. Flink Agents validates only the named model
+  the entire value, including maps. Flink Agentic Streams validates only the named model
   parameters you override.
 
 ### Provider Capabilities
 
 {{< hint warning >}}
-A content block that Flink Agents can represent is not necessarily supported by
-the selected provider integration or model. The table describes the Flink Agents
+A content block that Flink Agentic Streams can represent is not necessarily supported by
+the selected provider integration or model. The table describes the Flink Agentic Streams
 integrations on this page, not every capability of the upstream services.
 The selected model, deployment, and server must also support the requested
 input and tool calling.
@@ -281,10 +281,10 @@ Java callers using a cross-language setup use prompting with `AUTO` or `PROMPT`.
 The bridge cannot pass a schema for native output, so selecting `NATIVE` raises
 an error.
 
-For native structured output, Flink Agents builds `response_format` from
+For native structured output, Flink Agentic Streams builds `response_format` from
 `output_schema`. Setting `response_format` yourself, either in `additional_kwargs`
 or as a keyword argument to `chat()`, causes an error. When native structured
-output is not used for chat or media understanding, Flink Agents passes through
+output is not used for chat or media understanding, Flink Agentic Streams passes through
 any supplied `response_format` unchanged.
 
 #### Run the DashScope Example
@@ -317,7 +317,7 @@ Model availability and specifications may change. Always check the official Alib
 
 ### Amazon Bedrock
 
-Amazon Bedrock provides access to a wide range of foundation models from leading AI providers through a unified API. The Flink Agents Bedrock integration uses the [Converse API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html), which provides a consistent interface across all supported models with native tool calling support. Authentication is handled via SigV4 using the AWS default credentials chain. No API keys are required.
+Amazon Bedrock provides access to a wide range of foundation models from leading AI providers through a unified API. The Flink Agentic Streams Bedrock integration uses the [Converse API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html), which provides a consistent interface across all supported models with native tool calling support. Authentication is handled via SigV4 using the AWS default credentials chain. No API keys are required.
 
 {{< hint info >}}
 The Amazon Bedrock chat integration currently has a Java implementation only. To use Amazon Bedrock from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
@@ -893,7 +893,7 @@ Model availability depends on your Azure region and subscription. Always check t
 
 ### Gemini
 
-Google Gemini provides cloud-based chat models through the Gemini Developer API and Vertex AI. The Flink Agents Gemini integration uses the official Google Gen AI SDK and supports text conversations, system instructions, tool calling, and media in user messages and tool results.
+Google Gemini provides cloud-based chat models through the Gemini Developer API and Vertex AI. The Flink Agentic Streams Gemini integration uses the official Google Gen AI SDK and supports text conversations, system instructions, tool calling, and media in user messages and tool results.
 
 {{< hint warning >}}
 Vertex AI support is experimental. The connection path has been smoke-tested during construction but has not yet been verified end to end.
@@ -1483,7 +1483,7 @@ See [Provider Capabilities](#provider-capabilities) for other integrations.
 The OpenAI Responses integration currently has a Java implementation only. To use OpenAI Responses API from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
 {{< /hint >}}
 
-The Flink Agents Responses integration sends images and documents from user messages
+The Flink Agentic Streams Responses integration sends images and documents from user messages
 and tool results, but not audio or video; see **Multimodal input** below. Its capabilities
 differ from the Chat Completions integration above, even when both connect to OpenAI.
 
@@ -1592,11 +1592,11 @@ Model availability and specifications may change. Always check the official Open
 
 ### vLLM
 
-[vLLM](https://docs.vllm.ai) serves open-weight models behind an OpenAI-compatible API and is a popular choice for self-hosted production deployments. Flink Agents provides a dedicated connection that reuses the OpenAI integration with vLLM-friendly defaults, in both Java and Python.
+[vLLM](https://docs.vllm.ai) serves open-weight models behind an OpenAI-compatible API and is a popular choice for self-hosted production deployments. Flink Agentic Streams provides a dedicated connection that reuses the OpenAI integration with vLLM-friendly defaults, in both Java and Python.
 
 #### Prerequisites
 
-1. Install vLLM and start a server. For agent use, enable automatic tool calling — Flink Agents sends tools without a named `tool_choice`, so the server needs `--enable-auto-tool-choice` plus a model-specific `--tool-call-parser` (for Qwen2.5, vLLM recommends `hermes`):
+1. Install vLLM and start a server. For agent use, enable automatic tool calling — Flink Agentic Streams sends tools without a named `tool_choice`, so the server needs `--enable-auto-tool-choice` plus a model-specific `--tool-call-parser` (for Qwen2.5, vLLM recommends `hermes`):
 
    ```bash
    vllm serve Qwen/Qwen2.5-7B-Instruct --enable-auto-tool-choice --tool-call-parser hermes

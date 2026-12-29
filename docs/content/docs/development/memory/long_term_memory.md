@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Long-Term Memory is a persistent storage mechanism in Flink Agents for storing information across multiple agent runs with semantic search capabilities. It provides automatic memory extraction, consolidation, and retrieval.
+Long-Term Memory is a persistent storage mechanism in Flink Agentic Streams for storing information across multiple agent runs with semantic search capabilities. It provides automatic memory extraction, consolidation, and retrieval.
 
 Long-Term Memory currently supports the [Mem0](https://github.com/mem0ai/mem0) backend. Mem0 is an intelligent memory layer that automatically extracts facts from conversations, consolidates related memories, and provides semantic retrieval — eliminating the need for manual memory management.
 
@@ -121,7 +121,7 @@ agentsConfig.set(
 
 {{< hint info >}}
 If you set `JOB_IDENTIFIER`, use a non-empty string and keep it stable across restores.
-If you omit it, Flink Agents reuses the initial Flink JobID when restoring a checkpoint
+If you omit it, Flink Agentic Streams reuses the initial Flink JobID when restoring a checkpoint
 or savepoint, preserving access to the same long-term memories.
 {{< /hint >}}
 
@@ -201,7 +201,7 @@ run in those functions. See
 [Using Resources and Memory]({{< ref "docs/development/create-agent/actions#using-resources-and-memory" >}})
 for the access rules and an async search example.
 
-Flink Agents checks the job identifier when it initializes long-term memory.
+Flink Agentic Streams checks the job identifier when it initializes long-term memory.
 It checks the partition key and set name when you obtain, use, or delete a set.
 All three must be non-empty.
 {{< /hint >}}
@@ -587,7 +587,7 @@ Long-Term Memory scopes additions, listing, semantic search, and whole-set delet
 by job identifier, partition key, and memory-set name. Explicit ID reads and deletes
 are an exception to these scope rules.
 
-Flink Agents rejects empty identifiers because Mem0 would omit the corresponding
+Flink Agentic Streams rejects empty identifiers because Mem0 would omit the corresponding
 filter from reads and whole-set deletions.
 
 | Identifier | Mem0 filter | Additional records that could match without the filter |
@@ -602,7 +602,7 @@ If your stream can produce empty keys, map them to a non-empty value distinct
 from every other key before keying the stream.
 
 When you explicitly supply IDs to `get` or `delete`, those IDs directly address records
-in the configured backing collection. Flink Agents does not verify that the records
+in the configured backing collection. Flink Agentic Streams does not verify that the records
 belong to the calling set's job identifier, partition key, or set name. The caller is
 responsible for using IDs returned by the intended set's `add` operation and keeping
 them associated with that context. Passing IDs from another context can read or delete

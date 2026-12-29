@@ -32,11 +32,11 @@ reused.
 
 With exactly-once checkpointing and the required source and sink guarantees,
 each input affects the job's state and output once, even if recovery processes it
-again. Flink Agents calls this **exactly-once output consistency**.
+again. Flink Agentic Streams calls this **exactly-once output consistency**.
 
 Checkpoint recovery may still rerun Actions and external calls, so you can add an
 external Action State Store to reuse saved Action completions and durable call
-outcomes. Flink Agents calls this **exactly-once action consistency**.
+outcomes. Flink Agentic Streams calls this **exactly-once action consistency**.
 
 | Configuration | Behavior after a failure | Requirements and trade-offs |
 | --- | --- | --- |
@@ -160,13 +160,13 @@ option defaults, and configuration loading and precedence.
 ### Recovery flow
 
 When restoring a checkpoint or savepoint with its corresponding Action State
-Store, Flink Agents handles each Action as follows:
+Store, Flink Agentic Streams handles each Action as follows:
 
-1. **Check for a saved Action completion.** If one is available, Flink Agents
+1. **Check for a saved Action completion.** If one is available, Flink Agentic Streams
    replays its saved Sensory/Short-Term Memory updates and output Events without
    running the Action body again. The replayed Events keep their original Event
    IDs.
-2. **Rerun an unfinished Action.** If no completion is found, Flink Agents runs the
+2. **Rerun an unfinished Action.** If no completion is found, Flink Agentic Streams runs the
    Action body again. Ordinary calls may therefore repeat, but the framework
    checks each durable call for a matching record before executing it:
 
@@ -313,7 +313,7 @@ For the first cleanup of an existing job:
 {{< details title="Command examples" >}}
 
 Run the tool where the recovery point and Kafka are accessible. The classpath
-must include the full Flink Agents distribution JAR for your Flink version
+must include the full Flink Agentic Streams distribution JAR for your Flink version
 (`flink-agents-dist-flink-<FLINK_VERSION>-<FA_VERSION>.jar`, without the `-thin`
 classifier), the matching Flink State Processor API JAR, and Flink's `lib/`.
 
@@ -379,6 +379,6 @@ affected by past tombstones.
 
 ### Fluss retention
 
-Flink Agents currently provides no equivalent of Kafka's per-key tombstones or
+Flink Agentic Streams currently provides no equivalent of Kafka's per-key tombstones or
 checkpoint-aligned cleanup for the Fluss Action State Store. Instead, use Fluss's
 own log retention settings to manage record retention and cleanup.

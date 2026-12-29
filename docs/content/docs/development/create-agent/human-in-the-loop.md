@@ -154,7 +154,7 @@ approval system. You can submit the request in either of two ways.
   the approval system and can handle notifications and retries independently.
 
 Handle approval asynchronously. Let the Action return after submitting the request.
-Flink Agents processes inputs for the same key serially, so waiting for a human decision
+Flink Agentic Streams processes inputs for the same key serially, so waiting for a human decision
 blocks all later inputs for that key, including new business events and the response itself.
 
 #### 3. Handle Approval Timeouts
@@ -164,7 +164,7 @@ blocks all later inputs for that key, including new business events and the resp
 Before the Action returns, register a processing-time timer for the saved deadline. Use
 `TRIGGER_AFTER_CURRENT_RUN` so the Agent can process inputs for the same key while the
 timer is pending. The [timer API]({{< ref "docs/development/create-agent/actions#delayed-execution" >}})
-is Experimental in Flink Agents 1.0.
+is Experimental in Flink Agentic Streams 1.0.
 
 {{< tabs "approval-timer" >}}
 {{< tab "Python" >}}
@@ -1062,4 +1062,4 @@ When an Action submits requests directly, [Durable Execution]({{< ref "docs/deve
 can avoid repeated calls during recovery by reusing saved results. This requires
 checkpointing and an Action State Store. The approval system still needs to deduplicate
 requests because the job can fail after the system creates a ticket but before Flink
-Agents saves the result.
+Agentic Streams saves the result.

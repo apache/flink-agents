@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
+Flink Agentic Streams provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
 ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires a chat model. You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
 

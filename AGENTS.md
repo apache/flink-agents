@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Flink Agents is a mixed Java and Python project with aligned module concepts across both languages. The core modules are `api/`, `plan/`, and `runtime/`; preserve the `runtime -> plan -> api` dependency direction in both Java and Python, with no reverse dependencies. `integrations/` contains ecosystem integrations. `e2e-test/` and `python/flink_agents/e2e_tests/` contain end-to-end tests, including cross-language suites. Java code follows `src/main/java` and `src/test/java`; Python code lives under `python/flink_agents/`.
+Flink Agentic Streams is a mixed Java and Python project with aligned module concepts across both languages. The core modules are `api/`, `plan/`, and `runtime/`; preserve the `runtime -> plan -> api` dependency direction in both Java and Python, with no reverse dependencies. `integrations/` contains ecosystem integrations. `e2e-test/` and `python/flink_agents/e2e_tests/` contain end-to-end tests, including cross-language suites. Java code follows `src/main/java` and `src/test/java`; Python code lives under `python/flink_agents/`.
 
 ## Build, Test, and Development Commands
 

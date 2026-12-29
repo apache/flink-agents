@@ -282,7 +282,7 @@ public class ReviewTextAgent extends Agent {
 
 {{< /tabs >}}
 
-Flink Agents automatically registers [built-in Actions]({{< ref "docs/development/create-agent/events#built-in-events-and-actions" >}})
+Flink Agentic Streams automatically registers [built-in Actions]({{< ref "docs/development/create-agent/events#built-in-events-and-actions" >}})
 to handle common request Events. For example, a `ChatRequestEvent`
 asks the [built-in chat Action]({{< ref "docs/development/calling-llms/chat#chat-events" >}})
 to call a registered model and send a `ChatResponseEvent`.
@@ -880,7 +880,7 @@ Delayed execution lets you schedule an Action to run after a delay or when a spe
 time is reached. It is useful for approval timeouts, follow-up checks, and periodic
 job monitoring.
 
-To use it, register an Event for later delivery. When the Event becomes due, Flink Agents
+To use it, register an Event for later delivery. When the Event becomes due, Flink Agentic Streams
 executes the Actions already bound to it. The delayed work can continue the current
 Agent Run or start a new one, without occupying an execution thread while waiting.
 
