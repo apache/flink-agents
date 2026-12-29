@@ -324,17 +324,21 @@ the declaration being retired.
 
 ## Marker checks
 
-The `API stability markers` CI job checks the code APIs in the first row of the
-included scope in [API.md](../API.md): `api/src/main/java/org/apache/flink/agents/api/`
-and `python/flink_agents/api/`, without tests. It runs once per CI run rather than
-in the OS and version matrices:
+The `API stability markers` CI job checks code APIs and built-in integration
+parameters in the scope of [API.md](../API.md), excluding tests. It runs once
+per CI run rather than in the OS and version matrices:
 
 - Every public Java type under `org.apache.flink.agents.api`, and every public
   Python class, module-level function and type alias under `flink_agents.api`,
   resolves a classification from its own marker or the nearest enclosing type's.
   Members, including `ConfigOption` and `ResourceName` constants, use their type's
   classification unless they carry their own marker.
-- Every Python module-level constant that a module exports through `__all__`,
+- In built-in integrations, each `ResourceOption` declared on a
+  `ResourceConfiguration` subclass needs a marker on the option or its
+  enclosing type. An inherited option keeps the classification at its
+  declaration. A subclass must classify its own options independently.
+  The check excludes provider methods and per-call arguments.
+- Every module-level constant exported through `__all__` under `flink_agents.api`,
   including one that a package re-exports, has a classification where it is
   assigned.
 - Markers carry valid metadata: at most one classification per declaration,
@@ -346,15 +350,17 @@ in the OS and version matrices:
 - Markers on individual Python enum members are declared under
   `if not TYPE_CHECKING:` and name members that the enum assigns.
 
-The job does not check the rest of that scope: YAML lifecycles are validated when
-the YAML schema is generated, and `ResourceOption` parameters under
-`integrations/` are not checked yet.
+YAML lifecycles are validated separately when the YAML schema is generated.
 
 To run the checks locally, from the repository root:
 
 ```bash
 python3 tools/check-api-stability.py
-mvn install -pl api -am -DskipTests && mvn test -pl api -Dtest=ApiStabilityMarkerCheck
+mvn install -pl api -am -DskipTests
+mvn test -pl api -Dtest=ApiStabilityMarkerCheck
+mvn test -f integrations/pom.xml -Dtest=ResourceOptionMarkerCheck \
+  -DdependenciesToScan=org.apache.flink:flink-agents-api \
+  -Dmaven.test.additionalClasspath="$PWD/api/target/classes"
 ```
 
 ## Managing the API lifecycle

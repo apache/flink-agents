@@ -177,7 +177,7 @@ class ApiStabilityMarkerCheck {
     private static class Unmarked {}
 
     /** The type's own classification, else the nearest enclosing type's, else null. */
-    private static String classification(Class<?> type) {
+    static String classification(Class<?> type) {
         for (Class<?> c = type; c != null; c = c.getEnclosingClass()) {
             String own = ownClassification(c);
             if (own != null) {
@@ -187,7 +187,7 @@ class ApiStabilityMarkerCheck {
         return null;
     }
 
-    private static String ownClassification(AnnotatedElement element) {
+    static String ownClassification(AnnotatedElement element) {
         if (element.isAnnotationPresent(Stable.class)) {
             return "Stable";
         }
@@ -204,7 +204,7 @@ class ApiStabilityMarkerCheck {
      * Adds the problems of an element's markers; {@code inherited} is the classification of the
      * enclosing type, or null.
      */
-    private static void check(
+    static void check(
             String name, AnnotatedElement element, String inherited, List<String> problems) {
         Stable stable = element.getAnnotation(Stable.class);
         Experimental experimental = element.getAnnotation(Experimental.class);
@@ -239,8 +239,15 @@ class ApiStabilityMarkerCheck {
 
     /** Public types under the API package, including nested types of public types. */
     private static List<Class<?>> apiTypes() throws IOException {
+        return moduleTypes(API_PACKAGE).stream()
+                .filter(ApiStabilityMarkerCheck::isApiType)
+                .collect(Collectors.toList());
+    }
+
+    /** Production types in the current Maven module, loaded without running initializers. */
+    static List<Class<?>> moduleTypes(String packageName) throws IOException {
         Path classes = Paths.get(System.getProperty("user.dir"), "target", "classes");
-        Path root = classes.resolve(API_PACKAGE.replace('.', '/'));
+        Path root = classes.resolve(packageName.replace('.', '/'));
         List<Class<?>> types = new ArrayList<>();
         try (Stream<Path> files = Files.walk(root)) {
             for (Path file :
@@ -255,10 +262,7 @@ class ApiStabilityMarkerCheck {
                 if (name.endsWith("package-info") || name.endsWith("module-info")) {
                     continue;
                 }
-                Class<?> type = load(name);
-                if (isApiType(type)) {
-                    types.add(type);
-                }
+                types.add(load(name));
             }
         }
         return types;
