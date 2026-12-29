@@ -49,18 +49,22 @@ They can change in a minor or major release.
 
 ## Quick start
 
-### Register a connection
+### Register a media model {#register-a-connection}
 
-Declare a `MEDIA_MODEL_CONNECTION` resource using `@media_model_connection` in
-Python, `@MediaModelConnection` in Java, or `media_model_connections` in YAML.
-The example below uses DashScope; replace it with any implementation from
-[Built-in Media Model Connections]({{< ref "docs/development/media_models/providers" >}}):
+The `PosterAgent` example registers a connection (`MEDIA_MODEL_CONNECTION`)
+and an image generation setup (`MEDIA_MODEL`). The setup refers to the
+connection by name (`media`), so multiple setups can share one client.
 
-{{< tabs "Register a media model connection" >}}
+Set `DASHSCOPE_API_KEY` in the job environment. The Java example uses the
+[DashScope]({{< ref "docs/development/media_models/providers#alibaba-cloud-model-studio-dashscope" >}})
+Python implementation through
+[cross-language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
+
+{{< tabs "Register a media model" >}}
 {{< tab "Python" >}}
 ```python
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import media_model_connection
+from flink_agents.api.decorators import media_model_connection, media_model_setup
 from flink_agents.api.resource import ResourceDescriptor, ResourceName
 
 
@@ -72,12 +76,23 @@ class PosterAgent(Agent):
             clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
             timeout=60.0,
         )
+
+    @media_model_setup
+    @staticmethod
+    def poster_image() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.MediaModel.DASHSCOPE_IMAGE_GENERATION_SETUP,
+            connection="media",
+            model="qwen-image-3.0",
+            size="512*512",
+        )
 ```
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.MediaModelConnection;
+import org.apache.flink.agents.api.annotation.MediaModelSetup;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -90,79 +105,7 @@ public class PosterAgent extends Agent {
                 .addInitialArgument("timeout", 60.0)
                 .build();
     }
-}
-```
-{{< /tab >}}
-{{< tab "YAML" >}}
-```yaml
-media_model_connections:
-  - name: media
-    clazz: dashscope
-    type: python
-    timeout: 60
-```
-{{< /tab >}}
-{{< /tabs >}}
 
-To register a shared connection through the execution environment instead, call
-`agents_env.add_resource("media", ResourceType.MEDIA_MODEL_CONNECTION, descriptor)`
-in Python (or `agentsEnv.addResource(...)` in Java). See
-[Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
-and [YAML Resources]({{< ref "docs/development/create-agent/yaml#resources" >}}).
-
-### Declare and use a media model setup
-
-Declare a media model setup with a connection, model name, and default
-parameters, then retrieve it by name in an Action:
-
-{{< tabs "Declare a media model setup" >}}
-{{< tab "Python" >}}
-```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import media_model_setup
-from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
-
-
-class PosterAgent(Agent):
-    @media_model_setup
-    @staticmethod
-    def poster_image() -> ResourceDescriptor:
-        return ResourceDescriptor(
-            clazz=ResourceName.MediaModel.DASHSCOPE_IMAGE_GENERATION_SETUP,
-            connection="media",
-            model="qwen-image-3.0",
-            size="512*512",
-        )
-```
-
-Retrieve the setup inside an Action via `ResourceType.MEDIA_MODEL`:
-
-```python
-image_model = ctx.get_resource("poster_image", ResourceType.MEDIA_MODEL)
-result = image_model.generate(
-    "A navy notebook on a white desk.",
-    model_parameters={"n": 1},
-    timeout=180,
-)
-generated_image = result.content[0]
-```
-{{< /tab >}}
-{{< tab "Java" >}}
-```java
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.MediaModelSetup;
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.media.BaseImageGenerationModelSetup;
-import org.apache.flink.agents.api.media.ImageGenerationRequest;
-import org.apache.flink.agents.api.media.MediaResult;
-import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.resource.ResourceType;
-
-import java.time.Duration;
-
-public class PosterAgent extends Agent {
     @MediaModelSetup
     public static ResourceDescriptor posterImage() {
         return PythonResourceDescriptor.Builder.newBuilder(
@@ -174,10 +117,67 @@ public class PosterAgent extends Agent {
     }
 }
 ```
+{{< /tab >}}
+{{< tab "YAML" >}}
+At the top level of a YAML file, both Resources are shared across Agents.
+To scope them to one Agent, nest both sections under its entry in `agents`.
 
-Retrieve the setup inside an Action via `ResourceType.MEDIA_MODEL`:
+```yaml
+media_model_connections:
+  - name: media
+    clazz: dashscope
+    type: python
+    timeout: 60.0
+media_model_setups:
+  - name: poster_image
+    clazz: dashscope_image
+    type: python
+    connection: media
+    model: qwen-image-3.0
+    size: "512*512"
+```
 
+The default `type` is `python`. For a Java implementation in Java-loaded YAML,
+use `type: java` and the Java class name.
+{{< /tab >}}
+{{< /tabs >}}
+
+To register a shared connection through the execution environment instead, call
+`agents_env.add_resource("media", ResourceType.MEDIA_MODEL_CONNECTION, descriptor)`
+in Python (or `agentsEnv.addResource(...)` in Java). See
+[Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
+and [YAML Resources]({{< ref "docs/development/create-agent/yaml#resources" >}}).
+
+### Use the media model in an Action {#declare-and-use-a-media-model-setup}
+
+Retrieve the setup by its registered name and call `generate()`. The YAML
+example registers `poster_image` in both languages. If you load that YAML in
+Java, use `"poster_image"` in place of `"posterImage"` below.
+
+{{< tabs "Generate an image" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.resource import ResourceType
+
+image_model = ctx.get_resource("poster_image", ResourceType.MEDIA_MODEL)
+result = image_model.generate(
+    "A navy notebook on a white desk.",
+    model_parameters={"n": 1},
+    timeout=180,
+)
+generated_image = result.content[0]
+```
+{{< /tab >}}
+{{< tab "Java" >}}
 ```java
+import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agents.api.media.BaseImageGenerationModelSetup;
+import org.apache.flink.agents.api.media.ImageGenerationRequest;
+import org.apache.flink.agents.api.media.MediaResult;
+import org.apache.flink.agents.api.resource.ResourceType;
+
+import java.time.Duration;
+
 BaseImageGenerationModelSetup imageModel =
         (BaseImageGenerationModelSetup) ctx.getResource("posterImage", ResourceType.MEDIA_MODEL);
 MediaResult<ImageBlock> result =
@@ -188,22 +188,6 @@ MediaResult<ImageBlock> result =
                 Duration.ofMinutes(3));
 ImageBlock generatedImage = result.getContent().get(0);
 ```
-{{< /tab >}}
-{{< tab "YAML" >}}
-```yaml
-media_model_setups:
-  - name: poster_image
-    clazz: dashscope_image
-    connection: media
-    model: qwen-image-3.0
-    size: "512*512"
-```
-
-Retrieve the setup inside an Action with
-`ctx.get_resource("poster_image", ResourceType.MEDIA_MODEL)` (Java:
-`ctx.getResource("poster_image", ResourceType.MEDIA_MODEL)`). Omitted `type:`
-defaults to `python`; set `type: java` with a Java setup class name in
-Java-loaded YAML.
 {{< /tab >}}
 {{< /tabs >}}
 
