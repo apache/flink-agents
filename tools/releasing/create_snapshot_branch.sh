@@ -44,7 +44,7 @@ set -o nounset
 
 ci_file=../.github/workflows/docs.yml
 config_file=../docs/config.toml
-url_base="//nightlies.apache.org/flink/flink-agents-docs-release-"
+url_base="//nightlies.apache.org/flink/flink-agentic-streams-docs-release-"
 
 # Pre-flight checks before making any changes
 # Check 1: Ensure release branch does not already exist
@@ -62,7 +62,7 @@ fi
 # Step 1: Update PreviousDocs on main branch first
 git checkout main
 
-perl -pi -e "s#^  PreviousDocs = \[#  PreviousDocs = \[\n    \[\"${SHORT_RELEASE_VERSION}\", \"http:${url_base}${SHORT_RELEASE_VERSION}\"\],#" ${config_file}
+perl -pi -e "s#^  PreviousDocs = \[#  PreviousDocs = \[\n    \[\"${SHORT_RELEASE_VERSION}\", \"https:${url_base}${SHORT_RELEASE_VERSION}\"\],#" ${config_file}
 
 # Add new release branch to docs CI workflow
 perl -pi -e "s#^(        branch:\n(?:          - .+\n)*)#\${1}          - release-${SHORT_RELEASE_VERSION}\n#" ${ci_file}
