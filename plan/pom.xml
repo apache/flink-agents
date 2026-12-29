@@ -21,12 +21,12 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-plan</artifactId>
-    <name>Flink Agents : Plan</name>
+    <artifactId>flink-agentic-streams-plan</artifactId>
+    <name>Flink Agentic Streams : Plan</name>
 
     <dependencies>
         <dependency>
@@ -42,19 +42,19 @@ under the License.
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
             <type>test-jar</type>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-mcp</artifactId>
+            <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
@@ -117,8 +117,8 @@ under the License.
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <testExcludes>
-                                <testExclude>org/apache/flink/agents/plan/AgentPlanDeclareMCPServerTest.java</testExclude>
-                                <testExclude>org/apache/flink/agents/plan/AgentPlanMCPServerAuthTest.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/plan/AgentPlanDeclareMCPServerTest.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/plan/AgentPlanMCPServerAuthTest.java</testExclude>
                             </testExcludes>
                         </configuration>
                     </plugin>

@@ -2,11 +2,11 @@
   "name": "testAction",
   "exec": {
     "func_type": "JavaFunction",
-    "qualname": "org.apache.flink.agents.plan.TestAction",
+    "qualname": "org.apache.flink.agenticstreams.plan.TestAction",
     "method_name": "legal",
     "parameter_types": [
-      "org.apache.flink.agents.api.Event",
-      "org.apache.flink.agents.api.context.RunnerContext"
+      "org.apache.flink.agenticstreams.api.Event",
+      "org.apache.flink.agenticstreams.api.context.RunnerContext"
     ]
   },
   "trigger_conditions": [

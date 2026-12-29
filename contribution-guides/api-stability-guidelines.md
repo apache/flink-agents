@@ -41,7 +41,7 @@ If the target month has no corresponding day, use its last day.
 ## Java
 
 Import `Stable`, `Experimental`, and `Internal` from
-`org.apache.flink.agents.api.annotation`. They support types, methods,
+`org.apache.flink.agenticstreams.api.annotation`. They support types, methods,
 constructors, and fields. Use Java's standard `Deprecated` separately.
 
 Use fixed release constants from `ApiVersions` for lifecycle versions, for example
@@ -53,9 +53,9 @@ The Java examples below assume the referenced release constants have been added
 to `ApiVersions`.
 
 ```java
-import org.apache.flink.agents.api.annotation.ApiVersions;
-import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
+import org.apache.flink.agenticstreams.api.annotation.Experimental;
+import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 @Stable(since = ApiVersions.V1_0_0)
 public interface Example {
@@ -79,16 +79,16 @@ Annotations appear in Javadoc and can be read at runtime.
 ## Python classes and methods
 
 Import `stable`, `experimental`, `internal`, and `deprecated` from
-`flink_agents.api.stability`. Use them on classes, functions, and methods.
+`flink_agentic_streams.api.stability`. Use them on classes, functions, and methods.
 For fields, use `typing.Annotated` as described below.
 
-Import fixed version constants from `flink_agents.api.api_versions`. Add constants
+Import fixed version constants from `flink_agentic_streams.api.api_versions`. Add constants
 as releases are needed and never change an existing value. The Python examples
 below assume the referenced release constants have been defined.
 
 ```python
-from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
-from flink_agents.api.stability import deprecated, experimental, stable
+from flink_agentic_streams.api.api_versions import V1_0_0, V1_1_0, V1_2_0
+from flink_agentic_streams.api.stability import deprecated, experimental, stable
 
 @stable(since=V1_0_0)
 class Example:
@@ -129,8 +129,8 @@ the decorators. The field's value and runtime type remain unchanged.
 
 ```python
 from typing import Annotated
-from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
-from flink_agents.api.stability import Deprecated, Experimental, Stable, stable
+from flink_agentic_streams.api.api_versions import V1_0_0, V1_1_0, V1_2_0
+from flink_agentic_streams.api.stability import Deprecated, Experimental, Stable, stable
 
 @stable(since=V1_0_0)
 class Names:
@@ -185,8 +185,8 @@ The parameter's explicit classification takes precedence over the callable's.
 ## YAML declarations
 
 Declare YAML lifecycles in Python independently of Java and Python code API
-markers. Use `_lifecycle_metadata` from `flink_agents.api.yaml._lifecycle` in
-[specs.py](../python/flink_agents/api/yaml/specs.py) for models and fields.
+markers. Use `_lifecycle_metadata` from `flink_agentic_streams.api.yaml._lifecycle` in
+[specs.py](../python/flink_agentic_streams/api/yaml/specs.py) for models and fields.
 
 ```python
 class ExampleSpec(BaseModel):
@@ -210,7 +210,7 @@ Declare YAML lifecycles for shared models and enums in
 `_DEFINITION_LIFECYCLES` in `specs.py`. These declarations are independent
 of Python API markers.
 
-In [aliases.py](../python/flink_agents/api/yaml/aliases.py), use `_Alias` for
+In [aliases.py](../python/flink_agentic_streams/api/yaml/aliases.py), use `_Alias` for
 new and migrated entries. Classify each resource mapping by resource type,
 language and name, and each event alias by name. Classify aliases independently
 of their targets and resource parameters.
@@ -229,7 +229,7 @@ After updating YAML declarations, regenerate the JSON Schema from the
 repository root.
 
 ```bash
-python -m flink_agents.api.yaml.specs > docs/yaml-schema.json
+python -m flink_agentic_streams.api.yaml.specs > docs/yaml-schema.json
 ```
 
 ## Configuration and Resource parameters
@@ -328,8 +328,8 @@ The `API stability markers` CI job checks code APIs and built-in integration
 parameters in the scope of [API.md](../API.md), excluding tests. It runs once
 per CI run rather than in the OS and version matrices:
 
-- Every public Java type under `org.apache.flink.agents.api`, and every public
-  Python class, module-level function and type alias under `flink_agents.api`,
+- Every public Java type under `org.apache.flink.agenticstreams.api`, and every public
+  Python class, module-level function and type alias under `flink_agentic_streams.api`,
   resolves a classification from its own marker or the nearest enclosing type's.
   Members, including `ConfigOption` and `ResourceName` constants, use their type's
   classification unless they carry their own marker.
@@ -338,7 +338,7 @@ per CI run rather than in the OS and version matrices:
   enclosing type. An inherited option keeps the classification at its
   declaration. A subclass must classify its own options independently.
   The check excludes provider methods and per-call arguments.
-- Every module-level constant exported through `__all__` under `flink_agents.api`,
+- Every module-level constant exported through `__all__` under `flink_agentic_streams.api`,
   including one that a package re-exports, has a classification where it is
   assigned.
 - Markers carry valid metadata: at most one classification per declaration,
@@ -359,7 +359,7 @@ python3 tools/check-api-stability.py
 mvn install -pl api -am -DskipTests
 mvn test -pl api -Dtest=ApiStabilityMarkerCheck
 mvn test -f integrations/pom.xml -Dtest=ResourceOptionMarkerCheck \
-  -DdependenciesToScan=org.apache.flink:flink-agents-api \
+  -DdependenciesToScan=org.apache.flink:flink-agentic-streams-api \
   -Dmaven.test.additionalClasspath="$PWD/api/target/classes"
 ```
 

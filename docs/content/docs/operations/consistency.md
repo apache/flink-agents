@@ -72,7 +72,7 @@ Set the backend to `kafka` and provide the broker address and a dedicated topic:
 {{< tabs "Kafka Action State Store" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import ActionStateStoreOptions
+from flink_agentic_streams.api.core_options import ActionStateStoreOptions
 
 config = agents_env.get_config()
 config.set(ActionStateStoreOptions.BACKEND, "kafka")
@@ -82,8 +82,8 @@ config.set(ActionStateStoreOptions.KAFKA_TOPIC, "orders-agent-action-state")
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
-import org.apache.flink.agents.api.configuration.Configuration;
+import org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions;
+import org.apache.flink.agenticstreams.api.configuration.Configuration;
 
 Configuration config = agentsEnv.getConfig();
 config.set(ActionStateStoreOptions.BACKEND, "kafka");
@@ -114,7 +114,7 @@ Set the backend to `fluss` and provide the server address and a dedicated table:
 {{< tabs "Fluss Action State Store" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import ActionStateStoreOptions
+from flink_agentic_streams.api.core_options import ActionStateStoreOptions
 
 config = agents_env.get_config()
 config.set(ActionStateStoreOptions.BACKEND, "fluss")
@@ -125,8 +125,8 @@ config.set(ActionStateStoreOptions.FLUSS_TABLE, "orders_agent_action_state")
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
-import org.apache.flink.agents.api.configuration.Configuration;
+import org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions;
+import org.apache.flink.agenticstreams.api.configuration.Configuration;
 
 Configuration config = agentsEnv.getConfig();
 config.set(ActionStateStoreOptions.BACKEND, "fluss");
@@ -323,7 +323,7 @@ Replace the placeholders below, or use `--operator-uid` instead of
 
 ```bash
 java -cp "$FLINK_HOME/lib/*:<FLINK_AGENTS_DIST_JAR>:<FLINK_STATE_PROCESSOR_API_JAR>" \
-  org.apache.flink.agents.runtime.actionstate.KafkaActionStateCleanupTool \
+  org.apache.flink.agenticstreams.runtime.actionstate.KafkaActionStateCleanupTool \
   plan --checkpoint "<CHECKPOINT_OR_SAVEPOINT_PATH>" \
   --operator-uid-hash "<AGENT_OPERATOR_UID_HASH>" \
   --output cleanup-plan.json
@@ -334,7 +334,7 @@ the topic if it does not exist.
 
 ```bash
 java -cp "$FLINK_HOME/lib/*:<FLINK_AGENTS_DIST_JAR>:<FLINK_STATE_PROCESSOR_API_JAR>" \
-  org.apache.flink.agents.runtime.actionstate.KafkaActionStateCleanupTool \
+  org.apache.flink.agenticstreams.runtime.actionstate.KafkaActionStateCleanupTool \
   apply --plan cleanup-plan.json --bootstrap-servers "kafka:9092" \
   --control-topic "orders-agent-action-state-cleanup"
 ```

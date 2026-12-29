@@ -9,11 +9,11 @@ agents:
     actions:
       - name: processInput
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:processInput
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:processInput
         trigger_conditions: [input]
       - name: processChatResponse
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:processChatResponse
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:processChatResponse
         trigger_conditions: [chat_response]
 
     chat_model_connections:
@@ -68,5 +68,5 @@ agents:
     tools:
       - name: notifyShippingManager
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:notifyShippingManager
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:notifyShippingManager
         parameter_types: [java.lang.String, java.lang.String]

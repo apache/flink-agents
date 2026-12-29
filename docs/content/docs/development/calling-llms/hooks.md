@@ -53,9 +53,9 @@ methods must be public. Common imports and Flink job setup are omitted.
 {{< tabs "Declare tool hooks" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.decorators import chat_model_setup, hook, tool
-from flink_agents.api.hooks import ToolHookContext
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.decorators import chat_model_setup, hook, tool
+from flink_agentic_streams.api.hooks import ToolHookContext
+from flink_agentic_streams.api.tools import ToolResponse
 
 
 class SearchAgent(Agent):
@@ -97,11 +97,11 @@ class SearchAgent(Agent):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.ChatModelSetup;
-import org.apache.flink.agents.api.annotation.Hook;
-import org.apache.flink.agents.api.annotation.Tool;
-import org.apache.flink.agents.api.hooks.ToolHookContext;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
+import org.apache.flink.agenticstreams.api.annotation.Hook;
+import org.apache.flink.agenticstreams.api.annotation.Tool;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 public class SearchAgent extends Agent {
     @Hook
@@ -157,7 +157,7 @@ a string argument named `query` and returns text.
 {{< tabs "Register tool hooks" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
+from flink_agentic_streams.api.hooks import Hook, HookTarget, ToolHookPoint
 
 agent.add_resource(
     "prepare", ResourceType.HOOK, Hook.from_callable(SearchAgent.prepare)
@@ -173,10 +173,10 @@ agent.add_hooks(target, hook_point=ToolHookPoint.POST_CALL, hooks=["format_resul
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.hooks.Hook;
-import org.apache.flink.agents.api.hooks.HookTarget;
-import org.apache.flink.agents.api.hooks.ToolHookContext;
-import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agenticstreams.api.hooks.Hook;
+import org.apache.flink.agenticstreams.api.hooks.HookTarget;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookPoint;
 
 var prepare = SearchAgent.class.getMethod("prepare", ToolHookContext.class);
 var format = SearchAgent.class.getMethod("formatResult", ToolHookContext.class);

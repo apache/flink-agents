@@ -140,7 +140,7 @@ contain credentials.
 ```python
 import os
 
-from flink_agents.integrations.mcp.auth import BearerTokenAuth
+from flink_agentic_streams.integrations.mcp.auth import BearerTokenAuth
 
 @mcp_server
 @staticmethod
@@ -156,8 +156,8 @@ def authenticated_mcp_server() -> ResourceDescriptor:
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.MCPServer;
-import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
+import org.apache.flink.agenticstreams.api.annotation.MCPServer;
+import org.apache.flink.agenticstreams.integrations.mcp.auth.BearerTokenAuth;
 
 @MCPServer
 public static ResourceDescriptor authenticatedMcpServer() {
@@ -199,7 +199,7 @@ def make_oauth(server_url: str) -> httpx.Auth:
     return OAuthClientProvider(server_url=server_url, ...)
 
 # In the agent
-from flink_agents.integrations.mcp.auth import CustomAuth
+from flink_agentic_streams.integrations.mcp.auth import CustomAuth
 
 auth=CustomAuth(factory="my_pkg.auth:make_oauth",
                 arguments={"server_url": "https://mcp.example.com/mcp"})

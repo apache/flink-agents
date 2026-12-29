@@ -22,12 +22,12 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations</artifactId>
+        <artifactId>flink-agentic-streams-integrations</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-integrations-embedding-models</artifactId>
-    <name>Flink Agents : Integrations: Embedding Models</name>
+    <artifactId>flink-agentic-streams-integrations-embedding-models</artifactId>
+    <name>Flink Agentic Streams : Integrations: Embedding Models</name>
     <packaging>pom</packaging>
 
     <modules>

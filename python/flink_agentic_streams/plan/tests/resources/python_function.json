@@ -1,0 +1,5 @@
+{
+    "func_type": "PythonFunction",
+    "module": "flink_agentic_streams.plan.tests.test_function",
+    "qualname": "check_class"
+}

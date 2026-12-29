@@ -42,8 +42,8 @@ of that page. Both Agents read Resources from that one environment by name.
 
 | Language | Example job | Agent definitions | Shared types and resources |
 |----------|-------------|-------------------|----------------------------|
-| Python | {{< gh_link file="python/flink_agents/examples/quickstart/workflow_multiple_agent_example.py" name="workflow_multiple_agent_example.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/agents/table_review_analysis_agent.py" name="table_review_analysis_agent.py" >}}, {{< gh_link file="python/flink_agents/examples/quickstart/agents/product_suggestion_agent.py" name="product_suggestion_agent.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
-| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/WorkflowMultipleAgentExample.java" name="WorkflowMultipleAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/TableReviewAnalysisAgent.java" name="TableReviewAnalysisAgent.java" >}}, {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/ProductSuggestionAgent.java" name="ProductSuggestionAgent.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
+| Python | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/workflow_multiple_agent_example.py" name="workflow_multiple_agent_example.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/table_review_analysis_agent.py" name="table_review_analysis_agent.py" >}}, {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/product_suggestion_agent.py" name="product_suggestion_agent.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
+| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/WorkflowMultipleAgentExample.java" name="WorkflowMultipleAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/TableReviewAnalysisAgent.java" name="TableReviewAnalysisAgent.java" >}}, {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/ProductSuggestionAgent.java" name="ProductSuggestionAgent.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
 
 The example defines two new Agent classes and reuses the prompt objects, the tool, and the chat
 model connection declared in Build Your First Agent.
@@ -446,7 +446,7 @@ public class ProductSuggestionAgent extends Agent {
     }
 
     @Prompt
-    public static org.apache.flink.agents.api.prompt.Prompt productSuggestionPrompt() {
+    public static org.apache.flink.agenticstreams.api.prompt.Prompt productSuggestionPrompt() {
         return PRODUCT_SUGGESTION_PROMPT;
     }
 
@@ -522,14 +522,14 @@ repository root, submit the job:
 {{< tab "Python" >}}
 ```bash
 # Or submit the copy inside the installed package, at
-# $PYTHONPATH/flink_agents/examples/quickstart/workflow_multiple_agent_example.py
-$FLINK_HOME/bin/flink run -py python/flink_agents/examples/quickstart/workflow_multiple_agent_example.py
+# $PYTHONPATH/flink_agentic_streams/examples/quickstart/workflow_multiple_agent_example.py
+$FLINK_HOME/bin/flink run -py python/flink_agentic_streams/examples/quickstart/workflow_multiple_agent_example.py
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```bash
-$FLINK_HOME/bin/flink run -c org.apache.flink.agents.examples.WorkflowMultipleAgentExample \
+$FLINK_HOME/bin/flink run -c org.apache.flink.agenticstreams.examples.WorkflowMultipleAgentExample \
   examples/target/flink-agents-examples-*.jar
 ```
 {{< /tab >}}

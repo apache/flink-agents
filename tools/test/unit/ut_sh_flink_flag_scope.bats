@@ -124,7 +124,7 @@ EOF
     run env FLINK_AGENTS_DIST_INSTALLED=1 "${FLINK_AGENTS_SUT_BASH:-bash}" "$UT_SH" -j -e -f 1.20
     [ "$status" -eq 0 ]
     [ "$(shim_call_count mvn)" -eq 1 ]
-    [[ "$(shim_calls mvn)" == *"test"*"flink-agents-end-to-end-tests-integration"*"-Pflink-1.20"* ]]
+    [[ "$(shim_calls mvn)" == *"test"*"flink-agentic-streams-end-to-end-tests-integration"*"-Pflink-1.20"* ]]
 }
 
 @test "Python E2E and service tests collect disjoint directories" {
@@ -133,8 +133,8 @@ EOF
     local calls
     calls="$(shim_calls uv | grep pytest)"
     [ "$(echo "$calls" | wc -l)" -eq 2 ]
-    [[ "$(echo "$calls" | head -1)" == *"flink_agents/e2e_tests/e2e_tests_integration"*"--reruns"* ]]
-    [[ "$(echo "$calls" | tail -1)" == *"--ignore=flink_agents/e2e_tests"*"-m"*"integration"* ]]
+    [[ "$(echo "$calls" | head -1)" == *"flink_agentic_streams/e2e_tests/e2e_tests_integration"*"--reruns"* ]]
+    [[ "$(echo "$calls" | tail -1)" == *"--ignore=flink_agentic_streams/e2e_tests"*"-m"*"integration"* ]]
 }
 
 @test "-e is honored after -f, not only before it" {

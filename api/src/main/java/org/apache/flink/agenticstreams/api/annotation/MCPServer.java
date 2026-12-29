@@ -1,0 +1,63 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.flink.agenticstreams.api.annotation;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+/**
+ * Declares an MCP server under the annotated method's name. Annotate a public static, zero-argument
+ * method returning a {@code ResourceDescriptor}.
+ *
+ * <p>Building the agent plan reads the descriptor without contacting the server. At startup, the
+ * operator discovers the server's tools and prompts and registers each as a resource. Closing a
+ * tool or prompt leaves the shared server open. The operator closes the server when it stops.
+ *
+ * <pre>{@code
+ * public class MyAgent extends Agent {
+ *     @MCPServer
+ *     public static ResourceDescriptor myMcpServer() {
+ *         return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+ *                 .addInitialArgument("endpoint", "http://localhost:8000/mcp")
+ *                 .addInitialArgument("timeout", Duration.ofSeconds(30))
+ *                 .build();
+ *     }
+ * }
+ * }</pre>
+ */
+@Stable(since = ApiVersions.V1_0_0)
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface MCPServer {
+    /**
+     * Selects the MCP client implementation. Values are case-insensitive. The agent plan rejects
+     * unsupported values during construction.
+     *
+     * <ul>
+     *   <li>{@code auto} (default): Uses Java on JDK 17 or later and Python on earlier JDKs.
+     *   <li>{@code java}: Uses Java and requires JDK 17 or later.
+     *   <li>{@code python}: Uses Python regardless of the JDK version.
+     * </ul>
+     *
+     * @return the implementation language or {@code auto}
+     */
+    String lang() default "auto";
+}

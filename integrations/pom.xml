@@ -22,12 +22,12 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-integrations</artifactId>
-    <name>Flink Agents : Integrations:</name>
+    <artifactId>flink-agentic-streams-integrations</artifactId>
+    <name>Flink Agentic Streams : Integrations:</name>
     <packaging>pom</packaging>
 
     <properties>
@@ -46,7 +46,7 @@ under the License.
         <!-- Shared fixtures from the API module are available only to integration tests. -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
             <type>test-jar</type>
             <scope>test</scope>

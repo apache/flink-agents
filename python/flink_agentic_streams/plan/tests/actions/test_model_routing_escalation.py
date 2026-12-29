@@ -1,0 +1,714 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+"""Quality-triggered escalation through the chat model action."""
+
+import asyncio
+from typing import ClassVar
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from pydantic import BaseModel, ConfigDict
+from pyflink.common.typeinfo import RowTypeInfo, Types
+
+from flink_agentic_streams.api.agents.types import OutputSchema
+from flink_agentic_streams.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
+from flink_agentic_streams.api.chat_models.escalation import (
+    Escalation,
+    QualityContext,
+    QualitySignal,
+    QualitySignals,
+    QualityVerdict,
+)
+from flink_agentic_streams.api.chat_models.routing import ModelRouter, Strategies
+from flink_agentic_streams.api.chat_result import ChatResult, TokenUsage
+from flink_agentic_streams.api.decision_models import (
+    DecisionResult,
+    PredicateAnswer,
+    RefusalAnswer,
+)
+from flink_agentic_streams.api.events.chat_event import ChatResponseEvent
+from flink_agentic_streams.api.events.tool_event import (
+    ToolRequestEvent,
+    ToolResponseEvent,
+)
+from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.tools.tool_response import ToolResponse
+from flink_agentic_streams.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionProblemCategories,
+    ModelRouterExecutionMetadataKeys,
+)
+from flink_agentic_streams.plan.actions import react_loop_budget_utils as budget_utils
+from flink_agentic_streams.plan.actions.chat_model_action import (
+    chat,
+    process_chat_request_or_tool_response,
+)
+from flink_agentic_streams.plan.routing.model_router import (
+    ModelRouter as RouterResource,
+)
+from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
+    _create_mock_runner_context,
+)
+
+
+def result(content="answer", *, tokens=None):
+    usage = None
+    if tokens is not None:
+        usage = TokenUsage(prompt_tokens=tokens[0], completion_tokens=tokens[1])
+    return ChatResult(message=ChatMessage.assistant(content), usage=usage)
+
+
+def call(name: str = "lookup", **arguments: object) -> ToolCallBlock:
+    return ToolCallBlock(call_id="c", name=name, input=arguments)
+
+
+class Rejects(QualitySignal):
+    seen: ClassVar[list] = []
+
+    def __init__(self, args) -> None:
+        self.args = args
+
+    def evaluate(self, context: QualityContext) -> QualityVerdict:
+        type(self).seen.append((context.candidate, context.tier_index))
+        if context.response.text == self.args["reject"]:
+            return QualityVerdict.escalate_with("weak answer", 0.1)
+        return QualityVerdict.accept()
+
+
+class Raises(QualitySignal):
+    def evaluate(self, context: QualityContext) -> QualityVerdict:
+        msg = "signal broke"
+        raise RuntimeError(msg)
+
+
+def setup(
+    escalation,
+    *,
+    default=None,
+    max_retries=0,
+    strategy=None,
+    fallback=False,
+    decision=None,
+    chat_async=False,
+):
+    builder = ModelRouter.of("small", "big", "last").escalation(escalation)
+    if default is not None:
+        builder.default_model(default)
+    if strategy is not None:
+        builder.strategy(strategy)
+    builder.fallback(enabled=fallback)
+    router = RouterResource(**builder.build().arguments)
+    models = {name: MagicMock(model=name) for name in router.candidates}
+    tool = MagicMock()
+    tool.name = "lookup"
+    tool.metadata.args_schema = {
+        "type": "object",
+        "properties": {"q": {"type": "string"}},
+        "required": ["q"],
+    }
+    for model in models.values():
+        model.chat.return_value = result()
+        model.allowed_script_dirs = []
+        model.skills = []
+        model._get_tools.return_value = [tool]
+        model.prepare_request_messages.side_effect = lambda messages, args: messages
+    ctx, events, _, memory = _create_mock_runner_context(
+        models["small"],
+        max_retries=max_retries,
+        retry_wait_interval_sec=0,
+        chat_async=chat_async,
+    )
+    for model in models.values():
+        model.will_apply_native_structured_output = MagicMock(return_value=False)
+
+    def get_resource(name: str, kind: ResourceType) -> object:
+        if kind == ResourceType.MODEL_ROUTER:
+            return router
+        if kind == ResourceType.DECISION_MODEL:
+            return decision
+        return models[name]
+
+    ctx.has_resource.side_effect = (
+        lambda name, kind: kind == ResourceType.MODEL_ROUTER and name == "router"
+    )
+    ctx.get_resource.side_effect = get_resource
+    ctx.action_metric_group = MagicMock()
+    reports: list[dict] = []
+
+    def _record(status, eid, et, en, md=None, *, ts=None, cat=None) -> None:
+        if et == ExecutionEntityTypes.MODEL_ROUTER:
+            reports.append(
+                {
+                    "status": status,
+                    "execution_id": eid,
+                    "entity_name": en,
+                    "metadata": dict(md or {}),
+                    "timestamp": ts,
+                    "problem_category": cat,
+                }
+            )
+
+    ctx.report_execution_started.side_effect = lambda eid, et, en, md=None: _record(
+        "started", eid, et, en, md
+    )
+    ctx.report_execution_started_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "started", eid, et, en, md, ts=ts
+    )
+    ctx.report_execution_succeeded.side_effect = lambda eid, et, en, md=None: _record(
+        "success", eid, et, en, md
+    )
+    ctx.report_execution_succeeded_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "success", eid, et, en, md, ts=ts
+    )
+    ctx.report_execution_failed.side_effect = (
+        lambda eid, et, en, md, err, cat=None: _record(
+            "failed", eid, et, en, md, cat=cat
+        )
+    )
+    ctx.report_execution_failed_at.side_effect = (
+        lambda eid, et, en, md, err, cat, ts: _record(
+            "failed", eid, et, en, md, ts=ts, cat=cat
+        )
+    )
+    ctx._router_reports = reports
+    return ctx, events, models, memory
+
+
+def run(ctx, text="question", schema=None):
+    asyncio.run(chat(uuid4(), "router", [ChatMessage.user(text)], None, schema, ctx))
+
+
+def durable_ids(ctx, *, asynchronous=False):
+    durable = ctx.durable_execute_async if asynchronous else ctx.durable_execute
+    return [c.kwargs["durable_id"] for c in durable.call_args_list]
+
+
+def router_successes(ctx):
+    return [r["metadata"] for r in ctx._router_reports if r["status"] == "success"]
+
+
+def router_failures(ctx):
+    return [r for r in ctx._router_reports if r["status"] == "failed"]
+
+
+def test_empty_answer_moves_the_request_up_a_tier():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big", "last"))
+    models["small"].chat.return_value = result("", tokens=(10, 2))
+    models["big"].chat.return_value = result("good")
+    run(ctx)
+    response = events[-1]
+    assert response.status == ChatResponseEvent.SUCCESS
+    assert response.response.text == "good"
+    models["last"].chat.assert_not_called()
+    routing = response.attributes["model_routing"]
+    assert routing["final_model"] == "big"
+    assert routing["decision_source"] == "escalation"
+    assert routing["escalation_attempted"] is True
+    assert routing["escalated_tokens"] == 12
+    assert routing["fallback_models_tried"] == []
+    assert routing["escalations"] == [
+        {
+            "from": "small",
+            "to": "big",
+            "signal": "structural",
+            "reason": "empty response: no text, media or tool call",
+            "discarded_tokens": 12,
+        }
+    ]
+    hop = router_successes(ctx)[-1]
+    assert (
+        hop[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    )
+    assert hop[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] == "big"
+    assert hop[ModelRouterExecutionMetadataKeys.SIGNAL] == "structural"
+    assert hop[ModelRouterExecutionMetadataKeys.ESCALATED_FROM] == "small"
+    assert hop[ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS] == 12
+    assert durable_ids(ctx)[-2:] == ["chat:router:small", "chat:router:big"]
+
+
+def test_last_tier_and_cap_accept_on_quality():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big", "last").max_escalations(1)
+    )
+    models["small"].chat.return_value = result("")
+    models["big"].chat.return_value = result("")
+    run(ctx)
+    # One hop allowed: big answers, empty or not.
+    assert events[-1].status == ChatResponseEvent.SUCCESS
+    assert events[-1].attributes["model_routing"]["final_model"] == "big"
+    models["last"].chat.assert_not_called()
+
+
+def test_custom_signal_rejects_with_a_durable_record():
+    Rejects.seen = []
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(
+            QualitySignals.custom(Rejects, {"reject": "meh"})
+        )
+    )
+    models["small"].chat.return_value = result("meh")
+    models["big"].chat.return_value = result("meh")
+    run(ctx)
+    # The last tier is never judged.
+    assert Rejects.seen == [("small", 0)]
+    assert events[-1].response.text == "meh"
+    escalation = events[-1].attributes["model_routing"]["escalations"][0]
+    assert escalation["signal"] == (
+        "custom:flink_agentic_streams.plan.tests.actions.test_model_routing_escalation.Rejects"
+    )
+    assert escalation["score"] == 0.1
+    assert "escalate:router:small:0" in durable_ids(ctx)
+
+
+def test_failing_signal_fails_the_request():
+    ctx, events, models, memory = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(Raises))
+    )
+    run(ctx)
+    assert events[-1].status == ChatResponseEvent.FAILED
+    assert "signal broke" in str(events[-1].error)
+    models["big"].chat.assert_not_called()
+    assert not memory.get("_ROUTING_METADATA_CONTEXT")
+    failures = router_failures(ctx)
+    assert len(failures) == 1
+    assert (
+        failures[0]["problem_category"]
+        == ExecutionProblemCategories.MODEL_ROUTING_FAILED
+    )
+    assert (
+        failures[0]["metadata"][ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    )
+    assert (
+        failures[0]["metadata"][ModelRouterExecutionMetadataKeys.ESCALATED_FROM]
+        == "small"
+    )
+
+
+def test_decision_signal_judges_answers_but_not_tool_requests():
+    decision = MagicMock()
+    decision.decide.return_value = DecisionResult(
+        answers={"quality": PredicateAnswer(probability_true=0.2)}
+    )
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        decision=decision,
+    )
+    models["small"].chat.side_effect = [result([call(q="x")]), result("weak")]
+    models["big"].chat.return_value = result("strong")
+    run(ctx)
+    assert isinstance(events[-1], ToolRequestEvent)
+    decision.decide.assert_not_called()
+    asyncio.run(
+        process_chat_request_or_tool_response(
+            ToolResponseEvent(
+                events[-1].id,
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
+        )
+    )
+    assert decision.decide.call_count == 1
+    request = decision.decide.call_args.args[0]
+    assert request.input.startswith("REQUEST:\nUSER: question")
+    assert request.input.endswith("ANSWER:\nweak")
+    response = events[-1]
+    assert response.response.text == "strong"
+    routing = response.attributes["model_routing"]
+    # The tool round folds its hop into the block the initial round saved.
+    assert routing["final_model"] == "big"
+    assert routing["selected_model"] == "small"
+    assert routing["escalations"][0]["signal"] == "decision_model:judge"
+    assert routing["escalations"][0]["score"] == 0.2
+    # The verifier call is a durable call of its own, asynchronous by default.
+    assert durable_ids(ctx, asynchronous=True) == ["escalate:router:small"]
+    ids = durable_ids(ctx)
+    # The current tier keeps "chat" in a tool round; the escalated attempt gets its own.
+    assert ids[-1] == "chat:router:big"
+
+
+def test_tool_call_checks_reject_before_the_tool_runs():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result([call(q=1)])
+    models["big"].chat.return_value = result("done")
+    run(ctx)
+    assert events[-1].response.text == "done"
+    reason = events[-1].attributes["model_routing"]["escalations"][0]["reason"]
+    assert reason.startswith("arguments for tool 'lookup' fail its schema:")
+    assert not any(isinstance(e, ToolRequestEvent) for e in events)
+
+
+def test_unknown_tool_and_repeated_round_escalate():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result([call("missing")])
+    run(ctx)
+    reason = events[-1].attributes["model_routing"]["escalations"][0]["reason"]
+    assert reason == "call to tool 'missing' that the candidate does not have"
+
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.side_effect = [result([call(q="x")]), result([call(q="x")])]
+    run(ctx)
+    asyncio.run(
+        process_chat_request_or_tool_response(
+            ToolResponseEvent(
+                events[-1].id,
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
+        )
+    )
+    reason = events[-1].attributes["model_routing"]["escalations"][0]["reason"]
+    assert reason == "tool call repeated with identical arguments in consecutive rounds"
+
+
+class _Answer(BaseModel):
+    value: int
+
+
+def test_deferred_schema_can_be_completed_before_routing():
+    class DeferredAnswer(BaseModel):
+        model_config = ConfigDict(defer_build=True)
+        value: int
+
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result('{"value": 3}')
+    run(ctx, schema=OutputSchema(output_schema=DeferredAnswer))
+    assert events[-1].attributes["structured_output"] == DeferredAnswer(value=3)
+    models["big"].chat.assert_not_called()
+
+
+def test_unshapeable_answer_is_a_structural_rejection():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result("not json")
+    models["big"].chat.return_value = result('{"value": 3}')
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+    response = events[-1]
+    assert response.status == ChatResponseEvent.SUCCESS
+    assert response.attributes["structured_output"] == _Answer(value=3)
+    escalation = response.attributes["model_routing"]["escalations"][0]
+    assert escalation["signal"] == "structural"
+    assert escalation["reason"].startswith(
+        "answer could not be shaped into the output schema:"
+    )
+    # The gated tier is called once: the schema failure is not a retry.
+    assert models["small"].chat.call_count == 1
+    esc_records = [
+        r
+        for r in ctx._router_reports
+        if r["metadata"].get(ModelRouterExecutionMetadataKeys.DECISION_SOURCE)
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    ]
+    assert [r["status"] for r in esc_records] == ["started", "success"]
+    # Output schema rejection records zero-duration escalation (does not include parser time).
+    assert esc_records[0]["timestamp"] == esc_records[1]["timestamp"]
+
+
+@pytest.mark.parametrize(
+    ("field_type", "invalid", "valid", "expected"),
+    [
+        (Types.LONG(), '"7"', "7", 7),
+        (Types.STRING(), r'"\ud800"', '"ok"', "ok"),
+    ],
+)
+def test_incompatible_row_field_escalates_before_the_response_is_emitted(
+    field_type, invalid, valid, expected
+):
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result('{"value":' + invalid + "}")
+    models["big"].chat.return_value = result('{"value":' + valid + "}")
+    run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([field_type], ["value"])))
+    response = events[-1]
+    assert response.structured_output.value == expected
+    assert response.routing_metadata["escalations"][0]["signal"] == "structural"
+    assert models["small"].chat.call_count == models["big"].chat.call_count == 1
+
+
+def test_native_schema_finalizes_a_gated_answer():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].will_apply_native_structured_output.return_value = True
+    models["small"].chat.side_effect = [result("draft"), result('{"value": 1}')]
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+    response = events[-1]
+    assert response.status == ChatResponseEvent.SUCCESS
+    assert response.attributes["structured_output"] == _Answer(value=1)
+    assert response.attributes["model_routing"]["escalations"] == []
+    models["big"].chat.assert_not_called()
+    # The finalizing call runs without tools under its own durable id.
+    assert models["small"].chat.call_args.kwargs["tools"] == []
+    assert "chat:router:small:final" in durable_ids(ctx)
+
+
+def test_native_schema_failure_escalates_and_discards_the_finalizing_call():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].will_apply_native_structured_output.return_value = True
+    models["small"].chat.side_effect = [
+        result("draft", tokens=(5, 1)),
+        result("not json", tokens=(3, 2)),
+    ]
+    models["big"].chat.return_value = result('{"value": 2}')
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+    response = events[-1]
+    assert response.attributes["structured_output"] == _Answer(value=2)
+    escalation = response.attributes["model_routing"]["escalations"][0]
+    assert escalation["signal"] == "structural"
+    assert escalation["reason"].startswith(
+        "answer could not be shaped into the output schema:"
+    )
+    assert escalation["discarded_tokens"] == 11
+
+
+def test_cap_counts_hops_from_earlier_rounds():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big", "last").max_escalations(1)
+    )
+    models["small"].chat.return_value = result("")
+    models["big"].chat.side_effect = [result([call(q="x")]), result("")]
+    run(ctx)
+    assert isinstance(events[-1], ToolRequestEvent)
+    asyncio.run(
+        process_chat_request_or_tool_response(
+            ToolResponseEvent(
+                events[-1].id,
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
+        )
+    )
+    # The initial round used the one hop, so the tool round accepts big's answer.
+    response = events[-1]
+    assert response.status == ChatResponseEvent.SUCCESS
+    routing = response.attributes["model_routing"]
+    assert routing["final_model"] == "big"
+    assert [e["to"] for e in routing["escalations"]] == ["big"]
+    models["last"].chat.assert_not_called()
+
+
+def test_decision_signal_failure_fails_and_a_refusal_accepts():
+    decision = MagicMock()
+    decision.decide.side_effect = RuntimeError("judge down")
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        decision=decision,
+    )
+    run(ctx)
+    assert events[-1].status == ChatResponseEvent.FAILED
+    assert "judge down" in str(events[-1].error)
+    models["big"].chat.assert_not_called()
+
+    decision = MagicMock()
+    decision.decide.return_value = DecisionResult(answers={"quality": RefusalAnswer()})
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        decision=decision,
+    )
+    run(ctx)
+    assert events[-1].status == ChatResponseEvent.SUCCESS
+    assert events[-1].response.text == "answer"
+    models["big"].chat.assert_not_called()
+
+
+def test_no_verifier_when_the_only_higher_tier_failed():
+    decision = MagicMock()
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        default="big",
+        max_retries=1,
+        fallback=True,
+        decision=decision,
+    )
+    models["big"].chat.side_effect = RuntimeError("down")
+    run(ctx)
+    decision.decide.assert_not_called()
+    assert models["big"].chat.call_count == 2
+    assert events[-1].retry_count == 1
+    assert events[-1].response.text == "answer"
+    routing = events[-1].attributes["model_routing"]
+    assert routing["escalations"] == []
+    assert routing["decision_source"] == "fallback"
+
+
+def failed_middle_tier():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big", "last").max_escalations(1),
+        default="big",
+        fallback=True,
+    )
+    models["big"].chat.side_effect = RuntimeError("down")
+    return ctx, events, models
+
+
+def test_escalation_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.return_value = result("")
+    run(ctx)
+    models["big"].chat.assert_called_once()
+    assert [
+        m[ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        for m in router_successes(ctx)
+    ] == ["big", "small", "last"]
+    routing = events[-1].attributes["model_routing"]
+    assert [(h["from"], h["to"]) for h in routing["escalations"]] == [("small", "last")]
+
+
+def test_schema_rejection_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.return_value = result("not json")
+    models["last"].chat.return_value = result('{"value": 3}')
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+    models["big"].chat.assert_called_once()
+    assert events[-1].attributes["structured_output"] == _Answer(value=3)
+    assert events[-1].attributes["model_routing"]["escalations"][0]["to"] == "last"
+
+
+def test_tool_continuation_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.side_effect = [result([call(q="x")]), result("")]
+    run(ctx)
+    asyncio.run(
+        process_chat_request_or_tool_response(
+            ToolResponseEvent(
+                events[-1].id,
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
+        )
+    )
+    models["big"].chat.assert_called_once()
+    assert models["small"].chat.call_count == 2
+    assert events[-1].attributes["model_routing"]["escalations"][0]["to"] == "last"
+
+
+def test_fallback_skips_a_rejected_tier_and_records_both():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big"),
+        strategy=Strategies.rules({}),
+        fallback=True,
+    )
+    models["small"].chat.return_value = result("")
+    models["big"].chat.side_effect = RuntimeError("big down")
+    models["last"].chat.return_value = result("from last")
+    run(ctx)
+    response = events[-1]
+    assert response.response.text == "from last"
+    routing = response.attributes["model_routing"]
+    assert routing["fallback_attempted"] is True
+    assert routing["fallback_models_tried"] == ["last"]
+    assert routing["decision_source"] == "fallback"
+    assert [e["to"] for e in routing["escalations"]] == ["big"]
+    assert models["small"].chat.call_count == 1
+    fallback = [
+        m
+        for m in router_successes(ctx)
+        if m[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+    ]
+    assert [m[ModelRouterExecutionMetadataKeys.REASON] for m in fallback] == [
+        "fallback after model 'big' failed"
+    ]
+    assert [m[ModelRouterExecutionMetadataKeys.FALLBACK_FROM] for m in fallback] == [
+        "big"
+    ]
+
+
+@pytest.mark.parametrize("tiers_only", [True, False])
+def test_tiers_only_router_starts_on_the_first_tier(tiers_only):
+    strategy = None if tiers_only else Strategies.rules({"big": "never"})
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"), strategy=strategy)
+    run(ctx)
+    assert events[-1].attributes["model_routing"]["selected_model"] == "small"
+    assert (
+        router_successes(ctx)[0][ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT
+    )
+    assert "route:router" in durable_ids(ctx)
+
+
+class SeesMessages(QualitySignal):
+    seen: ClassVar[list] = []
+
+    def evaluate(self, context: QualityContext) -> QualityVerdict:
+        SeesMessages.seen.append([m.text for m in context.messages])
+        return QualityVerdict.accept()
+
+
+def test_signal_sees_the_prompt_the_candidate_received():
+    # A bound prompt can render differently each time; the gate must judge the
+    # request the candidate answered, not a second rendering of it.
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    small = models["small"]
+    renders = iter(["A", "B"])
+    small.prepare_request_messages.side_effect = lambda messages, args: [
+        ChatMessage.system(next(renders)),
+        *messages,
+    ]
+    sent = []
+
+    def chat(messages, prompt_args=None, tools=None) -> ChatResult:
+        # Like a real setup: render the prompt unless the messages are prepared.
+        if tools is None:
+            messages = small.prepare_request_messages(messages, prompt_args)
+        sent.append([m.text for m in messages])
+        return result()
+
+    small.chat.side_effect = chat
+    SeesMessages.seen.clear()
+    run(ctx)
+    assert sent == [["A", "question"]]
+    assert SeesMessages.seen == [["A", "question"]]
+
+
+def test_closing_turn_signal_sees_the_task_without_the_instruction(monkeypatch):
+    # A soft-budget closing turn sends a final-answer instruction last; like Java,
+    # the gate judges the answer against the task, not that instruction.
+    monkeypatch.setattr(
+        budget_utils, "try_start_turn", lambda ctx, request_id: "TURN_BUDGET_EXCEEDED"
+    )
+    monkeypatch.setattr(budget_utils, "is_soft_limit", lambda memory, request_id: True)
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    SeesMessages.seen.clear()
+    run(ctx)
+    sent = models["small"].chat.call_args.args[0]
+    assert [m.text for m in sent][:-1] == ["question"]
+    assert "final answer" in sent[-1].text
+    assert SeesMessages.seen == [["question"]]

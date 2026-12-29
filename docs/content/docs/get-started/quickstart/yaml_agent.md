@@ -43,8 +43,8 @@ For the full reference of the YAML format, see the [YAML API]({{< ref "docs/deve
 
 | Language | Example job | Agent declaration |
 |----------|-------------|-------------------|
-| Python | {{< gh_link file="python/flink_agents/examples/quickstart/yaml_workflow_agent_example.py" name="yaml_workflow_agent_example.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/yaml_review_analysis_agent.yaml" name="yaml_review_analysis_agent.yaml" >}} |
-| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/YamlWorkflowAgentExample.java" name="YamlWorkflowAgentExample.java" >}} | {{< gh_link file="examples/src/main/resources/yaml/yaml_review_analysis_agent.yaml" name="yaml_review_analysis_agent.yaml" >}} |
+| Python | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/yaml_workflow_agent_example.py" name="yaml_workflow_agent_example.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/yaml_review_analysis_agent.yaml" name="yaml_review_analysis_agent.yaml" >}} |
+| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/YamlWorkflowAgentExample.java" name="YamlWorkflowAgentExample.java" >}} | {{< gh_link file="examples/src/main/resources/yaml/yaml_review_analysis_agent.yaml" name="yaml_review_analysis_agent.yaml" >}} |
 
 The Actions and tool are the `ReviewAnalysisAgent` static methods used by
 [Build Your First Agent]({{< ref "docs/get-started/quickstart/create-agent/single-agent" >}}),
@@ -72,10 +72,10 @@ agents:
 
     actions:
       - name: process_input
-        function: flink_agents.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.process_input
+        function: flink_agentic_streams.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.process_input
         trigger_conditions: [input]
       - name: process_chat_response
-        function: flink_agents.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.process_chat_response
+        function: flink_agentic_streams.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.process_chat_response
         trigger_conditions: [chat_response]
 
     chat_model_connections:
@@ -127,7 +127,7 @@ agents:
 
     tools:
       - name: notify_shipping_manager
-        function: flink_agents.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.notify_shipping_manager
+        function: flink_agentic_streams.examples.quickstart.agents.review_analysis_agent:ReviewAnalysisAgent.notify_shipping_manager
 ```
 {{< /tab >}}
 
@@ -144,11 +144,11 @@ agents:
     actions:
       - name: processInput
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:processInput
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:processInput
         trigger_conditions: [input]
       - name: processChatResponse
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:processChatResponse
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:processChatResponse
         trigger_conditions: [chat_response]
 
     chat_model_connections:
@@ -203,7 +203,7 @@ agents:
     tools:
       - name: notifyShippingManager
         type: java
-        function: org.apache.flink.agents.examples.agents.ReviewAnalysisAgent:notifyShippingManager
+        function: org.apache.flink.agenticstreams.examples.agents.ReviewAnalysisAgent:notifyShippingManager
         parameter_types: [java.lang.String, java.lang.String]
 ```
 {{< /tab >}}
@@ -368,14 +368,14 @@ repository root, submit the job:
 {{< tab "Python" >}}
 ```bash
 # Or submit the copy inside the installed package, at
-# $PYTHONPATH/flink_agents/examples/quickstart/yaml_workflow_agent_example.py
-$FLINK_HOME/bin/flink run -py python/flink_agents/examples/quickstart/yaml_workflow_agent_example.py
+# $PYTHONPATH/flink_agentic_streams/examples/quickstart/yaml_workflow_agent_example.py
+$FLINK_HOME/bin/flink run -py python/flink_agentic_streams/examples/quickstart/yaml_workflow_agent_example.py
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```bash
-$FLINK_HOME/bin/flink run -c org.apache.flink.agents.examples.YamlWorkflowAgentExample \
+$FLINK_HOME/bin/flink run -c org.apache.flink.agenticstreams.examples.YamlWorkflowAgentExample \
   examples/target/flink-agents-examples-*.jar
 ```
 {{< /tab >}}

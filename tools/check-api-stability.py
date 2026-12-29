@@ -43,10 +43,10 @@ from typing import Dict, Iterator, List, Set, Tuple
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PACKAGE_ROOT = _REPO_ROOT / "python"
-_API_ROOT = _PACKAGE_ROOT / "flink_agents" / "api"
-_INTEGRATIONS_ROOT = _PACKAGE_ROOT / "flink_agents" / "integrations"
-_STABILITY_MODULE = "flink_agents.api.stability"
-_VERSIONS_MODULE = "flink_agents.api.api_versions"
+_API_ROOT = _PACKAGE_ROOT / "flink_agentic_streams" / "api"
+_INTEGRATIONS_ROOT = _PACKAGE_ROOT / "flink_agentic_streams" / "integrations"
+_STABILITY_MODULE = "flink_agentic_streams.api.stability"
+_VERSIONS_MODULE = "flink_agentic_streams.api.api_versions"
 _DECORATORS = {"stable", "experimental", "internal", "deprecated"}
 _METADATA = {"Stable", "Experimental", "Internal", "Deprecated"}
 _CLASSIFICATIONS = {"stable", "experimental", "internal"}
@@ -434,7 +434,7 @@ def _option_fields(modules: List[Tuple[str, ast.Module, bool]]) -> Set[str]:
     derived: Dict[str, Set[str]] = {}
     shared: Dict[str, Set[str]] = {}
     options: Set[str] = set()
-    option_type = "flink_agents.api.resource_option.ResourceOption"
+    option_type = "flink_agentic_streams.api.resource_option.ResourceOption"
 
     def collect(module: str, tree: ast.Module, *, is_package: bool) -> None:
         imports: Dict[str, str] = {}
@@ -489,7 +489,8 @@ def _option_fields(modules: List[Tuple[str, ast.Module, bool]]) -> Set[str]:
     for module, tree, is_package in modules:
         collect(module, tree, is_package=is_package)
     configs = reachable(
-        {"flink_agents.api.resource_configuration.ResourceConfiguration"}, derived
+        {"flink_agentic_streams.api.resource_configuration.ResourceConfiguration"},
+        derived,
     )
     return {
         name
@@ -544,8 +545,8 @@ def _scan_module(
 ) -> _ModuleScan:
     """Scan one module's source for unmarked declarations and invalid markers."""
     names = _StabilityNames(tree, module, is_package=is_package)
-    if module == "flink_agents.integrations" or module.startswith(
-        "flink_agents.integrations."
+    if module == "flink_agentic_streams.integrations" or module.startswith(
+        "flink_agentic_streams.integrations."
     ):
         return _scan_resource_options(tree, module, names, fields)
     scan = _ModuleScan()
@@ -689,10 +690,10 @@ def _scan_api() -> _ModuleScan:
 
 
 def _test_resource_options() -> None:
-    module = "flink_agents.integrations.sample"
+    module = "flink_agentic_streams.integrations.sample"
     base = """
-import flink_agents.api.resource_configuration as rc
-from flink_agents.api.stability import stable
+import flink_agentic_streams.api.resource_configuration as rc
+from flink_agentic_streams.api.stability import stable
 
 @stable(since="1.0.0")
 class Settings(rc.ResourceConfiguration):
@@ -700,10 +701,10 @@ class Settings(rc.ResourceConfiguration):
 """
     source = """
 from typing import Annotated, ClassVar
-from flink_agents.api.sample import Settings as Config
-from flink_agents.integrations.common import SHARED
-from flink_agents.api.resource_option import ResourceOption as Option
-from flink_agents.api.stability import Deprecated, Experimental, Stable, stable
+from flink_agentic_streams.api.sample import Settings as Config
+from flink_agentic_streams.integrations.common import SHARED
+from flink_agentic_streams.api.resource_option import ResourceOption as Option
+from flink_agentic_streams.api.stability import Deprecated, Experimental, Stable, stable
 
 @stable(since="1.0.0")
 class _Base(Config):
@@ -734,14 +735,14 @@ class Provider:
         local = Option("local", int)
 """
     common = """
-from flink_agents.api.resource_option import ResourceOption
+from flink_agentic_streams.api.resource_option import ResourceOption
 SHARED = ResourceOption("shared", str)
 """
     scan = scan_sources(
         [
             (module, source, False),
-            ("flink_agents.api.sample", base, False),
-            ("flink_agents.integrations.common", common, False),
+            ("flink_agentic_streams.api.sample", base, False),
+            ("flink_agentic_streams.integrations.common", common, False),
         ]
     )
     assert scan.unmarked == [
@@ -761,12 +762,12 @@ SHARED = ResourceOption("shared", str)
 def _self_test() -> None:
     _test_resource_options()
     modules = [module for module, _, _ in _api_modules(_API_ROOT)]
-    assert "flink_agents.api.chat_message" in modules
+    assert "flink_agentic_streams.api.chat_message" in modules
     assert _STABILITY_MODULE not in modules
     source = """
 from typing import Annotated
-from flink_agents.api.stability import Experimental, Stable, deprecated, stable
-from flink_agents.api import stability as st
+from flink_agentic_streams.api.stability import Experimental, Stable, deprecated, stable
+from flink_agentic_streams.api import stability as st
 from .stability import internal as hidden
 
 
@@ -810,11 +811,11 @@ def _private():
 class Broken:
     BAD: Annotated[int, Stable(since="")] = 1
 """
-    scan = scan_source(source, "flink_agents.api.sample")
+    scan = scan_source(source, "flink_agentic_streams.api.sample")
 
     package = scan_source(
         "from .stability import stable\n\n@stable(since='1.0.0')\nclass A:\n    pass\n",
-        "flink_agents.api",
+        "flink_agentic_streams.api",
         is_package=True,
     )
     assert package.unmarked == []
@@ -822,20 +823,20 @@ class Broken:
 
     # Release constants from api_versions, imported directly or through the module.
     constants = scan_source(
-        "from flink_agents.api import api_versions as av\n"
-        "from flink_agents.api.api_versions import V1_0_0, V9_9_9\n"
-        "from flink_agents.api.stability import experimental, stable\n\n"
+        "from flink_agentic_streams.api import api_versions as av\n"
+        "from flink_agentic_streams.api.api_versions import V1_0_0, V9_9_9\n"
+        "from flink_agentic_streams.api.stability import experimental, stable\n\n"
         "@stable(since=V1_0_0)\nclass A:\n    pass\n\n"
         "@experimental(since=av.V1_0_0)\nclass B:\n    pass\n\n"
         "@stable(since=V9_9_9)\nclass C:\n    pass\n",
-        "flink_agents.api.sample",
+        "flink_agentic_streams.api.sample",
     )
     # Type aliases: the marker must be the alias's own, and a field that uses a marked
     # alias does not need or repeat it.
     aliases = scan_source(
         "import re\n"
         "from typing import Annotated, Literal, TypeAlias\n"
-        "from flink_agents.api.stability import Experimental, Stable, stable\n\n"
+        "from flink_agentic_streams.api.stability import Experimental, Stable, stable\n\n"
         "Marked = Annotated[int | str, object(), Stable(since='1.0.0')]\n"
         "Nested = Annotated[Annotated[int, Stable(since='1.0.0')] | str, object()]\n"
         "Union = int | None\n"
@@ -846,16 +847,16 @@ class Broken:
         "FLAGS = re.IGNORECASE | re.ASCII\n"
         "ENTRY = FLAGS[0]\n\n"
         "@stable(since='1.0.0')\nclass A:\n    field: Marked = 1\n",
-        "flink_agents.api.sample",
+        "flink_agentic_streams.api.sample",
     )
     assert aliases.unmarked == [
-        "flink_agents.api.sample.Nested",
-        "flink_agents.api.sample.Union",
-        "flink_agents.api.sample.Language",
-        "flink_agents.api.sample.Explicit",
+        "flink_agentic_streams.api.sample.Nested",
+        "flink_agentic_streams.api.sample.Union",
+        "flink_agentic_streams.api.sample.Language",
+        "flink_agentic_streams.api.sample.Explicit",
     ]
     assert aliases.problems == [
-        "flink_agents.api.sample.Invalid: experimental needs since as a release version"
+        "flink_agentic_streams.api.sample.Invalid: experimental needs since as a release version"
         " such as 1.0.0, or in_progress=True",
     ]
     # Enum members: type checkers need unannotated assignments, so the markers live in
@@ -865,7 +866,7 @@ class Broken:
         "import typing\n"
         "from enum import Enum\n"
         "from typing import TYPE_CHECKING, Annotated\n"
-        "from flink_agents.api.stability import Experimental, Internal, stable\n\n"
+        "from flink_agentic_streams.api.stability import Experimental, Internal, stable\n\n"
         "@stable(since='1.0.0')\nclass Good(str, Enum):\n"
         "    A = 'a'\n    B = 'b'\n"
         "    label: Annotated[str, Internal()]\n"
@@ -878,22 +879,22 @@ class Broken:
         "        C: Annotated[int, Internal()]\n\n"
         "@stable(since='1.0.0')\nclass Plain:\n"
         "    NAME: Annotated[str, Internal()] = 'n'\n",
-        "flink_agents.api.sample",
+        "flink_agentic_streams.api.sample",
     )
     assert enums.unmarked == []
     assert enums.problems == [
-        "flink_agents.api.sample.Bad.A: enum members must stay unannotated; declare the"
+        "flink_agentic_streams.api.sample.Bad.A: enum members must stay unannotated; declare the"
         " marker under 'if not TYPE_CHECKING:'",
-        "flink_agents.api.sample.Bad.B: experimental needs since as a release version"
+        "flink_agentic_streams.api.sample.Bad.B: experimental needs since as a release version"
         " such as 1.0.0, or in_progress=True",
-        "flink_agents.api.sample.Bad.C: marks an enum member that does not exist",
+        "flink_agentic_streams.api.sample.Bad.C: marks an enum member that does not exist",
     ]
     # Parameters declare markers with Annotated, on any kind of parameter, and only a
     # declaration that is stable, by its own marker or its enclosing one's, can be
     # deprecated.
     lifecycle = scan_source(
         "from typing import Annotated\n"
-        "from flink_agents.api.stability import (\n"
+        "from flink_agentic_streams.api.stability import (\n"
         "    Deprecated, Experimental, Stable, deprecated, experimental, stable,\n"
         ")\n\n"
         "@stable(since='1.0.0')\n"
@@ -914,39 +915,39 @@ class Broken:
         "    def promoted(self):\n        pass\n\n"
         "@deprecated(since='1.1.0')\n@experimental(since='1.0.0')\n"
         "def retired():\n    pass\n",
-        "flink_agents.api.sample",
+        "flink_agentic_streams.api.sample",
     )
     assert lifecycle.unmarked == []
     assert lifecycle.problems == [
-        "flink_agents.api.sample.tool(b): experimental needs since as a release version"
+        "flink_agentic_streams.api.sample.tool(b): experimental needs since as a release version"
         " such as 1.0.0, or in_progress=True",
-        "flink_agents.api.sample.tool(args): stable(since) must be a release version"
+        "flink_agentic_streams.api.sample.tool(args): stable(since) must be a release version"
         " such as 1.0.0",
-        "flink_agents.api.sample.tool(kwargs): experimental(in_progress=True) must not"
+        "flink_agentic_streams.api.sample.tool(kwargs): experimental(in_progress=True) must not"
         " set since",
-        "flink_agents.api.sample.Young.old: only a stable declaration can be deprecated",
-        "flink_agents.api.sample.Young.method: only a stable declaration can be"
+        "flink_agentic_streams.api.sample.Young.old: only a stable declaration can be deprecated",
+        "flink_agentic_streams.api.sample.Young.method: only a stable declaration can be"
         " deprecated",
-        "flink_agents.api.sample.Young.method(x): only a stable declaration can be"
+        "flink_agentic_streams.api.sample.Young.method(x): only a stable declaration can be"
         " deprecated",
-        "flink_agents.api.sample.retired: only a stable declaration can be deprecated",
+        "flink_agentic_streams.api.sample.retired: only a stable declaration can be deprecated",
     ]
     # A constant that a module exports through __all__ needs a marker where it is
     # assigned, also when a package re-exports it; other constants do not.
     exported = scan_sources(
         [
             (
-                "flink_agents.api.pkg",
+                "flink_agentic_streams.api.pkg",
                 "from .impl import LIMIT, PLAIN as RENAMED\n"
-                "from flink_agents.api.pkg.impl import OTHER\n"
+                "from flink_agentic_streams.api.pkg.impl import OTHER\n"
                 "LOCAL = 1\n_PRIVATE = 2\n"
                 "__all__ = ['LIMIT', 'RENAMED', 'OTHER', 'LOCAL']\n",
                 True,
             ),
             (
-                "flink_agents.api.pkg.impl",
+                "flink_agentic_streams.api.pkg.impl",
                 "from typing import Annotated\n"
-                "from flink_agents.api.stability import Experimental\n"
+                "from flink_agentic_streams.api.stability import Experimental\n"
                 "LIMIT: Annotated[float, Experimental(since='1.0.0')] = 1.0\n"
                 "PLAIN = 2\nOTHER: float = 3.0\nHIDDEN = 4\n",
                 False,
@@ -955,26 +956,26 @@ class Broken:
     )
     assert exported.problems == []
     assert exported.unmarked == [
-        "flink_agents.api.pkg.LOCAL",
-        "flink_agents.api.pkg.impl.OTHER",
-        "flink_agents.api.pkg.impl.PLAIN",
+        "flink_agentic_streams.api.pkg.LOCAL",
+        "flink_agentic_streams.api.pkg.impl.OTHER",
+        "flink_agentic_streams.api.pkg.impl.PLAIN",
     ]
     assert _VERSIONS.get("V1_0_0") == "1.0.0"
     assert constants.unmarked == []
     assert constants.problems == [
-        "flink_agents.api.sample.C: stable(since) must be a release version such as 1.0.0",
+        "flink_agentic_streams.api.sample.C: stable(since) must be a release version such as 1.0.0",
     ]
 
     assert scan.unmarked == [
-        "flink_agents.api.sample.Unmarked",
-        "flink_agents.api.sample.Unmarked.Inner",
-        "flink_agents.api.sample.unmarked_function",
+        "flink_agentic_streams.api.sample.Unmarked",
+        "flink_agentic_streams.api.sample.Unmarked.Inner",
+        "flink_agentic_streams.api.sample.unmarked_function",
     ]
     assert scan.problems == [
-        "flink_agents.api.sample.Broken: more than one of stable, experimental and internal",
-        "flink_agents.api.sample.Broken: stable(since) must be a release version such as 1.0.0",
-        "flink_agents.api.sample.Broken: experimental(in_progress=True) must not set since",
-        "flink_agents.api.sample.Broken.BAD: stable(since) must be a release version such as 1.0.0",
+        "flink_agentic_streams.api.sample.Broken: more than one of stable, experimental and internal",
+        "flink_agentic_streams.api.sample.Broken: stable(since) must be a release version such as 1.0.0",
+        "flink_agentic_streams.api.sample.Broken: experimental(in_progress=True) must not set since",
+        "flink_agentic_streams.api.sample.Broken.BAD: stable(since) must be a release version such as 1.0.0",
     ]
 
 

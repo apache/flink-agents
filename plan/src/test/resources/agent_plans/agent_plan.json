@@ -3,11 +3,11 @@
     "first_action": {
       "name": "first_action",
       "exec": {
-        "qualname": "org.apache.flink.agents.plan.TestAction",
+        "qualname": "org.apache.flink.agenticstreams.plan.TestAction",
         "method_name": "legal",
         "parameter_types": [
-          "org.apache.flink.agents.api.Event",
-          "org.apache.flink.agents.api.context.RunnerContext"
+          "org.apache.flink.agenticstreams.api.Event",
+          "org.apache.flink.agenticstreams.api.context.RunnerContext"
         ],
         "func_type": "JavaFunction"
       },
@@ -18,11 +18,11 @@
     "second_action": {
       "name": "second_action",
       "exec": {
-        "qualname": "org.apache.flink.agents.plan.serializer.AgentPlanJsonDeserializerTest$MyAction",
+        "qualname": "org.apache.flink.agenticstreams.plan.serializer.AgentPlanJsonDeserializerTest$MyAction",
         "method_name": "doNothing",
         "parameter_types": [
-          "org.apache.flink.agents.api.Event",
-          "org.apache.flink.agents.api.context.RunnerContext"
+          "org.apache.flink.agenticstreams.api.Event",
+          "org.apache.flink.agenticstreams.api.context.RunnerContext"
         ],
         "func_type": "JavaFunction"
       },

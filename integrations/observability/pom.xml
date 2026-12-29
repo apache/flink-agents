@@ -24,12 +24,12 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations</artifactId>
+        <artifactId>flink-agentic-streams-integrations</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-integrations-observability</artifactId>
-    <name>Flink Agents : Integrations: Observability:</name>
+    <artifactId>flink-agentic-streams-integrations-observability</artifactId>
+    <name>Flink Agentic Streams : Integrations: Observability:</name>
     <packaging>pom</packaging>
 
     <modules>

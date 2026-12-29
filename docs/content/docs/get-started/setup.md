@@ -25,9 +25,12 @@ under the License.
 -->
 
 {{< hint info >}}
-Flink Agentic Streams was formerly named Flink Agents. The Python package and Maven
-artifacts are still published as `flink-agents`, so the commands and dependencies on
-this page use that name.
+Starting with 1.0, the Python distribution is `flink-agentic-streams` and Maven
+artifact IDs start with `flink-agentic-streams-`. The 1.0 examples use
+`org.apache.flink.agenticstreams` in Java and `flink_agentic_streams` in Python.
+To run them before 1.0 is released, [build from source](#from-source) and use the
+JARs and Python wheel from the same build. The 0.x releases use `flink-agents`
+for distribution names and `org.apache.flink.agents` and `flink_agents` for imports.
 {{< /hint >}}
 
 ## Choose a Setup Path
@@ -231,7 +234,7 @@ This script will:
 - Package the distribution JAR with all dependencies
 
 {{< hint info >}}
-**Note:** `tools/build.sh` installs the Python package into `python/.venv` in the repository, not into an activated virtual environment. To use your own environment, install the built wheel into it from the repository root with `pip install python/dist/flink_agents-*.whl`.
+**Note:** `tools/build.sh` installs the Python package into `python/.venv` in the repository, not into an activated virtual environment. To use your own environment, install the built wheel into it from the repository root with `pip install python/dist/flink_agentic_streams-*.whl`.
 {{< /hint >}}
 
 After building, the Java build leaves two distribution JARs in

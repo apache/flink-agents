@@ -21,13 +21,13 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-e2e-tests</artifactId>
+    <artifactId>flink-agentic-streams-e2e-tests</artifactId>
     <packaging>pom</packaging>
-    <name>Flink Agents : E2E Tests: </name>
+    <name>Flink Agentic Streams : E2E Tests: </name>
 
     <properties>
         <!-- The default E2E runtime is Flink 2.3. Profiles override this when needed. -->
@@ -56,9 +56,9 @@ under the License.
     </dependencies>
 
     <modules>
-        <module>flink-agents-external-subagent-test-fixtures</module>
-        <module>flink-agents-end-to-end-tests-agent-plan-compatibility</module>
-        <module>flink-agents-end-to-end-tests-integration</module>
-        <module>flink-agents-end-to-end-tests-resource-cross-language</module>
+        <module>flink-agentic-streams-external-subagent-test-fixtures</module>
+        <module>flink-agentic-streams-end-to-end-tests-agent-plan-compatibility</module>
+        <module>flink-agentic-streams-end-to-end-tests-integration</module>
+        <module>flink-agentic-streams-end-to-end-tests-resource-cross-language</module>
     </modules>
 </project>

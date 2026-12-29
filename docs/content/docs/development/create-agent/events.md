@@ -109,7 +109,7 @@ attachments.
 ```python
 from typing import ClassVar
 
-from flink_agents.api.events.event import Event
+from flink_agentic_streams.api.events.event import Event
 
 
 class ReviewReadyEvent(Event):
@@ -137,7 +137,7 @@ class ReviewReadyEvent(Event):
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.apache.flink.agents.api.Event;
+import org.apache.flink.agenticstreams.api.Event;
 
 import java.util.Collections;
 import java.util.Map;

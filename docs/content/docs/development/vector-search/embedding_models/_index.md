@@ -300,7 +300,7 @@ class MyEmbeddingConnection(BaseEmbeddingModelConnection):
 ```
 
 Import `EmbeddingContent` and `EmbeddingResult` from
-`flink_agents.api.embedding_models.embedding_model`.
+`flink_agentic_streams.api.embedding_models.embedding_model`.
 An input can be a string, a data content block, or a sequence containing either
 or both.
 
@@ -350,12 +350,12 @@ List the option keys in `OPTIONS` and set `_setup_configuration` on the setup.
 Each key needs a matching setup field. The base class already defines `model`.
 
 ```python
-from flink_agents.api.configuration import NonBlank
-from flink_agents.api.embedding_models.embedding_model import (
+from flink_agentic_streams.api.configuration import NonBlank
+from flink_agentic_streams.api.embedding_models.embedding_model import (
     BaseEmbeddingModelSetup,
     BaseEmbeddingModelSetupConfiguration,
 )
-from flink_agents.api.resource_option import ResourceOption
+from flink_agentic_streams.api.resource_option import ResourceOption
 
 
 class MySetupConfig(BaseEmbeddingModelSetupConfiguration):
@@ -378,12 +378,12 @@ Pass the declared options to the configuration constructor. Pass the parsed
 configuration to the setup's superclass and set `model` from that configuration.
 
 ```java
-import org.apache.flink.agents.api.configuration.NonBlank;
-import org.apache.flink.agents.api.configuration.ResourceOption;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.configuration.NonBlank;
+import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
+import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 
 import java.util.List;
 import java.util.Map;

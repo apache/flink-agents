@@ -438,7 +438,7 @@ from pathlib import Path
 
 from pyflink.datastream import StreamExecutionEnvironment
 
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 
 
 env = StreamExecutionEnvironment.get_execution_environment()
@@ -503,7 +503,7 @@ site-packages on `PYTHONPATH`.
 
 ```bash
 job_python='/path/to/venv/bin/python'
-"$job_python" -c 'import flink_agents; import pyflink'
+"$job_python" -c 'import flink_agentic_streams; import pyflink'
 job_site_packages=$("$job_python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
 PATH="$(dirname "$job_python"):$PATH" \
   PYTHONPATH="$PWD:$job_site_packages${PYTHONPATH:+:$PYTHONPATH}" \

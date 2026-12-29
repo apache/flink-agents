@@ -3,7 +3,7 @@ agents:
     actions:
       - shared_inc
       - name: own_dec
-        function: org.apache.flink.agents.api.yaml.LoaderTargets:decrement
+        function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:decrement
         type: java
         trigger_conditions: [chat_response]
   - name: a2
@@ -18,6 +18,6 @@ chat_model_connections:
 
 actions:
   - name: shared_inc
-    function: org.apache.flink.agents.api.yaml.LoaderTargets:increment
+    function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:increment
     type: java
     trigger_conditions: [input]

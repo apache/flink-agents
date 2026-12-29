@@ -62,9 +62,9 @@ Set the chat model, embedding model, and vector store to enable Mem0 Long-Term M
 ```python
 from pyflink.datastream import StreamExecutionEnvironment
 
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentExecutionOptions
-from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
+from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
+from flink_agentic_streams.api.core_options import AgentExecutionOptions
+from flink_agentic_streams.api.memory.long_term_memory import LongTermMemoryOptions
 
 env = StreamExecutionEnvironment.get_execution_environment()
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
@@ -153,10 +153,10 @@ A named collection of memory items. Memory sets provide logical grouping and con
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.decorators import action
-from flink_agents.api.events.event import InputEvent, Event
-from flink_agents.api.events.event_type import EventType
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.events.event import InputEvent, Event
+from flink_agentic_streams.api.events.event_type import EventType
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 @action(EventType.InputEvent)
 @staticmethod
@@ -502,14 +502,14 @@ The snippets below show how to read from and write to Long-Term Memory inside an
 ```python
 from pyflink.datastream import StreamExecutionEnvironment
 
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import action
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentExecutionOptions
-from flink_agents.api.events.event import InputEvent, OutputEvent, Event
-from flink_agents.api.events.event_type import EventType
-from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
+from flink_agentic_streams.api.core_options import AgentExecutionOptions
+from flink_agentic_streams.api.events.event import InputEvent, OutputEvent, Event
+from flink_agentic_streams.api.events.event_type import EventType
+from flink_agentic_streams.api.memory.long_term_memory import LongTermMemoryOptions
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 class PersonalizedAssistant(Agent):
     

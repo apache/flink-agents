@@ -3,7 +3,7 @@
   "type": "chat_model",
   "descriptor": {
     "target_clazz": "MockChatModelImpl",
-    "target_module": "flink_agents.plan.tests.test_resource_provider",
+    "target_module": "flink_agentic_streams.plan.tests.test_resource_provider",
     "arguments": {
       "host": "8.8.8.8",
       "desc": "mock chat model"

@@ -24,10 +24,10 @@ build-backend = "backend"
 backend-path = ["_build_backend"]
 
 [project]
-name = "flink-agents"
+name = "flink-agentic-streams"
 version = "1.0.dev0"
 
-description = "Flink Agents Python API"
+description = "Flink Agentic Streams Python API"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10,<3.13"
 authors = [
@@ -70,7 +70,7 @@ dependencies = [
 ]
 
 [project.scripts]
-flink-agents-trace-tree = "flink_agents.cli.trace_tree:main"
+flink-agentic-streams-trace-tree = "flink_agentic_streams.cli.trace_tree:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -80,9 +80,9 @@ where = [""]
 exclude = ["_build_backend*"]
 
 [tool.setuptools.package-data]
-"flink_agents.lib" = ["**/*.jar"]
-"flink_agents.examples.quickstart" = ["**/*.yaml"]
-"flink_agents.examples.quickstart.resources" = ["**/*.txt", "**/*.md"]
+"flink_agentic_streams.lib" = ["**/*.jar"]
+"flink_agentic_streams.examples.quickstart" = ["**/*.yaml"]
+"flink_agentic_streams.examples.quickstart.resources" = ["**/*.txt", "**/*.md"]
 
 # Optional dependencies (dependency groups)
 [project.optional-dependencies]
@@ -90,9 +90,9 @@ litellm = ["litellm==1.114.0"]
 
 # Development dependencies - includes all tools needed for development
 dev = [
-    "flink-agents[build]",
-    "flink-agents[lint]",
-    "flink-agents[test]",
+    "flink-agentic-streams[build]",
+    "flink-agentic-streams[lint]",
+    "flink-agentic-streams[test]",
 ]
 
 # Build dependencies - tools needed for building the package
@@ -102,7 +102,7 @@ build = [
 
 # Test dependencies
 test = [
-    "flink-agents[litellm]",
+    "flink-agentic-streams[litellm]",
     "pytest==9.0.3",
     "pytest-rerunfailures==16.3",
 ]
