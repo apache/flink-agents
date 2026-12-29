@@ -37,10 +37,8 @@ import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.tools.ToolType;
-import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
-import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -71,20 +69,19 @@ class BaseChatModelSetupSubagentTest {
             new StubConnection(new ResourceDescriptor("X", Map.of()), null);
 
     private final ResourceContext resourceContext =
-            new ResourceContextImpl(
-                    (name, type) -> {
-                        Resource resource =
-                                type == ResourceType.AGENT
-                                        ? agentStore.getOrDefault(name, store.get(name))
-                                        : store.get(name);
-                        if (resource == null) {
-                            throw new IllegalArgumentException("No such resource: " + name);
-                        }
-                        return resource;
-                    },
-                    Thread.currentThread().getContextClassLoader(),
-                    () -> null,
-                    new AgentConfiguration()) {
+            new ResourceContext() {
+                @Override
+                public Resource getResource(String name, ResourceType type) {
+                    Resource resource =
+                            type == ResourceType.AGENT
+                                    ? agentStore.getOrDefault(name, store.get(name))
+                                    : store.get(name);
+                    if (resource == null) {
+                        throw new IllegalArgumentException("No such resource: " + name);
+                    }
+                    return resource;
+                }
+
                 @Override
                 public Tool getSubagentTool(String name) throws Exception {
                     return SubagentTool.of(name, getResource(name, ResourceType.AGENT), this);

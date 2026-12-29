@@ -202,6 +202,11 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
                 TraceRecords.errorAttributes(errorType, errorMessage));
     }
 
+    /** Called by the Python resource cache before initializing a resource on a worker. */
+    public boolean canInitializeResources() {
+        return resourceCache.canInitializeResources();
+    }
+
     public void checkMailboxThread() {
         // this method will be invoked by PythonActionExecutor's python interpreter.
         this.mailboxThreadChecker.run();

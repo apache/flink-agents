@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.skills.SkillSourceSpec;
 import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.plan.subagent.SubagentConstants;
+import org.apache.flink.agenticstreams.runtime.ResourceCache;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agenticstreams.runtime.skill.SkillManager;
 import org.apache.flink.agenticstreams.runtime.skill.repository.SkillMaterializer;
@@ -37,12 +38,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
- * Default {@link ResourceContext} implementation that delegates resource lookup to a {@link
- * BiFunction} (typically the underlying {@code ResourceCache::getResource}).
+ * Default {@link ResourceContext} backed by the current scope's {@link ResourceCache}.
  *
  * <p>Mirrors the Python {@code flink_agentic_streams.runtime.resource_context.ResourceContextImpl}.
  * The skill methods lazily build a {@link SkillManager} from the {@code _skills_config} resource —
@@ -50,7 +49,7 @@ import java.util.function.Supplier;
  */
 public class ResourceContextImpl implements ResourceContext, AutoCloseable {
 
-    private final BiFunction<String, ResourceType, Resource> getResource;
+    private final ResourceCache resourceCache;
     private final ClassLoader classLoader;
     private final Map<String, MCPDiscoveryResult> mcpResources = new HashMap<>();
 
@@ -61,16 +60,15 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
     private final ReadableConfiguration config;
 
     /**
-     * Construct a context with explicit resource lookup, class loader, interpreter supplier and
-     * agent configuration. The interpreter is resolved lazily when skills are first used, after
-     * bridge setup. The cache supplies the effective configuration, including inherited settings.
+     * The cache supplies the effective configuration, including inherited settings. The interpreter
+     * is resolved lazily when skills are first used, after bridge setup.
      */
     public ResourceContextImpl(
-            BiFunction<String, ResourceType, Resource> getResource,
+            ResourceCache resourceCache,
             ClassLoader classLoader,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             ReadableConfiguration config) {
-        this.getResource = getResource;
+        this.resourceCache = resourceCache;
         this.classLoader = classLoader;
         this.interpreterManagerSupplier = interpreterManagerSupplier;
         this.config = Objects.requireNonNull(config);
@@ -78,14 +76,7 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
 
     @Override
     public Resource getResource(String name, ResourceType type) throws Exception {
-        try {
-            return getResource.apply(name, type);
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof Exception) {
-                throw (Exception) e.getCause();
-            }
-            throw e;
-        }
+        return resourceCache.getResource(name, type);
     }
 
     /** Retain the exact instances registered at startup, before applying any scope's hooks. */
@@ -147,17 +138,10 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
 
     @Nullable
     private SkillManager createSkillManager() throws Exception {
-        Skills skills;
-        try {
-            Resource r = getResource(Skills.SKILLS_CONFIG, ResourceType.SKILLS);
-            if (!(r instanceof Skills)) {
-                return null;
-            }
-            skills = (Skills) r;
-        } catch (Exception e) {
-            // No skills config registered — that's fine, return null.
+        if (!resourceCache.hasResource(Skills.SKILLS_CONFIG, ResourceType.SKILLS)) {
             return null;
         }
+        Skills skills = (Skills) getResource(Skills.SKILLS_CONFIG, ResourceType.SKILLS);
         // An inherited configuration and its materializations belong to the same parent scope.
         ResourceContext owner = skills.getResourceContext();
         if (owner != this && owner instanceof ResourceContextImpl) {

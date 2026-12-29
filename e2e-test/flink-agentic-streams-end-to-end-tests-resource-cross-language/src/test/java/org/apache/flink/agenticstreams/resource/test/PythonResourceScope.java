@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.resource.test;
 
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
+import org.apache.flink.agenticstreams.runtime.python.context.PythonRunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonInterpreterManager;
@@ -32,9 +33,23 @@ final class PythonResourceScope implements AutoCloseable {
 
     PythonResourceScope(PythonInterpreterManager manager, AgentPlan plan, ResourceCache cache)
             throws Exception {
+        this(manager, plan, cache, null);
+    }
+
+    PythonResourceScope(
+            PythonInterpreterManager manager,
+            AgentPlan plan,
+            ResourceCache cache,
+            Runnable threadCheck)
+            throws Exception {
         JavaResourceAdapter javaAdapter =
                 new JavaResourceAdapter(cache.getResourceContext(), getClass().getClassLoader());
-        executor = new PythonActionExecutor(manager, plan, javaAdapter, null, "bridge-test");
+        PythonRunnerContextImpl runner =
+                threadCheck == null
+                        ? null
+                        : new PythonRunnerContextImpl(
+                                null, threadCheck, plan, cache, "bridge-test", null, false);
+        executor = new PythonActionExecutor(manager, plan, javaAdapter, runner, "bridge-test");
         try {
             executor.open();
             cache.setPythonActionExecutor(executor);

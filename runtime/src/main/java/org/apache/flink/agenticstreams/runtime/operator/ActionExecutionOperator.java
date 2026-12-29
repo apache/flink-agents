@@ -417,13 +417,13 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         // which thread (mailbox / Python interpreter / async pool) later triggers the lazy
         // SkillManager construction.
         pythonBridge = new PythonBridgeManager();
+        mailboxProcessor = getMailboxProcessor();
         resourceCache =
                 new ResourceCache(
-                        agentPlan.getResourceProviders(),
-                        agentPlan.getHookBindings(),
+                        agentPlan,
                         getRuntimeContext().getUserCodeClassLoader(),
                         pythonBridge::getPythonInterpreterManager,
-                        agentPlan.getConfig());
+                        this::isResourceInitializationThread);
         JavaMCPResourceDiscovery.discoverJavaMCPResources(
                 agentPlan.getResourceProviders(), resourceCache);
 
@@ -525,8 +525,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         parallelExecutionLock,
                         eventSerializer,
                         usesBatchExecutionKeyedStateBackend);
-
-        mailboxProcessor = getMailboxProcessor();
 
         traceLogWriter.open(getRuntimeContext(), builtInMetrics);
 
@@ -1569,6 +1567,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         Field field = MailboxExecutorImpl.class.getDeclaredField("mailboxProcessor");
         field.setAccessible(true);
         return (MailboxProcessor) field.get(mailboxExecutor);
+    }
+
+    private boolean isResourceInitializationThread() {
+        // Startup runs on the mailbox thread before parallel action processing begins.
+        return mailboxProcessor.isMailboxThread()
+                || (parallelExecutionLock != null && parallelExecutionLock.isHeldByCurrentThread());
     }
 
     private void checkMailboxThread() {

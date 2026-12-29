@@ -17,6 +17,7 @@
 ################################################################################
 """Shared resource lookup, overriding, and lifecycle ownership."""
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
@@ -31,6 +32,29 @@ def _provider(resource: Resource) -> Mock:
     provider = Mock(spec=ResourceProvider)
     provider.provide.return_value = resource
     return provider
+
+
+def test_worker_can_reuse_but_not_initialize_inherited_resources() -> None:
+    tool = Mock(spec=Resource)
+    provider = _provider(tool)
+    root = ResourceCache({ResourceType.TOOL: {"search": provider}})
+    child = ResourceCache({}, parent=root, scope="child#1")
+    lookup = child.get_resource_context().get_resource
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with pytest.raises(
+            RuntimeError,
+            match="resource 'search' of type TOOL in scope 'root'.*action thread",
+        ):
+            worker.submit(lookup, "search", ResourceType.TOOL).result(timeout=5)
+        provider.provide.assert_not_called()
+        assert root.get_resource("search", ResourceType.TOOL) is tool
+        assert (
+            worker.submit(lookup, "search", ResourceType.TOOL).result(timeout=5) is tool
+        )
+    provider.provide.assert_called_once()
+    tool.open.assert_called_once()
+    child.close()
+    root.close()
 
 
 def test_siblings_share_one_parent_instance_without_owning_it() -> None:
