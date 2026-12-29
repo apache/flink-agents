@@ -159,8 +159,8 @@ When using the builder, the parameters are:
 ```python
 from pydantic import BaseModel
 
-from flink_agents.api.resource import ResourceType
-from flink_agents.api.subagent import InternalSubagentResourceDescriptorBuilder
+from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.subagent import InternalSubagentResourceDescriptorBuilder
 
 class ReviewRequest(BaseModel):
     code: str
@@ -179,8 +179,8 @@ parent.add_resource(
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.subagent.InternalSubagentResourceDescriptorBuilder;
 
 parent.addResource(
     "reviewer",
@@ -457,9 +457,9 @@ for recovery behavior.
 ```python
 from typing import Any
 
-from flink_agents.api.runner_context import RunnerContext
-from flink_agents.api.subagent import SubagentCall, SubagentResult
-from flink_agents.api.subagent import BaseDeferredSubagentSetup
+from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.subagent import SubagentCall, SubagentResult
+from flink_agentic_streams.api.subagent import BaseDeferredSubagentSetup
 
 
 def post_review(endpoint: str, prompt: Any, key: str) -> str:
@@ -487,12 +487,12 @@ class RemoteReviewSetup(BaseDeferredSubagentSetup):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.subagent.SubagentCall;
-import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.subagent.SubagentCall;
+import org.apache.flink.agenticstreams.api.subagent.SubagentResult;
+import org.apache.flink.agenticstreams.api.subagent.BaseDeferredSubagentSetup;
 
 import java.util.concurrent.Callable;
 
@@ -691,8 +691,8 @@ a `SubagentResult`. Report an expected task failure as a `FAILED` status.
 ```python
 from typing import Any
 
-from flink_agents.api.subagent import SubagentResult
-from flink_agents.api.subagent import BaseAsyncSubagentSetup, RunStatus
+from flink_agentic_streams.api.subagent import SubagentResult
+from flink_agentic_streams.api.subagent import BaseAsyncSubagentSetup, RunStatus
 
 # client(...) is your service client; task_id is how your service identifies tasks.
 # Neither is part of Flink Agentic Streams.
@@ -723,10 +723,10 @@ class RemoteRunSetup(BaseAsyncSubagentSetup):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.subagent.SubagentResult;
+import org.apache.flink.agenticstreams.api.subagent.BaseAsyncSubagentSetup;
 
 // client() is your service client; taskId(...) builds the service's task ID.
 // Neither is part of Flink Agentic Streams.

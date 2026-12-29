@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Flink Agentic Streams is a mixed Java and Python project with aligned module concepts across both languages. The core modules are `api/`, `plan/`, and `runtime/`; preserve the `runtime -> plan -> api` dependency direction in both Java and Python, with no reverse dependencies. `integrations/` contains ecosystem integrations. `e2e-test/` and `python/flink_agents/e2e_tests/` contain end-to-end tests, including cross-language suites. Java code follows `src/main/java` and `src/test/java`; Python code lives under `python/flink_agents/`.
+Flink Agentic Streams is a mixed Java and Python project with aligned module concepts across both languages. The core modules are `api/`, `plan/`, and `runtime/`; preserve the `runtime -> plan -> api` dependency direction in both Java and Python, with no reverse dependencies. `integrations/` contains ecosystem integrations. `e2e-test/` and `python/flink_agentic_streams/e2e_tests/` contain end-to-end tests, including cross-language suites. Java code follows `src/main/java` and `src/test/java`; Python code lives under `python/flink_agentic_streams/`.
 
 ## Build, Test, and Development Commands
 
@@ -19,7 +19,7 @@ Consult [API.md](API.md) for compatibility-managed interface scope and
 [API stability guidelines](contribution-guides/api-stability-guidelines.md) for declaration
 syntax and classification inheritance when adding or changing APIs.
 
-Java targets Java 11 and is formatted by Spotless using google-java-format AOSP style. Use package paths under `org.apache.flink.agents.*`, `UpperCamelCase` classes, and test classes ending in `Test`. Python requires 3.10 through 3.12, uses Ruff with an 88-character line length, Google-style docstrings, absolute imports, and `snake_case` for modules, functions, and test files. Public API changes must keep Java, Python, and YAML APIs semantically aligned.
+Java targets Java 11 and is formatted by Spotless using google-java-format AOSP style. Use package paths under `org.apache.flink.agenticstreams.*`, `UpperCamelCase` classes, and test classes ending in `Test`. Python requires 3.10 through 3.12, uses Ruff with an 88-character line length, Google-style docstrings, absolute imports, and `snake_case` for modules, functions, and test files. Public API changes must keep Java, Python, and YAML APIs semantically aligned.
 
 ## Testing Guidelines
 

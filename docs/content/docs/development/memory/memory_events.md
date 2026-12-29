@@ -85,8 +85,8 @@ The raw defaults of the eight `memory.generate-event*` options are unset; the on
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import MemoryEventOptions
-from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
+from flink_agentic_streams.api.core_options import MemoryEventOptions
+from flink_agentic_streams.api.memory.short_term_memory import ShortTermMemoryOptions
 
 config = agents_env.get_config()
 # Turn everything off with the master switch...
@@ -100,8 +100,8 @@ config.set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, True)
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.configuration.MemoryEventOptions;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agenticstreams.api.configuration.MemoryEventOptions;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
 
 Configuration config = agentsEnv.getConfig();
 // Turn everything off with the master switch...
@@ -140,7 +140,7 @@ Flink Agentic Streams defines seven memory event types:
 | `_long_term_get_event` | `LongTermGetEvent` | Long-term memory gets of one action |
 | `_long_term_search_event` | `LongTermSearchEvent` | Long-term memory searches of one action |
 
-The seven memory event classes (Java: `org.apache.flink.agents.api.event`, Python: `flink_agents.api.events.memory_event`) share the abstract `MemoryEvent` base, and each class pins its own event type constant. `MemoryEvent.fromEvent(event)` (Python: `MemoryEvent.from_event(event)`) reconstructs the matching subclass from a generic event.
+The seven memory event classes (Java: `org.apache.flink.agenticstreams.api.event`, Python: `flink_agentic_streams.api.events.memory_event`) share the abstract `MemoryEvent` base, and each class pins its own event type constant. `MemoryEvent.fromEvent(event)` (Python: `MemoryEvent.from_event(event)`) reconstructs the matching subclass from a generic event.
 
 `LongTermSearchEvent` exposes the search shape as `getResults()` in Java and `.results` in Python: memory set to query string to ordered hit list.
 
@@ -184,12 +184,12 @@ Memory events participate in normal event routing, so actions can subscribe to t
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import action
-from flink_agents.api.events.event import Event
-from flink_agents.api.events.event_type import EventType
-from flink_agents.api.events.memory_event import MemoryEvent
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.events.event import Event
+from flink_agentic_streams.api.events.event_type import EventType
+from flink_agentic_streams.api.events.memory_event import MemoryEvent
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 
 class AuditingAgent(Agent):
@@ -203,11 +203,11 @@ class AuditingAgent(Agent):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.EventType;
-import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.MemoryEvent;
+import org.apache.flink.agenticstreams.api.Event;
+import org.apache.flink.agenticstreams.api.EventType;
+import org.apache.flink.agenticstreams.api.annotation.Action;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.event.MemoryEvent;
 
 @Action(EventType.ShortTermWriteEvent)
 public static void onStmWrite(Event event, RunnerContext ctx) {

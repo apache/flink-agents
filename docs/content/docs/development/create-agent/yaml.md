@@ -393,7 +393,7 @@ hooks:
 
 Only Java hooks accept `parameter_types`. It defaults to a single `HookContext`
 parameter. For a method that takes `ToolHookContext`, specify
-`parameter_types: [org.apache.flink.agents.api.hooks.ToolHookContext]`.
+`parameter_types: [org.apache.flink.agenticstreams.api.hooks.ToolHookContext]`.
 
 **Binding hooks on tool declarations**
 
@@ -919,7 +919,7 @@ Model-router alias:
 | ----- | -------------- | ------------ |
 | `router` | ModelRouter | ModelRouter |
 
-The full alias tables live in `flink_agents.api.yaml.aliases` (Python) and `org.apache.flink.agents.api.yaml.Aliases` (Java).
+The full alias tables live in `flink_agentic_streams.api.yaml.aliases` (Python) and `org.apache.flink.agenticstreams.api.yaml.Aliases` (Java).
 
 ### Cross-language agents
 

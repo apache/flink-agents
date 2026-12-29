@@ -110,8 +110,8 @@
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <includes>
-                                        <include>org/apache/flink/agents/**</include>
-                                        <include>META-INF/versions/*/org/apache/flink/agents/**</include>
+                                        <include>org/apache/flink/agenticstreams/**</include>
+                                        <include>META-INF/versions/*/org/apache/flink/agenticstreams/**</include>
                                     </includes>
                                 </filter>
                             </filters>

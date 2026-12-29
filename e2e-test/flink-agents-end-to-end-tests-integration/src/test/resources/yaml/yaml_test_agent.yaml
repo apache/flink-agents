@@ -27,15 +27,15 @@ agents:
     tools:
       - name: getStock
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:getStock
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:getStock
         parameter_types: [java.lang.String]
 
     actions:
       - name: process_input
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:processInput
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processInput
         trigger_conditions: [input]
       - name: process_chat_response
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:processChatResponse
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processChatResponse
         trigger_conditions: [chat_response]

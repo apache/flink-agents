@@ -128,7 +128,7 @@ Python APIs:
 - If neither is available, the call fails with a clear error instead of silently keying
   by the whole record.
 
-For complete, runnable examples, see {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/WorkflowSingleAgentExample.java" name="`WorkflowSingleAgentExample.java`" >}} (Java) and {{< gh_link file="python/flink_agents/examples/quickstart/workflow_single_agent_example.py" name="`workflow_single_agent_example.py`" >}} (Python).
+For complete, runnable examples, see {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/WorkflowSingleAgentExample.java" name="`WorkflowSingleAgentExample.java`" >}} (Java) and {{< gh_link file="python/flink_agentic_streams/examples/quickstart/workflow_single_agent_example.py" name="`workflow_single_agent_example.py`" >}} (Python).
 
 ## From/To Flink Table API
 

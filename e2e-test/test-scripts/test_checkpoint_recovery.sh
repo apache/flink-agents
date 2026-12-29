@@ -65,7 +65,7 @@ FLINK_VERSION="${FLINK_VERSION:-2.3.1}"
 FLINK_MAJOR_MINOR="${FLINK_VERSION%.*}"
 REST_URL="${REST_URL:-http://localhost:8081}"
 
-JOB_MODULE="flink_agents/e2e_tests/e2e_tests_integration/checkpoint_recovery_job.py"
+JOB_MODULE="flink_agentic_streams/e2e_tests/e2e_tests_integration/checkpoint_recovery_job.py"
 
 read_agents_project_version() {
     local pyproject="$ROOT_DIR/python/pyproject.toml"
@@ -628,7 +628,7 @@ install_built_python_package() {
     "$VENV_DIR/bin/python" -m pip install --quiet \
         "$wheel" "apache-flink==$FLINK_VERSION"
 
-    if ! "$VENV_DIR/bin/python" -c 'import flink_agents, pyflink' >/dev/null 2>&1; then
+    if ! "$VENV_DIR/bin/python" -c 'import flink_agentic_streams, pyflink' >/dev/null 2>&1; then
         log_error "The built Flink Agents wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
         return 1
     fi
@@ -890,7 +890,7 @@ start_cluster() {
 # ---------------------------------------------------------------------------
 read_release_deadline() {
     RELEASE_DEADLINE_S=$(PYTHONPATH="$ROOT_DIR/python" "$VENV_DIR/bin/python" -c \
-        'from flink_agents.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent import RELEASE_TIMEOUT_S; print(int(RELEASE_TIMEOUT_S))') || {
+        'from flink_agentic_streams.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent import RELEASE_TIMEOUT_S; print(int(RELEASE_TIMEOUT_S))') || {
         log_error "Could not read RELEASE_TIMEOUT_S from the payload module. The job would not be importable on the TaskManager either."
         exit 1
     }
@@ -1040,7 +1040,7 @@ assert_runtime_identity() {
         record_result "runtime-identity" "FAIL"
         return 1
     fi
-    log_info "TaskManager imported flink_agents from: $module_file"
+    log_info "TaskManager imported flink_agentic_streams from: $module_file"
 
     if [[ "$version" != "$EXPECTED_AGENTS_VERSION" ]]; then
         log_error "runtime-identity: TaskManager reports flink-agents $version, expected $EXPECTED_AGENTS_VERSION. The job ran against a different installation than the one just built."
@@ -1052,9 +1052,9 @@ assert_runtime_identity() {
     # apart when they declare the same project version — an installed wheel and this
     # working tree would report the same string. The api-file probe is what identifies
     # the tree, so assert it points inside the checkout -pypath was pointed at.
-    local expected_prefix="$ROOT_DIR/python/flink_agents/api/"
+    local expected_prefix="$ROOT_DIR/python/flink_agentic_streams/api/"
     if [[ "$module_file" != "$expected_prefix"* ]]; then
-        log_error "runtime-identity: the TaskManager imported flink_agents.api from '$module_file', which is not under '$expected_prefix'. The job exercised a different copy of the code than the one in this checkout, so a pass would not be evidence about these sources."
+        log_error "runtime-identity: the TaskManager imported flink_agentic_streams.api from '$module_file', which is not under '$expected_prefix'. The job exercised a different copy of the code than the one in this checkout, so a pass would not be evidence about these sources."
         record_result "runtime-identity" "FAIL"
         return 1
     fi

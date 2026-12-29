@@ -109,7 +109,7 @@ expectations:
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.stability import deprecated, experimental, stable
+from flink_agentic_streams.api.stability import deprecated, experimental, stable
 
 @stable(since="1.0.0")
 class Example:
@@ -130,8 +130,8 @@ class Example:
 {{< tab "Java" >}}
 
 ```java
-import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agenticstreams.api.annotation.Experimental;
+import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 @Stable(since = "1.0.0")
 public class Example {

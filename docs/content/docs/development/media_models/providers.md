@@ -115,10 +115,10 @@ and refer to the official API docs for model-specific parameters and limits:
 #### Run the Example
 
 After [setting up PyFlink]({{< ref "docs/get-started/setup" >}}), run
-{{< gh_link file="python/flink_agents/examples/media/image_generation_example.py" name="`image_generation_example.py`" >}}:
+{{< gh_link file="python/flink_agentic_streams/examples/media/image_generation_example.py" name="`image_generation_example.py`" >}}:
 
 ```shell
-DASHSCOPE_API_KEY=... python -m flink_agents.examples.media.image_generation_example
+DASHSCOPE_API_KEY=... python -m flink_agentic_streams.examples.media.image_generation_example
 ```
 
 The job registers `DashScopeMediaModelConnection` and a

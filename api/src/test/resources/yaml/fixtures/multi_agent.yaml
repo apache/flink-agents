@@ -2,12 +2,12 @@ agents:
   - name: a1
     actions:
       - name: increment
-        function: org.apache.flink.agents.api.yaml.LoaderTargets:increment
+        function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:increment
         type: java
         trigger_conditions: [input]
   - name: a2
     actions:
       - name: decrement
-        function: org.apache.flink.agents.api.yaml.LoaderTargets:decrement
+        function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:decrement
         type: java
         trigger_conditions: [input]

@@ -30,7 +30,7 @@ agents:
     actions:
       - name: test_java_mcp
         type: java
-        function: org.apache.flink.agents.resource.test.JavaMCPCrossLanguageAction:testJavaMCP
+        function: org.apache.flink.agenticstreams.resource.test.JavaMCPCrossLanguageAction:testJavaMCP
         trigger_conditions: [input]
 
     mcp_servers:

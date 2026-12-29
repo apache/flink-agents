@@ -1,0 +1,20 @@
+agents:
+  - name: a1
+    actions:
+      - shared_inc
+      - name: own_dec
+        function: flink_agentic_streams.api.yaml.tests.fixtures.loader_targets:decrement
+        trigger_conditions: [chat_response]
+  - name: a2
+    actions:
+      - shared_inc
+
+chat_model_connections:
+  - name: shared_conn
+    clazz: ollama
+    host: http://example
+
+actions:
+  - name: shared_inc
+    function: flink_agentic_streams.api.yaml.tests.fixtures.loader_targets:increment
+    trigger_conditions: [input]

@@ -76,7 +76,7 @@ fi
 
 if $build_python; then
   # copy flink-agents-dist jars to python lib with version subdirectories
-  PYTHON_LIB_DIR=${PROJECT_ROOT}/python/flink_agents/lib
+  PYTHON_LIB_DIR=${PROJECT_ROOT}/python/flink_agentic_streams/lib
   rm -rf ${PYTHON_LIB_DIR}
   mkdir -p ${PYTHON_LIB_DIR}
 

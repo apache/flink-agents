@@ -18,8 +18,8 @@
 
 from typing import Any, Dict
 
-from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
-from flink_agents.api.resource import ResourceType
+from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
+from flink_agentic_streams.api.resource import ResourceType
 
 
 class LifetimeChatModelSetup(BaseChatModelSetup):

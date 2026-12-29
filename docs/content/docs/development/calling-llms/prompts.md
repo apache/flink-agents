@@ -242,8 +242,8 @@ def process_input(event: Event, ctx: RunnerContext) -> None:
 {{< tab "Java" >}}
 ```java
 @Prompt
-public static org.apache.flink.agents.api.prompt.Prompt reviewPrompt() {
-    return org.apache.flink.agents.api.prompt.Prompt.fromMessages(List.of(
+public static org.apache.flink.agenticstreams.api.prompt.Prompt reviewPrompt() {
+    return org.apache.flink.agenticstreams.api.prompt.Prompt.fromMessages(List.of(
             ChatMessage.system("Summarize the review in {language}.")));
 }
 

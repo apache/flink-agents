@@ -234,7 +234,7 @@ install_built_python_package() {
     "$VENV_DIR/bin/python" -m pip install --quiet \
         "$wheel" "apache-flink==$FLINK_VERSION"
 
-    if ! "$VENV_DIR/bin/python" -c 'import flink_agents, pyflink' >/dev/null 2>&1; then
+    if ! "$VENV_DIR/bin/python" -c 'import flink_agentic_streams, pyflink' >/dev/null 2>&1; then
         log_error "Current Flink Agents wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
         return 1
     fi
@@ -782,7 +782,7 @@ submit_python_rag_example() {
 
 discover_java_examples() {
     # Find all example classes by scanning the jar's manifest or known package
-    # Convention: all classes directly under org.apache.flink.agents.examples that end with "Example"
+    # Convention: all classes directly under org.apache.flink.agenticstreams.examples that end with "Example"
     local jar_entries
     if ! jar_entries=$(jar -tf "$EXAMPLES_JAR"); then
         log_error "Failed to inspect examples JAR: $EXAMPLES_JAR"
@@ -791,7 +791,7 @@ discover_java_examples() {
 
     local discovered_classes
     discovered_classes=$(printf '%s\n' "$jar_entries" \
-        | grep '^org/apache/flink/agents/examples/[^/]*Example\.class$' \
+        | grep '^org/apache/flink/agenticstreams/examples/[^/]*Example\.class$' \
         | sed 's|/|.|g; s|\.class$||' || true)
 
     local classes=()
@@ -810,7 +810,7 @@ discover_java_examples() {
 }
 
 discover_python_quickstart_examples() {
-    local dir="$ROOT_DIR/python/flink_agents/examples/quickstart"
+    local dir="$ROOT_DIR/python/flink_agentic_streams/examples/quickstart"
     if [[ ! -d "$dir" ]]; then
         log_error "Python quickstart examples directory not found: $dir"
         return 1
@@ -840,7 +840,7 @@ discover_python_quickstart_examples() {
 }
 
 discover_python_rag_examples() {
-    local dir="$ROOT_DIR/python/flink_agents/examples/rag"
+    local dir="$ROOT_DIR/python/flink_agentic_streams/examples/rag"
     if [[ ! -d "$dir" ]]; then
         log_info "No RAG examples directory found, skipping"
         return 0
@@ -870,7 +870,7 @@ discover_python_rag_examples() {
 }
 
 setup_rag_knowledge_base() {
-    local setup_script="$ROOT_DIR/python/flink_agents/examples/rag/knowledge_base_setup.py"
+    local setup_script="$ROOT_DIR/python/flink_agentic_streams/examples/rag/knowledge_base_setup.py"
     if [[ ! -f "$setup_script" ]]; then
         log_error "RAG knowledge_base_setup.py not found: $setup_script"
         return 1

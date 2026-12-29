@@ -73,7 +73,7 @@ python - path/to/agent.yaml <<'PY'
 from pathlib import Path
 import sys
 
-from flink_agents.api.yaml.loader import build_agents
+from flink_agentic_streams.api.yaml.loader import build_agents
 
 agents, shared_resources, shared_actions = build_agents(Path(sys.argv[1]))
 print("agents:", sorted(agents))

@@ -1,0 +1,612 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+from abc import ABC, abstractmethod
+from enum import Enum
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+
+from flink_agentic_streams.api.api_versions import V1_0_0
+from flink_agentic_streams.api.resource_context import ResourceContext
+from flink_agentic_streams.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
+
+if TYPE_CHECKING:
+    from flink_agentic_streams.api.metric_group import MetricGroup
+
+
+@stable(since=V1_0_0)
+class ResourceType(Enum):
+    """Resource categories used to register and look up resources by name."""
+
+    CHAT_MODEL = "chat_model"
+    CHAT_MODEL_CONNECTION = "chat_model_connection"
+    DECISION_MODEL = "decision_model"
+    DECISION_MODEL_CONNECTION = "decision_model_connection"
+    HOOK = "hook"
+    TOOL = "tool"
+    EMBEDDING_MODEL = "embedding_model"
+    EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"
+    VECTOR_STORE = "vector_store"
+    MEDIA_MODEL = "media_model"
+    MEDIA_MODEL_CONNECTION = "media_model_connection"
+    RERANK_MODEL = "rerank_model"
+    RERANK_MODEL_CONNECTION = "rerank_model_connection"
+    PROMPT = "prompt"
+    MCP_SERVER = "mcp_server"
+    SKILLS = "skills"
+    MODEL_ROUTER = "model_router"
+    AGENT = "agent"
+
+    # Keep enum assignments unannotated so type checkers infer their literal values.
+    if not TYPE_CHECKING:
+        DECISION_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        DECISION_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        HOOK: Annotated[str, Experimental(since=V1_0_0)]
+        RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MODEL_ROUTER: Annotated[str, Experimental(since=V1_0_0)]
+        AGENT: Annotated[str, Experimental(since=V1_0_0)]
+
+
+@internal
+def check_model_name_collision(
+    name: str, resource_type: ResourceType, resources: dict
+) -> None:
+    """Chat models and routers share the name used by chat requests."""
+    counterpart = {
+        ResourceType.CHAT_MODEL: ResourceType.MODEL_ROUTER,
+        ResourceType.MODEL_ROUTER: ResourceType.CHAT_MODEL,
+    }.get(resource_type)
+    if counterpart is not None and name in resources.get(counterpart, {}):
+        msg = f"Resource '{name}' cannot name both a chat model and a model router."
+        raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+class Resource(BaseModel, ABC):
+    """Base class for resources used by agents during action execution.
+
+    Resources use Pydantic for field declarations. Use SerializableResource
+    for instances that must be serialized into the plan.
+
+    Attributes:
+        resource_context: Runtime context for accessing other resources, or
+            None before binding. It is excluded from the serialized plan.
+    """
+
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        hide_input_in_errors=True,
+    )
+    resource_context: ResourceContext | None = Field(exclude=True, default=None)
+
+    # The metric group bound to this resource, injected in RunnerContext#get_resource
+    _metric_group: "MetricGroup | None" = PrivateAttr(default=None)
+
+    @classmethod
+    @abstractmethod
+    def resource_type(cls) -> ResourceType:
+        """Return resource type of class."""
+
+    @internal
+    def set_metric_group(self, metric_group: "MetricGroup") -> None:
+        """Set the metric group for this resource.
+
+        Parameters
+        ----------
+        metric_group : MetricGroup
+            The metric group to bind.
+        """
+        self._metric_group = metric_group
+
+    @property
+    def metric_group(self) -> "MetricGroup | None":
+        """Get the bound metric group.
+
+        Returns:
+        -------
+        MetricGroup | None
+            The bound metric group, or None if not set.
+        """
+        return self._metric_group
+
+    def open(self) -> None:
+        """Initialize the resource before first use.
+
+        The action metric group may not yet be bound.
+        """
+
+    def close(self) -> None:
+        """Close the resource."""
+
+
+@stable(since=V1_0_0)
+class SerializableResource(Resource, ABC):
+    """Base class for instances registered and serialized into the plan."""
+
+    @model_validator(mode="after")
+    def _validate_serializable(self) -> "SerializableResource":
+        """Ensure resource is serializable."""
+        self.model_dump_json()
+        return self
+
+
+@stable(since=V1_0_0)
+class ResourceDescriptor(BaseModel):
+    """Descriptor for Resource instances, storing metadata for serialization and
+    instantiation.
+
+    Attributes:
+        target_module: The module name of the resource class.
+        target_clazz: The class name of the resource.
+        arguments: Dictionary containing resource initialization parameters.
+    """
+
+    language: Literal["python", "java"] = "python"
+    _default_language: ClassVar[str] = "python"
+    target_module: str
+    target_clazz: str
+    arguments: Dict[str, Any]
+
+    def __init__(
+        self,
+        /,
+        *,
+        clazz: str | None = None,
+        target_module: str | None = None,
+        target_clazz: str | None = None,
+        arguments: Dict[str, Any] | None = None,
+        language: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize ResourceDescriptor.
+
+        Args:
+            clazz: The fully qualified name of the resource implementation, including
+                    module and class.
+            target_module: The module name of the resource class.
+            target_clazz: The class name of the resource.
+            arguments: Initialization parameters, copied shallowly. None is treated
+                as an empty dictionary. Keyword arguments override matching entries.
+            language: Serialized implementation language; must match this descriptor.
+            **kwargs: Additional resource initialization parameters.
+
+        Usage:
+            descriptor = ResourceDescriptor(
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            )
+        """
+        language = language or self._default_language
+        if language != self._default_language:
+            msg = "Use the descriptor class matching the resource language"
+            raise ValueError(msg)
+        if clazz is not None:
+            if language == "java" or clazz in _PLACEHOLDERS:
+                target_module, target_clazz = "", clazz
+            else:
+                target_module, separator, target_clazz = clazz.rpartition(".")
+                if not separator or not target_module or not target_clazz:
+                    msg = "Expected a Python module.ClassName"
+                    raise ValueError(msg)
+
+        if target_clazz is None or target_module is None:
+            msg = "The fully qualified name of the resource must be specified"
+            raise ValueError(msg)
+
+        args = {}
+        if arguments is not None:
+            args.update(arguments)
+        args.update(kwargs)
+
+        super().__init__(
+            language=language,
+            target_module=target_module,
+            target_clazz=target_clazz,
+            arguments=args,
+        )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _restore_language(cls, value: Any, handler: Any) -> "ResourceDescriptor":
+        if (
+            cls is ResourceDescriptor
+            and isinstance(value, dict)
+            and value.get("language") == "java"
+        ):
+            return JavaResourceDescriptor.model_validate(value)
+        return handler(value)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> "ResourceDescriptor":
+        if not self.target_clazz.strip():
+            msg = "Resource class must not be empty"
+            raise ValueError(msg)
+        if self.language == "java" and self.target_module:
+            msg = "Java resources require a full class name and an empty module"
+            raise ValueError(msg)
+        if (
+            self.language == "python"
+            and not self.target_module.strip()
+            and self.target_clazz not in _PLACEHOLDERS
+        ):
+            msg = "Python resources require a module"
+            raise ValueError(msg)
+        return self
+
+
+@stable(since=V1_0_0)
+class JavaResourceDescriptor(ResourceDescriptor):
+    """Declare a Java implementation without importing a Python wrapper class."""
+
+    language: Literal["java"] = "java"
+    _default_language: ClassVar[str] = "java"
+
+
+@stable(since=V1_0_0)
+class ResourceName:
+    """Resource implementation names for use in ResourceDescriptor.
+
+    Within a resource group, Python names are declared directly and Java names
+    in a nested Java class.
+
+    Example usage:
+        # Python implementation
+        ResourceName.ChatModel.OLLAMA_CONNECTION
+        ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP
+
+        # Java implementation
+        ResourceName.ChatModel.Java.OLLAMA_CONNECTION
+    """
+
+    class ChatModel:
+        """ChatModel resource names."""
+
+        # Anthropic
+        ANTHROPIC_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection"
+        )
+        ANTHROPIC_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup"
+        )
+
+        # Azure OpenAI
+        AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection"
+        )
+        AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
+        )
+
+        # Ollama
+        OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelConnection"
+        )
+        OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
+        )
+
+        # OpenAI
+        OPENAI_COMPLETIONS_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection"
+        )
+        OPENAI_COMPLETIONS_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup"
+        )
+
+        # DashScope
+        DASHSCOPE_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup"
+        )
+
+        LITELLM_ROUTER_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection"
+        )
+        LITELLM_ROUTER_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup"
+        )
+
+        # vLLM (OpenAI-compatible)
+        VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"
+        )
+        VLLM_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup"
+        )
+
+        # Watsonx
+        WATSONX_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelConnection"
+        )
+        WATSONX_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelSetup"
+        )
+
+        class Java:
+            """Java implementations of ChatModel."""
+
+            # Anthropic
+            ANTHROPIC_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.anthropic.AnthropicChatModelConnection"
+            )
+            ANTHROPIC_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.anthropic.AnthropicChatModelSetup"
+            )
+
+            # Bedrock
+            BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.bedrock.BedrockChatModelConnection"
+            )
+            BEDROCK_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.bedrock.BedrockChatModelSetup"
+            )
+
+            # Gemini
+            GEMINI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.gemini.GeminiChatModelConnection"
+            )
+            GEMINI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.gemini.GeminiChatModelSetup"
+            )
+
+            # Ollama
+            OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.ollama.OllamaChatModelConnection"
+            )
+            OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.ollama.OllamaChatModelSetup"
+            )
+
+            # OpenAI Completions
+            OPENAI_COMPLETIONS_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAICompletionsConnection"
+            )
+            OPENAI_COMPLETIONS_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAICompletionsSetup"
+            )
+
+            OPENAI_RESPONSES_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAIResponsesModelConnection"
+            )
+            OPENAI_RESPONSES_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAIResponsesModelSetup"
+            )
+
+            # Azure OpenAI
+            AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.AzureOpenAIChatModelConnection"
+            )
+            AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
+            )
+
+            # vLLM (OpenAI-compatible)
+            VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.VLLMChatModelConnection"
+            )
+            VLLM_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.openai.VLLMChatModelSetup"
+            )
+
+            # IBM watsonx.ai
+            WATSONX_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.watsonx.WatsonxChatModelConnection"
+            )
+            WATSONX_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.chatmodels.watsonx.WatsonxChatModelSetup"
+            )
+
+    @experimental(since=V1_0_0)
+    class DecisionModel:
+        """Python implementations of DecisionModel."""
+
+        TYPESAFE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelConnection"
+        )
+        TYPESAFE_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelSetup"
+        )
+        OPENAI_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.decision_models.openai_decision_model.OpenAIDecisionModelConnection"
+        )
+        OPENAI_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.decision_models.openai_decision_model.OpenAIDecisionModelSetup"
+        )
+
+    class EmbeddingModel:
+        """EmbeddingModel resource names."""
+
+        # Ollama
+        OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection"
+        )
+        OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup"
+        )
+
+        # OpenAI
+        OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection"
+        )
+        OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup"
+        )
+
+        # DashScope
+        DASHSCOPE_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup"
+        )
+
+        class Java:
+            """Java implementations of EmbeddingModel."""
+
+            # Ollama
+            OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection"
+            )
+            OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup"
+            )
+
+            # Bedrock
+            BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelConnection"
+            )
+            BEDROCK_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup"
+            )
+
+            # OpenAI
+            OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection"
+            )
+            OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup"
+            )
+
+    @experimental(since=V1_0_0)
+    class Tool:
+        """Language-neutral tool identifiers resolved by the runtime provider."""
+
+        BASH = "BASH_TOOL_PLACEHOLDER"
+        LOAD_SKILL = "LOAD_SKILL_TOOL_PLACEHOLDER"
+        VECTOR_STORE_SEARCH = "VECTOR_STORE_SEARCH_PLACEHOLDER"
+
+    class VectorStore:
+        """VectorStore resource names."""
+
+        # Chroma
+        CHROMA_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore"
+        )
+
+        # Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant,
+        # redis, ...)
+        MEM0_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore"
+        )
+
+        class Java:
+            """Java implementations of VectorStore."""
+
+            # Elasticsearch
+            ELASTICSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore"
+            )
+
+            # Amazon OpenSearch (Serverless or Service domains)
+            OPENSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.vectorstores.opensearch.OpenSearchVectorStore"
+            )
+
+            # Amazon S3 Vectors
+            S3_VECTORS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.vectorstores.s3vectors.S3VectorsVectorStore"
+            )
+
+            # Milvus
+            MILVUS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.vectorstores.milvus.MilvusVectorStore"
+            )
+
+            # PostgreSQL pgvector
+            PGVECTOR_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agenticstreams.integrations.vectorstores.pgvector.PgVectorVectorStore"
+            )
+
+    @experimental(since=V1_0_0)
+    class ModelRouter:
+        """ModelRouter resource names."""
+
+        MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
+
+        class Java:
+            """Java ModelRouter declaration.
+
+            A placeholder, as in the Java API: the Java plan names the router
+            resource class when it builds the agent plan.
+            """
+
+            MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
+
+    @experimental(since=V1_0_0)
+    class MediaModel:
+        """MediaModel resource names."""
+
+        # DashScope
+        DASHSCOPE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.media_models."
+            "dashscope_media_model.DashScopeMediaModelConnection"
+        )
+        DASHSCOPE_SPEECH_SYNTHESIS_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.media_models."
+            "dashscope_media_model.DashScopeSpeechSynthesisModelSetup"
+        )
+        DASHSCOPE_TRANSCRIPTION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.media_models."
+            "dashscope_media_model.DashScopeTranscriptionModelSetup"
+        )
+        DASHSCOPE_IMAGE_GENERATION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.media_models."
+            "dashscope_media_model.DashScopeImageGenerationModelSetup"
+        )
+        DASHSCOPE_VIDEO_GENERATION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.media_models."
+            "dashscope_media_model.DashScopeVideoGenerationModelSetup"
+        )
+
+    @experimental(since=V1_0_0)
+    class RerankModel:
+        """RerankModel resource names."""
+
+        # DashScope
+        DASHSCOPE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agentic_streams.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup"
+        )
+
+    # MCP resource names
+    MCP_SERVER: Annotated[str, Stable(since=V1_0_0)] = (
+        "flink_agentic_streams.integrations.mcp.mcp.MCPServer"
+    )
+
+
+# Framework-owned resources can be declared without an implementation module.
+_PLACEHOLDERS = frozenset(
+    {
+        ResourceName.ModelRouter.MODEL_ROUTER,
+        ResourceName.Tool.BASH,
+        ResourceName.Tool.LOAD_SKILL,
+        ResourceName.Tool.VECTOR_STORE_SEARCH,
+    }
+)
