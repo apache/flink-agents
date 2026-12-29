@@ -21,12 +21,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.metrics.Counter;
@@ -63,14 +65,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * custom signal, the structural checks, the tool round and the fallback interplay are all exercised
  * against {@link QualityEscalationAgent}'s Java resources, with no live credentials. The job writes
  * its trace log to a file with every entity recorded, so the test also reads the {@code
- * _model_routing_event} records with {@code decision_source=escalation}, checks that a rejected
- * tool round left no tool execution behind, and reads the escalation counters from the cluster's
- * metric reporter.
+ * model_router} records with {@code decisionSource=escalation}, checks that a rejected tool round
+ * left no tool execution behind, and reads the escalation counters from the cluster's metric
+ * reporter.
  */
 public class QualityEscalationE2ETest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String ACTION_COUNTER_SUFFIX = ".action.chat_model_action.";
+    private static final String ROUTER_COUNTER_SUFFIX =
+            ".action.chat_model_action.model_router.router.";
 
     private static final InMemoryReporter REPORTER = InMemoryReporter.createWithRetainedMetrics();
 
@@ -233,9 +236,10 @@ public class QualityEscalationE2ETest {
     }
 
     /**
-     * The trace log's routing events with {@code decision_source=escalation}, one per escalated
-     * request, each naming the signal, the tier it left and the tokens it discarded; and the tool
-     * gating: the rejected unknown-tool round produced neither a tool request nor a tool execution.
+     * The trace log's {@code model_router} success records with {@code decisionSource=escalation},
+     * one per escalated request, each naming the signal, the tier it left and the tokens it
+     * discarded; and the tool gating: the rejected unknown-tool round produced neither a tool
+     * request nor a tool execution.
      */
     private void assertTraceLog() throws IOException {
         List<JsonNode> records = traceRecords();
@@ -243,15 +247,16 @@ public class QualityEscalationE2ETest {
 
         Map<String, JsonNode> escalations =
                 records.stream()
-                        .filter(r -> "event".equals(r.path("entityType").asText()))
                         .filter(
                                 r ->
-                                        ModelRoutingEvent.EVENT_TYPE.equals(
-                                                r.path("entityName").asText()))
+                                        ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(
+                                                r.path("entityType").asText()))
+                        .filter(r -> "router".equals(r.path("entityName").asText()))
+                        .filter(r -> TraceRecord.Statuses.SUCCESS.equals(r.path("status").asText()))
                         .filter(
                                 r ->
-                                        ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                                r.at("/attributes/decision_source").asText()))
+                                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                                r.at("/entityMetadata/decisionSource").asText()))
                         .collect(
                                 Collectors.toMap(
                                         r -> r.path("businessKey").asText(), r -> r, (a, b) -> a));
@@ -262,21 +267,22 @@ public class QualityEscalationE2ETest {
                         "lookup the answer",
                         "escalate then big down",
                         "call unknown tool");
-        assertEscalationEvent(
+        assertEscalationRecord(
                 escalations.get("Write SQL to list active users"), "decision_model:verifier");
         assertThat(
                         escalations
                                 .get("Write SQL to list active users")
-                                .at("/attributes/score")
+                                .at("/entityMetadata/score")
                                 .asDouble())
                 .isEqualTo(0.3);
-        assertEscalationEvent(escalations.get("say nothing"), "structural");
-        assertEscalationEvent(
+        assertEscalationRecord(escalations.get("say nothing"), "structural");
+        assertEscalationRecord(
                 escalations.get("lookup the answer"),
                 "custom:" + QualityEscalationAgent.WeakAnswerSignal.class.getName());
-        assertEscalationEvent(escalations.get("escalate then big down"), "decision_model:verifier");
-        assertEscalationEvent(escalations.get("call unknown tool"), "structural");
-        assertThat(escalations.get("call unknown tool").at("/attributes/reason").asText())
+        assertEscalationRecord(
+                escalations.get("escalate then big down"), "decision_model:verifier");
+        assertEscalationRecord(escalations.get("call unknown tool"), "structural");
+        assertThat(escalations.get("call unknown tool").at("/entityMetadata/reason").asText())
                 .contains("'search'")
                 .contains("does not have");
 
@@ -312,15 +318,15 @@ public class QualityEscalationE2ETest {
                 .isEqualTo(1);
     }
 
-    private static void assertEscalationEvent(JsonNode event, String signal) {
-        assertThat(event.at("/attributes/selected_model").asText()).isEqualTo("big");
-        assertThat(event.at("/attributes/metadata/signal").asText()).isEqualTo(signal);
-        assertThat(event.at("/attributes/metadata/escalated_from").asText()).isEqualTo("small");
-        assertThat(event.at("/attributes/metadata/discarded_tokens").asLong())
+    private static void assertEscalationRecord(JsonNode record, String signal) {
+        assertThat(record.at("/entityMetadata/selectedModel").asText()).isEqualTo("big");
+        assertThat(record.at("/entityMetadata/signal").asText()).isEqualTo(signal);
+        assertThat(record.at("/entityMetadata/escalatedFrom").asText()).isEqualTo("small");
+        assertThat(record.at("/entityMetadata/discardedTokens").asLong())
                 .isEqualTo(SMALL_DISCARDED_TOKENS);
     }
 
-    /** The two escalation counters of the chat action, read from the cluster's metric reporter. */
+    /** The two escalation counters of the router, read from the cluster's metric reporter. */
     private static void assertCounters() {
         assertThat(counter("routingEscalationCount").getCount()).isEqualTo(5L);
         assertThat(counter("routingEscalatedTokens").getCount())
@@ -328,7 +334,7 @@ public class QualityEscalationE2ETest {
     }
 
     private static Counter counter(String name) {
-        String suffix = ACTION_COUNTER_SUFFIX + name;
+        String suffix = ROUTER_COUNTER_SUFFIX + name;
         List<Counter> matches = new ArrayList<>();
         for (Map.Entry<MetricGroup, Map<String, Metric>> group :
                 REPORTER.getMetricsByGroup().entrySet()) {

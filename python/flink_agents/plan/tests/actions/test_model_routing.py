@@ -16,12 +16,10 @@
 # limitations under the License.
 #################################################################################
 import asyncio
-import json
 import pickle
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -34,11 +32,14 @@ from flink_agents.api.chat_models.routing import (
 )
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
-from flink_agents.api.events.event import Event
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionProblemCategories,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.plan.actions import chat_model_action
 from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agents.plan.actions.chat_model_action import (
@@ -78,6 +79,64 @@ def result(text="answer"):
     return ChatResult(message=ChatMessage.assistant(text))
 
 
+def _attach_router_reports(ctx: MagicMock) -> list[dict[str, Any]]:
+    reports: list[dict[str, Any]] = []
+
+    def _record(
+        status: str,
+        execution_id: str,
+        entity_type: str,
+        entity_name: str,
+        metadata: dict[str, Any] | None,
+        *,
+        timestamp: str | None = None,
+        problem_category: str | None = None,
+    ) -> None:
+        if entity_type == ExecutionEntityTypes.MODEL_ROUTER:
+            reports.append(
+                {
+                    "status": status,
+                    "execution_id": execution_id,
+                    "entity_name": entity_name,
+                    "metadata": dict(metadata or {}),
+                    "timestamp": timestamp,
+                    "problem_category": problem_category,
+                }
+            )
+
+    ctx.report_execution_started.side_effect = lambda eid, et, en, md=None: _record(
+        "started", eid, et, en, md
+    )
+    ctx.report_execution_started_at.side_effect = (
+        lambda eid, et, en, md, ts: _record("started", eid, et, en, md, timestamp=ts)
+    )
+    ctx.report_execution_succeeded.side_effect = lambda eid, et, en, md=None: _record(
+        "success", eid, et, en, md
+    )
+    ctx.report_execution_succeeded_at.side_effect = (
+        lambda eid, et, en, md, ts: _record("success", eid, et, en, md, timestamp=ts)
+    )
+    ctx.report_execution_failed.side_effect = (
+        lambda eid, et, en, md, err, cat=None: _record(
+            "failed", eid, et, en, md, problem_category=cat
+        )
+    )
+    ctx.report_execution_failed_at.side_effect = (
+        lambda eid, et, en, md, err, cat, ts: _record(
+            "failed", eid, et, en, md, timestamp=ts, problem_category=cat
+        )
+    )
+    return reports
+
+
+def _router_successes(ctx: MagicMock) -> list[dict[str, Any]]:
+    return [r["metadata"] for r in ctx._router_reports if r["status"] == "success"]
+
+
+def _router_failures(ctx: MagicMock) -> list[dict[str, Any]]:
+    return [r for r in ctx._router_reports if r["status"] == "failed"]
+
+
 def setup(strategy=None, *, fallback=False, default=None, retries=0, chat_async=False):
     builder = (
         ModelRouter.of("small", "big", "last")
@@ -98,6 +157,7 @@ def setup(strategy=None, *, fallback=False, default=None, retries=0, chat_async=
         retry_wait_interval_sec=0,
         chat_async=chat_async,
     )
+    ctx._router_reports = _attach_router_reports(ctx)
     ctx.has_resource.side_effect = (
         lambda name, kind: kind == ResourceType.MODEL_ROUTER and name == "router"
     )
@@ -122,10 +182,23 @@ def test_rule_selection_fallback_order_and_retry_exhaustion(chat_async):
     run(ctx)
     assert models["big"].chat.call_count == models["small"].chat.call_count == 2
     assert models["last"].chat.call_count == 1
-    assert [e.selected_model for e in events if isinstance(e, ModelRoutingEvent)] == [
+    successes = _router_successes(ctx)
+    assert [m[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] for m in successes] == [
         "big",
+        "small",
         "last",
     ]
+    assert [m[ModelRouterExecutionMetadataKeys.DECISION_SOURCE] for m in successes] == [
+        ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY,
+        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
+        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
+    ]
+    assert [m.get(ModelRouterExecutionMetadataKeys.FALLBACK_FROM) for m in successes] == [
+        None,
+        "big",
+        "small",
+    ]
+    assert len(events) == 1
     response = events[-1]
     assert response.status == ChatResponseEvent.SUCCESS
     assert response.retry_count == 2
@@ -149,9 +222,6 @@ def test_rule_selection_fallback_order_and_retry_exhaustion(chat_async):
     assert ids[-5:] == ["chat:router:big"] * 2 + ["chat:router:small"] * 2 + [
         "chat:router:last"
     ]
-    ctx.action_metric_group.get_histogram.assert_called_once_with(
-        "routingDecisionLatencyMs"
-    )
 
 
 @pytest.mark.parametrize(("default", "selected"), [(None, "small"), ("last", "last")])
@@ -160,23 +230,32 @@ def test_abstention_and_invalid_pick_use_default(default, selected):
         Strategies.custom(Select, {"model": "unknown"}), default=default
     )
     run(ctx)
-    decision = events[0]
-    assert decision.selected_model == selected
-    assert decision.decision_source == "default"
-    assert decision.get_attr("score") is None
-    assert decision.get_attr("metadata") == {
+    decision = _router_successes(ctx)[0]
+    assert decision[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] == selected
+    assert (
+        decision[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT
+    )
+    assert ModelRouterExecutionMetadataKeys.SCORE not in decision
+    assert decision[ModelRouterExecutionMetadataKeys.METADATA] == {
         "rejected_model": "unknown",
         "rejected_reason": "custom reason",
     }
 
 
 def test_rule_order_and_ascii_case_folding():
-    ctx, events, _, _ = setup(Strategies.rules({"last": "code", "big": "code"}))
+    ctx, _, _, _ = setup(Strategies.rules({"last": "code", "big": "code"}))
     run(ctx)
-    assert events[0].selected_model == "last"
-    ctx, events, _, _ = setup(Strategies.rules({"big": "k"}))
+    assert (
+        _router_successes(ctx)[0][ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        == "last"
+    )
+    ctx, _, _, _ = setup(Strategies.rules({"big": "k"}))
     run(ctx, "\u212a")
-    assert events[0].selected_model == "small"
+    assert (
+        _router_successes(ctx)[0][ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        == "small"
+    )
 
 
 def test_all_candidates_fail_once_and_retain_each_cause():
@@ -241,6 +320,13 @@ def test_durable_replay_reuses_strategy_and_model_results(strategy_error):
     assert models["small"].chat.call_count == (0 if strategy_error else 1)
     assert events[-1].status == first_response.status
     assert events[-1].attributes.get("error") == first_response.attributes.get("error")
+    if strategy_error:
+        failures = _router_failures(ctx)
+        assert len(failures) == 2
+        assert all(
+            f["problem_category"] == ExecutionProblemCategories.MODEL_ROUTING_FAILED
+            for f in failures
+        )
 
 
 def test_storage_failure_never_falls_back_or_sends_failure():
@@ -256,7 +342,8 @@ def test_storage_failure_never_falls_back_or_sends_failure():
     ctx.durable_execute.side_effect = durable
     with pytest.raises(OSError, match="storage unavailable"):
         run(ctx)
-    assert len(events) == 1
+    assert events == []
+    assert len(_router_successes(ctx)) == 1
     for model in models.values():
         model.chat.assert_not_called()
 
@@ -284,7 +371,7 @@ def test_tool_round_reuses_concrete_model_and_cleans_metadata(tool_failure):
     )
     asyncio.run(process_chat_request_or_tool_response(response, ctx))
     assert Select.calls == 1
-    assert len([e for e in events if isinstance(e, ModelRoutingEvent)]) == 1
+    assert len(_router_successes(ctx)) == 1
     models["small"].chat.assert_not_called()
     assert not memory.get("_ROUTING_METADATA_CONTEXT")
     if tool_failure:
@@ -292,49 +379,6 @@ def test_tool_round_reuses_concrete_model_and_cleans_metadata(tool_failure):
     else:
         assert events[-1].attributes["model_routing"]["final_model"] == "big"
     assert ctx.durable_execute.call_args.kwargs["durable_id"] == "chat"
-
-
-def test_routing_event_round_trip_preserves_lineage():
-    event = ModelRoutingEvent(
-        request_id=uuid4(),
-        router="router",
-        candidates=["small"],
-        selected_model="small",
-        decision_source="strategy",
-        fallback_enabled=False,
-        score=0.5,
-        decision_ms=1.2,
-    )
-    restored = Event.from_json(event.model_dump_json())
-    assert isinstance(restored, ModelRoutingEvent)
-    assert restored.id == event.id
-    assert restored.attributes == event.attributes
-
-
-def test_python_routing_event_matches_committed_cross_language_snapshot():
-    event = ModelRoutingEvent(
-        request_id=UUID("00000000-0000-0000-0000-000000000002"),
-        router="router",
-        candidates=["small", "big"],
-        selected_model="big",
-        decision_source="strategy",
-        fallback_enabled=True,
-        score=0.5,
-        metadata={"tag": "python"},
-        decision_ms=1.25,
-    )
-    event = event.reconstruct_from(
-        Event(
-            id=UUID("00000000-0000-0000-0000-000000000001"),
-            type=event.type,
-            attributes=event.attributes,
-        )
-    )
-    path = (
-        Path(__file__).resolve().parents[5]
-        / "e2e-test/cross-language-event-snapshots/python/model_routing_event.json"
-    )
-    assert json.loads(event.model_dump_json()) == json.loads(path.read_text())
 
 
 @pytest.mark.parametrize(
@@ -406,12 +450,12 @@ def test_scoped_model_requests_and_tool_followups(request_model, monkeypatch):
     assert completed.request_id == request.id
     assert completed.status == ChatResponseEvent.SUCCESS
     assert completed.response.text == "pinned final"
-    routing_events = [event for event in events if isinstance(event, ModelRoutingEvent)]
+    routing_reports = _router_successes(ctx)
     if request_model == "shared":
-        assert not routing_events
+        assert not routing_reports
         assert "model_routing" not in completed.attributes
     else:
-        assert len(routing_events) == 1
+        assert len(routing_reports) == 1
         assert completed.attributes["model_routing"] == metadata_before[str(request.id)]
         assert completed.attributes["model_routing"]["router"] == request_model
         assert completed.attributes["model_routing"]["final_model"] == concrete_name
@@ -630,7 +674,7 @@ def test_soft_budget_routes_and_falls_back_with_tools_disabled():
 
 
 @pytest.mark.parametrize("chat_async", [False, True])
-def test_soft_fallback_tool_calls_fail_before_routing_event(chat_async):
+def test_soft_fallback_tool_calls_fail_after_fallback_record(chat_async):
     ctx, events, models, memory = setup(fallback=True, chat_async=chat_async)
     request_id = uuid4()
     budget_utils.save_budget_state(
@@ -650,10 +694,16 @@ def test_soft_fallback_tool_calls_fail_before_routing_event(chat_async):
     assert not responses[0].is_success
     assert "Soft finalization returned tool calls" in responses[0].error
     assert "TURN_BUDGET_EXCEEDED" in responses[0].error
-    routing = [event for event in events if isinstance(event, ModelRoutingEvent)]
-    assert len(routing) == 1
-    assert routing[0].selected_model == "big"
-    assert routing[0].decision_source != "fallback"
+    routing = _router_successes(ctx)
+    assert [m[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] for m in routing] == [
+        "big",
+        "small",
+    ]
+    assert [m[ModelRouterExecutionMetadataKeys.DECISION_SOURCE] for m in routing] == [
+        ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY,
+        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
+    ]
+    assert routing[1][ModelRouterExecutionMetadataKeys.FALLBACK_FROM] == "big"
     assert not any(isinstance(event, ToolRequestEvent) for event in events)
     models["big"].chat.assert_called_once()
     models["small"].chat.assert_called_once()

@@ -30,7 +30,6 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -118,38 +117,6 @@ class BuiltInEventOptionsTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(((ContextRetrievalRequestEvent) roundTrip(request)).getMaxResults())
                 .isEqualTo(5);
-    }
-
-    @Test
-    void routingOptionsKeepDetachedMetadataAndCanBeCleared() throws Exception {
-        List<String> tiers = new ArrayList<>(List.of("small"));
-        Map<String, Object> metadata = new HashMap<>(Map.of("tiers", tiers));
-        ModelRoutingEvent event =
-                new ModelRoutingEvent(
-                        UUID.randomUUID(),
-                        "router",
-                        List.of("small"),
-                        "small",
-                        ModelRoutingEvent.SOURCE_STRATEGY,
-                        false);
-        assertThat(
-                        event.withReason("fast")
-                                .withScore(0.9)
-                                .withDecisionMs(2.0)
-                                .withMetadata(metadata))
-                .isSameAs(event);
-        tiers.add("large");
-        metadata.put("extra", true);
-        ModelRoutingEvent restored = (ModelRoutingEvent) roundTrip(event);
-        assertThat(restored.getMetadata()).isEqualTo(Map.of("tiers", List.of("small")));
-        assertThat(restored.getReason()).isEqualTo("fast");
-        assertThat(restored.getScore()).isEqualTo(0.9);
-        assertThat(restored.getDecisionMs()).isEqualTo(2.0);
-
-        event.withReason(null).withScore(null).withDecisionMs(null).withMetadata(null);
-        restored = (ModelRoutingEvent) roundTrip(event);
-        assertThat(restored.getAttributes()).doesNotContainKeys("reason", "score", "decision_ms");
-        assertThat(restored.getMetadata()).isEmpty();
     }
 
     @Test

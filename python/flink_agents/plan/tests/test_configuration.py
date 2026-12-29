@@ -212,7 +212,8 @@ def test_trace_log_defaults_and_empty_targets_survive_json() -> None:
 
 
 @pytest.mark.parametrize(
-    "category", ["event", "agent_run", "action", "tool", "llm", "parser", "subagent"]
+    "category",
+    ["event", "agent_run", "action", "tool", "llm", "model_router", "parser", "subagent"],
 )
 def test_shorthand_matches_generic_scope_and_wildcard(category: str) -> None:
     option = TraceLogOptions.TARGETS

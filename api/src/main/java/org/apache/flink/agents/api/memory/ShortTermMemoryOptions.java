@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.memory;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
@@ -61,6 +62,21 @@ public final class ShortTermMemoryOptions {
                             "When TTL is enabled, never return expired state "
                                     + "(NEVER_RETURN_EXPIRED), or allow it until cleanup "
                                     + "(RETURN_EXPIRED_IF_NOT_CLEANED_UP).")
+                    .build();
+
+    /**
+     * Opt-in switch attaching a short-term memory value snapshot to {@code agent_run} started
+     * records.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ConfigOption<Boolean> SNAPSHOT_ON_RUN_START =
+            ConfigOption.builder("short-term-memory.snapshot-on-run-start", Boolean.class)
+                    .defaultValue(false)
+                    .description(
+                            "Attach a short-term memory value snapshot to agent_run started Trace "
+                                    + "Log records when agent_run is selected by trace-log.targets. "
+                                    + "Scanning short-term memory on each run start adds state-read "
+                                    + "overhead and refreshes TTL under ON_READ_AND_WRITE.")
                     .build();
 
     /** Defines when short-term memory state TTL is refreshed. */

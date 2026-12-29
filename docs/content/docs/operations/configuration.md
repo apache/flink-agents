@@ -160,13 +160,12 @@ loaded from the configuration file.
 
 See [Monitoring]({{< ref "docs/operations/monitoring" >}}) for Trace Log output and
 record selection, and [Memory Observability]({{< ref "docs/development/memory/memory_events" >}})
-for the agent-run begin event and custom Event listeners.
+for custom Event listeners and memory-event options.
 
 <span id="trace-log-options"></span>
 
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
-| `agent-run.begin-event` | false | boolean | Emit an `AgentRunBeginEvent` with a short-term memory value snapshot before running the Actions triggered by each input. Independent of `memory.generate-event`. |
 | `event-listeners` | none | `List<String>` | **Experimental.** Fully qualified Java `EventListener` class names. Each class must provide a public no-argument constructor. Python listener implementations are not supported. |
 | `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset or blank, file output uses `${java.io.tmpdir}/flink-agents`. |
 | `trace-log.output-type` | `SLF4J` | LoggerType | Trace Log destination: `SLF4J` uses the Trace Log logger; `FILE` writes one file per operator subtask. See [Output]({{< ref "docs/operations/monitoring#output" >}}) for logging configuration and file locations. |
@@ -185,7 +184,7 @@ records nothing.
 Each target has the following fields:
 
 - `scope` (required): `EVENT_ONLY`, `ALL`, a category selector with exactly one of
-  `event`, `agent_run`, `action`, `tool`, `llm`, `parser`, or `subagent`, or a generic
+  `event`, `agent_run`, `action`, `tool`, `llm`, `model_router`, `parser`, or `subagent`, or a generic
   selector with `entityType` and optional `entityName`. Do not mix category and generic
   fields. A category value of `"*"`, or a generic selector without `entityName`, selects
   the whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.
@@ -296,8 +295,9 @@ Memory event configuration is **experimental**.
 An explicitly configured operation-specific switch overrides `memory.generate-event`.
 If neither is set, the effective default below applies. See
 [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}) for event
-payloads and subscription examples. The independent `agent-run.begin-event` switch
-is listed under [Observability](#observability).
+payloads and subscription examples. The independent
+`short-term-memory.snapshot-on-run-start` switch is listed under
+[Short-term memory](#short-term-memory).
 
 | Key | Raw default | Effective default | Type | Description |
 | --- | --- | --- | --- | --- |
@@ -310,13 +310,15 @@ is listed under [Observability](#observability).
 | `memory.generate-event.short-term-read` | unset | off | boolean | Emit Events describing short-term memory reads. |
 | `memory.generate-event.short-term-write` | unset | on | boolean | Emit Events describing short-term memory writes. |
 
-#### Short-term memory TTL
+#### Short-term memory
 
 See [Short-Term Memory TTL]({{< ref "docs/development/memory/sensory_and_short_term_memory#short-term-memory-2" >}})
-for TTL behavior and setup examples.
+for TTL behavior and setup examples, and [Memory Observability]({{< ref "docs/development/memory/memory_events" >}})
+for run-start snapshots.
 
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
+| `short-term-memory.snapshot-on-run-start` | false | boolean | **Experimental.** Attach a short-term memory value snapshot to `agent_run` started Trace Log records when `agent_run` is selected by `trace-log.targets`. Scanning short-term memory on each run start adds state-read overhead and refreshes TTL under `ON_READ_AND_WRITE`. |
 | `short-term-memory.state-ttl` | `0 ms` | duration | Short-term memory TTL. Non-positive values disable expiration. Positive values must be at least `1 ms` and are truncated to milliseconds. |
 | `short-term-memory.state-ttl.update-type` | `ON_READ_AND_WRITE` | TtlUpdate (Java) / ShortTermMemoryTtlUpdate (Python) | When TTL is enabled, refresh expiration on creation and writes (`ON_CREATE_AND_WRITE`), or also on reads (`ON_READ_AND_WRITE`). |
 | `short-term-memory.state-ttl.visibility` | `NEVER_RETURN_EXPIRED` | TtlVisibility (Java) / ShortTermMemoryTtlVisibility (Python) | When TTL is enabled, never return expired state (`NEVER_RETURN_EXPIRED`), or allow it until cleanup (`RETURN_EXPIRED_IF_NOT_CLEANED_UP`). |

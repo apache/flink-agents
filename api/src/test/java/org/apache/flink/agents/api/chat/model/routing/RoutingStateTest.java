@@ -55,7 +55,7 @@ class RoutingStateTest {
                 List.of(
                         RoutingDecision.of("fast"),
                         RoutingDecision.abstain(),
-                        new RoutingDecision("fast", false, null, null, null, null))) {
+                        new RoutingDecision("fast", false, null, null, null))) {
             RoutingDecision restored = roundTrip(decision);
             assertThat(restored.getSelectedModel()).isEqualTo(decision.getSelectedModel());
             assertThat(restored.isAbstain()).isEqualTo(decision.isAbstain());
@@ -71,10 +71,8 @@ class RoutingStateTest {
                 RoutingDecision.builder("fast")
                         .metadata("zone", "west")
                         .metadata("tier", 2)
-                        .build()
-                        .withDecisionMs(1.5);
+                        .build();
         RoutingDecision restored = roundTrip(decision);
-        assertThat(restored.getDecisionMs()).isEqualTo(1.5);
         assertThat(restored.getMetadata()).containsExactly(entry("zone", "west"), entry("tier", 2));
         assertThrows(UnsupportedOperationException.class, restored.getMetadata()::clear);
     }

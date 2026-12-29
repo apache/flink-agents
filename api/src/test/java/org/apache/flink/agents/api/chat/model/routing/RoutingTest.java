@@ -24,7 +24,6 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.junit.jupiter.api.Test;
 
@@ -77,42 +76,6 @@ class RoutingTest {
     }
 
     @Test
-    void modelRoutingEventRequestIdSurvivesStringForm() {
-        // Simulate JSON-decoded Event attributes, where request_id is a String.
-        UUID id = UUID.fromString("00000000-0000-0000-0000-0000000000ab");
-        HashMap<String, Object> attrs = new HashMap<>();
-        attrs.put("request_id", id.toString());
-        attrs.put("router", "router");
-        attrs.put("candidates", List.of("small", "big"));
-        attrs.put("selected_model", "big");
-        attrs.put("decision_source", "strategy");
-        ModelRoutingEvent event = new ModelRoutingEvent(id, attrs);
-        assertEquals(id, event.getRequestId());
-        assertEquals("big", event.getSelectedModel());
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void modelRoutingEventCarriesMetadata() {
-        UUID id = UUID.fromString("00000000-0000-0000-0000-0000000000cd");
-        ModelRoutingEvent event =
-                new ModelRoutingEvent(
-                                id, "router", List.of("small", "big"), "big", "strategy", true)
-                        .withReason("matched sql")
-                        .withScore(0.9)
-                        .withMetadata(Map.of("signals", List.of("sql")))
-                        .withDecisionMs(1.5);
-        assertTrue(event.isFallbackEnabled());
-        // metadata survives a JSON-shaped round-trip and is deeply mutable (serialization-safe).
-        ModelRoutingEvent restored =
-                new ModelRoutingEvent(id, new HashMap<>(event.getAttributes()));
-        assertEquals(List.of("sql"), restored.getMetadata().get("signals"));
-        restored.getMetadata().put("copy_check", true);
-        ((List<Object>) restored.getMetadata().get("signals")).add("probe");
-        assertEquals(2, ((List<Object>) restored.getMetadata().get("signals")).size());
-    }
-
-    @Test
     void builderRequiresStrategy() {
         assertThrows(
                 IllegalStateException.class,
@@ -135,7 +98,7 @@ class RoutingTest {
         RoutingDecision original =
                 RoutingDecision.builder("big").reason("matched code").score(0.82).build();
         String json = mapper.writeValueAsString(original);
-        // wire shape is snake_case, matching the ModelRoutingEvent attributes
+        // wire shape is snake_case
         assertTrue(json.contains("\"selected_model\""), json);
         RoutingDecision restored = mapper.readValue(json, RoutingDecision.class);
         assertEquals("big", restored.getSelectedModel());
@@ -150,21 +113,10 @@ class RoutingTest {
         // path, including the JSON one used by durable replay.
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new RoutingDecision("big", true, null, null, null, null));
+                () -> new RoutingDecision("big", true, null, null, null));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new RoutingDecision(null, false, null, null, null, null));
-    }
-
-    @Test
-    void decisionMsSurvivesJsonReplay() throws Exception {
-        // decision_ms is stamped inside the durable call; a replayed (deserialized) decision
-        // must report the original latency.
-        ObjectMapper mapper = new ObjectMapper();
-        RoutingDecision timed = RoutingDecision.of("big").withDecisionMs(12.5);
-        RoutingDecision replayed =
-                mapper.readValue(mapper.writeValueAsString(timed), RoutingDecision.class);
-        assertEquals(12.5, replayed.getDecisionMs());
+                () -> new RoutingDecision(null, false, null, null, null));
     }
 
     @Test

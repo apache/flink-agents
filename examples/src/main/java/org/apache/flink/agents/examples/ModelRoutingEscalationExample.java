@@ -52,8 +52,9 @@ import java.util.regex.Pattern;
  * <p>Every request starts on the cheapest tier ({@code small}). After each model round the router
  * runs its built-in structural checks and the declared quality signals on the answer; when one of
  * them rejects it, the same request is answered again by the next tier ({@code big}) and the hop is
- * recorded in the response's {@code model_routing} attribute and as a {@code ModelRoutingEvent}
- * with {@code decision_source: escalation}. The agent prints the model that answered and the hops.
+ * recorded in the response's {@code model_routing} attribute and as a {@code model_router} Trace
+ * Log record with {@code decisionSource: escalation}. The agent prints the model that answered and
+ * the hops.
  *
  * <p>The custom signal below is a cheap domain check: a request that asks for SQL must be answered
  * with a SQL statement, and an answer that hedges is sent up as well. A decision model can be used

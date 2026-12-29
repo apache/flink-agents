@@ -218,17 +218,4 @@ public class AgentExecutionOptions {
                             "Overall timeout for a ctx.gather(...) batch. Zero or negative values "
                                     + "disable it. A timeout does not guarantee that running calls stop.")
                     .build();
-
-    // Lifecycle events.
-
-    /** Opt-in lifecycle event emitted at the beginning of each agent run. */
-    @Experimental(since = ApiVersions.V1_0_0)
-    public static final ConfigOption<Boolean> AGENT_RUN_BEGIN_EVENT =
-            ConfigOption.builder("agent-run.begin-event", Boolean.class)
-                    .defaultValue(false)
-                    .description(
-                            "Emit an AgentRunBeginEvent with a short-term memory value snapshot "
-                                    + "before running the Actions triggered by each input. Independent of "
-                                    + "memory.generate-event.")
-                    .build();
 }

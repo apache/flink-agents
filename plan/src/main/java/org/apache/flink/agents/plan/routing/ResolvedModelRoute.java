@@ -144,7 +144,7 @@ public final class ResolvedModelRoute {
      * tool round (the attempt order is the current tier alone), but the escalation policy stays in
      * force so a weak round can still move the request up a tier. {@code model} is the tier the
      * request currently sits on; {@code fallbackEnabled} is the router's setting, carried for the
-     * routing events this round may emit.
+     * {@code model_router} trace records this round may report.
      */
     public static ResolvedModelRoute continued(
             String router,

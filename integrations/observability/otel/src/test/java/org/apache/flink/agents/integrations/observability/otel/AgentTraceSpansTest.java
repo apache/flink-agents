@@ -858,4 +858,92 @@ class AgentTraceSpansTest {
         assertThat(span.getAttributes().get(AgentTraceSpans.GEN_AI_TOOL_CALL_ID))
                 .isEqualTo("call_1");
     }
+
+    @Test
+    @DisplayName(
+            "A model_router execution maps to route {router} and reads decision metadata from"
+                    + " terminal records")
+    void testModelRouterMapping() {
+        List<ConverterDiagnostic> diagnostics = new ArrayList<>();
+        List<TraceRecord> records =
+                List.of(
+                        // Initial routing: started has no selectedModel/decisionSource yet;
+                        // success supplies them.
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-1\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"chat_router\","
+                                        + "\"entityMetadata\":{\"requestId\":\"req-1\",\"candidates\":[\"small\",\"big\"]},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:00Z\","
+                                        + "\"status\":\"started\",\"attributes\":{}}"),
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-1\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"chat_router\","
+                                        + "\"entityMetadata\":{\"requestId\":\"req-1\","
+                                        + "\"decisionSource\":\"llm_judge\",\"selectedModel\":\"big\"},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:01Z\","
+                                        + "\"status\":\"success\",\"attributes\":{}}"),
+                        // Fallback: paired zero-duration started/success emits no MISSING_START.
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-2\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"fallback_router\","
+                                        + "\"entityMetadata\":{\"decisionSource\":\"fallback\","
+                                        + "\"selectedModel\":\"backup\",\"fallbackFrom\":\"small\"},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:02Z\","
+                                        + "\"status\":\"started\",\"attributes\":{}}"),
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-2\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"fallback_router\","
+                                        + "\"entityMetadata\":{\"decisionSource\":\"fallback\","
+                                        + "\"selectedModel\":\"backup\",\"fallbackFrom\":\"small\"},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:02Z\","
+                                        + "\"status\":\"success\",\"attributes\":{}}"),
+                        // Failed routing: ERROR status with problemCategory fallback for
+                        // error.type.
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-3\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"broken_router\","
+                                        + "\"entityMetadata\":{\"requestId\":\"req-2\"},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:03Z\","
+                                        + "\"status\":\"started\",\"attributes\":{}}"),
+                        record(
+                                "{\"schemaVersion\":1,\"inputRunId\":\"r\",\"executionId\":\"mr-3\","
+                                        + "\"entityType\":\"model_router\",\"entityName\":\"broken_router\","
+                                        + "\"entityMetadata\":{\"requestId\":\"req-2\"},"
+                                        + "\"timestamp\":\"2026-01-15T10:30:04Z\","
+                                        + "\"status\":\"failed\","
+                                        + "\"problemCategory\":\"model_routing_failed\","
+                                        + "\"attributes\":{\"errorMessage\":\"strategy failed\"}}"));
+
+        List<SpanData> spans = new AgentTraceSpans("test-service").assemble(records, diagnostics);
+        assertThat(diagnostics).isEmpty();
+
+        SpanData initial = spanNamed(spans, "route chat_router");
+        assertThat(initial.getKind()).isEqualTo(SpanKind.INTERNAL);
+        assertThat(initial.getAttributes().get(AgentTraceSpans.GEN_AI_OPERATION_NAME))
+                .isEqualTo("route");
+        assertThat(initial.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_DECISION_SOURCE))
+                .isEqualTo("llm_judge");
+        assertThat(initial.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_SELECTED_MODEL))
+                .isEqualTo("big");
+        assertThat(initial.getEndEpochNanos() - initial.getStartEpochNanos())
+                .isEqualTo(1_000_000_000L);
+
+        SpanData fallback = spanNamed(spans, "route fallback_router");
+        assertThat(fallback.getKind()).isEqualTo(SpanKind.INTERNAL);
+        assertThat(fallback.getAttributes().get(AgentTraceSpans.GEN_AI_OPERATION_NAME))
+                .isEqualTo("route");
+        assertThat(fallback.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_DECISION_SOURCE))
+                .isEqualTo("fallback");
+        assertThat(fallback.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_SELECTED_MODEL))
+                .isEqualTo("backup");
+        assertThat(fallback.getEndEpochNanos() - fallback.getStartEpochNanos()).isZero();
+
+        SpanData failed = spanNamed(spans, "route broken_router");
+        assertThat(failed.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(failed.getStatus().getDescription()).isEqualTo("strategy failed");
+        assertThat(failed.getAttributes().get(AgentTraceSpans.ERROR_TYPE))
+                .isEqualTo("model_routing_failed");
+        assertThat(failed.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_SELECTED_MODEL))
+                .isNull();
+    }
 }

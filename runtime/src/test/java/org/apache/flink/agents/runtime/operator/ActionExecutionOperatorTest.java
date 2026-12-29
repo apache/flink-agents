@@ -29,7 +29,6 @@ import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.listener.EventListener;
@@ -2643,7 +2642,6 @@ public class ActionExecutionOperatorTest {
         }
         final AgentConfiguration config = traceEnabledConfig();
         config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallelExecution);
-        config.set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, true);
         final AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -2693,23 +2691,11 @@ public class ActionExecutionOperatorTest {
                 .isEqualTo(action2Started.getContext().getExecutionId());
 
         TraceRecord inputEvent = findEventRecord(InputEvent.EVENT_TYPE);
-        TraceRecord runBeginEvent = findEventRecord(AgentRunBeginEvent.EVENT_TYPE);
         TraceRecord middleEvent = findEventRecord(TestAgent.MiddleEvent.EVENT_TYPE);
         assertThat(inputEvent.getContext().getInputRunId())
                 .isEqualTo(action1Started.getContext().getInputRunId());
         assertThat(inputEvent.getContext().getEntityMetadata())
                 .doesNotContainKeys("producerExecutionId", "upstreamEventId", "upstreamActionName");
-        assertThat(runBeginEvent.getContext().getInputRunId())
-                .isEqualTo(inputEvent.getContext().getInputRunId());
-        assertThat(runBeginEvent.getContext().getBusinessKey())
-                .isEqualTo(inputEvent.getContext().getBusinessKey());
-        assertThat(runBeginEvent.getContext().getExecutionId()).isNull();
-        assertThat(runBeginEvent.getContext().getEntityMetadata())
-                .containsEntry(
-                        "upstreamEventId",
-                        inputEvent.getContext().getEntityMetadata().get("eventId"))
-                .containsEntry("upstreamActionName", "agent_run_begin_action")
-                .doesNotContainKey("producerExecutionId");
         assertThat(action1Started.getContext().getEntityMetadata().get("triggerEventId"))
                 .isEqualTo(inputEvent.getContext().getEntityMetadata().get("eventId"));
         assertThat(action2Started.getContext().getEntityMetadata().get("triggerEventId"))

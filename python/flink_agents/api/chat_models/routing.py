@@ -145,7 +145,6 @@ class RoutingDecision:
     reason: str | None = None
     score: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
-    decision_ms: float | None = None
 
     @classmethod
     def of(cls, model: str) -> "RoutingDecision":

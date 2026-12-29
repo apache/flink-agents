@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.logger.TraceLoggerFactory;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -52,6 +53,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +81,9 @@ public class AgentRunTraceTest {
             ctx.sendEvent(new OutputEvent("tick"));
             return;
         }
-        String input = (String) InputEvent.fromEvent(event).getInput();
+        String rawInput = (String) InputEvent.fromEvent(event).getInput();
+        String input =
+                rawInput.contains(":") ? rawInput.substring(rawInput.indexOf(':') + 1) : rawInput;
         switch (input) {
             case "soft":
                 ExecutionReporters.failed(
@@ -118,6 +122,17 @@ public class AgentRunTraceTest {
                         TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER);
                 break;
             case "drop":
+                break;
+            case "writeStm":
+                ctx.getShortTermMemory().set("user.tier", "gold");
+                break;
+            case "writeStmAndWait":
+                ctx.getShortTermMemory().set("user.tier", "gold");
+                ctx.registerTimerAt(
+                        "wait",
+                        Instant.ofEpochMilli(20),
+                        new Event("tick"),
+                        TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER);
                 break;
             default:
                 ctx.sendEvent(new OutputEvent(input));
@@ -375,6 +390,125 @@ public class AgentRunTraceTest {
             assertThat(metrics(operator(h)).getCounter("numOfInputRunsFailed").getCount()).isOne();
             assertThat(metrics(operator(h)).getGauge("numOfActiveInputRuns").getValue())
                     .isEqualTo(0L);
+        }
+    }
+
+    @Test
+    void shortTermMemorySnapshotIsOptInIsolatedPerKeyAndIncludedOnRecovery() throws Exception {
+        // Default disabled: agent_run(started) has no shortTermMemory attribute.
+        try (var h = harness(plan(false, false))) {
+            h.open();
+            h.processElement(new StreamRecord<>("writeStm"));
+            operator(h).waitInFlightEventsFinished();
+            assertThat(runs().get(0).getAttributes()).doesNotContainKey("shortTermMemory");
+        }
+
+        // Enabled + agent_run selected: captures per-key STM before actions and on recovery.
+        RecordingTraceLogger.reset();
+        AgentPlan enabledPlan = plan(false, false);
+        enabledPlan.getConfig().set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, true);
+        OperatorSubtaskState snapshot;
+        try (var h =
+                new KeyedOneInputStreamOperatorTestHarness<String, String, Object>(
+                        new ActionExecutionOperatorFactory<>(enabledPlan, true),
+                        value -> value.substring(0, 2),
+                        Types.STRING)) {
+            h.open();
+            h.processElement(new StreamRecord<>("k1:writeStm"));
+            operator(h).waitInFlightEventsFinished();
+            h.processElement(new StreamRecord<>("k2:writeStm"));
+            operator(h).waitInFlightEventsFinished();
+            h.processElement(new StreamRecord<>("k1:writeStmAndWait"));
+            CurrentRunTimerTest.pumpUntil(h, () -> h.numProcessingTimeTimers() == 1);
+
+            List<TraceRecord> starts =
+                    runs().stream()
+                            .filter(r -> TraceRecord.Statuses.STARTED.equals(r.getStatus()))
+                            .collect(Collectors.toList());
+            assertThat(starts).hasSize(3);
+            assertThat(starts.get(0).getAttributes()).containsEntry("shortTermMemory", Map.of());
+            assertThat(starts.get(1).getAttributes()).containsEntry("shortTermMemory", Map.of());
+            assertThat(starts.get(2).getAttributes())
+                    .containsEntry("shortTermMemory", Map.of("user.tier", "gold"));
+            snapshot = h.snapshot(1L, 10L);
+        }
+
+        RecordingTraceLogger.reset();
+        try (var h =
+                new KeyedOneInputStreamOperatorTestHarness<String, String, Object>(
+                        new ActionExecutionOperatorFactory<>(enabledPlan, true),
+                        value -> value.substring(0, 2),
+                        Types.STRING)) {
+            h.initializeState(snapshot);
+            h.open();
+            CurrentRunTimerTest.pumpUntil(h, () -> h.getTaskMailbox().size() == 0);
+            assertThat(runs())
+                    .singleElement()
+                    .satisfies(
+                            rec -> {
+                                assertThat(rec.getStatus()).isEqualTo(TraceRecord.Statuses.STARTED);
+                                assertThat(rec.getContext().getEntityMetadata())
+                                        .containsEntry("recovered", true);
+                                assertThat(rec.getAttributes())
+                                        .containsEntry(
+                                                "shortTermMemory", Map.of("user.tier", "gold"));
+                            });
+        }
+
+        // Enabled + agent_run selected: the run-start scan refreshes ON_READ_AND_WRITE TTL.
+        RecordingTraceLogger.reset();
+        AgentPlan ttlSelectedPlan = plan(false, false);
+        ttlSelectedPlan.getConfig().set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, true);
+        ttlSelectedPlan
+                .getConfig()
+                .set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(100));
+        ttlSelectedPlan
+                .getConfig()
+                .set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.agentRuns()));
+        try (var h = harness(ttlSelectedPlan)) {
+            h.open();
+            h.setStateTtlProcessingTime(0);
+            h.processElement(new StreamRecord<>("writeStm"));
+            operator(h).waitInFlightEventsFinished();
+            h.setStateTtlProcessingTime(60);
+            h.processElement(new StreamRecord<>("drop"));
+            operator(h).waitInFlightEventsFinished();
+            h.setStateTtlProcessingTime(120);
+            operator(h).setCurrentKey(0L);
+            assertThat(
+                            operator(h)
+                                    .getOperatorStateManager()
+                                    .getShortTermMemState()
+                                    .get("user.tier"))
+                    .isNotNull();
+        }
+
+        // Enabled + agent_run excluded from trace-log.targets: neither emits agent_run nor scans
+        // STM (so ON_READ_AND_WRITE TTL is not refreshed at 60 ms and expires by 120 ms).
+        RecordingTraceLogger.reset();
+        AgentPlan eventOnlyPlan = plan(false, false);
+        eventOnlyPlan.getConfig().set(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START, true);
+        eventOnlyPlan
+                .getConfig()
+                .set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(100));
+        eventOnlyPlan.getConfig().set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.events()));
+        try (var h = harness(eventOnlyPlan)) {
+            h.open();
+            h.setStateTtlProcessingTime(0);
+            h.processElement(new StreamRecord<>("writeStm"));
+            operator(h).waitInFlightEventsFinished();
+            h.setStateTtlProcessingTime(60);
+            h.processElement(new StreamRecord<>("drop"));
+            operator(h).waitInFlightEventsFinished();
+            h.setStateTtlProcessingTime(120);
+            operator(h).setCurrentKey(0L);
+            assertThat(
+                            operator(h)
+                                    .getOperatorStateManager()
+                                    .getShortTermMemState()
+                                    .get("user.tier"))
+                    .isNull();
+            assertThat(runs()).isEmpty();
         }
     }
 }

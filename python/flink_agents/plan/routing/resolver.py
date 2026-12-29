@@ -19,9 +19,8 @@
 
 import copy
 import re
-import time
 from concurrent.futures import CancelledError
-from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -33,9 +32,14 @@ from flink_agents.api.chat_models.routing import (
     RoutingDecision,
     RoutingStrategyType,
 )
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionProblemCategories,
+    ExecutionReporters,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.plan.routing.model_router import ModelRouter
 from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
 from flink_agents.plan.routing.validation import custom_executor_class
@@ -43,6 +47,10 @@ from flink_agents.plan.routing.validation import custom_executor_class
 
 class RoutingFailure(Exception):
     """A strategy failed; this is a request failure, never an abstention."""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _require_decision(decision: RoutingDecision) -> None:
@@ -55,7 +63,6 @@ def _route_once(
     router: ModelRouter, context: RoutingContext, executor: Any
 ) -> tuple[RoutingDecision | None, str | None]:
     try:
-        start = time.monotonic_ns()
         strategy = router.strategy
         if strategy is None:
             # Tiers without a strategy: abstain, so the default model (the first
@@ -74,13 +81,20 @@ def _route_once(
         else:
             decision = executor.route(strategy, context)
         _require_decision(decision)
-        return replace(
-            decision, decision_ms=(time.monotonic_ns() - start) / 1_000_000
-        ), None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
         return None, f"{type(error).__name__}: {error}"
+    else:
+        return decision, None
+
+
+def _unwrap_route_outcome(
+    decision: RoutingDecision | None, error: str | None
+) -> RoutingDecision:
+    if error is not None:
+        raise RoutingFailure(error)
+    return decision
 
 
 async def resolve(
@@ -92,84 +106,151 @@ async def resolve(
 ) -> ResolvedModelRoute:
     """Select once and persist the strategy outcome before invoking candidates."""
     try:
-        if not ctx.has_resource(model, ResourceType.MODEL_ROUTER):
-            return ResolvedModelRoute.direct(model)
-        router = ctx.get_resource(model, ResourceType.MODEL_ROUTER)
-        strategy = router.strategy
-        executor = None
-        if strategy is not None and strategy.type == RoutingStrategyType.CUSTOM:
-            # The resource owns the prepared custom executor.
-            executor = router._routing_executor
-            if executor is None:
-                cls, with_args = custom_executor_class(strategy.executor_class)
-                executor = (
-                    cls(copy.deepcopy(dict(strategy.arguments))) if with_args else cls()
-                )
-                router._routing_executor = executor
+        is_router = ctx.has_resource(model, ResourceType.MODEL_ROUTER)
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
         msg = f"{type(error).__name__}: {error}"
         raise RoutingFailure(msg) from error
-    context = RoutingContext(
-        request_id,
-        model,
-        messages,
-        prompt_args or {},
-        [
-            RoutingCandidate(name, router.candidate_descriptions.get(name))
-            for name in router.candidates
-        ],
-        router.default_model,
-    )
-    # Storage errors propagate outside the strategy/request failure boundary.
-    decision, error = ctx.durable_execute(
-        _route_once, router, context, executor, durable_id=f"route:{model}"
-    )
-    if error is not None:
-        raise RoutingFailure(error)
-    if ctx.action_metric_group is not None and decision.decision_ms is not None:
-        ctx.action_metric_group.get_histogram("routingDecisionLatencyMs").update(
-            int(decision.decision_ms + 0.5)
+    if not is_router:
+        return ResolvedModelRoute.direct(model)
+
+    start_metadata: dict[str, Any] = {
+        ModelRouterExecutionMetadataKeys.REQUEST_ID: str(request_id),
+    }
+    execution_id: str | None = None
+    try:
+        try:
+            router = ctx.get_resource(model, ResourceType.MODEL_ROUTER)
+            start_metadata[ModelRouterExecutionMetadataKeys.CANDIDATES] = list(
+                router.candidates
+            )
+            start_metadata[ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED] = (
+                router.fallback
+            )
+            execution_id = ExecutionReporters.started(
+                ctx,
+                ExecutionEntityTypes.MODEL_ROUTER,
+                model,
+                dict(start_metadata),
+            )
+            strategy = router.strategy
+            executor = None
+            if strategy is not None and strategy.type == RoutingStrategyType.CUSTOM:
+                # The resource owns the prepared custom executor.
+                executor = router._routing_executor
+                if executor is None:
+                    cls, with_args = custom_executor_class(strategy.executor_class)
+                    executor = (
+                        cls(copy.deepcopy(dict(strategy.arguments)))
+                        if with_args
+                        else cls()
+                    )
+                    router._routing_executor = executor
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as error:
+            msg = f"{type(error).__name__}: {error}"
+            raise RoutingFailure(msg) from error
+
+        context = RoutingContext(
+            request_id,
+            model,
+            messages,
+            prompt_args or {},
+            [
+                RoutingCandidate(name, router.candidate_descriptions.get(name))
+                for name in router.candidates
+            ],
+            router.default_model,
         )
-    if not decision.is_abstain and decision.selected_model not in router.candidates:
-        metadata = dict(decision.metadata, rejected_model=decision.selected_model)
+        # Storage errors propagate outside the strategy/request failure boundary.
+        decision, error = ctx.durable_execute(
+            _route_once, router, context, executor, durable_id=f"route:{model}"
+        )
+        decision = _unwrap_route_outcome(decision, error)
+        if not decision.is_abstain and decision.selected_model not in router.candidates:
+            metadata = dict(decision.metadata, rejected_model=decision.selected_model)
+            if decision.reason is not None:
+                metadata["rejected_reason"] = decision.reason
+            decision = RoutingDecision(
+                reason=f"selected model '{decision.selected_model}' is not a candidate",
+                metadata=metadata,
+            )
+        selected = (
+            (router.default_model or router.candidates[0])
+            if decision.is_abstain
+            else decision.selected_model
+        )
+        source = (
+            ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT
+            if decision.is_abstain
+            else ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY
+        )
+        succeeded_metadata: dict[str, Any] = {
+            ModelRouterExecutionMetadataKeys.REQUEST_ID: str(request_id),
+            ModelRouterExecutionMetadataKeys.CANDIDATES: list(router.candidates),
+            ModelRouterExecutionMetadataKeys.SELECTED_MODEL: selected,
+            ModelRouterExecutionMetadataKeys.DECISION_SOURCE: source,
+            ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED: router.fallback,
+        }
         if decision.reason is not None:
-            metadata["rejected_reason"] = decision.reason
-        decision = RoutingDecision(
-            reason=f"selected model '{decision.selected_model}' is not a candidate",
-            metadata=metadata,
-            decision_ms=decision.decision_ms,
+            succeeded_metadata[ModelRouterExecutionMetadataKeys.REASON] = (
+                decision.reason
+            )
+        if decision.score is not None:
+            succeeded_metadata[ModelRouterExecutionMetadataKeys.SCORE] = decision.score
+        if decision.metadata:
+            succeeded_metadata[ModelRouterExecutionMetadataKeys.METADATA] = dict(
+                decision.metadata
+            )
+        ExecutionReporters.succeeded(
+            ctx,
+            execution_id,
+            ExecutionEntityTypes.MODEL_ROUTER,
+            model,
+            succeeded_metadata,
         )
-    selected = (
-        (router.default_model or router.candidates[0])
-        if decision.is_abstain
-        else decision.selected_model
-    )
-    source = "default" if decision.is_abstain else "strategy"
-    ctx.send_event(
-        ModelRoutingEvent(
-            request_id=request_id,
-            router=model,
-            candidates=router.candidates,
-            selected_model=selected,
-            decision_source=source,
-            fallback_enabled=router.fallback,
-            reason=decision.reason,
-            score=decision.score,
-            metadata=decision.metadata,
-            decision_ms=decision.decision_ms,
+        return ResolvedModelRoute(
+            model,
+            selected,
+            list(router.candidates),
+            True,
+            router.fallback,
+            source,
+            decision.reason,
+            decision.score,
+            dict(decision.metadata),
+            escalation=router.escalation,
         )
-    )
-    return ResolvedModelRoute(
-        model,
-        selected,
-        list(router.candidates),
-        True,
-        router.fallback,
-        source,
-        decision.reason,
-        decision.score,
-        dict(decision.metadata),
-        escalation=router.escalation,
-    )
+    except BaseException as exc:
+        if execution_id is None:
+            now = _utc_now_iso()
+            execution_id = ExecutionReporters.started_at(
+                ctx,
+                ExecutionEntityTypes.MODEL_ROUTER,
+                model,
+                dict(start_metadata),
+                now,
+            )
+            ExecutionReporters.failed_at(
+                ctx,
+                execution_id,
+                ExecutionEntityTypes.MODEL_ROUTER,
+                model,
+                dict(start_metadata),
+                exc,
+                ExecutionProblemCategories.MODEL_ROUTING_FAILED,
+                now,
+            )
+        else:
+            ExecutionReporters.failed(
+                ctx,
+                execution_id,
+                ExecutionEntityTypes.MODEL_ROUTER,
+                model,
+                dict(start_metadata),
+                exc,
+                ExecutionProblemCategories.MODEL_ROUTING_FAILED,
+            )
+        raise

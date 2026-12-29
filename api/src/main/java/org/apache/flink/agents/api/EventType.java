@@ -50,9 +50,6 @@ public final class EventType {
     public static final String ContextRetrievalResponseEvent = "_context_retrieval_response_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
-    public static final String ModelRoutingEvent = "_model_routing_event";
-
-    @Experimental(since = ApiVersions.V1_0_0)
     public static final String ShortTermWriteEvent = "_short_term_write_event";
 
     @Experimental(since = ApiVersions.V1_0_0)
@@ -73,9 +70,6 @@ public final class EventType {
     @Experimental(since = ApiVersions.V1_0_0)
     public static final String LongTermSearchEvent = "_long_term_search_event";
 
-    @Experimental(since = ApiVersions.V1_0_0)
-    public static final String AgentRunBeginEvent = "_agent_run_begin_event";
-
     private static final Map<String, String> ALL_CONSTANTS =
             Map.ofEntries(
                     Map.entry("InputEvent", InputEvent),
@@ -88,15 +82,13 @@ public final class EventType {
                     Map.entry("ToolResponseEvent", ToolResponseEvent),
                     Map.entry("ContextRetrievalRequestEvent", ContextRetrievalRequestEvent),
                     Map.entry("ContextRetrievalResponseEvent", ContextRetrievalResponseEvent),
-                    Map.entry("ModelRoutingEvent", ModelRoutingEvent),
                     Map.entry("ShortTermWriteEvent", ShortTermWriteEvent),
                     Map.entry("ShortTermReadEvent", ShortTermReadEvent),
                     Map.entry("SensoryWriteEvent", SensoryWriteEvent),
                     Map.entry("SensoryReadEvent", SensoryReadEvent),
                     Map.entry("LongTermUpdateEvent", LongTermUpdateEvent),
                     Map.entry("LongTermGetEvent", LongTermGetEvent),
-                    Map.entry("LongTermSearchEvent", LongTermSearchEvent),
-                    Map.entry("AgentRunBeginEvent", AgentRunBeginEvent));
+                    Map.entry("LongTermSearchEvent", LongTermSearchEvent));
 
     /**
      * Returns the built-in event type constants as a name-to-value map for condition expressions.

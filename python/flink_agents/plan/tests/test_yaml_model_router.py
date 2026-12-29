@@ -30,8 +30,12 @@ from flink_agents.api.chat_models.routing import (
     CustomRoutingExecutor,
     RoutingDecision,
 )
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.resource import ResourceType
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionReporter,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
@@ -74,16 +78,21 @@ def _router(plan: AgentPlan, name: str) -> ModelRouter:
 
 def _resolve(
     router: ModelRouter, name: str, text: str
-) -> tuple[ResolvedModelRoute, ModelRoutingEvent]:
-    ctx = MagicMock()
-    ctx.has_resource.return_value = True
-    ctx.get_resource.return_value = router
-    ctx.durable_execute.side_effect = lambda fn, *args, **kwargs: fn(*args)
+) -> tuple[ResolvedModelRoute, dict]:
+    ctx = MagicMock(spec=ExecutionReporter)
+    ctx.has_resource = MagicMock(return_value=True)
+    ctx.get_resource = MagicMock(return_value=router)
+    ctx.durable_execute = MagicMock(side_effect=lambda fn, *args, **kwargs: fn(*args))
+    ctx.send_event = MagicMock()
     ctx.action_metric_group = None
     route = asyncio.run(resolve(uuid4(), name, [ChatMessage.user(text)], {}, ctx))
-    event = ctx.send_event.call_args.args[0]
-    assert isinstance(event, ModelRoutingEvent)
-    return route, event
+    ctx.send_event.assert_not_called()
+    ctx.report_execution_started.assert_called_once()
+    ctx.report_execution_succeeded.assert_called_once()
+    succeeded = ctx.report_execution_succeeded.call_args.args
+    assert succeeded[1] == ExecutionEntityTypes.MODEL_ROUTER
+    assert succeeded[2] == name
+    return route, succeeded[3]
 
 
 def test_yaml_routers_execute_rules_and_custom_strategies(tmp_path: Path) -> None:
@@ -131,22 +140,40 @@ agents:
     assert local.default_model == "small"
     assert local.fallback is True
 
-    matched, event = _resolve(local, "local_router", "please write code")
-    assert matched.selected_model == event.selected_model == "big"
-    assert matched.decision_source == event.decision_source == "strategy"
+    matched, metadata = _resolve(local, "local_router", "please write code")
+    assert (
+        matched.selected_model
+        == metadata[ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        == "big"
+    )
+    assert (
+        matched.decision_source
+        == metadata[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == "strategy"
+    )
     assert matched.fallback_enabled is True
     assert matched.attempt_order() == ["big", "small"]
     assert matched.reason == "matched rule: code"
 
-    abstained, event = _resolve(
+    abstained, metadata = _resolve(
         _router(plan, "shared_router"), "shared_router", "hello"
     )
-    assert abstained.selected_model == event.selected_model == "small"
+    assert (
+        abstained.selected_model
+        == metadata[ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        == "small"
+    )
     assert abstained.decision_source == "default"
 
-    custom, event = _resolve(_router(plan, "custom_router"), "custom_router", "hello")
-    assert custom.selected_model == event.selected_model == "big"
-    assert custom.reason == event.get_attr("reason")
+    custom, metadata = _resolve(
+        _router(plan, "custom_router"), "custom_router", "hello"
+    )
+    assert (
+        custom.selected_model
+        == metadata[ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        == "big"
+    )
+    assert custom.reason == metadata.get(ModelRouterExecutionMetadataKeys.REASON)
 
 
 @pytest.mark.parametrize(

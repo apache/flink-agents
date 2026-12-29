@@ -34,12 +34,16 @@ import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.ChatModelAction;
 import org.apache.flink.agents.plan.routing.ModelRouter;
+import org.apache.flink.agents.plan.routing.RoutingMetadata;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
@@ -129,6 +133,7 @@ class EscalationRecoveryTest {
     private final AtomicInteger bigCalls = new AtomicInteger();
     private final AtomicInteger smallRenders = new AtomicInteger();
     private final AtomicBoolean renderFails = new AtomicBoolean();
+    private List<TraceRecord> traceRecords = new ArrayList<>();
     private ContinuationActionExecutor executor;
     private final ChatRequestEvent request =
             new ChatRequestEvent(
@@ -305,17 +310,29 @@ class EscalationRecoveryTest {
     }
 
     /**
-     * Before the crash the action had journaled the route and emitted its routing decision (source
-     * {@code default}: a tiered router without a strategy starts on the first tier) and nothing
-     * else: no escalation event, no response.
+     * Before the crash the action had journaled the route and reported its initial routing decision
+     * (source {@code default}: a tiered router without a strategy starts on the first tier) and
+     * nothing else: no escalation record, no pending events.
      */
-    private static void assertOnlyTheInitialRoutingDecisionWasEmitted(RunnerContextImpl context) {
-        assertThat(context.getPendingEvents()).hasSize(1);
-        Event only = context.getPendingEvents().get(0);
-        assertThat(only.getType()).isEqualTo(ModelRoutingEvent.EVENT_TYPE);
-        ModelRoutingEvent routing = ModelRoutingEvent.fromEvent(only);
-        assertThat(routing.getSelectedModel()).isEqualTo("small");
-        assertThat(routing.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
+    private void assertOnlyTheInitialRoutingDecisionWasEmitted(RunnerContextImpl context) {
+        assertThat(context.getPendingEvents()).isEmpty();
+        List<TraceRecord> terminalRoutingRecords =
+                traceRecords.stream()
+                        .filter(
+                                r ->
+                                        ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(
+                                                        r.getContext().getEntityType())
+                                                && !TraceRecord.Statuses.STARTED.equals(
+                                                        r.getStatus()))
+                        .collect(Collectors.toList());
+        assertThat(terminalRoutingRecords).hasSize(1);
+        TraceRecord initialDecision = terminalRoutingRecords.get(0);
+        assertThat(initialDecision.getStatus()).isEqualTo(TraceRecord.Statuses.SUCCESS);
+        Map<String, Object> metadata = initialDecision.getContext().getEntityMetadata();
+        assertThat(metadata.get(ModelRouterExecutionMetadataKeys.SELECTED_MODEL))
+                .isEqualTo("small");
+        assertThat(metadata.get(ModelRouterExecutionMetadataKeys.DECISION_SOURCE))
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
     }
 
     private static List<String> recordIds(ActionState state) {
@@ -352,7 +369,8 @@ class EscalationRecoveryTest {
                 .containsEntry("selected_model", "small")
                 .containsEntry("final_model", "big")
                 .containsEntry(
-                        ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_ESCALATION)
+                        RoutingMetadata.DECISION_SOURCE_KEY,
+                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION)
                 .containsEntry("escalation_attempted", true)
                 .containsEntry("fallback_attempted", false)
                 .containsEntry("escalated_tokens", SMALL_PROMPT_TOKENS + SMALL_COMPLETION_TOKENS);
@@ -367,24 +385,35 @@ class EscalationRecoveryTest {
             assertThat(hops.get(0)).containsEntry("score", score);
         }
 
-        List<ModelRoutingEvent> escalations =
-                context.getPendingEvents().stream()
-                        .filter(e -> ModelRoutingEvent.EVENT_TYPE.equals(e.getType()))
-                        .map(ModelRoutingEvent::fromEvent)
+        List<Map<String, Object>> escalations =
+                traceRecords.stream()
                         .filter(
-                                e ->
-                                        ModelRoutingEvent.SOURCE_ESCALATION.equals(
-                                                e.getDecisionSource()))
+                                r ->
+                                        ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(
+                                                        r.getContext().getEntityType())
+                                                && TraceRecord.Statuses.SUCCESS.equals(
+                                                        r.getStatus()))
+                        .map(r -> r.getContext().getEntityMetadata())
+                        .filter(
+                                m ->
+                                        ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION.equals(
+                                                m.get(
+                                                        ModelRouterExecutionMetadataKeys
+                                                                .DECISION_SOURCE)))
                         .collect(Collectors.toList());
         assertThat(escalations).hasSize(1);
-        ModelRoutingEvent escalation = escalations.get(0);
-        assertThat(escalation.getRequestId()).isEqualTo(request.getId());
-        assertThat(escalation.getSelectedModel()).isEqualTo("big");
-        assertThat(escalation.getScore()).isEqualTo(score);
-        assertThat(escalation.getMetadata())
-                .containsEntry("signal", signal)
-                .containsEntry("escalated_from", "small")
-                .containsEntry("discarded_tokens", SMALL_PROMPT_TOKENS + SMALL_COMPLETION_TOKENS);
+        Map<String, Object> escalation = escalations.get(0);
+        assertThat(escalation.get(ModelRouterExecutionMetadataKeys.REQUEST_ID))
+                .isEqualTo(request.getId().toString());
+        assertThat(escalation.get(ModelRouterExecutionMetadataKeys.SELECTED_MODEL))
+                .isEqualTo("big");
+        assertThat(escalation.get(ModelRouterExecutionMetadataKeys.SCORE)).isEqualTo(score);
+        assertThat(escalation)
+                .containsEntry(ModelRouterExecutionMetadataKeys.SIGNAL, signal)
+                .containsEntry(ModelRouterExecutionMetadataKeys.ESCALATED_FROM, "small")
+                .containsEntry(
+                        ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS,
+                        SMALL_PROMPT_TOKENS + SMALL_COMPLETION_TOKENS);
     }
 
     private static <T> T event(RunnerContextImpl context, String type, Function<Event, T> read) {
@@ -543,12 +572,26 @@ class EscalationRecoveryTest {
                             false);
         }
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
-        context.actionName = "chat_model_action";
+        traceRecords = new ArrayList<>();
+        TraceContext actionContext =
+                TraceContext.forAction(
+                        TraceContext.forAgentRun(
+                                "run-1", "test-key", "agent", "attempt-1", Map.of()),
+                        "chat_model_action",
+                        request.getId().toString());
         // The chat action reads and writes sensory memory; back it with in-memory stores.
-        context.memoryContext =
+        context.switchActionContext(
+                "chat_model_action",
                 new RunnerContextImpl.MemoryContext(
                         new CachedMemoryStore(new ForTestMemoryMapState<>()),
-                        new CachedMemoryStore(new ForTestMemoryMapState<>()));
+                        new CachedMemoryStore(new ForTestMemoryMapState<>())),
+                new ArrayList<>(),
+                "test-key",
+                "test-key",
+                null,
+                false,
+                new RunnerContextImpl.ExecutionReportingContext(
+                        actionContext, List.of(traceRecords::add)));
         context.durableExecutionContext =
                 new RunnerContextImpl.DurableExecutionContext(
                         "test-key",

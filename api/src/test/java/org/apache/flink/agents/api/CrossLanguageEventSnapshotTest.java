@@ -34,7 +34,6 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -42,7 +41,6 @@ import org.apache.flink.agents.api.event.ContextRetrievalResponseEvent;
 import org.apache.flink.agents.api.event.DecisionRequestEvent;
 import org.apache.flink.agents.api.event.DecisionResponseEvent;
 import org.apache.flink.agents.api.event.MemoryEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
@@ -144,19 +142,6 @@ class CrossLanguageEventSnapshotTest {
                         + pythonSnapshot
                         + ". Regenerate the Python side with REGENERATE_SNAPSHOTS=1 and commit alongside this test.");
         return Event.fromJson(Files.readString(pythonSnapshot));
-    }
-
-    @Test
-    void pythonModelRoutingEventRestoresItsTypedSchema() throws Exception {
-        ModelRoutingEvent event =
-                assertInstanceOf(
-                        ModelRoutingEvent.class, readPythonSnapshot("model_routing_event.json"));
-        assertEquals(FIXED_REQUEST_ID, event.getRequestId());
-        assertEquals("router", event.getRouter());
-        assertEquals(List.of("small", "big"), event.getCandidates());
-        assertEquals("big", event.getSelectedModel());
-        assertEquals(0.5, event.getScore());
-        assertEquals(Map.of("tag", "python"), event.getMetadata());
     }
 
     // ── InputEvent ─────────────────────────────────────────────────────────
@@ -773,40 +758,6 @@ class CrossLanguageEventSnapshotTest {
         assertEquals("gold", typed.getValue().get("user.tier"));
         assertTrue(typed.getValue().containsKey("profile.m_a01"));
         assertEquals(null, typed.getValue().get("profile.m_a01"));
-    }
-
-    // ── Agent-run lifecycle events ─────────────────────────────────────────
-
-    private static AgentRunBeginEvent buildAgentRunBeginEvent() {
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("user.tier", "gold");
-        value.put("user.address.city", "SF");
-        Map<String, Object> attrs = new LinkedHashMap<>();
-        attrs.put("key", "user-42");
-        attrs.put("value", value);
-        return new AgentRunBeginEvent(FIXED_EVENT_ID, attrs);
-    }
-
-    @Test
-    void regenerateAgentRunBeginEventJavaSnapshot() throws Exception {
-        assumeTrue(regenerateRequested(), "Set -Dregenerate.snapshots=true to refresh.");
-        writeJavaSnapshot("agent_run_begin_event.json", buildAgentRunBeginEvent());
-    }
-
-    @Test
-    void agentRunBeginEventJavaSnapshotIsStable() throws Exception {
-        assertJavaSnapshotStable("agent_run_begin_event.json", buildAgentRunBeginEvent());
-    }
-
-    @Test
-    void javaCanDeserializeAgentRunBeginEventFromPythonSnapshot() throws Exception {
-        Event base = readPythonSnapshot("agent_run_begin_event.json");
-        AgentRunBeginEvent typed = AgentRunBeginEvent.fromEvent(base);
-
-        assertEquals(FIXED_EVENT_ID, typed.getId());
-        assertEquals("user-42", typed.getKey());
-        assertEquals("gold", typed.getValue().get("user.tier"));
-        assertEquals("SF", typed.getValue().get("user.address.city"));
     }
 
     // ── Generic Event with primitive attributes (user-authored axis) ───────

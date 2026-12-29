@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -36,7 +35,6 @@ import org.apache.flink.agents.api.event.DecisionResponseEvent;
 import org.apache.flink.agents.api.event.LongTermGetEvent;
 import org.apache.flink.agents.api.event.LongTermSearchEvent;
 import org.apache.flink.agents.api.event.LongTermUpdateEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.SensoryReadEvent;
 import org.apache.flink.agents.api.event.SensoryWriteEvent;
 import org.apache.flink.agents.api.event.ShortTermReadEvent;
@@ -214,19 +212,6 @@ class BuiltInEventsTest {
         return new ChatRequestEvent(FIXED_ID, attrs);
     }
 
-    /** Attributes for a {@link ModelRoutingEvent}. */
-    private static Map<String, Object> routingAttrs() {
-        Map<String, Object> attrs = new LinkedHashMap<>();
-        attrs.put("request_id", REQUEST_ID);
-        attrs.put("router", "test-router");
-        attrs.put("candidates", List.of("model-a", "model-b"));
-        attrs.put("selected_model", "model-a");
-        attrs.put("decision_source", ModelRoutingEvent.SOURCE_DEFAULT);
-        attrs.put("fallback_enabled", false);
-        attrs.put("metadata", new LinkedHashMap<>());
-        return attrs;
-    }
-
     // ── Registry completeness ──────────────────────────────────────────────
 
     @Test
@@ -373,9 +358,7 @@ class BuiltInEventsTest {
                                         Map.of())),
                         new ToolRequestEvent(FIXED_ID, toolAttrs),
                         new ContextRetrievalRequestEvent(FIXED_ID, contextAttrs),
-                        new AgentRunBeginEvent(FIXED_ID, memoryAttrs),
-                        new ShortTermWriteEvent(FIXED_ID, memoryAttrs),
-                        new ModelRoutingEvent(FIXED_ID, routingAttrs()));
+                        new ShortTermWriteEvent(FIXED_ID, memoryAttrs));
 
         for (Event original : typed) {
             Event base = roundTripToBase(original);
@@ -442,23 +425,6 @@ class BuiltInEventsTest {
         assertThat(restored.getSourceTimestamp()).isEqualTo(1_700_000_000_000L);
         assertThat(restored.getAttachment("payload")).isEqualTo("attachment-value");
         assertThat(((InputEvent) restored).getInput()).isEqualTo("hello");
-    }
-
-    @Test
-    void restorePreservesIdentityTimestampAndAttachmentsForModelRoutingEvent() {
-        // ModelRoutingEvent.fromEvent must use the shared reconstruction path to preserve
-        // attachments, identity, and source timestamp.
-        Event base = new Event(FIXED_ID, ModelRoutingEvent.EVENT_TYPE, routingAttrs());
-        base.setSourceTimestamp(1_700_000_000_000L);
-        base.setAttachment("payload", "attachment-value");
-
-        Event restored = BuiltInEvents.restore(base);
-
-        assertThat(restored).isInstanceOf(ModelRoutingEvent.class);
-        assertThat(restored.getId()).isEqualTo(FIXED_ID);
-        assertThat(restored.getSourceTimestamp()).isEqualTo(1_700_000_000_000L);
-        assertThat(restored.getAttachment("payload")).isEqualTo("attachment-value");
-        assertThat(((ModelRoutingEvent) restored).getSelectedModel()).isEqualTo("model-a");
     }
 
     @Test
@@ -617,8 +583,6 @@ class BuiltInEventsTest {
         byType.put(
                 ContextRetrievalResponseEvent.EVENT_TYPE,
                 attrs("request_id", REQUEST_ID, "query", "what is flink", "documents", List.of()));
-        byType.put(ModelRoutingEvent.EVENT_TYPE, routingAttrs());
-        byType.put(AgentRunBeginEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermWriteEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermReadEvent.EVENT_TYPE, memoryAttrs());
         byType.put(SensoryWriteEvent.EVENT_TYPE, memoryAttrs());

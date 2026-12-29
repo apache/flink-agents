@@ -83,9 +83,6 @@ Flink Agentic Streams provides built-in metrics for input runs, Events, Actions,
 | **Action** | action.\<action_name\>.actionExecutionLatencyMs | Time for one Action execution, including asynchronous waits. [1] | Histogram |
 | **Action** | action.\<action_name\>.numOfPendingActionTasks | Action tasks waiting to run, including continuations of asynchronous Actions. [3] | Gauge |
 | **Action** | action.\<action_name\>.numOfActiveActionExecutions | Action executions that have started and not yet finished. [3] | Gauge |
-| **Action** | action.\<action_name\>.routingDecisionLatencyMs | Time to resolve a routing decision when a `ChatRequestEvent` names a `MODEL_ROUTER`, including replayed decisions; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing#observability" >}}). | Histogram |
-| **Action** | action.\<action_name\>.routingEscalationCount | Escalations of a routed request to a higher tier after a quality signal rejected an answer; see [Quality-Triggered Escalation]({{< ref "docs/development/calling-llms/model_routing#quality-triggered-escalation" >}}). | Counter |
-| **Action** | action.\<action_name\>.routingEscalatedTokens | Tokens of the answers discarded by escalation, as reported by the providers. | Counter |
 | **Agent** | traceLogTruncatedRecords | Trace Log records whose attributes were truncated at `STANDARD` level, counted once per record. | Counter |
 | **Agent** | traceLogWriteFailures | Detected Trace Log write failures. Writes are best effort and do not fail the job. | Counter |
 
@@ -95,7 +92,7 @@ Flink Agentic Streams provides built-in metrics for input runs, Events, Actions,
 
 #### Execution Metrics
 
-These metrics describe LLM, Tool, Skill, MCP Server and sub-agent calls that the framework observes inside an Action. They are collected whatever `trace-log.targets` selects.
+These metrics describe LLM, Model Router, Tool, Skill, MCP Server and sub-agent calls that the framework observes inside an Action. They are collected whatever `trace-log.targets` selects.
 
 | Scope | Metrics | Description | Type |
 |-------|---------|-------------|------|
@@ -104,6 +101,9 @@ These metrics describe LLM, Tool, Skill, MCP Server and sub-agent calls that the
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.llmCallLatencyMs | Time for one model invocation, excluding structured-output parsing and retry waits. [1] | Histogram |
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.retryCount | Additional invocations made by framework retries (`model.max-retries > 0`); recorded only when a retry occurs. See [model.retry-wait-interval]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}). | Counter |
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.retryWaitMs | Backoff time accumulated by framework retries, in whole milliseconds of each sleep. A `100 ms` sleep contributes `100`, and those contributions add across requests. Recorded only when a retry occurs. | Counter |
+| **Model Router** | action.\<action_name\>.model_router.\<router_name\>.routingDecisionLatencyMs | Time to resolve an initial routing decision (`strategy`, `llm_judge`, `decision_model`, or `default`) when a chat request names a `MODEL_ROUTER`; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing#observability" >}}). [6] | Histogram |
+| **Model Router** | action.\<action_name\>.model_router.\<router_name\>.routingEscalationCount | Escalations of a routed request to a higher tier after a quality signal rejected an answer; see [Quality-Triggered Escalation]({{< ref "docs/development/calling-llms/model_routing#quality-triggered-escalation" >}}). | Counter |
+| **Model Router** | action.\<action_name\>.model_router.\<router_name\>.routingEscalatedTokens | Tokens of the answers discarded by escalation, as reported by the providers. | Counter |
 | **Tool** | action.\<action_name\>.tool.\<tool_name\>.numOfToolCallsSucceeded | Successful calls to the Tool. [2] [6] | Counter |
 | **Tool** | action.\<action_name\>.tool.\<tool_name\>.numOfToolCallsFailed | Failed calls to the Tool. [2] [6] | Counter |
 | **Tool** | action.\<action_name\>.tool.\<tool_name\>.toolCallLatencyMs | Time spent in one Tool call, excluding waits for other calls in the same parallel batch. [5] | Histogram |
@@ -121,7 +121,7 @@ These metrics describe LLM, Tool, Skill, MCP Server and sub-agent calls that the
 3. A `load_skill` call or an MCP Tool call is also counted in its Tool scope. `numOfSkillLoads` increments even when the load fails, for example for a missing Skill. Skill names that do not resolve are counted under `skill=unknown`.
 4. Only delegations the model requests through the reserved `_subagent_` name are reported, under the Subagent scope keyed by the registered sub-agent name and not also under a Tool scope. A `_subagent_` name that does not resolve is counted under `tool=unknown`. For delegations dispatched together in one batch, the latency includes their overlap.
 5. A Tool call has a latency sample only when its callable started in the current task attempt.
-6. During recovery, a result replayed from durable state counts as another outcome, without implying another provider request or Tool invocation. A replayed LLM response keeps its outcome and may produce a near-zero latency sample; a replayed Tool result keeps its outcome and has no latency sample.
+6. During recovery, a result replayed from durable state counts as another outcome, without implying another provider request or Tool invocation. A replayed LLM response or routing decision keeps its outcome and may produce a near-zero latency sample; a replayed Tool result keeps its outcome and has no latency sample.
 
 #### Token Usage Metrics
 
@@ -303,11 +303,11 @@ agentsEnv.getConfig().set(
 {{< /tab >}}
 {{< /tabs >}}
 
-`TraceLogTarget` provides `all()` and whole-type factories `events()`, `actions()`, `tools()`, `llms()`, `parsers()`, and `subagents()`, plus `agentRuns()` in Java (`agent_runs()` in Python). The corresponding singular factories accept a name, such as `event("OrderCreated")`, `agentRun("OrderAgent")` (`agent_run("OrderAgent")` in Python), or `tool("search")`. All factories accept an optional `TraceLogLevel`. Omitting it preserves inheritance: `tool("search")` inherits the level of a matching Tool type target or `ALL`, as described below. Targets are immutable.
+`TraceLogTarget` provides `all()` and whole-type factories `events()`, `actions()`, `tools()`, `llms()`, `parsers()`, and `subagents()`, plus `agentRuns()` / `modelRouters()` in Java (`agent_runs()` / `model_routers()` in Python). The corresponding singular factories accept a name, such as `event("OrderCreated")`, `agentRun("OrderAgent")` (`agent_run("OrderAgent")` in Python), `modelRouter("router")` (`model_router("router")` in Python), or `tool("search")`. All factories accept an optional `TraceLogLevel`. Omitting it preserves inheritance: `tool("search")` inherits the level of a matching Tool type target or `ALL`, as described below. Targets are immutable.
 
 #### Choosing scopes and names
 
-Each target combines a `scope` with an optional `level`. In YAML, `EVENT_ONLY` selects Events, and `ALL` selects all entity types the framework observes. Use a category selector to narrow the selection to a named entity, such as `{tool: search}`. The category keys are `event`, `agent_run`, `action`, `tool`, `llm`, `parser`, and `subagent`. A value of `"*"` selects the whole type: `{event: "*"}` is equivalent to `EVENT_ONLY`.
+Each target combines a `scope` with an optional `level`. In YAML, `EVENT_ONLY` selects Events, and `ALL` selects all entity types the framework observes. Use a category selector to narrow the selection to a named entity, such as `{tool: search}`. The category keys are `event`, `agent_run`, `action`, `tool`, `llm`, `model_router`, `parser`, and `subagent`. A value of `"*"` selects the whole type: `{event: "*"}` is equivalent to `EVENT_ONLY`.
 
 For a custom entity type reported through `ExecutionReporter`, use the generic form `{entityType: custom, entityName: name}`; omit `entityName` to select the whole type. `TraceLogTarget.entity("retriever", "catalog")` makes the same selection as `scope: {entityType: retriever, entityName: catalog}`.
 
@@ -319,6 +319,7 @@ For `entityName`, use the logical name from your Agent's code or configuration. 
 | `agent_run` | The Agent name, or `_agent_run` for an unnamed Agent. | `OrderAgent` |
 | `action` | The name used to declare the Action in the Agent. | `create_order` |
 | `llm` | The registered ChatModel Resource name used by the call. | `primary_model` |
+| `model_router` | The registered ModelRouter Resource name used by the routing call. | `chat_router` |
 
 For example, `scope: {llm: primary_model}` selects calls to the Resource named `primary_model`. Its configured model or deployment is recorded separately in `entityMetadata.model`.
 
@@ -459,6 +460,8 @@ An `agent_run` record tracks one processing attempt of an Agent Run (started by 
 | `rootEventId`, `rootEventType` | ID and routing type of the Event that started the run. |
 | `recovered`, `originalStartedAt`, `previousExecutionId` | Added when an active run resumes from a checkpoint, recording the initial start timestamp and the interrupted attempt's `executionId`. |
 
+When `short-term-memory.snapshot-on-run-start` is enabled and `agent_run` is selected by `trace-log.targets`, each `agent_run` `started` record includes `attributes.shortTermMemory` with the key's short-term memory values as a flat dot-key map (truncated at `STANDARD`, full at `VERBOSE`).
+
 If a task fails or cancels mid-run, the interrupted attempt may have only a `started` record. When restored from a checkpoint, the run keeps its `inputRunId` and starts a new attempt (`executionId`), and any restored Actions likewise receive new `executionId`s (with `recovered: true` and `previousExecutionId` if they had already started).
 
 An LLM call uses its configured ChatModel Resource as `entityName`:
@@ -549,7 +552,7 @@ The JSON result exposes the same graph:
 
 The `flink-agents-integrations-observability-otel` module converts Trace Log records into [OpenTelemetry](https://opentelemetry.io) traces that follow the [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so agent runs can be viewed in any OTLP-compatible backend, such as Jaeger or Grafana Tempo.
 
-The exporter runs **out of band**: it reads Trace Log files and sends spans over OTLP, so it has no effect on the running job and also works on logs from finished runs. Default recording supplies the Agent Run root spans; use `scope: ALL` as in [Recording Targets](#recording-targets), or add category targets alongside `{agent_run: "*"}`, such as `scope: {action: "*"}` and `scope: {llm: "*"}`, for `action`, `llm`, `tool`, `parser`, and `subagent`.
+The exporter runs **out of band**: it reads Trace Log files and sends spans over OTLP, so it has no effect on the running job and also works on logs from finished runs. Default recording supplies the Agent Run root spans; use `scope: ALL` as in [Recording Targets](#recording-targets), or add category targets alongside `{agent_run: "*"}`, such as `scope: {action: "*"}` and `scope: {llm: "*"}`, for `action`, `llm`, `model_router`, `tool`, `parser`, and `subagent`.
 
 #### Mapping
 
@@ -558,6 +561,7 @@ The exporter runs **out of band**: it reads Trace Log files and sends spans over
 | Input run (`inputRunId`) | Trace, with an `invoke_agent` root span per `agent_run` attempt (`OK` or `ERROR` when finished), or a synthesized `invoke_agent` root span when `agent_run` records are absent |
 | Execution (`executionId` / `parentExecutionId`) | Span / parent span. A child whose parent has no records, for example when targets keep Tools but not Actions, is attached to the root span and keeps the parent id in `flink_agents.parent_execution_id` |
 | `llm` execution | `chat {model}` span, kind CLIENT: `gen_ai.operation.name=chat`, `gen_ai.request.model` from `entityMetadata.model` (span name `chat` when absent), and `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` from the success record's `entityMetadata.usage`. `gen_ai.provider.name` is not set: the record does not carry the provider |
+| `model_router` execution | `route {router}` span, kind INTERNAL: `gen_ai.operation.name=route`, `flink_agents.model_router.decision_source` from `entityMetadata.decisionSource`, and `flink_agents.model_router.selected_model` from `entityMetadata.selectedModel` |
 | `tool` execution | `execute_tool {tool}` span, kind INTERNAL: `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id` from `entityMetadata.toolCallId`, `gen_ai.tool.type` (`function` for function tools, `extension` for remote-function and MCP tools; the raw value is always in `flink_agents.tool.type`), and `gen_ai.agent.name` |
 | `subagent` execution | `invoke_agent {name}` span, kind INTERNAL: `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name` from the sub-agent name, and `gen_ai.tool.call.id` from `entityMetadata.toolCallId` |
 | `action` execution | `action {name}` span, kind INTERNAL |

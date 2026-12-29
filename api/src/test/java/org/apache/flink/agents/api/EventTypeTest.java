@@ -18,7 +18,6 @@
 
 package org.apache.flink.agents.api;
 
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -28,7 +27,6 @@ import org.apache.flink.agents.api.event.DecisionResponseEvent;
 import org.apache.flink.agents.api.event.LongTermGetEvent;
 import org.apache.flink.agents.api.event.LongTermSearchEvent;
 import org.apache.flink.agents.api.event.LongTermUpdateEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.SensoryReadEvent;
 import org.apache.flink.agents.api.event.SensoryWriteEvent;
 import org.apache.flink.agents.api.event.ShortTermReadEvent;
@@ -63,15 +61,13 @@ class EventTypeTest {
                         Map.entry(
                                 "ContextRetrievalResponseEvent",
                                 ContextRetrievalResponseEvent.EVENT_TYPE),
-                        Map.entry("ModelRoutingEvent", ModelRoutingEvent.EVENT_TYPE),
                         Map.entry("ShortTermWriteEvent", ShortTermWriteEvent.EVENT_TYPE),
                         Map.entry("ShortTermReadEvent", ShortTermReadEvent.EVENT_TYPE),
                         Map.entry("SensoryWriteEvent", SensoryWriteEvent.EVENT_TYPE),
                         Map.entry("SensoryReadEvent", SensoryReadEvent.EVENT_TYPE),
                         Map.entry("LongTermUpdateEvent", LongTermUpdateEvent.EVENT_TYPE),
                         Map.entry("LongTermGetEvent", LongTermGetEvent.EVENT_TYPE),
-                        Map.entry("LongTermSearchEvent", LongTermSearchEvent.EVENT_TYPE),
-                        Map.entry("AgentRunBeginEvent", AgentRunBeginEvent.EVENT_TYPE)),
+                        Map.entry("LongTermSearchEvent", LongTermSearchEvent.EVENT_TYPE)),
                 EventType.allConstants());
         assertThrows(
                 UnsupportedOperationException.class,

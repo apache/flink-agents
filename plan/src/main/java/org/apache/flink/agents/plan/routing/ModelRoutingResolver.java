@@ -23,23 +23,28 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
-import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ExecutionReporters;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.plan.actions.ChatModelInvoker;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
  * Resolves a chat request's target into a {@link ResolvedModelRoute}: if {@code model} names a
  * {@link ModelRouter}, resolves the {@link RoutingExecutor} for the declared strategy type (via
  * {@link RoutingExecutors} — the resolver itself has no type-based dispatch), runs it, persists the
- * decision under the durable {@code "route:<router>"} boundary, emits the observability-only {@link
- * ModelRoutingEvent}, and normalizes the decision; otherwise returns the direct route.
+ * decision under the durable {@code "route:<router>"} boundary, reports the {@code model_router}
+ * execution lifecycle, and normalizes the decision; otherwise returns the direct route.
  *
  * <p>The durable boundary is owned here, not by the executors: every decision — rules, custom,
  * judge — is persisted by this class, so replay determinism is a property of the substrate rather
@@ -96,9 +101,9 @@ public final class ModelRoutingResolver {
     /**
      * If {@code model} names a {@link ModelRouter}, execute its declared strategy (persisted under
      * the durable {@code "route"} call so the decision replays deterministically on recovery),
-     * normalize the result (abstain or non-candidate -> default model), emit an observability-only
-     * {@link ModelRoutingEvent}, and return the selected concrete model. Otherwise returns a direct
-     * selection.
+     * normalize the result (abstain or non-candidate -> default model), report the {@code
+     * model_router} execution lifecycle, and return the selected concrete model. Otherwise returns
+     * a direct selection.
      *
      * <p>Routing runs once for the initial chat request; tool-call rounds reuse the selected
      * concrete model because it is saved in the tool-request context (see {@code
@@ -112,36 +117,94 @@ public final class ModelRoutingResolver {
             Map<String, Object> promptArgs,
             RunnerContext ctx)
             throws Exception {
-        ModelRouter router;
-        RoutingStrategy strategy;
-        RoutingExecutor executor;
+        boolean isRouter;
         try {
-            if (!ctx.hasResource(model, ResourceType.MODEL_ROUTER)) {
-                return ResolvedModelRoute.direct(model);
-            }
-            router = (ModelRouter) ctx.getResource(model, ResourceType.MODEL_ROUTER);
-            strategy = router.getStrategy();
-            executor = RoutingExecutors.forType(strategy.getType());
-            executor.prepare(strategy, ctx);
+            isRouter = ctx.hasResource(model, ResourceType.MODEL_ROUTER);
         } catch (Exception e) {
             throw failure(e);
         }
-        RoutingContext routingContext =
-                new RoutingContext(
-                        requestId,
-                        model,
-                        messages,
-                        promptArgs,
-                        router.getCandidates(),
-                        router.getDefaultModel().orElse(null));
+        if (!isRouter) {
+            return ResolvedModelRoute.direct(model);
+        }
+        Map<String, Object> startMetadata = new LinkedHashMap<>();
+        startMetadata.put(ModelRouterExecutionMetadataKeys.REQUEST_ID, requestId.toString());
+        String executionId = null;
+        try {
+            ModelRouter router;
+            RoutingStrategy strategy;
+            RoutingExecutor executor;
+            try {
+                router = (ModelRouter) ctx.getResource(model, ResourceType.MODEL_ROUTER);
+                startMetadata.put(
+                        ModelRouterExecutionMetadataKeys.CANDIDATES,
+                        new ArrayList<>(router.getCandidateNames()));
+                startMetadata.put(
+                        ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED,
+                        router.isFallbackEnabled());
+                executionId =
+                        ExecutionReporters.started(
+                                ctx,
+                                ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                                model,
+                                new LinkedHashMap<>(startMetadata));
+                strategy = router.getStrategy();
+                executor = RoutingExecutors.forType(strategy.getType());
+                executor.prepare(strategy, ctx);
+            } catch (Exception e) {
+                throw failure(e);
+            }
+            RoutingContext routingContext =
+                    new RoutingContext(
+                            requestId,
+                            model,
+                            messages,
+                            promptArgs,
+                            router.getCandidates(),
+                            router.getDefaultModel().orElse(null));
 
-        RoutingDecision decision =
-                executor.usesDurableExecutionInternally()
-                        ? persistPrecomputed(executor, strategy, routingContext, model, ctx)
-                        : executeInsideBoundary(executor, strategy, routingContext, model, ctx);
-        recordDecisionLatency(ctx, decision);
-        return normalizeAndFinish(
-                requestId, model, router, decision, executor.decisionSource(), ctx);
+            RoutingDecision decision =
+                    executor.usesDurableExecutionInternally()
+                            ? persistPrecomputed(executor, strategy, routingContext, model, ctx)
+                            : executeInsideBoundary(executor, strategy, routingContext, model, ctx);
+            return normalizeAndFinish(
+                    executionId,
+                    requestId,
+                    model,
+                    router,
+                    decision,
+                    executor.decisionSource(),
+                    ctx);
+        } catch (Throwable error) {
+            if (executionId == null) {
+                String now = Instant.now().toString();
+                executionId =
+                        ExecutionReporters.startedAt(
+                                ctx,
+                                ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                                model,
+                                new LinkedHashMap<>(startMetadata),
+                                now);
+                ExecutionReporters.failedAt(
+                        ctx,
+                        executionId,
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        model,
+                        new LinkedHashMap<>(startMetadata),
+                        error,
+                        ExecutionReporter.ProblemCategories.MODEL_ROUTING_FAILED,
+                        now);
+            } else {
+                ExecutionReporters.failed(
+                        ctx,
+                        executionId,
+                        ExecutionReporter.EntityTypes.MODEL_ROUTER,
+                        model,
+                        new LinkedHashMap<>(startMetadata),
+                        error,
+                        ExecutionReporter.ProblemCategories.MODEL_ROUTING_FAILED);
+            }
+            throw error;
+        }
     }
 
     /**
@@ -158,19 +221,7 @@ public final class ModelRoutingResolver {
             throws Exception {
         return ctx.durableExecute(
                         routeDecisionCallable(
-                                model,
-                                () -> {
-                                    // Timed inside the durable call so the latency is persisted
-                                    // with the
-                                    // decision: a replayed run reports the original strategy wall
-                                    // time —
-                                    // and the strategy is never re-executed on replay.
-                                    long start = System.nanoTime();
-                                    RoutingDecision decision =
-                                            executor.route(strategy, routingContext, ctx);
-                                    return decision.withDecisionMs(
-                                            (System.nanoTime() - start) / 1_000_000.0);
-                                }))
+                                model, () -> executor.route(strategy, routingContext, ctx)))
                 .unwrap();
     }
 
@@ -200,7 +251,9 @@ public final class ModelRoutingResolver {
             public RoutingOutcome call() throws Exception {
                 RoutingOutcome outcome = new RoutingOutcome();
                 try {
-                    outcome.decision = body.call();
+                    outcome.decision =
+                            Objects.requireNonNull(
+                                    body.call(), "Routing strategy returned a null decision");
                 } catch (Exception e) {
                     outcome.error = failure(e).getMessage();
                 }
@@ -213,8 +266,7 @@ public final class ModelRoutingResolver {
      * Executors with their own flat durable calls (the judge's chat) run before the persistence
      * call so their records land as flat siblings ahead of the decision record. On recovery the
      * executor re-runs against its replayed sub-call records (deterministic and cheap — the judge
-     * chat itself is never re-called), and the stored decision — with its original wall time —
-     * wins.
+     * chat itself is never re-called), and the stored decision wins.
      */
     private static RoutingDecision persistPrecomputed(
             RoutingExecutor executor,
@@ -223,16 +275,13 @@ public final class ModelRoutingResolver {
             String model,
             RunnerContext ctx)
             throws Exception {
-        long start = System.nanoTime();
         RoutingDecision computed;
         try {
             computed = executor.route(strategy, routingContext, ctx);
         } catch (ChatModelInvoker.ChatAttemptFailed e) {
             throw failure(e.error);
         }
-        final RoutingDecision toStore =
-                computed.withDecisionMs((System.nanoTime() - start) / 1_000_000.0);
-        return ctx.durableExecute(routeDecisionCallable(model, () -> toStore)).unwrap();
+        return ctx.durableExecute(routeDecisionCallable(model, () -> computed)).unwrap();
     }
 
     /**
@@ -241,10 +290,11 @@ public final class ModelRoutingResolver {
      * outside the candidate set is normalized to abstain, the same contract the judge applies to a
      * non-candidate verdict; abstain resolves to the current default, so a persisted decision
      * replays gracefully across candidate changes. The rejected name and the strategy's reason are
-     * kept in the decision metadata for the routing event. Normalization happens after persistence,
-     * so the stored record keeps the strategy's original decision.
+     * kept in the decision metadata for the {@code model_router} trace record. Normalization
+     * happens after persistence, so the stored record keeps the strategy's original decision.
      */
     private static ResolvedModelRoute normalizeAndFinish(
+            String executionId,
             UUID requestId,
             String model,
             ModelRouter router,
@@ -258,17 +308,25 @@ public final class ModelRoutingResolver {
         String decisionSource;
         if (decision.isAbstain()) {
             selectedModel = router.getDefaultModel().orElse(router.getCandidateNames().get(0));
-            decisionSource = ModelRoutingEvent.SOURCE_DEFAULT;
+            decisionSource = ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT;
         } else {
             selectedModel = decision.getSelectedModel();
             decisionSource = concreteSource;
         }
-        return finish(requestId, model, router, decision, selectedModel, decisionSource, ctx);
+        return finish(
+                executionId,
+                requestId,
+                model,
+                router,
+                decision,
+                selectedModel,
+                decisionSource,
+                ctx);
     }
 
     /**
      * An abstaining copy of a non-candidate decision. The score is dropped because it rated the
-     * rejected selection, not the default; the latency and the strategy's metadata are kept.
+     * rejected selection, not the default; the strategy's metadata is kept.
      */
     private static RoutingDecision rejectNonCandidate(RoutingDecision decision) {
         String rejected = decision.getSelectedModel();
@@ -278,25 +336,12 @@ public final class ModelRoutingResolver {
             metadata.put(REJECTED_REASON_KEY, decision.getReason());
         }
         return new RoutingDecision(
-                null,
-                true,
-                "selected model '" + rejected + "' is not a candidate",
-                null,
-                metadata,
-                decision.getDecisionMs());
+                null, true, "selected model '" + rejected + "' is not a candidate", null, metadata);
     }
 
-    /** Records the decision latency histogram sample (also for decisions normalized to abstain). */
-    private static void recordDecisionLatency(RunnerContext ctx, RoutingDecision decision) {
-        Double decisionMs = decision.getDecisionMs();
-        FlinkAgentsMetricGroup actionMetrics = ctx.getActionMetricGroup();
-        if (actionMetrics != null && decisionMs != null) {
-            actionMetrics.getHistogram("routingDecisionLatencyMs").update(Math.round(decisionMs));
-        }
-    }
-
-    /** Shared tail: observability event + resolved route. */
+    /** Shared tail: execution completion report + resolved route. */
     private static ResolvedModelRoute finish(
+            String executionId,
             UUID requestId,
             String model,
             ModelRouter router,
@@ -304,19 +349,27 @@ public final class ModelRoutingResolver {
             String selectedModel,
             String decisionSource,
             RunnerContext ctx) {
-        Double decisionMs = decision.getDecisionMs();
-        ctx.sendEvent(
-                new ModelRoutingEvent(
-                                requestId,
-                                model,
-                                router.getCandidateNames(),
-                                selectedModel,
-                                decisionSource,
-                                router.isFallbackEnabled())
-                        .withReason(decision.getReason())
-                        .withScore(decision.getScore())
-                        .withMetadata(decision.getMetadata())
-                        .withDecisionMs(decisionMs));
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(ModelRouterExecutionMetadataKeys.REQUEST_ID, requestId.toString());
+        metadata.put(
+                ModelRouterExecutionMetadataKeys.CANDIDATES,
+                new ArrayList<>(router.getCandidateNames()));
+        metadata.put(ModelRouterExecutionMetadataKeys.SELECTED_MODEL, selectedModel);
+        metadata.put(ModelRouterExecutionMetadataKeys.DECISION_SOURCE, decisionSource);
+        metadata.put(ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED, router.isFallbackEnabled());
+        if (decision.getReason() != null) {
+            metadata.put(ModelRouterExecutionMetadataKeys.REASON, decision.getReason());
+        }
+        if (decision.getScore() != null) {
+            metadata.put(ModelRouterExecutionMetadataKeys.SCORE, decision.getScore());
+        }
+        if (!decision.getMetadata().isEmpty()) {
+            metadata.put(
+                    ModelRouterExecutionMetadataKeys.METADATA,
+                    new LinkedHashMap<>(decision.getMetadata()));
+        }
+        ExecutionReporters.succeeded(
+                ctx, executionId, ExecutionReporter.EntityTypes.MODEL_ROUTER, model, metadata);
         return new ResolvedModelRoute(
                 model,
                 selectedModel,

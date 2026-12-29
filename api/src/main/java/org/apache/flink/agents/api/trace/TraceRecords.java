@@ -34,7 +34,13 @@ public final class TraceRecords {
     private TraceRecords() {}
 
     public static TraceRecord started(TraceContext context, String timestamp) {
-        return new TraceRecord(context, timestamp, TraceRecord.Statuses.STARTED, null, null, null);
+        return started(context, timestamp, null);
+    }
+
+    public static TraceRecord started(
+            TraceContext context, String timestamp, @Nullable Map<String, Object> attributes) {
+        return new TraceRecord(
+                context, timestamp, TraceRecord.Statuses.STARTED, null, null, attributes);
     }
 
     public static TraceRecord succeeded(

@@ -22,7 +22,7 @@ from enum import Enum
 from typing import Any
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import experimental, stable
 
 
 @stable(since=V1_0_0)
@@ -123,6 +123,12 @@ class TraceLogTarget:
         return TraceLogTarget.entity("llm", level=level)
 
     @staticmethod
+    @experimental(since=V1_0_0)
+    def model_routers(level: TraceLogLevel | None = None) -> TraceLogTarget:
+        """Select all model routers."""
+        return TraceLogTarget.entity("model_router", level=level)
+
+    @staticmethod
     def parsers(level: TraceLogLevel | None = None) -> TraceLogTarget:
         """Select all output parsers."""
         return TraceLogTarget.entity("parser", level=level)
@@ -159,6 +165,14 @@ class TraceLogTarget:
         return TraceLogTarget.entity("llm", _required_string(name, "entityName"), level)
 
     @staticmethod
+    @experimental(since=V1_0_0)
+    def model_router(name: str, level: TraceLogLevel | None = None) -> TraceLogTarget:
+        """Select model routers by exact name or namespace."""
+        return TraceLogTarget.entity(
+            "model_router", _required_string(name, "entityName"), level
+        )
+
+    @staticmethod
     def parser(name: str, level: TraceLogLevel | None = None) -> TraceLogTarget:
         """Select output parsers by exact name or namespace."""
         return TraceLogTarget.entity(
@@ -185,7 +199,16 @@ class TraceLogTarget:
 
 _TARGET_FIELDS = {"scope", "level"}
 _SCOPE_FIELDS = {"entityType", "entityName"}
-_CATEGORIES = {"event", "agent_run", "action", "tool", "llm", "parser", "subagent"}
+_CATEGORIES = {
+    "event",
+    "agent_run",
+    "action",
+    "tool",
+    "llm",
+    "model_router",
+    "parser",
+    "subagent",
+}
 
 
 def _invalid(message: str) -> ValueError:

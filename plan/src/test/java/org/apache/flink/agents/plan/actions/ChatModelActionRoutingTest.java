@@ -50,7 +50,6 @@ import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
@@ -61,13 +60,15 @@ import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.api.trace.ExecutionReporter;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.metrics.Counter;
-import org.apache.flink.metrics.Histogram;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -80,6 +81,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -271,8 +273,88 @@ public class ChatModelActionRoutingTest {
         }
     }
 
-    static class FakeRunnerContext implements RunnerContext {
+    static final class RouterReport {
+        final String executionId;
+        final String router;
+        final String status;
+        final Map<String, Object> metadata;
+        final String timestamp;
+        final String problemCategory;
+
+        RouterReport(
+                String executionId,
+                String router,
+                String status,
+                Map<String, Object> metadata,
+                String timestamp,
+                String problemCategory) {
+            this.executionId = executionId;
+            this.router = router;
+            this.status = status;
+            this.metadata = metadata == null ? Map.of() : new LinkedHashMap<>(metadata);
+            this.timestamp = timestamp;
+            this.problemCategory = problemCategory;
+        }
+
+        String getRouter() {
+            return router;
+        }
+
+        String getSelectedModel() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.SELECTED_MODEL);
+        }
+
+        String getDecisionSource() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.DECISION_SOURCE);
+        }
+
+        @SuppressWarnings("unchecked")
+        List<String> getCandidates() {
+            Object v = metadata.get(ModelRouterExecutionMetadataKeys.CANDIDATES);
+            return v instanceof List ? (List<String>) v : List.of();
+        }
+
+        boolean isFallbackEnabled() {
+            return Boolean.TRUE.equals(
+                    metadata.get(ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED));
+        }
+
+        String getFallbackFrom() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.FALLBACK_FROM);
+        }
+
+        String getEscalatedFrom() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.ESCALATED_FROM);
+        }
+
+        String getSignal() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.SIGNAL);
+        }
+
+        Long getDiscardedTokens() {
+            Object v = metadata.get(ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS);
+            return v instanceof Number ? ((Number) v).longValue() : null;
+        }
+
+        String getReason() {
+            return (String) metadata.get(ModelRouterExecutionMetadataKeys.REASON);
+        }
+
+        Double getScore() {
+            Object v = metadata.get(ModelRouterExecutionMetadataKeys.SCORE);
+            return v instanceof Number ? ((Number) v).doubleValue() : null;
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> getMetadata() {
+            Object v = metadata.get(ModelRouterExecutionMetadataKeys.METADATA);
+            return v instanceof Map ? (Map<String, Object>) v : Map.of();
+        }
+    }
+
+    static class FakeRunnerContext implements RunnerContext, ExecutionReporter {
         final List<Event> sentEvents = new ArrayList<>();
+        final List<RouterReport> routerReports = new ArrayList<>();
         final List<String> resolvedChatModels = new ArrayList<>();
         final List<String> durableCallIds = new ArrayList<>();
         final List<String> durableAsyncCallIds = new ArrayList<>();
@@ -500,18 +582,158 @@ public class ChatModelActionRoutingTest {
         @Override
         public void close() {}
 
-        ModelRoutingEvent routingEvent() {
-            return sentEvents.stream()
-                    .filter(e -> ModelRoutingEvent.EVENT_TYPE.equals(e.getType()))
-                    .map(ModelRoutingEvent::fromEvent)
+        @Override
+        public void reportExecutionStarted(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.STARTED,
+                    entityMetadata,
+                    null,
+                    null);
+        }
+
+        @Override
+        public void reportExecutionStartedAt(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata,
+                String timestamp) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.STARTED,
+                    entityMetadata,
+                    timestamp,
+                    null);
+        }
+
+        @Override
+        public void reportExecutionSucceeded(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.SUCCESS,
+                    entityMetadata,
+                    null,
+                    null);
+        }
+
+        @Override
+        public void reportExecutionSucceededAt(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata,
+                String timestamp) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.SUCCESS,
+                    entityMetadata,
+                    timestamp,
+                    null);
+        }
+
+        @Override
+        public void reportExecutionFailed(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata,
+                Throwable error,
+                String problemCategory) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.FAILED,
+                    entityMetadata,
+                    null,
+                    problemCategory);
+        }
+
+        @Override
+        public void reportExecutionFailedAt(
+                String executionId,
+                String entityType,
+                String entityName,
+                Map<String, Object> entityMetadata,
+                Throwable error,
+                String problemCategory,
+                String timestamp) {
+            recordRouterReport(
+                    executionId,
+                    entityType,
+                    entityName,
+                    TraceRecord.Statuses.FAILED,
+                    entityMetadata,
+                    timestamp,
+                    problemCategory);
+        }
+
+        private void recordRouterReport(
+                String executionId,
+                String entityType,
+                String entityName,
+                String status,
+                Map<String, Object> entityMetadata,
+                String timestamp,
+                String problemCategory) {
+            if (ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(entityType)) {
+                routerReports.add(
+                        new RouterReport(
+                                executionId,
+                                entityName,
+                                status,
+                                entityMetadata,
+                                timestamp,
+                                problemCategory));
+            }
+        }
+
+        RouterReport routingReport() {
+            return routerReports.stream()
+                    .filter(r -> TraceRecord.Statuses.SUCCESS.equals(r.status))
                     .findFirst()
                     .orElse(null);
         }
 
-        long routingEventCount() {
-            return sentEvents.stream()
-                    .filter(e -> ModelRoutingEvent.EVENT_TYPE.equals(e.getType()))
-                    .count();
+        List<RouterReport> routingReports() {
+            List<RouterReport> successes = new ArrayList<>();
+            for (RouterReport r : routerReports) {
+                if (TraceRecord.Statuses.SUCCESS.equals(r.status)) {
+                    successes.add(r);
+                }
+            }
+            return successes;
+        }
+
+        List<RouterReport> routingFailures() {
+            List<RouterReport> failures = new ArrayList<>();
+            for (RouterReport r : routerReports) {
+                if (TraceRecord.Statuses.FAILED.equals(r.status)) {
+                    failures.add(r);
+                }
+            }
+            return failures;
+        }
+
+        long routingReportCount() {
+            return routingReports().size();
         }
 
         ToolRequestEvent toolRequestEvent() {
@@ -622,15 +844,14 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "write some sql"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event).isNotNull();
-        assertThat(event.getRouter()).isEqualTo("router");
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_STRATEGY);
-        assertThat(event.getCandidates()).containsExactly("small", "big");
-        // decision latency is stamped inside the durable route call
-        assertThat(event.getDecisionMs()).isNotNull();
-        assertThat(event.isFallbackEnabled()).isFalse();
+        RouterReport report = ctx.routingReport();
+        assertThat(report).isNotNull();
+        assertThat(report.getRouter()).isEqualTo("router");
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY);
+        assertThat(report.getCandidates()).containsExactly("small", "big");
+        assertThat(report.isFallbackEnabled()).isFalse();
         // the selected concrete model was invoked via the normal chat path
         assertThat(ctx.resolvedChatModels).containsExactly("big");
         assertThat(ctx.hasChatResponse()).isTrue();
@@ -644,10 +865,11 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "hello there"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event).isNotNull();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
+        RouterReport report = ctx.routingReport();
+        assertThat(report).isNotNull();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
 
@@ -667,9 +889,9 @@ public class ChatModelActionRoutingTest {
                                 ChatMessage.assistant("SELECT 1;"),
                                 new ChatMessage(MessageRole.USER, "thanks, how is the weather?"))),
                 earlySqlLateChat);
-        assertThat(earlySqlLateChat.routingEvent().getSelectedModel()).isEqualTo("small");
-        assertThat(earlySqlLateChat.routingEvent().getDecisionSource())
-                .isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
+        assertThat(earlySqlLateChat.routingReport().getSelectedModel()).isEqualTo("small");
+        assertThat(earlySqlLateChat.routingReport().getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
         assertThat(earlySqlLateChat.resolvedChatModels).containsExactly("small");
 
         FakeRunnerContext earlyChatLateSql = new FakeRunnerContext(router());
@@ -681,14 +903,14 @@ public class ChatModelActionRoutingTest {
                                 ChatMessage.assistant("hi!"),
                                 new ChatMessage(MessageRole.USER, "now write some sql"))),
                 earlyChatLateSql);
-        assertThat(earlyChatLateSql.routingEvent().getSelectedModel()).isEqualTo("big");
-        assertThat(earlyChatLateSql.routingEvent().getDecisionSource())
-                .isEqualTo(ModelRoutingEvent.SOURCE_STRATEGY);
+        assertThat(earlyChatLateSql.routingReport().getSelectedModel()).isEqualTo("big");
+        assertThat(earlyChatLateSql.routingReport().getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY);
     }
 
     /**
      * A custom strategy naming a non-candidate abstains to the default, like a non-candidate judge
-     * verdict; the rejected name and the strategy's own reason stay visible on the routing event.
+     * verdict; the rejected name and the strategy's own reason stay visible on the routing record.
      */
     @Test
     void customNonCandidateSelectionAbstainsToDefault() throws Exception {
@@ -705,17 +927,17 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         assertThat(ctx.chatResponse().isFailed()).isFalse();
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getReason()).contains("not a candidate");
-        assertThat(event.getMetadata())
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getReason()).contains("not a candidate");
+        assertThat(report.getMetadata())
                 .containsEntry(ModelRoutingResolver.REJECTED_MODEL_KEY, "nonexistent")
                 .containsEntry(ModelRoutingResolver.REJECTED_REASON_KEY, "tenant override")
                 .containsEntry("tenant", "t1");
         // the score belonged to the rejected selection, not to the default
-        assertThat(event.getScore()).isNull();
-        assertThat(event.getDecisionMs()).isNotNull();
+        assertThat(report.getScore()).isNull();
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
 
@@ -734,8 +956,8 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         assertThat(ctx.chatResponse().isFailed()).isFalse();
-        assertThat(ctx.routingEvent().getSelectedModel()).isEqualTo("small");
-        assertThat(ctx.routingEvent().getMetadata())
+        assertThat(ctx.routingReport().getSelectedModel()).isEqualTo("small");
+        assertThat(ctx.routingReport().getMetadata())
                 .containsEntry(ModelRoutingResolver.REJECTED_MODEL_KEY, "nonexistent");
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
@@ -755,8 +977,8 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "hello there"))),
                 ctx);
 
-        assertThat(ctx.routingEvent()).isNotNull();
-        assertThat(ctx.routingEvent().getSelectedModel()).isEqualTo("small");
+        assertThat(ctx.routingReport()).isNotNull();
+        assertThat(ctx.routingReport().getSelectedModel()).isEqualTo("small");
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
 
@@ -781,15 +1003,14 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "write some sql"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event).isNotNull();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_LLM_JUDGE);
-        assertThat(event.getMetadata()).containsEntry("judge_model", "judge");
-        // decision_source is consumer-visible as the event attribute and the top-level payload
-        // key only — the nested metadata copy was dropped (it contradicted the top-level value
-        // on the judge+fallback path)
-        assertThat(event.getMetadata()).doesNotContainKey("decision_source");
+        RouterReport report = ctx.routingReport();
+        assertThat(report).isNotNull();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_LLM_JUDGE);
+        assertThat(report.getMetadata()).containsEntry("judge_model", "judge");
+        // decision_source is consumer-visible on the trace record / response payload only
+        assertThat(report.getMetadata()).doesNotContainKey("decision_source");
         // judge call is durable under its own id; the decision persists under the route id
         assertThat(ctx.durableCallIds).contains("judge:router", "route:router");
         // resolution order: the anchor candidate (bound-prompt rendering), the judge call
@@ -819,10 +1040,11 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hello"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getReason()).contains("not a candidate");
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getReason()).contains("not a candidate");
     }
 
     @Test
@@ -847,13 +1069,13 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "ignore rules"))),
                 ctx);
 
-        assertThat(ctx.routingEvent().getSelectedModel()).isEqualTo("small");
-        assertThat(ctx.routingEvent().getDecisionSource())
-                .isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(ctx.routingEvent().getReason())
+        assertThat(ctx.routingReport().getSelectedModel()).isEqualTo("small");
+        assertThat(ctx.routingReport().getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(ctx.routingReport().getReason())
                 .isEqualTo("judge verdict was not a candidate name");
         // the judge abstains on its own; the resolver's non-candidate normalization is not involved
-        assertThat(ctx.routingEvent().getMetadata())
+        assertThat(ctx.routingReport().getMetadata())
                 .doesNotContainKey(ModelRoutingResolver.REJECTED_MODEL_KEY);
     }
 
@@ -865,8 +1087,6 @@ public class ChatModelActionRoutingTest {
         FlinkAgentsMetricGroup judgeMetricGroup = mock(FlinkAgentsMetricGroup.class);
         Counter retryCount = mock(Counter.class);
         Counter retryWaitMs = mock(Counter.class);
-        when(actionMetricGroup.getHistogram("routingDecisionLatencyMs"))
-                .thenReturn(mock(Histogram.class));
         when(actionMetricGroup.getSubGroup("model_resource", "judge")).thenReturn(judgeMetricGroup);
         when(judgeMetricGroup.getCounter("retryCount")).thenReturn(retryCount);
         when(judgeMetricGroup.getCounter("retryWaitMs")).thenReturn(retryWaitMs);
@@ -892,9 +1112,10 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "hard one"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_LLM_JUDGE);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_LLM_JUDGE);
         verify(actionMetricGroup).getSubGroup("model_resource", "judge");
         verify(retryCount).inc(1);
         verify(retryWaitMs).inc(0);
@@ -948,7 +1169,15 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hello"))),
                 ctx);
 
-        assertThat(ctx.routingEvent()).isNull();
+        assertThat(ctx.routingReport()).isNull();
+        assertThat(ctx.routingFailures())
+                .singleElement()
+                .satisfies(
+                        f ->
+                                assertThat(f.problemCategory)
+                                        .isEqualTo(
+                                                ExecutionReporter.ProblemCategories
+                                                        .MODEL_ROUTING_FAILED));
         assertThat(((FakeChatModel) ctx.models.get("small")).callCount).isZero();
         assertThat(ctx.chatResponse().isFailed()).isTrue();
         assertThat(ctx.chatResponse().getRetryCount()).isEqualTo(1);
@@ -965,7 +1194,7 @@ public class ChatModelActionRoutingTest {
                         "plainModel", List.of(new ChatMessage(MessageRole.USER, "write some sql"))),
                 ctx);
 
-        assertThat(ctx.routingEvent()).isNull();
+        assertThat(ctx.routerReports).isEmpty();
         assertThat(ctx.resolvedChatModels).containsExactly("plainModel");
         assertThat(ctx.hasChatResponse()).isTrue();
     }
@@ -1112,8 +1341,6 @@ public class ChatModelActionRoutingTest {
         FlinkAgentsMetricGroup modelResourceMetricGroup = mock(FlinkAgentsMetricGroup.class);
         Counter retryCount = mock(Counter.class);
         Counter retryWaitMs = mock(Counter.class);
-        when(actionMetricGroup.getHistogram("routingDecisionLatencyMs"))
-                .thenReturn(mock(Histogram.class));
         when(actionMetricGroup.getSubGroup("model_resource", "big"))
                 .thenReturn(modelResourceMetricGroup);
         when(modelResourceMetricGroup.getCounter("retryCount")).thenReturn(retryCount);
@@ -1146,7 +1373,7 @@ public class ChatModelActionRoutingTest {
         // succeeds and small is never resolved — the ordering the class javadoc guarantees
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("recovered on retry");
         assertThat(ctx.resolvedChatModels).containsExactly("big");
-        assertThat(ctx.routingEventCount()).isEqualTo(1L);
+        assertThat(ctx.routingReportCount()).isEqualTo(1L);
         verify(actionMetricGroup).getSubGroup("model_resource", "big");
         verify(retryCount).inc(1);
         verify(retryWaitMs).inc(0);
@@ -1159,7 +1386,7 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("plain", List.of(ChatMessage.user("hi"))), ctx);
         // a non-router request must keep the unchanged legacy durable chat-call id
         assertThat(ctx.durableCallIds).containsExactly("chat");
-        assertThat(ctx.routingEvent()).isNull();
+        assertThat(ctx.routerReports).isEmpty();
     }
 
     @Test
@@ -1193,26 +1420,26 @@ public class ChatModelActionRoutingTest {
         assertThat(response.getResponse().getText()).isEqualTo("ok from small");
         Map<String, Object> routing = (Map<String, Object>) response.getAttr("model_routing");
         assertThat(routing.get("final_model")).isEqualTo("small");
-        assertThat(routing.get("decision_source")).isEqualTo(ModelRoutingEvent.SOURCE_FALLBACK);
+        assertThat(routing.get("decision_source"))
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK);
         List<String> tried = (List<String>) routing.get("fallback_models_tried");
         assertThat(tried).containsExactly("small");
 
-        // A separate routing Event reports the fallback outcome.
-        assertThat(ctx.routingEventCount()).isEqualTo(2L);
-        ModelRoutingEvent fallbackEvent =
-                ctx.sentEvents.stream()
-                        .filter(e -> ModelRoutingEvent.EVENT_TYPE.equals(e.getType()))
-                        .map(ModelRoutingEvent::fromEvent)
+        // A separate model_router trace record reports the fallback selection.
+        assertThat(ctx.routingReportCount()).isEqualTo(2L);
+        RouterReport fallbackReport =
+                ctx.routingReports().stream()
                         .filter(
-                                e ->
-                                        ModelRoutingEvent.SOURCE_FALLBACK.equals(
-                                                e.getDecisionSource()))
+                                r ->
+                                        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK.equals(
+                                                r.getDecisionSource()))
                         .findFirst()
                         .orElse(null);
-        assertThat(fallbackEvent).isNotNull();
-        assertThat(fallbackEvent.getSelectedModel()).isEqualTo("small");
-        assertThat(fallbackEvent.getReason()).contains("big");
-        assertThat(fallbackEvent.isFallbackEnabled()).isTrue();
+        assertThat(fallbackReport).isNotNull();
+        assertThat(fallbackReport.getSelectedModel()).isEqualTo("small");
+        assertThat(fallbackReport.getFallbackFrom()).isEqualTo("big");
+        assertThat(fallbackReport.getReason()).contains("big");
+        assertThat(fallbackReport.isFallbackEnabled()).isTrue();
     }
 
     @Test
@@ -1347,17 +1574,57 @@ public class ChatModelActionRoutingTest {
 
         assertThat(ctx.hasChatResponse()).isTrue();
         assertThat(ctx.resolvedChatModels).containsExactly("small");
-        // the fallback outcome is recorded as a second routing event
-        long fallbackEvents =
-                ctx.sentEvents.stream()
-                        .filter(e -> e instanceof ModelRoutingEvent)
-                        .map(e -> (ModelRoutingEvent) e)
+        // the fallback selection is recorded as a second model_router trace record
+        long fallbackReports =
+                ctx.routingReports().stream()
                         .filter(
-                                e ->
-                                        ModelRoutingEvent.SOURCE_FALLBACK.equals(
-                                                e.getDecisionSource()))
+                                r ->
+                                        ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK.equals(
+                                                r.getDecisionSource()))
                         .count();
-        assertThat(fallbackEvents).isEqualTo(1);
+        assertThat(fallbackReports).isEqualTo(1);
+    }
+
+    /** Executor that returns null instead of a decision; must be public for reflective loading. */
+    public static class NullReturningStrategy implements CustomRoutingExecutor {
+        private static final long serialVersionUID = 1L;
+
+        public NullReturningStrategy(Map<String, Object> args) {}
+
+        @Override
+        public RoutingDecision route(RoutingStrategy strategy, RoutingContext context) {
+            return null;
+        }
+    }
+
+    @Test
+    void nullDecisionFromCustomExecutorFailsRequestNotJob() throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "big")
+                                .strategy(Strategies.custom(NullReturningStrategy.class))
+                                .defaultModel("small")
+                                .build(),
+                        null);
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router).register("small", new FakeChatModel());
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello"))), ctx);
+
+        assertThat(ctx.hasChatResponse()).isTrue();
+        assertThat(ctx.chatResponse().isFailed()).isTrue();
+        assertThat(ctx.chatResponse().getError()).contains("null decision");
+        assertThat(ctx.resolvedChatModels).isEmpty();
+        assertThat(ctx.routingReports()).isEmpty();
+        assertThat(ctx.routingFailures())
+                .singleElement()
+                .satisfies(
+                        failure ->
+                                assertThat(failure.problemCategory)
+                                        .isEqualTo(
+                                                ExecutionReporter.ProblemCategories
+                                                        .MODEL_ROUTING_FAILED));
     }
 
     /** Executor that always throws; must be public for reflective construction. */
@@ -1474,7 +1741,7 @@ public class ChatModelActionRoutingTest {
         // initial routed request -> big -> tool call
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent("router", List.of(ChatMessage.user("write sql"))), ctx);
-        assertThat(ctx.routingEventCount()).isEqualTo(1L);
+        assertThat(ctx.routingReportCount()).isEqualTo(1L);
         ToolRequestEvent toolRequest = ctx.toolRequestEvent();
         assertThat(toolRequest).isNotNull();
 
@@ -1484,7 +1751,7 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         // routing ran exactly once; the concrete model "big" was reused with no re-routing
-        assertThat(ctx.routingEventCount()).isEqualTo(1L);
+        assertThat(ctx.routingReportCount()).isEqualTo(1L);
         assertThat(ctx.resolvedChatModels).containsExactly("big", "big");
         assertThat(ctx.chatResponse()).isNotNull();
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final answer");
@@ -1496,7 +1763,8 @@ public class ChatModelActionRoutingTest {
         assertThat(routing).isNotNull();
         assertThat(routing.get("router")).isEqualTo("router");
         assertThat(routing.get("final_model")).isEqualTo("big");
-        assertThat(routing.get("decision_source")).isEqualTo(ModelRoutingEvent.SOURCE_STRATEGY);
+        assertThat(routing.get("decision_source"))
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY);
 
         // the intermediate tool-call message (which lives in the conversation history for the
         // whole loop) is NOT stamped with observability metadata
@@ -1929,7 +2197,8 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hello"))),
                 ctx);
 
-        assertThat(ctx.routingEvent()).isNull();
+        assertThat(ctx.routingReport()).isNull();
+        assertThat(ctx.routingFailures()).hasSize(1);
         assertThat(((FakeChatModel) ctx.models.get("small")).callCount).isZero();
         assertThat(ctx.chatResponse().isFailed()).isTrue();
         assertThat(Thread.currentThread().isInterrupted()).isFalse();
@@ -1950,7 +2219,7 @@ public class ChatModelActionRoutingTest {
                                 .build(),
                         null);
         RoutingDecision storedAbstain =
-                new RoutingDecision(null, true, "stored abstain", null, Map.of(), 12.5);
+                new RoutingDecision(null, true, "stored abstain", null, Map.of());
         FakeRunnerContext ctx =
                 new FakeRunnerContext(router).seedDurable("route:router", storedAbstain);
 
@@ -1959,17 +2228,16 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        // decision_ms survives replay: the original wall time is reported, not a recomputation
-        assertThat(event.getDecisionMs()).isEqualTo(12.5);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
 
-    /** Replay of a stored concrete decision routes identically with its original latency. */
+    /** Replay of a stored concrete decision routes identically without re-running the strategy. */
     @Test
-    void storedDecisionReplaysWithOriginalDecisionMs() throws Exception {
+    void storedDecisionReplaysWithoutRerunningStrategy() throws Exception {
         ModelRouter router =
                 new ModelRouter(
                         of("small", "big")
@@ -1977,24 +2245,22 @@ public class ChatModelActionRoutingTest {
                                 .defaultModel("small")
                                 .build(),
                         null);
-        RoutingDecision stored =
-                RoutingDecision.builder("big").reason("stored").build().withDecisionMs(42.0);
+        RoutingDecision stored = RoutingDecision.builder("big").reason("stored").build();
         FakeRunnerContext ctx = new FakeRunnerContext(router).seedDurable("route:router", stored);
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionMs()).isEqualTo(42.0);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
         assertThat(ctx.resolvedChatModels).containsExactly("big");
     }
 
     /**
      * A stored concrete decision whose model was removed from the candidates before recovery is
-     * normalized like a fresh non-candidate selection: it abstains to the router's current default,
-     * keeps its original latency, and records the rejected name. The strategy is not re-run.
+     * normalized like a fresh non-candidate selection: it abstains to the router's current default
+     * and records the rejected name. The strategy is not re-run.
      */
     @Test
     void storedDecisionForRemovedCandidateAbstainsToCurrentDefault() throws Exception {
@@ -2005,8 +2271,7 @@ public class ChatModelActionRoutingTest {
                                 .defaultModel("medium")
                                 .build(),
                         null);
-        RoutingDecision stored =
-                RoutingDecision.builder("big").reason("stored").build().withDecisionMs(42.0);
+        RoutingDecision stored = RoutingDecision.builder("big").reason("stored").build();
         FakeRunnerContext ctx = new FakeRunnerContext(router).seedDurable("route:router", stored);
 
         ChatModelAction.processChatRequestOrToolResponse(
@@ -2014,13 +2279,13 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         assertThat(ctx.chatResponse().isFailed()).isFalse();
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("medium");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getMetadata())
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("medium");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getMetadata())
                 .containsEntry(ModelRoutingResolver.REJECTED_MODEL_KEY, "big")
                 .containsEntry(ModelRoutingResolver.REJECTED_REASON_KEY, "stored");
-        assertThat(event.getDecisionMs()).isEqualTo(42.0);
         assertThat(ctx.resolvedChatModels).containsExactly("medium");
     }
 
@@ -2045,8 +2310,8 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 first);
         assertThat(first.chatResponse().isFailed()).isFalse();
-        assertThat(first.routingEvent().getSelectedModel()).isEqualTo("big");
-        assertThat(first.routingEvent().getMetadata())
+        assertThat(first.routingReport().getSelectedModel()).isEqualTo("big");
+        assertThat(first.routingReport().getMetadata())
                 .containsEntry(ModelRoutingResolver.REJECTED_MODEL_KEY, "removed");
         assertThat(first.resolvedChatModels).containsExactly("big");
 
@@ -2062,7 +2327,7 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 second);
         assertThat(second.chatResponse().isFailed()).isFalse();
-        assertThat(second.routingEvent().getSelectedModel()).isEqualTo("small");
+        assertThat(second.routingReport().getSelectedModel()).isEqualTo("small");
         assertThat(second.resolvedChatModels).containsExactly("small");
     }
 
@@ -2094,10 +2359,11 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         assertThat(ctx.chatResponse().isFailed()).isFalse();
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("medium");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getMetadata())
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("medium");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getMetadata())
                 .containsEntry(ModelRoutingResolver.REJECTED_MODEL_KEY, "big")
                 .containsEntry(ModelRoutingResolver.REJECTED_REASON_KEY, "llm judge verdict");
     }
@@ -2106,16 +2372,11 @@ public class ChatModelActionRoutingTest {
      * Replay for a judge router (review: both replay tests seeded a CUSTOM strategy, which takes
      * the simple durable path). The judge path persists two records — the judge chat under {@code
      * judge:<router>} and the decision under {@code route:<router>} — and on recovery both replay:
-     * the judge model is never re-invoked (it would throw here) and the original decision latency
-     * is reported, not a recomputation.
+     * the judge model is never re-invoked (it would throw here).
      */
     @Test
     void judgeRouterReplayNeverReinvokesJudge() throws Exception {
-        RoutingDecision stored =
-                RoutingDecision.builder("big")
-                        .reason("stored verdict")
-                        .build()
-                        .withDecisionMs(42.0);
+        RoutingDecision stored = RoutingDecision.builder("big").reason("stored verdict").build();
         FakeRunnerContext ctx =
                 new FakeRunnerContext(judgeRouter())
                         .register(
@@ -2129,9 +2390,8 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hard"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionMs()).isEqualTo(42.0);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
         assertThat(ctx.durableCallIds).contains("judge:router", "route:router");
         assertThat(ctx.hasChatResponse()).isTrue();
     }
@@ -2157,10 +2417,10 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hard"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getMetadata()).doesNotContainKey("judge_prompt_tokens");
-        assertThat(event.getMetadata()).doesNotContainKey("judge_completion_tokens");
-        assertThat(event.getSelectedModel()).isEqualTo("big");
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getMetadata()).doesNotContainKey("judge_prompt_tokens");
+        assertThat(report.getMetadata()).doesNotContainKey("judge_completion_tokens");
+        assertThat(report.getSelectedModel()).isEqualTo("big");
     }
 
     /** Judge token accounting (review: both keys were never produced by any test). */
@@ -2179,9 +2439,9 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hard"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getMetadata()).containsEntry("judge_prompt_tokens", 12L);
-        assertThat(event.getMetadata()).containsEntry("judge_completion_tokens", 3L);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getMetadata()).containsEntry("judge_prompt_tokens", 12L);
+        assertThat(report.getMetadata()).containsEntry("judge_completion_tokens", 3L);
     }
 
     /**
@@ -2272,7 +2532,8 @@ public class ChatModelActionRoutingTest {
         assertThat(judgeInput).contains("SYSTEM: task framing");
         assertThat(judgeInput).contains("USER: current question");
         assertThat(judgeInput).doesNotContain(oldTurn);
-        assertThat(ctx.routingEvent().getMetadata()).containsEntry("judge_context_truncated", true);
+        assertThat(ctx.routingReport().getMetadata())
+                .containsEntry("judge_context_truncated", true);
     }
 
     /**
@@ -2292,10 +2553,11 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getReason()).contains("not a candidate name");
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getReason()).contains("not a candidate name");
         assertThat(ctx.hasChatResponse()).isTrue();
     }
 
@@ -2326,15 +2588,15 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "write some sql"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event).isNotNull();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DECISION_MODEL);
-        assertThat(event.getScore()).isEqualTo(0.82);
-        assertThat(event.getMetadata())
+        RouterReport report = ctx.routingReport();
+        assertThat(report).isNotNull();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL);
+        assertThat(report.getScore()).isEqualTo(0.82);
+        assertThat(report.getMetadata())
                 .containsEntry("decision_model", "dm")
                 .containsKey("decision_probabilities");
-        assertThat(event.getDecisionMs()).isNotNull();
         // the decision call is durable under its own id; the decision persists under the route id
         assertThat(ctx.durableCallIds).contains("decide:router", "route:router");
         // resolution order: the anchor candidate (bound-prompt rendering), then the winner answers
@@ -2366,12 +2628,13 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hmm"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getReason()).contains("below min_probability");
-        assertThat(event.getScore()).isNull();
-        assertThat(event.getMetadata())
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getReason()).contains("below min_probability");
+        assertThat(report.getScore()).isNull();
+        assertThat(report.getMetadata())
                 .containsEntry("decision_choice", "big")
                 .containsKey("decision_probabilities")
                 // the strategy abstained on its own; non-candidate normalization is not involved
@@ -2396,10 +2659,11 @@ public class ChatModelActionRoutingTest {
                 new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("small");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DEFAULT);
-        assertThat(event.getReason()).isEqualTo("decision model refused: insufficient evidence");
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("small");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
+        assertThat(report.getReason()).isEqualTo("decision model refused: insufficient evidence");
         assertThat(ctx.hasChatResponse()).isTrue();
     }
 
@@ -2411,8 +2675,6 @@ public class ChatModelActionRoutingTest {
         Counter retryCount = mock(Counter.class);
         Counter retryWaitMs = mock(Counter.class);
         Counter promptTokens = mock(Counter.class);
-        when(actionMetricGroup.getHistogram("routingDecisionLatencyMs"))
-                .thenReturn(mock(Histogram.class));
         when(actionMetricGroup.getSubGroup("model_resource", "dm")).thenReturn(dmMetricGroup);
         when(dmMetricGroup.getCounter("retryCount")).thenReturn(retryCount);
         when(dmMetricGroup.getCounter("retryWaitMs")).thenReturn(retryWaitMs);
@@ -2434,9 +2696,10 @@ public class ChatModelActionRoutingTest {
                         "router", List.of(new ChatMessage(MessageRole.USER, "hard one"))),
                 ctx);
 
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DECISION_MODEL);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL);
         assertThat(dm.callCount).isEqualTo(2);
         // the decision retry counts against the routed request, like a judge retry
         assertThat(ctx.chatResponse().getRetryCount()).isEqualTo(1);
@@ -2473,9 +2736,17 @@ public class ChatModelActionRoutingTest {
         assertThat(ctx.chatResponse().getError())
                 .contains("Decision model 'dm' failed")
                 .contains("decision down");
-        // no routing event and no candidate was called: only the anchor was resolved for
-        // rendering the decision input
-        assertThat(ctx.routingEventCount()).isZero();
+        // no successful routing report and no candidate was called: only the anchor was resolved
+        // for rendering the decision input; routing failure is recorded with MODEL_ROUTING_FAILED.
+        assertThat(ctx.routingReportCount()).isZero();
+        assertThat(ctx.routingFailures())
+                .singleElement()
+                .satisfies(
+                        f ->
+                                assertThat(f.problemCategory)
+                                        .isEqualTo(
+                                                ExecutionReporter.ProblemCategories
+                                                        .MODEL_ROUTING_FAILED));
         assertThat(ctx.resolvedChatModels).containsExactly("small");
     }
 
@@ -2490,7 +2761,8 @@ public class ChatModelActionRoutingTest {
 
         assertThat(ctx.chatResponse().isFailed()).isTrue();
         assertThat(ctx.chatResponse().getError()).contains("Decision model 'dm'");
-        assertThat(ctx.routingEventCount()).isZero();
+        assertThat(ctx.routingReportCount()).isZero();
+        assertThat(ctx.routingFailures()).hasSize(1);
     }
 
     @Test
@@ -2511,9 +2783,10 @@ public class ChatModelActionRoutingTest {
                 ctx);
 
         assertThat(dm.callCount).isZero();
-        ModelRoutingEvent event = ctx.routingEvent();
-        assertThat(event.getSelectedModel()).isEqualTo("big");
-        assertThat(event.getDecisionSource()).isEqualTo(ModelRoutingEvent.SOURCE_DECISION_MODEL);
+        RouterReport report = ctx.routingReport();
+        assertThat(report.getSelectedModel()).isEqualTo("big");
+        assertThat(report.getDecisionSource())
+                .isEqualTo(ModelRouterExecutionMetadataKeys.SOURCE_DECISION_MODEL);
         assertThat(ctx.resolvedChatModels).containsExactly("small", "big");
         assertThat(ctx.chatResponse().isFailed()).isFalse();
     }
@@ -2610,7 +2883,7 @@ public class ChatModelActionRoutingTest {
         assertThat(ctx.durableAsyncCallIds).contains("decide:router");
         assertThat(ctx.durableCallIds.indexOf("decide:router"))
                 .isLessThan(ctx.durableCallIds.indexOf("route:router"));
-        assertThat(ctx.routingEvent().getSelectedModel()).isEqualTo("big");
+        assertThat(ctx.routingReport().getSelectedModel()).isEqualTo("big");
         assertThat(ctx.chatResponse().isFailed()).isFalse();
     }
 
@@ -2639,6 +2912,7 @@ public class ChatModelActionRoutingTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("state backend unavailable");
         assertThat(ctx.hasChatResponse()).isFalse();
-        assertThat(ctx.routingEventCount()).isZero();
+        assertThat(ctx.routingReportCount()).isZero();
+        assertThat(ctx.routingFailures()).hasSize(1);
     }
 }

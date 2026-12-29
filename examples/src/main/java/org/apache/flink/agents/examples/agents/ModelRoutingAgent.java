@@ -34,9 +34,9 @@ import java.util.Collections;
  * An agent that routes each request to a chat model chosen by a {@code MODEL_ROUTER}.
  *
  * <p>The agent simply sends a {@link ChatRequestEvent} naming the router {@code "router"}; the
- * framework detects it as a router, selects a concrete chat model, emits a {@code
- * ModelRoutingEvent} for observability, and runs the normal chat path against the selected model.
- * The router, its candidate chat models, and the connection are registered in {@code
+ * framework detects it as a router, selects a concrete chat model, records a {@code model_router}
+ * execution in Trace Log for observability, and runs the normal chat path against the selected
+ * model. The router, its candidate chat models, and the connection are registered in {@code
  * ModelRoutingExample}.
  */
 public class ModelRoutingAgent extends Agent {

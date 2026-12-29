@@ -31,6 +31,7 @@ import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.data.StatusData;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.LLMExecutionMetadataKeys;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.api.trace.ToolExecutionMetadataKeys;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -51,9 +52,9 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li>one input run = one Trace, with one {@code invoke_agent} root per observed attempt. A run
  *       without root records gets a single synthetic root spanning its observed executions;
- *   <li>each execution ({@code action} / {@code llm} / {@code parser} / {@code tool}) = one span,
- *       parented via {@code parentExecutionId}, or the run root when there is none or the parent
- *       has no records;
+ *   <li>each execution ({@code action} / {@code llm} / {@code model_router} / {@code parser} /
+ *       {@code tool}) = one span, parented via {@code parentExecutionId}, or the run root when
+ *       there is none or the parent has no records;
  *   <li>Event records are not spans; they are skipped;
  *   <li>span and trace ids are derived deterministically from the framework ids, so re-exports are
  *       idempotent (see {@link OTelIds}).
@@ -104,6 +105,10 @@ public final class AgentTraceSpans {
             AttributeKey.booleanKey("flink_agents.execution.incomplete");
     static final AttributeKey<String> FA_TOOL_TYPE =
             AttributeKey.stringKey("flink_agents.tool.type");
+    static final AttributeKey<String> FA_MODEL_ROUTER_DECISION_SOURCE =
+            AttributeKey.stringKey("flink_agents.model_router.decision_source");
+    static final AttributeKey<String> FA_MODEL_ROUTER_SELECTED_MODEL =
+            AttributeKey.stringKey("flink_agents.model_router.selected_model");
     static final AttributeKey<String> FA_BUSINESS_KEY =
             AttributeKey.stringKey("flink_agents.business_key");
 
@@ -285,6 +290,32 @@ public final class AgentTraceSpans {
             String callId = stringValue(metadata, ToolExecutionMetadataKeys.TOOL_CALL_ID);
             if (callId != null) {
                 attributes.put(GEN_AI_TOOL_CALL_ID, callId);
+            }
+        } else if (ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(entityType)) {
+            name = "route " + entityName;
+            kind = SpanKind.INTERNAL;
+            attributes.put(GEN_AI_OPERATION_NAME, "route");
+            Map<String, Object> terminalMetadata =
+                    execution.terminal != null
+                            ? execution.terminal.getContext().getEntityMetadata()
+                            : Collections.emptyMap();
+            String decisionSource =
+                    stringValue(terminalMetadata, ModelRouterExecutionMetadataKeys.DECISION_SOURCE);
+            if (decisionSource == null) {
+                decisionSource =
+                        stringValue(metadata, ModelRouterExecutionMetadataKeys.DECISION_SOURCE);
+            }
+            if (decisionSource != null) {
+                attributes.put(FA_MODEL_ROUTER_DECISION_SOURCE, decisionSource);
+            }
+            String selectedModel =
+                    stringValue(terminalMetadata, ModelRouterExecutionMetadataKeys.SELECTED_MODEL);
+            if (selectedModel == null) {
+                selectedModel =
+                        stringValue(metadata, ModelRouterExecutionMetadataKeys.SELECTED_MODEL);
+            }
+            if (selectedModel != null) {
+                attributes.put(FA_MODEL_ROUTER_SELECTED_MODEL, selectedModel);
             }
         } else if (ExecutionReporter.EntityTypes.ACTION.equals(entityType)) {
             name = "action " + entityName;

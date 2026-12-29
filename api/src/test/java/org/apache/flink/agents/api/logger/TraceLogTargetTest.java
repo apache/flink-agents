@@ -101,6 +101,12 @@ class TraceLogTargetTest {
                         TraceLogTarget::llm,
                         TraceLogTarget::llm),
                 category(
+                        "model_router",
+                        TraceLogTarget::modelRouters,
+                        TraceLogTarget::modelRouters,
+                        TraceLogTarget::modelRouter,
+                        TraceLogTarget::modelRouter),
+                category(
                         "parser",
                         TraceLogTarget::parsers,
                         TraceLogTarget::parsers,

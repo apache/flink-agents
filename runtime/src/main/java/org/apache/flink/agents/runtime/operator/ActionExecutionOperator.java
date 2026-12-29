@@ -23,7 +23,7 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
@@ -147,7 +147,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         implements OneInputStreamOperator<IN, OUT>, BoundedOneInput, Triggerable<Object, String> {
 
     private static final long serialVersionUID = 1L;
-    private static final String AGENT_RUN_BEGIN_ACTION_NAME = "agent_run_begin_action";
 
     private static final Logger LOG = LoggerFactory.getLogger(ActionExecutionOperator.class);
 
@@ -336,7 +335,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
     private final boolean inputIsJava;
     private final boolean pythonKeyIsPickled;
-    private final boolean agentRunBeginEventEnabled;
+    private final boolean shortTermMemorySnapshotOnRunStart;
 
     // Listeners for input processing and Action progress.
     private transient List<TaskLifecycleListener> taskLifecycleListeners = new ArrayList<>();
@@ -378,9 +377,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         this.eventRouter =
                 new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, declaredOutputType);
         this.durableExecManager = new DurableExecutionManager(actionStateStore);
-        this.agentRunBeginEventEnabled =
+        this.shortTermMemorySnapshotOnRunStart =
                 Boolean.TRUE.equals(
-                        agentPlan.getConfig().get(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT));
+                        agentPlan.getConfig().get(ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START));
         OperatorUtils.setChainStrategy(this, ChainingStrategy.ALWAYS);
     }
 
@@ -768,8 +767,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         owner.getBusinessKey(),
                         event,
                         actionOutputEventTraceContext(owner, event),
-                        false,
-                        true);
+                        false);
                 stateManager.getTimerRegistrations().remove(timer.getNamespace());
                 // Start mailbox scheduling only if processEvent added tasks to an empty queue;
                 // the parallel engine already schedules them in processEvent.
@@ -879,20 +877,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             TraceContext eventTraceContext,
             boolean rootEvent)
             throws Exception {
-        processEvent(key, contextKey, event, eventTraceContext, rootEvent, false);
-    }
-
-    private void processEvent(
-            Object key,
-            String contextKey,
-            Event event,
-            TraceContext eventTraceContext,
-            boolean rootEvent,
-            boolean continueCurrentRun)
-            throws Exception {
         eventRouter.notifyEventProcessed(event, eventTraceContext);
 
-        boolean isInputEvent = !continueCurrentRun && (rootEvent || EventUtil.isInputEvent(event));
         if (EventUtil.isOutputEvent(event)) {
             // If the event is an OutputEvent, we send it downstream.
             OUT outputData =
@@ -914,10 +900,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 assignRootOccurrenceId(key, event);
                 // Establish the record bracket before any worker can be dispatched.
                 notifyRecordStart(key);
-            }
-            if (isInputEvent) {
-                // A nested InputEvent can trigger a begin event without opening a second run.
-                tryEmitAgentRunBeginEvent(key, contextKey, event, eventTraceContext);
             }
             // We then obtain the triggered action and add ActionTasks to the waiting processing
             // queue.
@@ -953,62 +935,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             mailboxExecutor.submit(
                     () -> processActionTaskForSerialEngine(key, contextKey), "process action task");
         }
-    }
-
-    /**
-     * Attempts to emit an {@link AgentRunBeginEvent} for the input before any action triggered by
-     * that input executes.
-     */
-    private void tryEmitAgentRunBeginEvent(
-            Object key, String contextKey, Event inputEvent, TraceContext inputEventTraceContext)
-            throws Exception {
-        if (!agentRunBeginEventEnabled) {
-            return;
-        }
-        Map<String, Object> stm = new LinkedHashMap<>();
-        Iterable<Map.Entry<String, MemoryObjectImpl.MemoryItem>> entries =
-                stateManager.getShortTermMemState().entries();
-        if (entries != null) {
-            for (Map.Entry<String, MemoryObjectImpl.MemoryItem> entry : entries) {
-                MemoryObjectImpl.MemoryItem item = entry.getValue();
-                if (item != null
-                        && item.isValue()
-                        && !MemoryObjectImpl.ROOT_KEY.equals(entry.getKey())) {
-                    try {
-                        stm.put(entry.getKey(), MemoryEventBuilder.normalizeValue(item.getValue()));
-                    } catch (Exception | LinkageError e) {
-                        LOG.warn(
-                                "Skipping non-JSON-compatible STM value in AgentRunBeginEvent ({})",
-                                e.getClass().getSimpleName());
-                    }
-                }
-            }
-        }
-        final AgentRunBeginEvent beginEvent;
-        try {
-            beginEvent = new AgentRunBeginEvent(contextKey, stm);
-        } catch (RuntimeException | LinkageError e) {
-            LOG.warn(
-                    "Skipping AgentRunBeginEvent because its value snapshot is not JSON-compatible ({})",
-                    e.getClass().getSimpleName());
-            return;
-        }
-        if (inputEvent.hasSourceTimestamp()) {
-            beginEvent.setSourceTimestamp(inputEvent.getSourceTimestamp());
-        }
-        beginEvent.setOccurrenceId(
-                RuntimeIdentity.deriveEmittedEventOccurrenceId(
-                        RuntimeIdentity.deriveActionExecutionId(
-                                inputEvent, AGENT_RUN_BEGIN_ACTION_NAME),
-                        0));
-        TraceContext beginTraceContext =
-                TraceContext.forEvent(
-                        inputEventTraceContext,
-                        beginEvent.getType(),
-                        beginEvent.getId().toString(),
-                        inputEvent.getId().toString(),
-                        AGENT_RUN_BEGIN_ACTION_NAME);
-        processEvent(key, contextKey, beginEvent, beginTraceContext);
     }
 
     // --- Serial engine ---
@@ -2289,8 +2215,36 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         String rootEventId = inputEvent != null ? inputEvent.getId().toString() : null;
         ActiveRun activeRun = new ActiveRun(nextRecordIndex++, rootEventId, traceContext, started);
         activeRuns.put(key, activeRun);
-        observeTraceRecord(TraceRecords.started(traceContext, started.timestamp));
+        Map<String, Object> attributes =
+                shortTermMemorySnapshotOnRunStart && traceLogWriter.isSelected(traceContext)
+                        ? captureShortTermMemorySnapshot()
+                        : null;
+        observeTraceRecord(TraceRecords.started(traceContext, started.timestamp, attributes));
         return activeRun;
+    }
+
+    private Map<String, Object> captureShortTermMemorySnapshot() throws Exception {
+        Map<String, Object> stm = new LinkedHashMap<>();
+        Iterable<Map.Entry<String, MemoryObjectImpl.MemoryItem>> entries =
+                stateManager.getShortTermMemState().entries();
+        if (entries != null) {
+            for (Map.Entry<String, MemoryObjectImpl.MemoryItem> entry : entries) {
+                MemoryObjectImpl.MemoryItem item = entry.getValue();
+                if (item != null
+                        && item.isValue()
+                        && !MemoryObjectImpl.ROOT_KEY.equals(entry.getKey())) {
+                    try {
+                        stm.put(entry.getKey(), MemoryEventBuilder.normalizeValue(item.getValue()));
+                    } catch (Exception | LinkageError e) {
+                        LOG.warn(
+                                "Skipping non-JSON-compatible STM value in agent_run started"
+                                        + " snapshot ({})",
+                                e.getClass().getSimpleName());
+                    }
+                }
+            }
+        }
+        return Map.of("shortTermMemory", stm);
     }
 
     private void completeActiveRun(ActiveRun finishedRun) {

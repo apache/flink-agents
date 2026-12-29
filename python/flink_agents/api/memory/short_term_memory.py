@@ -17,10 +17,11 @@
 #################################################################################
 from datetime import timedelta
 from enum import Enum
+from typing import Annotated
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import Experimental, stable
 
 
 @stable(since=V1_0_0)
@@ -73,4 +74,18 @@ class ShortTermMemoryOptions:
             "(NEVER_RETURN_EXPIRED), or allow it until cleanup "
             "(RETURN_EXPIRED_IF_NOT_CLEANED_UP)."
         ),
+    )
+
+    SNAPSHOT_ON_RUN_START: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
+        ConfigOption(
+            key="short-term-memory.snapshot-on-run-start",
+            config_type=bool,
+            default=False,
+            description=(
+                "Attach a short-term memory value snapshot to agent_run started Trace "
+                "Log records when agent_run is selected by trace-log.targets. "
+                "Scanning short-term memory on each run start adds state-read "
+                "overhead and refreshes TTL under ON_READ_AND_WRITE."
+            ),
+        )
     )

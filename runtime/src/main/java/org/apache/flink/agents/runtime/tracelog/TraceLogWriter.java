@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerFactory;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
+import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
@@ -103,6 +104,12 @@ public final class TraceLogWriter implements AutoCloseable {
                     .setTruncatedRecordsCounter(
                             builtInMetrics.getTraceLogTruncatedRecordsCounter());
         }
+    }
+
+    /** Returns whether the given trace context is selected by the configured Trace Log targets. */
+    public boolean isSelected(TraceContext context) {
+        return traceLogger != null
+                && targetResolver.resolve(context.getEntityType(), context.getEntityName()) != null;
     }
 
     /** Appends and flushes one {@link TraceRecord} best-effort. */
