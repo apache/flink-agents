@@ -392,12 +392,14 @@ def test_a_setup_without_subagents_injects_nothing() -> None:
     assert connection.captured_tools == []
 
 
-def test_java_owned_subagent_metadata_is_bound_as_a_remote_tool():
+def test_external_java_subagent_binds_metadata_but_rejects_python_calls() -> None:
+    import asyncio
     from types import SimpleNamespace
 
-    from flink_agents.plan.resource.java.java_resource_wrapper import (
-        JavaResourceContextWrapper,
-    )
+    from flink_agents.api.resource import JavaResourceDescriptor
+    from flink_agents.plan.resource_provider import JavaResourceProvider
+    from flink_agents.plan.tools.async_tool import ToolCallContext
+    from flink_agents.runtime.resource_cache import ResourceCache
 
     # The wire representation produced by JavaResourceAdapterTest.
     metadata = json.dumps(
@@ -407,10 +409,26 @@ def test_java_owned_subagent_metadata_is_bound_as_a_remote_tool():
             "inputSchema": '{"type":"object"}',
         }
     )
-    ctx = JavaResourceContextWrapper(
+    provider = JavaResourceProvider.get(
+        "child",
+        JavaResourceDescriptor(clazz="example.ExternalAgent"),
+        ResourceType.AGENT,
+    )
+    cache = ResourceCache({ResourceType.AGENT: {"child": provider}})
+    cache.set_java_resource_adapter(
         SimpleNamespace(getSubagentToolMetadata=lambda name: metadata)
     )
-    tool = ctx.get_subagent_tool("child")
+    child_cache = ResourceCache({}, parent=cache)
+    context = child_cache.get_resource_context()
+    tool = context.get_subagent_tool("child")
+    assert isinstance(tool, SubagentTool)
     assert tool.name == "_subagent_child"
+    assert tool.metadata.description == "Delegate"
     assert tool.metadata.args_schema == {"type": "object"}
-    assert tool.tool_type() == ToolType.REMOTE_FUNCTION
+    assert tool.tool_type() == ToolType.FUNCTION
+
+    with pytest.raises(
+        NotImplementedError,
+        match="Calling external Java sub-agents from Python is not supported",
+    ):
+        asyncio.run(tool.call_async(context, ToolCallContext()))

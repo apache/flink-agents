@@ -39,10 +39,6 @@ public final class FileSystemSkillRepository extends AbstractMaterializedSkillRe
         this(Path.of(path), limits);
     }
 
-    public Path getBaseDir() {
-        return materialization.getDir();
-    }
-
     private static SkillMaterializer.Materialized materialize(
             Path path, SkillMaterializer.Limits limits) {
         if (path == null) {

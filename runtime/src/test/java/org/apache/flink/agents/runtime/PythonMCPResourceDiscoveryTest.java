@@ -71,7 +71,9 @@ class PythonMCPResourceDiscoveryTest {
                                 parent,
                                 "child-scope")) {
             parent.setPythonActionExecutor(executor);
-            parent.setPythonResourceAdapter(adapter);
+            when(executor.initializeResourceScope(
+                            "child-scope", "child-plan-json", child.getResourceContext()))
+                    .thenReturn(adapter);
             child.initializeResourceScope("child-plan-json");
             verify(executor)
                     .initializeResourceScope(
@@ -111,7 +113,7 @@ class PythonMCPResourceDiscoveryTest {
             assertThatThrownBy(
                             () ->
                                     PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                                            providers, mock(PythonResourceAdapter.class), cache))
+                                            providers, cache))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Duplicate tool name 'lookup'")
                     .hasMessageContaining("MCP server 'local'")
@@ -136,7 +138,7 @@ class PythonMCPResourceDiscoveryTest {
             assertThatThrownBy(
                             () ->
                                     PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                                            providers, mock(PythonResourceAdapter.class), cache))
+                                            providers, cache))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("reserved prefix '_subagent_'");
         }
@@ -152,6 +154,7 @@ class PythonMCPResourceDiscoveryTest {
         Map<ResourceType, Map<String, ResourceProvider>> providers =
                 Map.of(MCP_SERVER, Map.of("server", serverProvider));
         ResourceCache cache = new ResourceCache(providers);
+        cache.bindPythonResourceAdapter(adapter);
 
         when(serverProvider.getName()).thenReturn("server");
         when(serverProvider.provide(any())).thenReturn(server);
@@ -160,7 +163,7 @@ class PythonMCPResourceDiscoveryTest {
         when(tool.getName()).thenReturn("tool");
         when(prompt.getName()).thenReturn("prompt");
 
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(providers, adapter, cache);
+        PythonMCPResourceDiscovery.discoverPythonMCPResources(providers, cache);
 
         assertThat(cache.getResource("server", MCP_SERVER)).isSameAs(server);
         assertThat(cache.getResource("tool", TOOL)).isSameAs(tool);
@@ -171,5 +174,6 @@ class PythonMCPResourceDiscoveryTest {
         verify(server).close();
         verify(tool).close();
         verify(prompt).close();
+        verify(adapter).close();
     }
 }

@@ -292,7 +292,7 @@ public class ToolHooksTest {
                 HookTarget.tools(List.of("search")), ToolHookPoint.POST_CALL, List.of("audit"));
         try (ResourceCache cache = open(agent, null)) {
             PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
-            cache.setPythonResourceAdapter(adapter);
+            cache.bindPythonResourceAdapter(adapter);
             cache.validateToolHookBindings();
             assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
             cache.getResource("search", ResourceType.TOOL);

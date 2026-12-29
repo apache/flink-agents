@@ -241,13 +241,11 @@ def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
     return result.get_text()
 
 
-def call_mcp_tool(adapter: Any, positional: bool) -> str:
+def call_mcp_tool(tool: Tool, positional: bool) -> str:
     from flink_agents.api.trace.tool_execution_metadata_keys import (
         ToolExecutionMetadataKeys,
     )
-    from flink_agents.runtime.python_java_utils import get_resource_context
 
-    tool = get_resource_context(adapter).get_resource("echo", ResourceType.TOOL)
     assert tool.name == "echo"
     assert tool.metadata.description == "Echo"
     assert tool.tool_type() == ToolType.MCP

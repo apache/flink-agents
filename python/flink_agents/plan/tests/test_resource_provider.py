@@ -32,9 +32,6 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.resource.java.java_resource_wrapper import (
-    JavaResourceContextWrapper,
-)
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,
@@ -66,16 +63,6 @@ def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> 
     assert "FunctionTool" in message
 
 
-def test_java_resource_context_accepts_resource_type_keyword() -> None:
-    adapter = Mock()
-    context = JavaResourceContextWrapper(adapter)
-
-    prompt = context.get_resource(name="prompt", resource_type=ResourceType.PROMPT)
-
-    assert prompt is adapter.getResource.return_value
-    adapter.getResource.assert_called_once_with("prompt", ResourceType.PROMPT.value)
-
-
 def test_serializable_resource_rejects_non_serializable_field_on_creation() -> None:
     class CustomPrompt(LocalPrompt):
         payload: object
@@ -101,10 +88,8 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
 
     provided = provider.provide(context, AgentConfiguration())
 
-    if deserialize:
-        assert provided is not resource
-    else:
-        assert provided is resource
+    assert provided is not resource
+    assert resource.resource_context is None
     assert provided.resource_context is context
     assert "resource_context" not in provided.model_dump()
     provided.open()
@@ -127,7 +112,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     ],
     ids=["python", "java"],
 )
-def test_serializable_provider_reuses_resource_with_current_context(
+def test_serializable_provider_restores_independent_instances(
     provider: SerializableResourceProvider,
 ) -> None:
     config = AgentConfiguration()
@@ -135,11 +120,11 @@ def test_serializable_provider_reuses_resource_with_current_context(
     current_context = Mock(spec=ResourceContext)
     serialized = provider.model_dump_json()
     resource = provider.provide(previous_context, config)
-    assert resource.resource_context is previous_context
 
     provided = provider.provide(current_context, config)
 
-    assert provided is resource
+    assert provided is not resource
+    assert resource.resource_context is previous_context
     assert provided.resource_context is current_context
     assert provider.model_dump_json() == serialized
     assert "resource" not in provider.model_dump()

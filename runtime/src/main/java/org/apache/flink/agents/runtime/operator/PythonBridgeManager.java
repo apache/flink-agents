@@ -76,7 +76,7 @@ import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
  *   <li>The {@link PythonActionExecutor} (when the plan contains Python actions, Python-owned
  *       resources, or Mem0).
  *   <li>The {@link PythonRunnerContextImpl} consumed by Python actions.
- *   <li>The Java/Python resource adapters that bridge resource lookups across languages.
+ *   <li>The Java adapter for Python lookups. Each Java cache owns its Python adapter.
  *   <li>The Java wrapper around Python Mem0 long-term memory (when configured).
  * </ul>
  *
@@ -86,7 +86,7 @@ import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
  * sources, or Mem0 configuration — in that case all accessors return {@code null} and {@link
  * #isInitialized()} returns {@code false}. {@link #close()} closes the owned resources in the
  * reverse order of creation: {@code longTermMemory} → {@code pythonActionExecutor} → {@code
- * pythonResourceAdapter} → {@code pythonInterpreterManager} → {@code pythonEnvironmentManager}.
+ * pythonInterpreterManager} → {@code pythonEnvironmentManager}.
  *
  * <p>Design constraint: package-private; no manager-to-manager held references. Other managers
  * receive what they need (e.g. the Python runner context, the action executor) via method
@@ -121,10 +121,8 @@ class PythonBridgeManager implements AutoCloseable {
      * shared import state for the current dependency generation, and creates a {@link
      * PythonInterpreterManager} that binds interpreters to managed Java workers and routes other
      * callers through bounded callback workers. It then constructs the shared {@link
-     * PythonRunnerContextImpl}, wires the Java/Python resource adapters, and conditionally
-     * initializes the Python resource adapter (when Python-owned resources or Mem0 are present) and
-     * the Python action executor (when Python actions, Python-owned resources, or Mem0 are present,
-     * since the executor is also the bridge that materializes Python-owned resources). The
+     * PythonRunnerContextImpl}. When actions, resources or Mem0 need Python, the executor creates
+     * the Python cache. Binding both caches precedes Java lookups and Mem0 initialization. The
      * generation guard runs immediately after owner-interpreter construction and before any user
      * module import.
      *
@@ -221,12 +219,13 @@ class PythonBridgeManager implements AutoCloseable {
             javaResourceAdapter =
                     new JavaResourceAdapter(
                             resourceCache.getResourceContext(), userCodeClassLoader);
-            if (hasResourceRequiringPython || mem0Configured) {
-                initPythonResourceAdapter(agentPlan, resourceCache);
-            }
             if (containPythonAction || hasResourceRequiringPython || mem0Configured) {
                 initPythonActionExecutor(agentPlan, jobIdentifier);
                 resourceCache.setPythonActionExecutor(pythonActionExecutor);
+                pythonResourceAdapter = pythonActionExecutor.rootResourceAdapter();
+                resourceCache.bindPythonResourceAdapter(pythonResourceAdapter);
+                PythonMCPResourceDiscovery.discoverPythonMCPResources(
+                        agentPlan.getResourceProviders(), resourceCache);
             }
             if (mem0Configured) {
                 wireLongTermMemory(agentPlan, mailboxThreadChecker);
@@ -358,15 +357,9 @@ class PythonBridgeManager implements AutoCloseable {
         return configured;
     }
 
-    /**
-     * Pull the {@code long_term_memory} attribute off the Python {@code FlinkRunnerContext} (which
-     * {@code create_flink_runner_context} already initialised via {@code _init_long_term_memory})
-     * and wrap it as a Java {@link Mem0LongTermMemory}.
-     */
+    /** Initialize Mem0 after both caches and the discovered resources are available. */
     private void wireLongTermMemory(AgentPlan agentPlan, Runnable mailboxThreadChecker) {
-        PyObject pyCtx = pythonActionExecutor.getPythonRunnerContext();
-        Object pyLtm =
-                pythonInterpreterManager.invoke("python_java_utils.get_long_term_memory", pyCtx);
+        PyObject pyLtm = pythonActionExecutor.initializeLongTermMemory();
         if (pyLtm == null) {
             throw new IllegalStateException(
                     String.format(
@@ -378,9 +371,7 @@ class PythonBridgeManager implements AutoCloseable {
                             LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP.getKey(),
                             LongTermMemoryOptions.Mem0.VECTOR_STORE.getKey()));
         }
-        longTermMemory =
-                new Mem0LongTermMemory(
-                        pythonResourceAdapter, (PyObject) pyLtm, mailboxThreadChecker);
+        longTermMemory = new Mem0LongTermMemory(pythonResourceAdapter, pyLtm, mailboxThreadChecker);
         MemoryEventSettings settings = MemoryEventSettings.from(agentPlan.getConfigData());
         longTermMemory.configureObservation(
                 settings.generate(MemoryEventSettings.MemoryOp.LONG_TERM_UPDATE),
@@ -400,18 +391,6 @@ class PythonBridgeManager implements AutoCloseable {
                         pythonRunnerContext,
                         jobIdentifier);
         pythonActionExecutor.open();
-    }
-
-    private void initPythonResourceAdapter(AgentPlan agentPlan, ResourceCache resourceCache)
-            throws Exception {
-        pythonResourceAdapter =
-                new PythonResourceAdapterImpl(
-                        resourceCache.getResourceContext(),
-                        pythonInterpreterManager,
-                        javaResourceAdapter);
-        pythonResourceAdapter.open();
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                agentPlan.getResourceProviders(), pythonResourceAdapter, resourceCache);
     }
 
     /** The operator's interpreter manager, or null before initialization or for Java-only plans. */
@@ -471,7 +450,6 @@ class PythonBridgeManager implements AutoCloseable {
                 new AutoCloseable[] {
                     longTermMemory,
                     pythonActionExecutor,
-                    pythonResourceAdapter,
                     pythonInterpreterManager,
                     initializingPythonInterpreter,
                     pythonEnvironmentManager

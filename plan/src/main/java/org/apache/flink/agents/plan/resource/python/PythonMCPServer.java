@@ -29,7 +29,6 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 public class PythonMCPServer extends Resource implements PythonResourceWrapper {
     private final PyObject server;
@@ -114,8 +113,6 @@ public class PythonMCPServer extends Resource implements PythonResourceWrapper {
             return;
         }
         closed = true;
-        try (server) {
-            adapter.callMethod(server, "close", Map.of());
-        }
+        server.close();
     }
 }

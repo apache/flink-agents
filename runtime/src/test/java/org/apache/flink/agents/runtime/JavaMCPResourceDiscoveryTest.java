@@ -155,10 +155,6 @@ public class JavaMCPResourceDiscoveryTest {
         return resourceProviders;
     }
 
-    private static ResourceCache emptyCache() {
-        return new ResourceCache(new HashMap<>());
-    }
-
     // ---------------------------------------------------------------------------
     // Tests
     // ---------------------------------------------------------------------------
@@ -171,10 +167,10 @@ public class JavaMCPResourceDiscoveryTest {
                         List.of(new FakeMCPPrompt("ask_sum")),
                         true);
 
-        ResourceCache cache = emptyCache();
-        JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
-                cache);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
+        ResourceCache cache = new ResourceCache(providers);
+        JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
 
         assertThat(cache.getResource("add", TOOL)).isInstanceOf(FakeMCPTool.class);
         assertThat(cache.getResource("subtract", TOOL)).isInstanceOf(FakeMCPTool.class);
@@ -191,10 +187,10 @@ public class JavaMCPResourceDiscoveryTest {
                         List.of(new FakeMCPPrompt("should_not_appear")),
                         false /* supportsPrompts = false */);
 
-        ResourceCache cache = emptyCache();
-        JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
-                cache);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
+        ResourceCache cache = new ResourceCache(providers);
+        JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
 
         assertThat(cache.getResource("add", TOOL)).isInstanceOf(FakeMCPTool.class);
 
@@ -216,7 +212,7 @@ public class JavaMCPResourceDiscoveryTest {
         Map<ResourceType, Map<String, ResourceProvider>> resourceProviders = new HashMap<>();
         resourceProviders.put(MCP_SERVER, servers);
 
-        ResourceCache cache = emptyCache();
+        ResourceCache cache = new ResourceCache(resourceProviders);
         // Should complete without errors and without putting anything in the cache
         JavaMCPResourceDiscovery.discoverJavaMCPResources(resourceProviders, cache);
 
@@ -229,22 +225,9 @@ public class JavaMCPResourceDiscoveryTest {
         // No MCP_SERVER entry at all
         Map<ResourceType, Map<String, ResourceProvider>> resourceProviders = new HashMap<>();
 
-        ResourceCache cache = emptyCache();
+        ResourceCache cache = new ResourceCache(resourceProviders);
         // Must complete without throwing
         JavaMCPResourceDiscovery.discoverJavaMCPResources(resourceProviders, cache);
-    }
-
-    @Test
-    void testHandlesEmptyToolAndPromptLists() throws Exception {
-        FakeMCPServer server =
-                new FakeMCPServer(List.of(), List.of(), true /* supportsPrompts but no prompts */);
-
-        ResourceCache cache = emptyCache();
-        JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
-                cache);
-
-        // Nothing should be in the cache; no exception should be thrown
     }
 
     @Test
@@ -263,7 +246,7 @@ public class JavaMCPResourceDiscoveryTest {
         Map<ResourceType, Map<String, ResourceProvider>> resourceProviders = new HashMap<>();
         resourceProviders.put(MCP_SERVER, servers);
 
-        ResourceCache cache = emptyCache();
+        ResourceCache cache = new ResourceCache(resourceProviders);
         JavaMCPResourceDiscovery.discoverJavaMCPResources(resourceProviders, cache);
 
         // Only the Java server's tools should be discoverable
@@ -272,14 +255,16 @@ public class JavaMCPResourceDiscoveryTest {
 
     @Test
     void testServerIsCachedAndClosedWithCacheEvenWhenNothingIsDiscovered() throws Exception {
-        FakeMCPServer server = new FakeMCPServer(List.of(), List.of(), false);
+        FakeMCPServer server = new FakeMCPServer(List.of(), List.of(), true);
 
-        ResourceCache cache = emptyCache();
-        JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
-                cache);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
+        ResourceCache cache = new ResourceCache(providers);
+        JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
 
-        assertThat(cache.getResource("myServer", MCP_SERVER)).isSameAs(server);
+        assertThat(cache.materializedResources(TOOL)).isEmpty();
+        assertThat(cache.materializedResources(PROMPT)).isEmpty();
+        assertThat(cache.materializedResources(MCP_SERVER)).containsExactly(server);
         assertThat(server.closeCalls).isZero();
         cache.close();
         assertThat(server.closeCalls).isEqualTo(1);
@@ -289,10 +274,10 @@ public class JavaMCPResourceDiscoveryTest {
     void testDiscoveredToolsRememberTheirServer() throws Exception {
         FakeMCPServer server = new FakeMCPServer(List.of(new FakeMCPTool("add")), List.of(), false);
 
-        ResourceCache cache = emptyCache();
-        JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
-                cache);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
+        ResourceCache cache = new ResourceCache(providers);
+        JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
 
         assertThat(((FakeMCPTool) cache.getResource("add", TOOL)).getMcpServerName())
                 .isEqualTo("myServer");
@@ -303,14 +288,11 @@ public class JavaMCPResourceDiscoveryTest {
         FakeMCPServer server = new FakeMCPServer(List.of(), List.of(), true);
         server.listToolsFailure = new IllegalStateException("connect timed out");
 
-        ResourceCache cache = emptyCache();
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
+        ResourceCache cache = new ResourceCache(providers);
         assertThatThrownBy(
-                        () ->
-                                JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                                        buildProviders(
-                                                "myServer",
-                                                new StubJavaResourceProvider("myServer", server)),
-                                        cache))
+                        () -> JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("MCP server 'myServer'")
                 .hasRootCauseMessage("connect timed out");
@@ -333,7 +315,7 @@ public class JavaMCPResourceDiscoveryTest {
         assertThatThrownBy(
                         () ->
                                 JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                                        providers, emptyCache()))
+                                        providers, new ResourceCache(providers)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Duplicate tool name 'add'")
                 .hasMessageContaining("serverA")
@@ -355,7 +337,7 @@ public class JavaMCPResourceDiscoveryTest {
         assertThatThrownBy(
                         () ->
                                 JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                                        providers, emptyCache()))
+                                        providers, new ResourceCache(providers)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Duplicate prompt name 'ask_sum'");
     }
@@ -390,13 +372,12 @@ public class JavaMCPResourceDiscoveryTest {
         FakeMCPServer server =
                 new FakeMCPServer(List.of(new FakeMCPTool("_subagent_helper")), List.of(), false);
 
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                buildProviders("myServer", new StubJavaResourceProvider("myServer", server));
         assertThatThrownBy(
                         () ->
                                 JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                                        buildProviders(
-                                                "myServer",
-                                                new StubJavaResourceProvider("myServer", server)),
-                                        emptyCache()))
+                                        providers, new ResourceCache(providers)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("MCP server 'myServer' advertised a tool")
                 .hasMessageContaining("reserved name")

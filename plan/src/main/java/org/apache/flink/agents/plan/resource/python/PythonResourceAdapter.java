@@ -22,14 +22,11 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import pemja.core.object.PyObject;
-
-import javax.annotation.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -39,7 +36,7 @@ import java.util.Map;
  * This interface provides methods to interact with Python objects, invoke Python methods, and
  * handle data conversion between Java and Python environments.
  */
-public interface PythonResourceAdapter {
+public interface PythonResourceAdapter extends AutoCloseable {
 
     /**
      * Retrieves a Python resource by name and type.
@@ -48,32 +45,7 @@ public interface PythonResourceAdapter {
      * @param resourceType the type of the resource
      * @return the retrieved resource object
      */
-    Object getResource(String resourceName, String resourceType);
-
-    /**
-     * Initializes a Python resource instance from the specified module and class.
-     *
-     * @param module the Python module containing the target class
-     * @param clazz the Python class name to instantiate
-     * @param kwargs keyword arguments to pass to the Python class constructor
-     * @return a PyObject representing the initialized Python resource
-     */
-    PyObject initPythonResource(String module, String clazz, Map<String, Object> kwargs);
-
-    /**
-     * Initializes a Python resource instance bound to the given owning {@link ResourceContext}.
-     *
-     * <p>When {@code resourceContext} differs from the adapter's default context (for example, a
-     * child sub-agent scope), Python-side {@code resource_context} lookups resolve against {@code
-     * resourceContext}.
-     */
-    default PyObject initPythonResource(
-            String module,
-            String clazz,
-            Map<String, Object> kwargs,
-            @Nullable ResourceContext resourceContext) {
-        return initPythonResource(module, clazz, kwargs);
-    }
+    PyObject getResource(String resourceName, String resourceType);
 
     /**
      * Converts a Java ChatMessage object to its Python equivalent.

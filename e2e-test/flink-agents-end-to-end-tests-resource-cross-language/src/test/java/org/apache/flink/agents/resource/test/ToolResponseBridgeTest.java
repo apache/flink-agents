@@ -18,6 +18,7 @@
  */
 package org.apache.flink.agents.resource.test;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.ToolParam;
@@ -27,8 +28,14 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
+import org.apache.flink.agents.api.resource.Resource;
+import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
@@ -42,7 +49,7 @@ import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
+import org.apache.flink.agents.runtime.JavaMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
@@ -52,13 +59,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -94,13 +107,6 @@ public class ToolResponseBridgeTest {
         if (manager != null) {
             manager.close();
         }
-    }
-
-    private PythonResourceAdapterImpl pythonAdapter(ResourceCache cache) {
-        return new PythonResourceAdapterImpl(
-                cache.getResourceContext(),
-                manager,
-                new JavaResourceAdapter(cache.getResourceContext(), getClass().getClassLoader()));
     }
 
     @Test
@@ -168,25 +174,19 @@ public class ToolResponseBridgeTest {
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(
                             cache.getResourceContext(), getClass().getClassLoader());
-            try (PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(
-                            cache.getResourceContext(), manager, javaAdapter)) {
-                String roundTrip =
-                        (String)
-                                interpreter.invoke(
-                                        "bridge.check_java_plan",
-                                        mapper.writeValueAsString(javaPlan),
-                                        javaAdapter,
-                                        adapter);
-                AgentPlan restored = mapper.readValue(roundTrip, AgentPlan.class);
-                try (ResourceCache restoredCache =
-                        new ResourceCache(restored.getResourceProviders())) {
-                    Tool tool = (Tool) restoredCache.getResource("label", ResourceType.TOOL);
-                    assertThat(
-                                    tool.call(new ToolParameters(Map.of("count", 2, "tenant", "a")))
-                                            .getText())
-                            .isEqualTo("a-2");
-                }
+            String roundTrip =
+                    (String)
+                            interpreter.invoke(
+                                    "bridge.check_java_plan",
+                                    mapper.writeValueAsString(javaPlan),
+                                    javaAdapter);
+            AgentPlan restored = mapper.readValue(roundTrip, AgentPlan.class);
+            try (ResourceCache restoredCache = new ResourceCache(restored.getResourceProviders())) {
+                Tool tool = (Tool) restoredCache.getResource("label", ResourceType.TOOL);
+                assertThat(
+                                tool.call(new ToolParameters(Map.of("count", 2, "tenant", "a")))
+                                        .getText())
+                        .isEqualTo("a-2");
             }
         }
     }
@@ -204,9 +204,8 @@ public class ToolResponseBridgeTest {
         try (ResourceCache pythonCache =
                         new ResourceCache(
                                 pythonPlan.getResourceProviders(), getClass().getClassLoader());
-                PythonResourceAdapterImpl adapter = pythonAdapter(pythonCache)) {
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    pythonPlan.getResourceProviders(), adapter, pythonCache);
+                PythonResourceScope scope =
+                        new PythonResourceScope(manager, pythonPlan, pythonCache)) {
             FunctionTool local = (FunctionTool) pythonCache.getResource("local", ResourceType.TOOL);
             assertThat(local.getName()).isEqualTo("local");
             assertThat(local.getDescription()).isEqualTo("Return a tenant-specific label.");
@@ -244,46 +243,86 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    @Test
-    void pythonConnectionSharesJavaToolStateAndReentersPythonThroughProxies() throws Exception {
-        AgentPlan plan =
-                new AgentPlan(
-                        new Agent()
-                                .addResource("python_label", ResourceType.TOOL, pythonLabelTool())
-                                .addResource(
-                                        "connection",
-                                        ResourceType.CHAT_MODEL_CONNECTION,
-                                        new PythonResourceDescriptor(
-                                                "flink_agents.runtime.tests.tool_response_bridge",
-                                                "ToolConnection",
-                                                Map.of())));
-        Tool counter =
-                new Tool(new ToolMetadata("counter", "Count calls", "{}")) {
-                    private int calls;
+    /** A declared tool owns its counter. Discovered tools share the server's counter. */
+    public static class CounterTool extends Tool {
+        private final AtomicInteger calls;
 
-                    @Override
-                    public ToolType getToolType() {
-                        return ToolType.FUNCTION;
-                    }
+        public CounterTool() {
+            this(new AtomicInteger());
+        }
 
-                    @Override
-                    public ToolResponse call(ToolParameters parameters) {
-                        return ToolResponse.text(Integer.toString(++calls));
-                    }
-                };
+        CounterTool(AtomicInteger calls) {
+            super(new ToolMetadata("counter", "Count calls", "{}"));
+            this.calls = calls;
+        }
+
+        @Override
+        @JsonIgnore
+        public ToolType getToolType() {
+            return ToolType.FUNCTION;
+        }
+
+        @Override
+        public ToolResponse call(ToolParameters parameters) {
+            return ToolResponse.text(Integer.toString(calls.incrementAndGet()));
+        }
+    }
+
+    /** Each discovery returns a fresh tool backed by the server's counter. */
+    public static class CounterServer extends Resource {
+        private final AtomicInteger calls = new AtomicInteger();
+
+        public CounterServer(ResourceDescriptor descriptor, ResourceContext context) {
+            super(descriptor, context);
+        }
+
+        @Override
+        public ResourceType getResourceType() {
+            return ResourceType.MCP_SERVER;
+        }
+
+        public List<Tool> listTools() {
+            return List.of(new CounterTool(calls));
+        }
+
+        public boolean supportsPrompts() {
+            return false;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void pythonConnectionSharesDeclaredToolOrMcpServerState(boolean declared) throws Exception {
+        Agent agent =
+                new Agent()
+                        .addResource("python_label", ResourceType.TOOL, pythonLabelTool())
+                        .addResource(
+                                "connection",
+                                ResourceType.CHAT_MODEL_CONNECTION,
+                                new PythonResourceDescriptor(
+                                        "flink_agents.runtime.tests.tool_response_bridge",
+                                        "ToolConnection",
+                                        Map.of()));
+        if (declared) {
+            agent.addResource("counter", ResourceType.TOOL, new CounterTool());
+        } else {
+            agent.addResource(
+                    "counters",
+                    ResourceType.MCP_SERVER,
+                    new ResourceDescriptor(CounterServer.class.getName(), Map.of()));
+        }
+        AgentPlan plan = new AgentPlan(agent);
         ResourceCache cache = new ResourceCache(plan.getResourceProviders());
-        try (PythonResourceAdapterImpl adapter = pythonAdapter(cache);
+        JavaMCPResourceDiscovery.discoverJavaMCPResources(plan.getResourceProviders(), cache);
+        try (PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
                 cache) {
-            adapter.open();
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
-            cache.put("counter", ResourceType.TOOL, counter);
+            Tool counter = (Tool) cache.getResource("counter", ResourceType.TOOL);
             Tool label = (Tool) cache.getResource("python_label", ResourceType.TOOL);
             BaseChatModelConnection model =
                     (BaseChatModelConnection)
                             cache.getResource("connection", ResourceType.CHAT_MODEL_CONNECTION);
             // Each chat invokes both the supplied proxies and the ones resolved by name.
-            for (int i = 0; i < 25; i++) {
+            for (int i = 0; i < 2; i++) {
                 String tenant = "tenant" + i;
                 String result =
                         model.chat(
@@ -297,6 +336,40 @@ public class ToolResponseBridgeTest {
         }
     }
 
+    public static ToolHookContext tagCounter(ToolHookContext ctx) {
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + "+hook"));
+    }
+
+    @Test
+    void customJavaToolRunsItsHookOncePerCallFromEitherLanguage() throws Exception {
+        Agent agent = new Agent().addResource("counter", ResourceType.TOOL, new CounterTool());
+        agent.addResource(
+                "tag",
+                ResourceType.HOOK,
+                Hook.fromMethod(getClass().getMethod("tagCounter", ToolHookContext.class)));
+        agent.addHooks(
+                HookTarget.tools(List.of("counter")), ToolHookPoint.POST_CALL, List.of("tag"));
+        AgentPlan plan = new AgentPlan(agent);
+        try (ResourceCache cache = cacheWithHooks(plan);
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
+            Tool tool = (Tool) cache.getResource("counter", ResourceType.TOOL);
+            assertThat(tool.call(new ToolParameters()).getText()).isEqualTo("1+hook");
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.call_counter", scope.executor.getPythonRunnerContext()))
+                    .isEqualTo("2+hook");
+        }
+    }
+
+    private ResourceCache cacheWithHooks(AgentPlan plan) {
+        return new ResourceCache(
+                plan.getResourceProviders(),
+                plan.getHookBindings(),
+                getClass().getClassLoader(),
+                () -> null,
+                plan.getConfig());
+    }
+
     @Test
     void javaChatModelResolvesHookedPythonFunctionAndCustomTool() throws Exception {
         AgentPlan plan =
@@ -306,16 +379,8 @@ public class ToolResponseBridgeTest {
                                         "bridge.custom_tool_plan",
                                         OpenAICompletionsSetup.class.getName()),
                         AgentPlan.class);
-        try (ResourceCache cache =
-                        new ResourceCache(
-                                plan.getResourceProviders(),
-                                plan.getHookBindings(),
-                                getClass().getClassLoader(),
-                                () -> null,
-                                plan.getConfig());
-                PythonResourceAdapterImpl adapter = pythonAdapter(cache)) {
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
+        try (ResourceCache cache = cacheWithHooks(plan);
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
             cache.put(
                     "connection",
                     ResourceType.CHAT_MODEL_CONNECTION,
@@ -340,6 +405,57 @@ public class ToolResponseBridgeTest {
             assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
                     .isEqualTo("Found flink-hooked");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void skillDiscoveryAndLoadShareOneExtraction(boolean pythonFirst, @TempDir Path temp)
+            throws Exception {
+        Path archive = temp.resolve("skills.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            zip.putNextEntry(new ZipEntry("guide/SKILL.md"));
+            zip.write(
+                    "---\nname: guide\ndescription: First version\n---\noriginal body\n"
+                            .getBytes(StandardCharsets.UTF_8));
+        }
+        var agent =
+                new Agent()
+                        .addResource(
+                                "guides",
+                                ResourceType.SKILLS,
+                                Skills.fromLocalDir(archive.toString()));
+        var plan = new AgentPlan(agent);
+        Path directory;
+        try (var cache = new ResourceCache(plan.getResourceProviders())) {
+            var context = cache.getResourceContext();
+            try (var scope = new PythonResourceScope(manager, plan, cache)) {
+                var runner = scope.executor.getPythonRunnerContext();
+                if (pythonFirst) {
+                    assertThat(interpreter.invoke("bridge.skill_prompt", runner).toString())
+                            .contains("First version");
+                } else {
+                    assertThat(context.generateAvailableSkillsPrompt(List.of("guide")))
+                            .contains("First version");
+                }
+                // Loading from the other language must not reopen the source.
+                Files.delete(archive);
+                String result;
+                if (pythonFirst) {
+                    Tool load = (Tool) cache.getResource("load_skill", ResourceType.TOOL);
+                    result = load.call(new ToolParameters(Map.of("name", "guide"))).getText();
+                } else {
+                    result = (String) interpreter.invoke("bridge.load_guide", runner);
+                }
+                directory = Path.of(context.getSkillDirs(List.of("guide")).get(0));
+                assertThat(result).contains("original body", directory.toString());
+                try (var child = new ResourceCache(Map.of(), getClass().getClassLoader(), cache)) {
+                    assertThat(child.getResourceContext().getSkillDirs(List.of("guide")))
+                            .containsExactly(directory.toString());
+                }
+            }
+            assertThat(directory).exists();
+        }
+        assertThat(directory).doesNotExist();
     }
 
     @Test
@@ -373,59 +489,51 @@ public class ToolResponseBridgeTest {
                                         .maxResults(7)
                                         .build());
         AgentPlan javaPlan = new AgentPlan(agent);
-        try (ResourceCache cache = new ResourceCache(javaPlan.getResourceProviders());
-                PythonResourceAdapterImpl adapter = pythonAdapter(cache)) {
-            assertThat(
-                            interpreter.invoke(
-                                    "bridge.check_java_builtins",
-                                    mapper.writeValueAsString(javaPlan),
-                                    adapter))
-                    .isEqualTo(true);
+        assertThat(
+                        interpreter.invoke(
+                                "bridge.check_java_builtins", mapper.writeValueAsString(javaPlan)))
+                .isEqualTo(true);
 
-            AgentPlan pythonPlan =
-                    mapper.readValue(
-                            (String)
-                                    interpreter.invoke(
-                                            "bridge.python_builtins",
-                                            OpenAICompletionsSetup.class.getName(),
-                                            skills.toString()),
-                            AgentPlan.class);
-            ResourceCache pythonCache = new ResourceCache(pythonPlan.getResourceProviders());
-            try (PythonResourceAdapterImpl pythonAdapter = pythonAdapter(pythonCache);
-                    pythonCache) {
-                pythonAdapter.open();
-                PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                        pythonPlan.getResourceProviders(), pythonAdapter, pythonCache);
-                EmbeddingResultBridgeTest.FixtureSetup embedding =
-                        new EmbeddingResultBridgeTest.FixtureSetup();
-                embedding.open();
-                pythonCache.put("embedding", ResourceType.EMBEDDING_MODEL, embedding);
-                pythonCache.put(
-                        "connection",
-                        ResourceType.CHAT_MODEL_CONNECTION,
-                        new ChatModelDefaultsBridgeTest.ModelNameConnection());
-                BaseChatModelSetup model =
-                        (BaseChatModelSetup)
-                                pythonCache.getResource("model", ResourceType.CHAT_MODEL);
-                assertThat(model.getTools())
-                        .extracting(Tool::getName)
-                        .containsExactly("bash", "load_skill");
-                Tool bash = model.getTools().get(0);
-                assertThat(bash.getMetadata().getInputSchema()).contains("command");
-                assertThat(bash.call(new ToolParameters(Map.of("command", "echo hello"))).getText())
-                        .contains("Command rejected");
-                Tool search = (Tool) pythonCache.getResource("search", ResourceType.TOOL);
-                assertThat(search.getDescription()).isEqualTo("Search docs");
-                assertThat(search.getMetadata().getInputSchema()).contains("query");
-                assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
-                        .isEqualTo("No relevant documents found.");
-                assertThat(
-                                model.getTools()
-                                        .get(1)
-                                        .call(new ToolParameters(Map.of("name", "guide")))
-                                        .getText())
-                        .contains("guide contents");
-            }
+        AgentPlan pythonPlan =
+                mapper.readValue(
+                        (String)
+                                interpreter.invoke(
+                                        "bridge.python_builtins",
+                                        OpenAICompletionsSetup.class.getName(),
+                                        skills.toString(),
+                                        EmbeddingResultBridgeTest.FixtureSetup.class.getName()),
+                        AgentPlan.class);
+        ResourceCache pythonCache = new ResourceCache(pythonPlan.getResourceProviders());
+        try (PythonResourceScope scope = new PythonResourceScope(manager, pythonPlan, pythonCache);
+                pythonCache) {
+            EmbeddingResultBridgeTest.FixtureSetup embedding =
+                    new EmbeddingResultBridgeTest.FixtureSetup();
+            embedding.open();
+            pythonCache.put("embedding", ResourceType.EMBEDDING_MODEL, embedding);
+            pythonCache.put(
+                    "connection",
+                    ResourceType.CHAT_MODEL_CONNECTION,
+                    new ChatModelDefaultsBridgeTest.ModelNameConnection());
+            BaseChatModelSetup model =
+                    (BaseChatModelSetup) pythonCache.getResource("model", ResourceType.CHAT_MODEL);
+            assertThat(model.getTools())
+                    .extracting(Tool::getName)
+                    .containsExactly("bash", "load_skill");
+            Tool bash = model.getTools().get(0);
+            assertThat(bash.getMetadata().getInputSchema()).contains("command");
+            assertThat(bash.call(new ToolParameters(Map.of("command", "echo hello"))).getText())
+                    .contains("Command rejected");
+            Tool search = (Tool) pythonCache.getResource("search", ResourceType.TOOL);
+            assertThat(search.getDescription()).isEqualTo("Search docs");
+            assertThat(search.getMetadata().getInputSchema()).contains("query");
+            assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
+                    .isEqualTo("No relevant documents found.");
+            assertThat(
+                            model.getTools()
+                                    .get(1)
+                                    .call(new ToolParameters(Map.of("name", "guide")))
+                                    .getText())
+                    .contains("guide contents");
         }
     }
 

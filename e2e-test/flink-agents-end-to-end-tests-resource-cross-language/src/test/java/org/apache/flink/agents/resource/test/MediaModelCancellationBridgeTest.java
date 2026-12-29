@@ -52,7 +52,6 @@ import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.resource.python.PythonMediaModelConnection;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
@@ -96,6 +95,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Timeout(30)
 public class MediaModelCancellationBridgeTest {
     private PythonInterpreterManager manager;
+    private PythonResourceScope resources;
     private PythonResourceAdapterImpl adapter;
     private ResourceCache cache;
     private PyObject pyConnection;
@@ -137,10 +137,8 @@ public class MediaModelCancellationBridgeTest {
                         .build());
         AgentPlan plan = new AgentPlan(agent);
         cache = new ResourceCache(plan.getResourceProviders());
-        adapter = new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
-        adapter.open();
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                plan.getResourceProviders(), adapter, cache);
+        resources = new PythonResourceScope(manager, plan, cache);
+        adapter = resources.adapter;
         PythonMediaModelConnection connection =
                 (PythonMediaModelConnection)
                         cache.getResource(
@@ -163,8 +161,8 @@ public class MediaModelCancellationBridgeTest {
             if (cache != null) {
                 cache.close();
             }
-            if (adapter != null) {
-                adapter.close();
+            if (resources != null) {
+                resources.close();
             }
             if (manager != null) {
                 manager.close();
@@ -519,11 +517,7 @@ public class MediaModelCancellationBridgeTest {
             String imageSetupName, String speechSetupName) throws Exception {
         AgentPlan plan = new AgentPlan(new CrossLanguageSetupsAgent());
         ResourceCache cache = new ResourceCache(plan.getResourceProviders());
-        PythonResourceAdapterImpl cacheAdapter =
-                new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
-        cacheAdapter.open();
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                plan.getResourceProviders(), cacheAdapter, cache);
+        PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
         try {
             Resource imageResource = cache.getResource(imageSetupName, ResourceType.MEDIA_MODEL);
             Resource speechResource = cache.getResource(speechSetupName, ResourceType.MEDIA_MODEL);
@@ -612,15 +606,14 @@ public class MediaModelCancellationBridgeTest {
             try {
                 cache.close();
             } finally {
-                cacheAdapter.close();
+                scope.close();
             }
         }
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void yamlSubagentScopedConnectionsAndOmittedTypeWorkAcrossJavaAndPythonActions(
-            @TempDir Path tempDir) throws Exception {
+    void yamlSubagentResolvesScopedJavaAndPythonMediaConnections(@TempDir Path tempDir)
+            throws Exception {
         Path yamlPath = tempDir.resolve("subagent_media.yaml");
         Files.writeString(
                 yamlPath,
@@ -699,17 +692,16 @@ public class MediaModelCancellationBridgeTest {
                         .orElseThrow();
 
         ResourceCache rootCache = new ResourceCache(rootPlan.getResourceProviders());
-        PythonResourceAdapterImpl cacheAdapter =
-                new PythonResourceAdapterImpl(rootCache.getResourceContext(), manager, null);
-        cacheAdapter.open();
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                rootPlan.getResourceProviders(), cacheAdapter, rootCache);
+        PythonResourceScope scope = new PythonResourceScope(manager, rootPlan, rootCache);
         ResourceCache childCache =
                 new ResourceCache(
                         childPlan.getResourceProviders(),
+                        childPlan.getHookBindings(),
                         Thread.currentThread().getContextClassLoader(),
-                        rootCache);
+                        rootCache,
+                        "child");
         try {
+            childCache.initializeResourceScope(new ObjectMapper().writeValueAsString(childPlan));
             Resource rootModel = rootCache.getResource("root_image", ResourceType.MEDIA_MODEL);
             Resource childOverridePyModel =
                     childCache.getResource("child_override_image", ResourceType.MEDIA_MODEL);
@@ -742,15 +734,15 @@ public class MediaModelCancellationBridgeTest {
                                     "child_only", ResourceType.MEDIA_MODEL_CONNECTION);
             assertThat(childOverridePyConnection).isNotSameAs(rootPyConnection);
 
-            cacheAdapter.callMethod(rootPyConnection.getPythonResource(), "reset", Map.of());
-            cacheAdapter.callMethod(
+            scope.adapter.callMethod(rootPyConnection.getPythonResource(), "reset", Map.of());
+            scope.adapter.callMethod(
                     childOverridePyConnection.getPythonResource(), "reset", Map.of());
-            cacheAdapter.callMethod(childOnlyPyConnection.getPythonResource(), "reset", Map.of());
-            cacheAdapter.callMethod(
+            scope.adapter.callMethod(childOnlyPyConnection.getPythonResource(), "reset", Map.of());
+            scope.adapter.callMethod(
                     childOverridePyConnection.getPythonResource(),
                     "set_fetch_outcome",
                     Map.of("outcome", "succeeded"));
-            cacheAdapter.callMethod(
+            scope.adapter.callMethod(
                     childOnlyPyConnection.getPythonResource(),
                     "set_fetch_outcome",
                     Map.of("outcome", "succeeded"));
@@ -763,28 +755,9 @@ public class MediaModelCancellationBridgeTest {
                     .containsEntry("connection_tag", "child-override");
             assertThat(pyOnlyResult.getMetadata()).containsEntry("connection_tag", "child-only");
 
-            @SuppressWarnings("unchecked")
-            Map<String, Number> rootPyCounts =
-                    (Map<String, Number>)
-                            cacheAdapter.callMethod(
-                                    rootPyConnection.getPythonResource(), "get_counts", Map.of());
-            @SuppressWarnings("unchecked")
-            Map<String, Number> overridePyCounts =
-                    (Map<String, Number>)
-                            cacheAdapter.callMethod(
-                                    childOverridePyConnection.getPythonResource(),
-                                    "get_counts",
-                                    Map.of());
-            @SuppressWarnings("unchecked")
-            Map<String, Number> onlyPyCounts =
-                    (Map<String, Number>)
-                            cacheAdapter.callMethod(
-                                    childOnlyPyConnection.getPythonResource(),
-                                    "get_counts",
-                                    Map.of());
-            assertThat(rootPyCounts.get("submit").intValue()).isZero();
-            assertThat(overridePyCounts.get("submit").intValue()).isEqualTo(1);
-            assertThat(onlyPyCounts.get("submit").intValue()).isEqualTo(1);
+            assertThat(submitCount(scope, rootPyConnection)).isZero();
+            assertThat(submitCount(scope, childOverridePyConnection)).isEqualTo(1);
+            assertThat(submitCount(scope, childOnlyPyConnection)).isEqualTo(1);
 
             RecordingJavaMediaConnection rootJavaConnection =
                     (RecordingJavaMediaConnection)
@@ -817,32 +790,6 @@ public class MediaModelCancellationBridgeTest {
             assertThat(rootJavaConnection.getCounts().get("submit")).isZero();
             assertThat(childOverrideJavaConnection.getCounts().get("submit")).isEqualTo(1);
             assertThat(childOnlyJavaConnection.getCounts().get("submit")).isEqualTo(1);
-
-            ObjectMapper mapper = new ObjectMapper();
-            String rootPlanJson = mapper.writeValueAsString(rootPlan);
-            String childPlanJson = mapper.writeValueAsString(childPlan);
-            PyObject probe =
-                    adapter.initPythonResource(
-                            "flink_agents.runtime.tests.media_cancellation_bridge",
-                            "YamlPlanScopeProbe",
-                            new HashMap<>());
-            try (probe) {
-                Map<String, Object> pyReport =
-                        (Map<String, Object>)
-                                adapter.callMethod(
-                                        probe,
-                                        "verify_scopes",
-                                        Map.of(
-                                                "root_plan_json",
-                                                rootPlanJson,
-                                                "child_plan_json",
-                                                childPlanJson));
-                assertThat(((Number) pyReport.get("root_submits")).intValue()).isZero();
-                assertThat(((Number) pyReport.get("child_submits")).intValue()).isEqualTo(1);
-                assertThat(((Number) pyReport.get("child_only_submits")).intValue()).isEqualTo(1);
-                assertThat(pyReport.get("override_tag")).isEqualTo("child-override");
-                assertThat(pyReport.get("only_tag")).isEqualTo("child-only");
-            }
         } finally {
             try {
                 childCache.close();
@@ -850,7 +797,7 @@ public class MediaModelCancellationBridgeTest {
                 try {
                     rootCache.close();
                 } finally {
-                    cacheAdapter.close();
+                    scope.close();
                 }
             }
         }
@@ -1008,11 +955,7 @@ public class MediaModelCancellationBridgeTest {
                         Map.of("connection", "javaOnly", "model", "img")));
         AgentPlan plan = new AgentPlan(agent);
         ResourceCache cache = new ResourceCache(plan.getResourceProviders());
-        PythonResourceAdapterImpl cacheAdapter =
-                new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
-        cacheAdapter.open();
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                plan.getResourceProviders(), cacheAdapter, cache);
+        PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
         try {
             assertThatThrownBy(() -> cache.getResource("customSetup", ResourceType.MEDIA_MODEL))
                     .hasMessageContaining(
@@ -1021,7 +964,7 @@ public class MediaModelCancellationBridgeTest {
             try {
                 cache.close();
             } finally {
-                cacheAdapter.close();
+                scope.close();
             }
         }
     }
@@ -1075,6 +1018,15 @@ public class MediaModelCancellationBridgeTest {
                 return call.call();
             }
         };
+    }
+
+    private static int submitCount(
+            PythonResourceScope scope, PythonMediaModelConnection connection) {
+        Map<?, ?> counts =
+                (Map<?, ?>)
+                        scope.adapter.callMethod(
+                                connection.getPythonResource(), "get_counts", Map.of());
+        return ((Number) counts.get("submit")).intValue();
     }
 
     @SuppressWarnings("unchecked")

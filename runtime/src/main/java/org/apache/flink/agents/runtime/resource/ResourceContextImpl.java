@@ -53,6 +53,7 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
 
     @Nullable private SkillManager skillManager;
     private boolean skillManagerInitialized;
+    private boolean inheritedSkills;
     private final Supplier<PythonInterpreterManager> interpreterManagerSupplier;
     private final ReadableConfiguration config;
 
@@ -139,6 +140,12 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
             // No skills config registered — that's fine, return null.
             return null;
         }
+        // An inherited configuration and its materializations belong to the same parent scope.
+        ResourceContext owner = skills.getResourceContext();
+        if (owner != this && owner instanceof ResourceContextImpl) {
+            inheritedSkills = true;
+            return ((ResourceContextImpl) owner).getSkillManager();
+        }
         return new SkillManager(
                 skills,
                 classLoader,
@@ -155,9 +162,12 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
     public synchronized void close() throws Exception {
         if (skillManager != null) {
             try {
-                skillManager.close();
+                if (!inheritedSkills) {
+                    skillManager.close();
+                }
             } finally {
                 skillManager = null;
+                inheritedSkills = false;
                 skillManagerInitialized = false;
             }
         }

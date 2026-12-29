@@ -137,8 +137,6 @@ public class PythonMCPTool extends Tool
             return;
         }
         closed = true;
-        try (tool) {
-            adapter.callMethod(tool, "close", Map.of());
-        }
+        tool.close();
     }
 }
