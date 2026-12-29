@@ -89,8 +89,7 @@ public class FunctionSchemaBridgeTest {
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(null, getClass().getClassLoader());
             interpreter.set("schema_java_adapter", javaAdapter);
-            PythonResourceAdapterImpl pythonAdapter =
-                    new PythonResourceAdapterImpl(null, manager, null);
+            PythonResourceAdapterImpl pythonAdapter = new PythonResourceAdapterImpl(null, manager);
             FunctionTool pythonTool =
                     FunctionTool.forResource(
                             "contract_tool",

@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.annotation.Action;
 import org.apache.flink.agenticstreams.api.annotation.ChatModelConnection;
 import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
+import org.apache.flink.agenticstreams.api.annotation.ToolParam;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
@@ -59,6 +60,9 @@ public class ConcurrentChatModelCrossLanguageAgent extends Agent {
         @Override
         public ChatResult chat(
                 List<ChatMessage> messages, List<Tool> tools, Map<String, Object> modelParams) {
+            if (tools.size() != 1 || !"lookup".equals(tools.get(0).getName())) {
+                throw new IllegalStateException("Expected the setup's lookup tool");
+            }
             concurrentCalls.countDown();
             try {
                 if (!concurrentCalls.await(30, TimeUnit.SECONDS)) {
@@ -83,12 +87,18 @@ public class ConcurrentChatModelCrossLanguageAgent extends Agent {
                 .build();
     }
 
+    @org.apache.flink.agenticstreams.api.annotation.Tool(description = "Look up a value")
+    public static String lookup(@ToolParam(name = "value") String value) {
+        return value;
+    }
+
     @ChatModelSetup
     public static ResourceDescriptor pythonChatModel() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_SETUP)
                 .addInitialArgument("connection", "overlappingJavaConnection")
                 .addInitialArgument("model", "mock-model")
+                .addInitialArgument("tools", List.of("lookup"))
                 .addInitialArgument("extract_reasoning", false)
                 .build();
     }

@@ -21,6 +21,7 @@ from flink_agentic_streams.api.resource import (
     Resource,
     ResourceDescriptor,
     ResourceType,
+    SerializableResource,
 )
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.runtime.flink_metric_group import FlinkMetricGroup
@@ -44,8 +45,7 @@ class JavaResourceAdapterImpl:
             raise RuntimeError(msg)
         return getattr(self._bridge, name)
 
-    def getResource(self, name: str, resource_type: str) -> Any:
-        """Resolve a resource from the Java resource context."""
+    def _require_bridge(self, name: str) -> Any:
         if self._bridge is None:
             msg = (
                 f"Java resource '{name}' needs the Java runtime: it is resolved"
@@ -53,25 +53,37 @@ class JavaResourceAdapterImpl:
                 " does not have."
             )
             raise RuntimeError(msg)
-        return self._bridge.getResource(name, resource_type)
+        return self._bridge
+
+    def getResource(self, name: str, resource_type: str) -> Any:
+        """Resolve a resource from the Java resource context."""
+        return self._require_bridge(name).getResource(name, resource_type)
 
     def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
         """Return the embedding model bound by the Java store."""
         return self._bridge.getVectorStoreEmbeddingModel(store)
 
-    def get_resource_proxy(self, name: str, resource_type: ResourceType) -> Resource:
+    def get_resource_proxy(
+        self, name: str, resource_type: ResourceType
+    ) -> SerializableResource:
         """Wrap a custom Java tool or prompt that cannot be restored locally."""
-        from flink_agentic_streams.runtime.python_java_utils import (
-            from_java_prompt,
-            from_java_tool,
+        from flink_agentic_streams.plan.resource.java.java_resource_wrapper import (
+            CallableJavaTool,
+            JavaTool,
+            read_java_tool_metadata,
         )
+        from flink_agentic_streams.runtime.python_java_utils import from_java_prompt
 
         if resource_type == ResourceType.PROMPT:
             prompt = self.getResource(name, resource_type.value)
             return from_java_prompt(prompt, self._bridge)
-        tool = self._bridge.getToolForPythonCache(name)
-        adapter = self._bridge if self._bridge.canInvokeTool(tool) else None
-        return from_java_tool(tool, adapter)
+        tool = self._require_bridge(name).getToolForPythonCache(name)
+        metadata = read_java_tool_metadata(self._bridge.getToolMetadata(tool))
+        if self._bridge.canInvokeTool(tool):
+            return CallableJavaTool(
+                metadata=metadata, j_tool=tool, adapter=self._bridge
+            )
+        return JavaTool(metadata=metadata)
 
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]

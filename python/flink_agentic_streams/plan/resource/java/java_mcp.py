@@ -21,7 +21,7 @@ Java owns the server and everything it advertises. These wrappers only carry the
 Java instances across the bridge so Python discovery can register them in its
 own cache; closing a Python scope must not close the Java resources.
 """
-import json
+
 from collections.abc import Mapping
 from typing import Any, List
 
@@ -29,8 +29,12 @@ from pydantic import ConfigDict
 from typing_extensions import override
 
 from flink_agentic_streams.api.resource import Resource, ResourceType
-from flink_agentic_streams.api.tools import ToolExecutionMetadataProvider
-from flink_agentic_streams.api.tools.tool import ToolMetadata, ToolType
+from flink_agentic_streams.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agentic_streams.api.tools._argument_binding import (
+    _BoundToolArguments,
+    _extract_dict_arguments,
+)
+from flink_agentic_streams.api.tools.tool import ToolType
 from flink_agentic_streams.api.trace import ToolExecutionMetadataKeys
 from flink_agentic_streams.plan.resource.java.java_resource_adapter import (
     JavaResourceAdapter,
@@ -38,17 +42,12 @@ from flink_agentic_streams.plan.resource.java.java_resource_adapter import (
 from flink_agentic_streams.plan.resource.java.java_resource_wrapper import (
     CallableJavaTool,
     JavaPrompt,
+    read_java_tool_metadata,
 )
 
 
 class JavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
-    """Tool advertised by a Java MCP server.
-
-    Inherits ``j_tool`` and ``adapter`` from the upstream ``CallableJavaTool``,
-    so a call reuses its ``invokeToolInstance`` bridge path instead of looking
-    the tool up by resource name. Only the MCP-specific type and execution
-    metadata are added here.
-    """
+    """Callable Java MCP tool supporting named and dictionary arguments."""
 
     mcp_server_name: str | None = None
 
@@ -57,6 +56,17 @@ class JavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
     def tool_type(cls) -> ToolType:
         """Get the tool type."""
         return ToolType.MCP
+
+    @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.from_dict(args, kwargs)
+
+    @override
+    def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
+        arguments = _extract_dict_arguments(args, kwargs)
+        return self._invoke(arguments)
 
     @override
     def get_tool_execution_metadata(
@@ -135,10 +145,6 @@ class JavaMCPServer(Resource):
         metadata = self._j_resource_adapter.getToolMetadata(j_tool)
         return JavaMCPTool(
             j_tool=j_tool,
-            metadata=ToolMetadata(
-                name=metadata["name"],
-                description=metadata["description"],
-                args_schema=json.loads(metadata["inputSchema"]),
-            ),
+            metadata=read_java_tool_metadata(metadata),
             adapter=self._j_resource_adapter,
         )

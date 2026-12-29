@@ -54,9 +54,7 @@ from flink_agentic_streams.plan.exceptions import UncapturableException
 from flink_agentic_streams.plan.function import JavaFunction, PythonFunction
 from flink_agentic_streams.plan.hook import Hook as PlanHook
 from flink_agentic_streams.plan.hooks import _ToolHookContext
-from flink_agentic_streams.plan.resource.java.java_resource_wrapper import (
-    CallableJavaMCPTool,
-)
+from flink_agentic_streams.plan.resource.java.java_mcp import JavaMCPTool
 from flink_agentic_streams.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agentic_streams.plan.tests.actions.test_tool_call_action import (
     _Context,
@@ -577,11 +575,10 @@ def test_java_hook_binds_effective_mcp_arguments(
     args, kwargs, updated, expected_args, expected_kwargs
 ):
     adapter = MagicMock()
-    delegate = CallableJavaMCPTool(
+    delegate = JavaMCPTool(
         metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),
         j_tool=object(),
         adapter=adapter,
-        execution_metadata={},
     )
     adapter.invokeToolInstance.return_value = ToolResponse.text("ok")
     delegate.call(*args, **kwargs)

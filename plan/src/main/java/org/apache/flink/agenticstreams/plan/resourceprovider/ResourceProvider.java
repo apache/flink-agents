@@ -23,8 +23,11 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.serializer.ResourceProviderJsonDeserializer;
 import org.apache.flink.agenticstreams.plan.serializer.ResourceProviderJsonSerializer;
+
+import javax.annotation.Nullable;
 
 /**
  * Resource provider that carries resource metadata to create Resource objects at runtime.
@@ -77,4 +80,11 @@ public abstract class ResourceProvider implements java.io.Serializable {
      * @throws Exception if the resource cannot be created
      */
     public abstract Resource provide(ResourceContext resourceContext) throws Exception;
+
+    /** Create a resource with the declaring scope's Python adapter, if available. */
+    public Resource provide(
+            ResourceContext resourceContext, @Nullable PythonResourceAdapter adapter)
+            throws Exception {
+        return provide(resourceContext);
+    }
 }

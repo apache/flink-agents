@@ -45,8 +45,7 @@ def get_resource_class(module_path: str, class_name: str) -> type[Resource]:
 
 
 class ResourceProvider(BaseModel, ABC):
-    """Resource provider that carries resource meta to crate
-     Resource object in runtime.
+    """Resource declaration used to create an instance in the current scope.
 
     Attributes:
     ----------
@@ -61,7 +60,10 @@ class ResourceProvider(BaseModel, ABC):
 
     @abstractmethod
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: "JavaResourceAdapter | None" = None,
     ) -> Resource:
         """Create resource in runtime.
 
@@ -72,6 +74,8 @@ class ResourceProvider(BaseModel, ABC):
 
         config : AgentConfiguration
             Configuration for Flink Agents.
+        java_resource_adapter : JavaResourceAdapter | None
+            Adapter for the declaring scope, when available.
         """
 
 
@@ -82,15 +86,20 @@ class SerializableResourceProvider(ResourceProvider, ABC):
     clazz: str
 
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: "JavaResourceAdapter | None" = None,
     ) -> Resource:
         """Bind the runtime context before the cache opens the resource."""
-        resource = self._deserialize_resource()
+        resource = self._deserialize_resource(java_resource_adapter)
         resource.resource_context = resource_context
         return resource
 
     @abstractmethod
-    def _deserialize_resource(self) -> SerializableResource:
+    def _deserialize_resource(
+        self, java_resource_adapter: "JavaResourceAdapter | None"
+    ) -> SerializableResource:
         """Restore the resource from its serialized plan representation."""
 
 
@@ -141,7 +150,10 @@ class PythonResourceProvider(ResourceProvider):
         )
 
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: "JavaResourceAdapter | None" = None,
     ) -> Resource:
         """Create resource in runtime."""
         if self.type == ResourceType.TOOL and not self.descriptor.target_module:
@@ -198,7 +210,9 @@ class PythonSerializableResourceProvider(SerializableResourceProvider):
             clazz=resource.__class__.__name__,
         )
 
-    def _deserialize_resource(self) -> SerializableResource:
+    def _deserialize_resource(
+        self, java_resource_adapter: "JavaResourceAdapter | None"
+    ) -> SerializableResource:
         module = importlib.import_module(self.module)
         clazz = getattr(module, self.clazz)
         return clazz.model_validate(self.serialized)
@@ -239,7 +253,6 @@ class JavaResourceProvider(ResourceProvider):
     """Carry a Java implementation declaration and select its Plan wrapper."""
 
     descriptor: ResourceDescriptor
-    _j_resource_adapter: Any = None
 
     @model_validator(mode="after")
     def _validate_language(self) -> "JavaResourceProvider":
@@ -272,35 +285,34 @@ class JavaResourceProvider(ResourceProvider):
         )
 
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: "JavaResourceAdapter | None" = None,
     ) -> Resource:
         """Create resource in runtime."""
         if self.type == ResourceType.TOOL:
             return _provide_builtin_tool(
                 self.name, self.descriptor, resource_context, config
             )
-        if not self._j_resource_adapter:
+        if java_resource_adapter is None:
             err_msg = "java resource adapter is not set"
             raise RuntimeError(err_msg)
         if self.type == ResourceType.AGENT:
-            return self._j_resource_adapter.create_subagent_resource(
+            return java_resource_adapter.create_subagent_resource(
                 self.descriptor, resource_context
             )
-        j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
+        j_resource = java_resource_adapter.getResource(self.name, self.type.value)
 
         wrapper = get_java_resource_wrapper(
-            self.type, j_resource, self._j_resource_adapter
+            self.type, j_resource, java_resource_adapter
         )
         return wrapper(
             **self.descriptor.arguments,
             resource_context=resource_context,
             j_resource=j_resource,
-            j_resource_adapter=self._j_resource_adapter,
+            j_resource_adapter=java_resource_adapter,
         )
-
-    def set_java_resource_adapter(self, j_resource_adapter: Any) -> None:
-        """Set java resource adapter for java resource initialization."""
-        self._j_resource_adapter = j_resource_adapter
 
 
 def _unsupported_java_tool(name: str, java_class: str) -> str:
@@ -316,13 +328,9 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
     model_config = ConfigDict(serialize_by_alias=True)
     serialized_resource: str = Field(alias="serializedResource")
 
-    _j_resource_adapter: Any = None
-
-    def set_java_resource_adapter(self, adapter: Any) -> None:
-        """Custom tools and prompts need their Java instance to execute."""
-        self._j_resource_adapter = adapter
-
-    def _deserialize_resource(self) -> SerializableResource:
+    def _deserialize_resource(
+        self, java_resource_adapter: "JavaResourceAdapter | None"
+    ) -> SerializableResource:
         if self.type == ResourceType.TOOL and self.clazz == (
             "org.apache.flink.agenticstreams.plan.tools.FunctionTool"
         ):
@@ -349,9 +357,9 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
             return LocalPrompt.model_validate_json(self.serialized_resource)
         if (
             self.type in (ResourceType.TOOL, ResourceType.PROMPT)
-            and self._j_resource_adapter is not None
+            and java_resource_adapter is not None
         ):
-            return self._j_resource_adapter.get_resource_proxy(self.name, self.type)
+            return java_resource_adapter.get_resource_proxy(self.name, self.type)
         msg = f"Unsupported Java serializable resource: {self.clazz}"
         raise NotImplementedError(msg)
 

@@ -181,7 +181,7 @@ public class EmbeddingResultBridgeTest {
             interpreter.exec("from flink_agentic_streams.runtime import python_java_utils");
             interpreter.exec(
                     "from flink_agentic_streams.runtime.tests import embedding_result_bridge as bridge");
-            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager, null);
+            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager);
             PythonEmbeddingModelConnection connection =
                     new PythonEmbeddingModelConnection(
                             adapter,

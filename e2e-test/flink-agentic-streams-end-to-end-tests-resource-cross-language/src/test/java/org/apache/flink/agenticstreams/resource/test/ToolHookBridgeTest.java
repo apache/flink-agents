@@ -49,7 +49,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
-import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -235,11 +234,9 @@ public class ToolHookBridgeTest {
                                         getClass().getName(),
                                         positional))
                         .isEqualTo("remote-updated-java");
-                try (PyObject proxy = (PyObject) scope.adapter.convertToPythonTool(tool)) {
-                    assertThat(interpreter.invoke("bridge.call_mcp_tool", proxy, positional))
-                            .isEqualTo("remote-ok-pre-python");
-                }
             }
+            assertThat(interpreter.invoke("bridge.call_mcp_tool", javaAdapter, tool))
+                    .isEqualTo("remote-ok-pre-python");
         }
     }
 
@@ -280,7 +277,7 @@ public class ToolHookBridgeTest {
                                 interpreter, () -> new PythonInterpreter(config));
                 ResourceCache cache = createCache(plan)) {
             interpreter.exec("from flink_agentic_streams.runtime import python_java_utils");
-            cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
+            cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager));
             interpreter.exec(
                     "from flink_agentic_streams.runtime.tests import tool_hook_bridge as bridge");
             assertThat(
@@ -355,7 +352,7 @@ public class ToolHookBridgeTest {
                     List.of("suffix", "record"));
             AgentPlan plan = new AgentPlan(agent);
             try (ResourceCache cache = createCache(plan)) {
-                cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
+                cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager));
                 cache.validateToolHookBindings();
                 assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
                 Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);

@@ -17,7 +17,12 @@
 #################################################################################
 from typing import Any, Protocol
 
-from flink_agentic_streams.api.resource import Resource, ResourceDescriptor
+from flink_agentic_streams.api.resource import (
+    Resource,
+    ResourceDescriptor,
+    ResourceType,
+    SerializableResource,
+)
 from flink_agentic_streams.api.resource_context import ResourceContext
 
 
@@ -32,6 +37,12 @@ class JavaResourceAdapter(Protocol):
 
     def getResource(self, name: str, resource_type: str) -> Any:
         """Resolve a resource through its owning runtime."""
+        ...
+
+    def get_resource_proxy(
+        self, name: str, resource_type: ResourceType
+    ) -> SerializableResource:
+        """Wrap a Java tool or prompt that cannot be restored from the plan."""
         ...
 
     def supportsCollectionManagement(self, store: Any) -> bool:
@@ -50,6 +61,16 @@ class JavaResourceAdapter(Protocol):
 
     def getToolMetadata(self, tool: Any) -> dict[str, str]:
         """Flatten the metadata of a Java tool instance the caller holds."""
+        ...
+
+    def chatWithPythonTools(
+        self,
+        connection: Any,
+        messages: list[Any],
+        metadata: list[dict],
+        model_params: dict,
+    ) -> Any:
+        """Bind Python tool definitions to the Java model request."""
         ...
 
     def chatWithExplicitTools(

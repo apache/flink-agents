@@ -21,15 +21,12 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
-import org.apache.flink.agenticstreams.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
-import org.apache.flink.agenticstreams.plan.tools.HookedTool;
 import pemja.core.object.PyObject;
 
 import java.util.ArrayList;
@@ -45,8 +42,6 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
     static final String CALL_METHOD = PYTHON_MODULE_PREFIX + "call_method";
 
     static final String SET_METRIC_GROUP = PYTHON_MODULE_PREFIX + "set_metric_group";
-
-    static final String FROM_JAVA_TOOL = PYTHON_MODULE_PREFIX + "from_java_tool";
 
     static final String FROM_JAVA_CHAT_MESSAGE = PYTHON_MODULE_PREFIX + "from_java_chat_message";
 
@@ -65,16 +60,12 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
     static final String INVOKE_PYTHON_TOOL = PYTHON_MODULE_PREFIX + "invoke_python_tool";
 
     private final PythonInterpreterManager interpreterManager;
-    private final JavaResourceAdapter javaResourceAdapter;
     private PyObject pythonResourceCache;
 
     public PythonResourceAdapterImpl(
-            PyObject pythonResourceCache,
-            PythonInterpreterManager interpreterManager,
-            JavaResourceAdapter javaResourceAdapter) {
+            PyObject pythonResourceCache, PythonInterpreterManager interpreterManager) {
         this.pythonResourceCache = pythonResourceCache;
         this.interpreterManager = interpreterManager;
-        this.javaResourceAdapter = javaResourceAdapter;
     }
 
     @Override
@@ -152,25 +143,6 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
                                     pythonVectorStoreQueryResult.getAttr("documents", List.class));
             return new VectorStoreQueryResult(fromPythonDocuments(pythonDocuments));
         }
-    }
-
-    @Override
-    public Object convertToPythonTool(Tool tool) {
-        if (tool instanceof HookedTool) {
-            Tool delegate = ((HookedTool) tool).getDelegate();
-            if (delegate instanceof PythonMCPTool) {
-                // Read metadata from the delegate but invoke the scoped tool with its hooks.
-                return interpreterManager.invoke(
-                        FROM_JAVA_TOOL,
-                        tool,
-                        javaResourceAdapter,
-                        ((PythonMCPTool) delegate).getToolExecutionMetadata(new ToolParameters()));
-            }
-        }
-        return interpreterManager.invoke(
-                FROM_JAVA_TOOL,
-                tool,
-                JavaResourceAdapter.canInvokeTool(tool) ? javaResourceAdapter : null);
     }
 
     @Override

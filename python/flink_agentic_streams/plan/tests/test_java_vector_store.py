@@ -61,8 +61,7 @@ def _provide_store(resource: Mock, *, manageable: bool) -> JavaVectorStore:
         JavaResourceDescriptor(clazz="example.Store", index="backup"),
         ResourceType.VECTOR_STORE,
     )
-    provider.set_java_resource_adapter(adapter)
-    store = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+    store = provider.provide(Mock(spec=ResourceContext), AgentConfiguration(), adapter)
     assert isinstance(store, JavaVectorStore)
     return store
 

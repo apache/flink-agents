@@ -22,7 +22,6 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
@@ -96,14 +95,6 @@ public interface PythonResourceAdapter extends AutoCloseable {
      * @return the Java VectorStoreQuery representation
      */
     VectorStoreQueryResult fromPythonVectorStoreQueryResult(PyObject pythonVectorStoreQueryResult);
-
-    /**
-     * Converts a Java Tool object to its Python equivalent.
-     *
-     * @param tool the Java Tool to convert
-     * @return the Python representation of the tool
-     */
-    Object convertToPythonTool(Tool tool);
 
     /**
      * Invokes a method on a Python object with the specified parameters.

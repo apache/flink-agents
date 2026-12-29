@@ -36,7 +36,7 @@ from flink_agentic_streams.api.tools.tool_response import ToolResponse
 from flink_agentic_streams.integrations.mcp.mcp import MCPServer, MCPTool
 from flink_agentic_streams.plan.agent_plan import AgentPlan
 from flink_agentic_streams.plan.configuration import AgentConfiguration
-from flink_agentic_streams.plan.function import JavaFunction
+from flink_agentic_streams.plan.function import JavaFunction, _decode_java_tool_result
 from flink_agentic_streams.plan.hook import Hook as PlanHook
 from flink_agentic_streams.plan.tools.hooked_tool import HookedTool
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
@@ -246,22 +246,12 @@ def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
     return result.get_text()
 
 
-def call_mcp_tool(tool: Tool, positional: bool) -> str:
-    from flink_agentic_streams.api.trace.tool_execution_metadata_keys import (
-        ToolExecutionMetadataKeys,
-    )
-
-    assert tool.name == "echo"
-    assert tool.metadata.description == "Echo"
-    assert tool.tool_type() == ToolType.MCP
-    assert tool.get_tool_execution_metadata({}) == {
-        ToolExecutionMetadataKeys.MCP_SERVER: "local"
-    }
-    arguments = {"value": "ok", "options": {"label": "original"}}
-    if positional:
-        arguments.update({"tool_name": "nested", "self": "value"})
-    expected = {**arguments, "value": "ok-pre"}
+def call_mcp_tool(adapter: Any, tool: Any) -> str:
+    """Exercise the Java cache's hooked MCP tool with reserved argument names."""
+    arguments = {"value": "ok", "tool_name": "nested", "self": "value"}
     with _mock_mcp_remote() as remote:
-        result = tool.call(arguments) if positional else tool.call(**arguments)
-        remote.assert_awaited_once_with("echo", expected, read_timeout_seconds=ANY)
+        result = _decode_java_tool_result(adapter.invokeToolInstance(tool, arguments))
+        remote.assert_awaited_once_with(
+            "echo", {**arguments, "value": "ok-pre"}, read_timeout_seconds=ANY
+        )
     return result.get_text()

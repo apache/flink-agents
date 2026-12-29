@@ -95,7 +95,10 @@ class _FactoryProvider(ResourceProvider):
     factory: Callable[[ResourceContext], Resource]
 
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: Any = None,
     ) -> Resource:
         return self.factory(resource_context)
 

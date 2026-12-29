@@ -40,6 +40,7 @@ import static org.apache.flink.agenticstreams.api.resource.ResourceType.TOOL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -57,7 +58,7 @@ class PythonMCPResourceDiscoveryTest {
         Map<ResourceType, Map<String, ResourceProvider>> providers =
                 Map.of(MCP_SERVER, Map.of("remote", provider));
         when(provider.getName()).thenReturn("remote");
-        when(provider.provide(any())).thenReturn(server);
+        when(provider.provide(any(), same(adapter))).thenReturn(server);
         when(server.listTools("remote")).thenReturn(List.of(tool));
         when(server.listPrompts()).thenReturn(List.of(prompt));
         when(tool.getName()).thenReturn("lookup");
@@ -104,7 +105,7 @@ class PythonMCPResourceDiscoveryTest {
                                                 false))));
         try (ResourceCache cache = new ResourceCache(providers)) {
             when(provider.getName()).thenReturn("remote");
-            when(provider.provide(any())).thenReturn(server);
+            when(provider.provide(any(), any())).thenReturn(server);
             when(server.listTools("remote")).thenReturn(List.of(tool));
             when(tool.getName()).thenReturn("lookup");
             JavaMCPResourceDiscovery.discoverJavaMCPResources(providers, cache);
@@ -131,7 +132,7 @@ class PythonMCPResourceDiscoveryTest {
         Map<ResourceType, Map<String, ResourceProvider>> providers =
                 Map.of(MCP_SERVER, Map.of("remote", provider));
         when(provider.getName()).thenReturn("remote");
-        when(provider.provide(any())).thenReturn(server);
+        when(provider.provide(any(), any())).thenReturn(server);
         when(server.listTools("remote")).thenReturn(List.of(tool));
         when(tool.getName()).thenReturn("_subagent_child");
         try (ResourceCache cache = new ResourceCache(providers)) {
@@ -157,7 +158,7 @@ class PythonMCPResourceDiscoveryTest {
         cache.bindPythonResourceAdapter(adapter);
 
         when(serverProvider.getName()).thenReturn("server");
-        when(serverProvider.provide(any())).thenReturn(server);
+        when(serverProvider.provide(any(), same(adapter))).thenReturn(server);
         when(server.listTools("server")).thenReturn(List.of(tool));
         when(server.listPrompts()).thenReturn(List.of(prompt));
         when(tool.getName()).thenReturn("tool");

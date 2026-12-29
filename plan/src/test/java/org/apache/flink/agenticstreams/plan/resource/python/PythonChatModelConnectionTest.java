@@ -23,6 +23,7 @@ import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.Tool;
+import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,15 +31,10 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import pemja.core.object.PyObject;
 
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.argThat;
-import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -95,58 +91,30 @@ public class PythonChatModelConnectionTest {
 
     @Test
     void testChat() throws Exception {
-        ChatMessage inputMessage = mock(ChatMessage.class);
-        ChatResult outputMessage = mock(ChatResult.class);
-        Tool mockTool = mock(Tool.class);
-        List<ChatMessage> messages = Collections.singletonList(inputMessage);
-        List<Tool> tools = Collections.singletonList(mockTool);
-        Map<String, Object> modelParams = new HashMap<>();
-        modelParams.put("temperature", 0.7);
-        modelParams.put("max_tokens", 100);
+        ChatMessage input = ChatMessage.user("flink");
+        ChatResult output = mock(ChatResult.class);
+        Tool tool = mock(Tool.class);
+        when(tool.getMetadata()).thenReturn(new ToolMetadata("lookup", "Look up an item", "{}"));
+        PyObject pythonInput = mock(PyObject.class);
+        PyObject pythonOutput = mock(PyObject.class);
+        Map<String, Object> params = Map.of("temperature", 0.7);
 
-        PyObject pythonInputMessage = mock(PyObject.class);
-        PyObject pythonOutputMessage = mock(PyObject.class);
-        PyObject pythonTool = mock(PyObject.class);
+        when(mockAdapter.toPythonChatMessage(input)).thenReturn(pythonInput);
+        Map<String, String> metadata =
+                Map.of("name", "lookup", "description", "Look up an item", "inputSchema", "{}");
+        when(mockAdapter.invoke(
+                        "python_java_utils.chat_with_java_tools",
+                        mockChatModel,
+                        List.of(pythonInput),
+                        List.of(metadata),
+                        params))
+                .thenReturn(pythonOutput);
+        when(mockAdapter.fromPythonChatResult(pythonOutput)).thenReturn(output);
 
-        when(mockAdapter.toPythonChatMessage(inputMessage)).thenReturn(pythonInputMessage);
-        when(mockAdapter.convertToPythonTool(mockTool)).thenReturn(pythonTool);
-        when(mockAdapter.callMethod(eq(mockChatModel), eq("chat"), any(Map.class)))
-                .thenReturn(pythonOutputMessage);
-        when(mockAdapter.fromPythonChatResult(pythonOutputMessage)).thenReturn(outputMessage);
-
-        ChatResult result = pythonChatModelConnection.chat(messages, tools, modelParams);
-
-        assertThat(result).isEqualTo(outputMessage);
-
-        verify(mockAdapter).toPythonChatMessage(inputMessage);
-        verify(mockAdapter).convertToPythonTool(mockTool);
-        verify(mockAdapter)
-                .callMethod(
-                        eq(mockChatModel),
-                        eq("chat"),
-                        argThat(
-                                kwargs -> {
-                                    assertThat(kwargs).containsKey("messages");
-                                    assertThat(kwargs).containsKey("tools");
-                                    assertThat(kwargs).containsKey("temperature");
-                                    assertThat(kwargs).containsKey("max_tokens");
-                                    assertThat(kwargs.get("temperature")).isEqualTo(0.7);
-                                    assertThat(kwargs.get("max_tokens")).isEqualTo(100);
-
-                                    List<?> pythonMessages = (List<?>) kwargs.get("messages");
-                                    assertThat(pythonMessages).hasSize(1);
-                                    assertThat(pythonMessages.get(0)).isEqualTo(pythonInputMessage);
-
-                                    List<?> pythonTools = (List<?>) kwargs.get("tools");
-                                    assertThat(pythonTools).hasSize(1);
-                                    assertThat(pythonTools.get(0)).isEqualTo(pythonTool);
-
-                                    return true;
-                                }));
-        verify(mockAdapter).fromPythonChatResult(pythonOutputMessage);
-        verify(pythonInputMessage).close();
-        verify(pythonTool).close();
-        verify(pythonOutputMessage).close();
+        assertThat(pythonChatModelConnection.chat(List.of(input), List.of(tool), params))
+                .isSameAs(output);
+        verify(pythonInput).close();
+        verify(pythonOutput).close();
     }
 
     @Test
