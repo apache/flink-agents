@@ -39,10 +39,11 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Checks the Java API declarations that {@code API.md} covers: every public type under {@code
+ * Checks the Java code APIs of the {@code api} module: every public type under {@code
  * org.apache.flink.agents.api} resolves a stability classification, either its own marker or the
- * nearest enclosing type's, and every marker carries valid lifecycle metadata. Members inherit
- * their type's classification, so a declaration can only be unmarked when its type is.
+ * nearest enclosing type's, every marker carries valid lifecycle metadata, and only a declaration
+ * that is {@code @Stable}, by its own or an enclosing marker, is {@code @Deprecated}. Members
+ * inherit their type's classification, so a declaration can only be unmarked when its type is.
  *
  * <p>The class name does not end in {@code Test}, so regular test runs skip it. The {@code
  * api_stability} CI job runs it once: {@code mvn -pl api test -Dtest=ApiStabilityMarkerCheck}.
@@ -71,9 +72,9 @@ class ApiStabilityMarkerCheck {
     void everyMarkerCarriesValidMetadata() throws Exception {
         List<String> problems = new ArrayList<>();
         for (Class<?> type : apiTypes()) {
-            check(type.getName(), type, problems);
+            check(type.getName(), type, classification(type.getEnclosingClass()), problems);
             for (Member member : apiMembers(type)) {
-                check(describe(member), (AnnotatedElement) member, problems);
+                check(describe(member), (AnnotatedElement) member, classification(type), problems);
             }
         }
         assertThat(problems).as("Invalid stability or deprecation metadata").isEmpty();
@@ -100,6 +101,16 @@ class ApiStabilityMarkerCheck {
                 .singleElement()
                 .asString()
                 .contains("@Deprecated(since)");
+        assertThat(problems(DeprecatedExperimental.class))
+                .singleElement()
+                .asString()
+                .contains("only a @Stable declaration can be @Deprecated");
+        assertThat(problems(ValidStable.Nested.class)).isEmpty();
+        assertThat(memberProblems(ValidStable.class)).isEmpty();
+        assertThat(memberProblems(ExperimentalWithDeprecatedMember.class))
+                .containsExactly(
+                        ExperimentalWithDeprecatedMember.class.getName()
+                                + "#old(): only a @Stable declaration can be @Deprecated");
 
         assertThat(classification(ValidStable.Nested.class)).isEqualTo("Stable");
         assertThat(classification(Unmarked.class)).isNull();
@@ -107,14 +118,40 @@ class ApiStabilityMarkerCheck {
 
     private static List<String> problems(Class<?> type) {
         List<String> problems = new ArrayList<>();
-        check(type.getSimpleName(), type, problems);
+        check(type.getSimpleName(), type, classification(type.getEnclosingClass()), problems);
+        return problems;
+    }
+
+    private static List<String> memberProblems(Class<?> type) {
+        List<String> problems = new ArrayList<>();
+        for (Member member : apiMembers(type)) {
+            check(describe(member), (AnnotatedElement) member, classification(type), problems);
+        }
         return problems;
     }
 
     @Stable(since = "1.0.0")
     @Deprecated(since = "1.2.0")
     private static class ValidStable {
+        @Deprecated(since = "1.2.0")
         private static class Nested {}
+
+        @Deprecated(since = "1.2.0")
+        public void old() {}
+    }
+
+    @Experimental(since = "1.0.0")
+    @Deprecated(since = "1.1.0")
+    private static class DeprecatedExperimental {}
+
+    @Experimental(since = "1.0.0")
+    private static class ExperimentalWithDeprecatedMember {
+        @Deprecated(since = "1.1.0")
+        public void old() {}
+
+        @Stable(since = "1.0.0")
+        @Deprecated(since = "1.1.0")
+        public void promoted() {}
     }
 
     @Experimental(inProgress = true)
@@ -133,7 +170,7 @@ class ApiStabilityMarkerCheck {
     @Experimental
     private static class ExperimentalWithoutSince {}
 
-    @Internal
+    @Stable(since = "1.0.0")
     @Deprecated
     private static class DeprecatedWithoutSince {}
 
@@ -163,7 +200,12 @@ class ApiStabilityMarkerCheck {
         return null;
     }
 
-    private static void check(String name, AnnotatedElement element, List<String> problems) {
+    /**
+     * Adds the problems of an element's markers; {@code inherited} is the classification of the
+     * enclosing type, or null.
+     */
+    private static void check(
+            String name, AnnotatedElement element, String inherited, List<String> problems) {
         Stable stable = element.getAnnotation(Stable.class);
         Experimental experimental = element.getAnnotation(Experimental.class);
         Internal internal = element.getAnnotation(Internal.class);
@@ -188,6 +230,10 @@ class ApiStabilityMarkerCheck {
         Deprecated deprecated = element.getAnnotation(Deprecated.class);
         if (deprecated != null && !VERSION.matcher(deprecated.since()).matches()) {
             problems.add(name + ": @Deprecated(since) must be a release version such as 1.0.0");
+        }
+        String own = ownClassification(element);
+        if (deprecated != null && !"Stable".equals(own != null ? own : inherited)) {
+            problems.add(name + ": only a @Stable declaration can be @Deprecated");
         }
     }
 

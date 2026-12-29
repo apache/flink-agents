@@ -324,18 +324,31 @@ the declaration being retired.
 
 ## Marker checks
 
-The `API stability markers` CI job checks the declarations that `API.md` covers,
-once per run rather than in the OS and version matrices:
+The `API stability markers` CI job checks the code APIs in the first row of the
+included scope in [API.md](../API.md): `api/src/main/java/org/apache/flink/agents/api/`
+and `python/flink_agents/api/`, without tests. It runs once per CI run rather than
+in the OS and version matrices:
 
 - Every public Java type under `org.apache.flink.agents.api`, and every public
   Python class, module-level function and type alias under `flink_agents.api`,
-  resolves a classification from its own marker or the nearest enclosing type's. Members
-  use their type's classification unless they carry their own marker.
+  resolves a classification from its own marker or the nearest enclosing type's.
+  Members, including `ConfigOption` and `ResourceName` constants, use their type's
+  classification unless they carry their own marker.
+- Every Python module-level constant that a module exports through `__all__`,
+  including one that a package re-exports, has a classification where it is
+  assigned.
 - Markers carry valid metadata: at most one classification per declaration,
   `since` as a release version such as `1.0.0`, `Experimental` with either
-  `since` or `inProgress` / `in_progress`, and deprecation with `since`.
+  `since` or `inProgress` / `in_progress`, and deprecation with `since`. This
+  includes markers on Python fields and on function and method parameters.
+- Only a declaration that is `Stable`, by its own marker or an enclosing one's,
+  is deprecated.
 - Markers on individual Python enum members are declared under
   `if not TYPE_CHECKING:` and name members that the enum assigns.
+
+The job does not check the rest of that scope: YAML lifecycles are validated when
+the YAML schema is generated, and `ResourceOption` parameters under
+`integrations/` are not checked yet.
 
 To run the checks locally, from the repository root:
 

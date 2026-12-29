@@ -16,14 +16,16 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""Check the stability markers of the Python API declarations that API.md covers.
+"""Check the stability markers of the Python code APIs under python/flink_agents/api.
 
-Every public class and module-level function under python/flink_agents/api
-resolves a stability classification, from its own marker or the nearest
-enclosing class's, and every marker carries valid lifecycle metadata. Members
-use their class's classification, so a declaration can only be unmarked when its
-class is. Declarations are read from source with ``ast``: stdlib only, nothing
-imported, no build step.
+Every public class, module-level function and type alias, and every module-level
+constant that a module exports through ``__all__``, resolves a stability
+classification, from its own marker or the nearest enclosing class's. Members use
+their class's classification, so a declaration can only be unmarked when its class
+is. Every marker, including those on fields and parameters, carries valid lifecycle
+metadata, and only a stable declaration can be deprecated. YAML declarations are
+checked by their own lifecycle validation. Declarations are read from source with
+``ast``: stdlib only, nothing imported, no build step.
 
 Usage, from the repository root:
     python3 tools/check-api-stability.py              # check python/flink_agents/api
@@ -65,6 +67,10 @@ class _ModuleScan:
 
     unmarked: List[str] = field(default_factory=list)
     problems: List[str] = field(default_factory=list)
+    # For the exported-constant check, which follows imports across modules.
+    exports: Set[str] | None = None
+    imports: Dict[str, Tuple[str, str]] = field(default_factory=dict)
+    constants: Dict[str, bool] = field(default_factory=dict)  # name: classified
 
 
 _BUILTIN_TYPES = frozenset(
@@ -116,16 +122,9 @@ class _StabilityNames:
         self.modules: Set[str] = set()
         self.version_names: Dict[str, str] = {}
         self.version_modules: Set[str] = set()
-        # A relative import starts from the package: the module itself for an
-        # __init__.py, else the module's parent.
-        package = module if is_package else module.rsplit(".", 1)[0]
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
-                source = node.module or ""
-                if node.level:
-                    base = package.split(".")
-                    base = base[: len(base) - (node.level - 1)]
-                    source = ".".join(base + ([source] if source else []))
+                source = _import_source(node, module, is_package=is_package)
                 for alias in node.names:
                     local = alias.asname or alias.name
                     if source == _STABILITY_MODULE:
@@ -195,9 +194,9 @@ def _decorator_markers(names: _StabilityNames, node: ast.AST) -> List[_Marker]:
     return markers
 
 
-def _annotated_markers(names: _StabilityNames, node: ast.AnnAssign) -> List[_Marker]:
+def _annotated_markers(names: _StabilityNames, annotation: ast.expr) -> List[_Marker]:
     markers = []
-    for child in ast.walk(node.annotation):
+    for child in ast.walk(annotation):
         if isinstance(child, ast.Call) and names.resolve(child.func) in _METADATA:
             marker = _marker_from_call(names, child)
             if marker is not None:
@@ -290,12 +289,13 @@ def _field_problems(
     members: Set[str] | None,
     *,
     hidden: bool,
+    inherited: str | None,
 ) -> List[str]:
     """Problems of a field's markers, including where an enum member declares them."""
-    markers = _annotated_markers(names, node)
+    markers = _annotated_markers(names, node.annotation)
     target = _name(node.target) or "<target>"
     name = f"{qualname}.{target}"
-    problems = _problems(name, markers)
+    problems = _problems(name, markers, inherited)
     if markers and members is not None:
         if hidden and target not in members:
             problems.append(f"{name}: marks an enum member that does not exist")
@@ -307,10 +307,35 @@ def _field_problems(
     return problems
 
 
-def _problems(name: str, markers: List[_Marker]) -> List[str]:
+def _parameter_problems(
+    names: _StabilityNames,
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    qualname: str,
+    inherited: str | None,
+) -> List[str]:
+    """Problems of the markers that a function's parameters declare with Annotated."""
+    args = node.args
+    parameters = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    parameters += [a for a in (args.vararg, args.kwarg) if a is not None]
+    problems = []
+    for parameter in parameters:
+        if parameter.annotation is not None:
+            markers = _annotated_markers(names, parameter.annotation)
+            name = f"{qualname}({parameter.arg})"
+            problems.extend(_problems(name, markers, inherited))
+    return problems
+
+
+def _problems(
+    name: str, markers: List[_Marker], inherited: str | None = None
+) -> List[str]:
+    """Problems of one declaration's markers; ``inherited`` is its enclosing one's."""
     problems = []
     if sum(m.kind in _CLASSIFICATIONS for m in markers) > 1:
         problems.append(f"{name}: more than one of stable, experimental and internal")
+    deprecated = any(m.kind == "deprecated" for m in markers)
+    if deprecated and (_classification(markers) or inherited) != "stable":
+        problems.append(f"{name}: only a stable declaration can be deprecated")
     for marker in markers:
         version_ok = isinstance(marker.since, str) and _VERSION.fullmatch(marker.since)
         if marker.kind in ("stable", "deprecated") and not version_ok:
@@ -348,12 +373,49 @@ def _public_names(tree: ast.Module) -> Set[str] | None:
     return None
 
 
+def _import_source(node: ast.ImportFrom, module: str, *, is_package: bool) -> str:
+    """The absolute module that a from-import reads from."""
+    source = node.module or ""
+    if not node.level:
+        return source
+    # A relative import starts from the package: the module itself for an
+    # __init__.py, else the module's parent.
+    base = (module if is_package else module.rsplit(".", 1)[0]).split(".")
+    base = base[: len(base) - (node.level - 1)]
+    return ".".join(base + ([source] if source else []))
+
+
+def _module_constants(names: _StabilityNames, tree: ast.Module) -> Dict[str, bool]:
+    """Module-level constants, and whether each declares a classification."""
+    constants = {}
+    for node in tree.body:
+        if _type_alias(node) is not None:
+            continue
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            markers = _annotated_markers(names, node.annotation)
+            constants[node.target.id] = _classification(markers) is not None
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            constants[node.targets[0].id] = False
+    return {n: c for n, c in constants.items() if not n.startswith("__")}
+
+
 def scan_source(source: str, module: str, *, is_package: bool = False) -> _ModuleScan:
     """Scan one module's source for unmarked declarations and invalid markers."""
     tree = ast.parse(source)
     names = _StabilityNames(tree, module, is_package=is_package)
     scan = _ModuleScan()
     public = _public_names(tree)
+    scan.exports = public
+    scan.constants = _module_constants(names, tree)
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            origin = _import_source(node, module, is_package=is_package)
+            for alias in node.names:
+                scan.imports[alias.asname or alias.name] = (origin, alias.name)
 
     def is_public(name: str, *, top_level: bool) -> bool:
         if top_level and public is not None:
@@ -381,7 +443,12 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
                     if isinstance(declaration, ast.AnnAssign):
                         scan.problems.extend(
                             _field_problems(
-                                names, declaration, qualname, members, hidden=hidden
+                                names,
+                                declaration,
+                                qualname,
+                                members,
+                                hidden=hidden,
+                                inherited=inherited,
                             )
                         )
                 continue
@@ -391,8 +458,12 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
                 continue
             name = f"{qualname}.{child.name}"
             markers = _decorator_markers(names, child)
-            scan.problems.extend(_problems(name, markers))
+            scan.problems.extend(_problems(name, markers, inherited))
             own = _classification(markers)
+            if not isinstance(child, ast.ClassDef):
+                scan.problems.extend(
+                    _parameter_problems(names, child, name, own or inherited)
+                )
             declared = is_public(child.name, top_level=top_level) and (
                 isinstance(child, ast.ClassDef) or top_level
             )
@@ -421,15 +492,49 @@ def _api_modules() -> Iterator[Tuple[str, Path, bool]]:
         yield module, path, is_package
 
 
-def _scan_api() -> _ModuleScan:
+def _unmarked_constants(scans: Dict[str, _ModuleScan]) -> List[str]:
+    """Constants that a module exports through __all__, where they lack a marker.
+
+    An exported name is followed through from-imports to the module that assigns it.
+    """
+    unmarked = set()
+    for module, scan in scans.items():
+        for exported in scan.exports or ():
+            source, name = module, exported
+            for _ in range(len(scans)):
+                defining = scans.get(source)
+                if defining is None:
+                    break
+                if name in defining.constants:
+                    if not defining.constants[name]:
+                        unmarked.add(f"{source}.{name}")
+                    break
+                if name not in defining.imports:
+                    break
+                source, name = defining.imports[name]
+    return sorted(unmarked)
+
+
+def scan_sources(sources: List[Tuple[str, str, bool]]) -> _ModuleScan:
+    """Scan modules, given as (module, source, is_package), and their exports."""
     total = _ModuleScan()
-    for module, path, is_package in _api_modules():
-        scan = scan_source(
-            path.read_text(encoding="utf-8"), module, is_package=is_package
-        )
+    scans = {}
+    for module, source, is_package in sources:
+        scan = scan_source(source, module, is_package=is_package)
+        scans[module] = scan
         total.unmarked.extend(scan.unmarked)
         total.problems.extend(scan.problems)
+    total.unmarked.extend(_unmarked_constants(scans))
     return total
+
+
+def _scan_api() -> _ModuleScan:
+    return scan_sources(
+        [
+            (module, path.read_text(encoding="utf-8"), is_package)
+            for module, path, is_package in _api_modules()
+        ]
+    )
 
 
 def _self_test() -> None:
@@ -560,6 +665,77 @@ class Broken:
         "flink_agents.api.sample.Bad.B: experimental needs since as a release version"
         " such as 1.0.0, or in_progress=True",
         "flink_agents.api.sample.Bad.C: marks an enum member that does not exist",
+    ]
+    # Parameters declare markers with Annotated, on any kind of parameter, and only a
+    # declaration that is stable, by its own marker or its enclosing one's, can be
+    # deprecated.
+    lifecycle = scan_source(
+        "from typing import Annotated\n"
+        "from flink_agents.api.stability import (\n"
+        "    Deprecated, Experimental, Stable, deprecated, experimental, stable,\n"
+        ")\n\n"
+        "@stable(since='1.0.0')\n"
+        "def tool(\n"
+        "    a: Annotated[int, Experimental(since='1.0.0')],\n"
+        "    /,\n"
+        "    b: Annotated[int, Experimental()] = 0,\n"
+        "    *args: Annotated[int, Stable(since='1.0')],\n"
+        "    c: Annotated[int, Deprecated(since='1.1.0')] = 0,\n"
+        "    **kwargs: Annotated[int, Experimental(since='1.0.0', in_progress=True)],\n"
+        "):\n    pass\n\n"
+        "@experimental(since='1.0.0')\nclass Young:\n"
+        "    old: Annotated[int, Deprecated(since='1.1.0')] = 1\n\n"
+        "    @deprecated(since='1.1.0')\n"
+        "    def method(self, x: Annotated[int, Deprecated(since='1.1.0')] = 0):\n"
+        "        pass\n\n"
+        "    @deprecated(since='1.1.0')\n    @stable(since='1.0.0')\n"
+        "    def promoted(self):\n        pass\n\n"
+        "@deprecated(since='1.1.0')\n@experimental(since='1.0.0')\n"
+        "def retired():\n    pass\n",
+        "flink_agents.api.sample",
+    )
+    assert lifecycle.unmarked == []
+    assert lifecycle.problems == [
+        "flink_agents.api.sample.tool(b): experimental needs since as a release version"
+        " such as 1.0.0, or in_progress=True",
+        "flink_agents.api.sample.tool(args): stable(since) must be a release version"
+        " such as 1.0.0",
+        "flink_agents.api.sample.tool(kwargs): experimental(in_progress=True) must not"
+        " set since",
+        "flink_agents.api.sample.Young.old: only a stable declaration can be deprecated",
+        "flink_agents.api.sample.Young.method: only a stable declaration can be"
+        " deprecated",
+        "flink_agents.api.sample.Young.method(x): only a stable declaration can be"
+        " deprecated",
+        "flink_agents.api.sample.retired: only a stable declaration can be deprecated",
+    ]
+    # A constant that a module exports through __all__ needs a marker where it is
+    # assigned, also when a package re-exports it; other constants do not.
+    exported = scan_sources(
+        [
+            (
+                "flink_agents.api.pkg",
+                "from .impl import LIMIT, PLAIN as RENAMED\n"
+                "from flink_agents.api.pkg.impl import OTHER\n"
+                "LOCAL = 1\n_PRIVATE = 2\n"
+                "__all__ = ['LIMIT', 'RENAMED', 'OTHER', 'LOCAL']\n",
+                True,
+            ),
+            (
+                "flink_agents.api.pkg.impl",
+                "from typing import Annotated\n"
+                "from flink_agents.api.stability import Experimental\n"
+                "LIMIT: Annotated[float, Experimental(since='1.0.0')] = 1.0\n"
+                "PLAIN = 2\nOTHER: float = 3.0\nHIDDEN = 4\n",
+                False,
+            ),
+        ]
+    )
+    assert exported.problems == []
+    assert exported.unmarked == [
+        "flink_agents.api.pkg.LOCAL",
+        "flink_agents.api.pkg.impl.OTHER",
+        "flink_agents.api.pkg.impl.PLAIN",
     ]
     assert _VERSIONS.get("V1_0_0") == "1.0.0"
     assert constants.unmarked == []
