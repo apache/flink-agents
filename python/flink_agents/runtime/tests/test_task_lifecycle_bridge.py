@@ -128,6 +128,7 @@ def test_fan_out_forwards_every_callback_in_order() -> None:
     ctx.notify_action_prepared(continuation)
     ctx.notify_action_transferred(continuation, continuation)
     ctx.notify_action_prepared(continuation)
+    ctx.notify_action_transferred(continuation, continuation)
     ctx.notify_action_finishing(continuation)
     ctx.notify_action_finished(continuation)
     ctx.notify_record_finished("k")
@@ -140,6 +141,7 @@ def test_fan_out_forwards_every_callback_in_order() -> None:
         ("action_prepared", continuation),
         ("action_transferred", continuation, continuation),
         ("action_prepared", continuation),
+        ("action_transferred", continuation, continuation),
         ("action_finishing", continuation),
         ("action_finished", continuation),
         ("record_finished", "k"),

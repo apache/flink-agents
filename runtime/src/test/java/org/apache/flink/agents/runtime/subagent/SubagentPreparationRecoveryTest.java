@@ -224,8 +224,8 @@ public class SubagentPreparationRecoveryTest {
                 new ToolRequestEvent(
                         "model",
                         List.of(
-                                new ToolCallBlock("call-1", "_subagent_child", Map.of()),
-                                new ToolCallBlock("call-2", "ordinary", Map.of()))));
+                                new ToolCallBlock("call-1", "_subagent_child", new HashMap<>()),
+                                new ToolCallBlock("call-2", "ordinary", new HashMap<>()))));
     }
 
     public static void receive(Event event, RunnerContext ctx) {

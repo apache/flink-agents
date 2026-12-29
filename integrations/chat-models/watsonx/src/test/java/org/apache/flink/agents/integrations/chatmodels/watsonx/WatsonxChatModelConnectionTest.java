@@ -973,6 +973,9 @@ class WatsonxChatModelConnectionTest {
         assertThat(WatsonxChatModelConnection.parseToolArguments(null)).isEmpty();
         assertThat(WatsonxChatModelConnection.parseToolArguments(MAPPER.readTree("\"\"")))
                 .isEmpty();
+        // Flink 1.20 restores the map by adding entries
+        WatsonxChatModelConnection.parseToolArguments(null).put("a", 1);
+        WatsonxChatModelConnection.parseToolArguments(MAPPER.readTree("\"\"")).put("a", 1);
         // garbage -> descriptive error carrying the raw value
         assertThatThrownBy(
                         () ->

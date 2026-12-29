@@ -64,7 +64,6 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
                     Deprecated(since="1.2.0"),
                     replacement="new_sample",
                 ),
-                "legacy": "sample.Legacy",
             },
             "java": {"sample": _Alias("org.Setup", Experimental(since="1.1.0"))},
         },
@@ -72,16 +71,13 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
             "python": {
                 "sample": _Alias("sample.Connection", Experimental(in_progress=True))
             },
-            "java": {"legacy": "org.Legacy"},
         },
-        ResourceType.VECTOR_STORE: {"python": {"legacy": "sample.Store"}},
     }
     monkeypatch.setattr(aliases, "_CLAZZ_ALIAS_DEFINITIONS", definitions)
     monkeypatch.setattr(aliases, "CLAZZ_ALIASES", aliases._alias_targets())
     assert resolve_clazz("sample", chat) == "sample.Setup"
     assert resolve_clazz("sample", chat, "java") == "org.Setup"
     assert resolve_clazz("sample", connection) == "sample.Connection"
-    assert resolve_clazz("legacy", chat) == "sample.Legacy"
 
     assert json.loads(export())["x-clazz-aliases"] == {
         "chat_model": {
@@ -112,14 +108,25 @@ def test_azure_openai_alias_lifecycle() -> None:
             }
 
 
-def test_opensearch_alias_lifecycle() -> None:
+def test_litellm_router_alias_lifecycle() -> None:
     metadata = json.loads(export())["x-clazz-aliases"]
-    assert metadata["vector_store"]["java"]["opensearch"] == {
+    for resource in ("chat_model_connection", "chat_model"):
+        assert metadata[resource]["python"]["litellm_router"] == {
+            "x-stability": "experimental",
+            "x-since": "1.0.0",
+        }
+        assert "litellm_router" not in metadata[resource]["java"]
+
+
+@pytest.mark.parametrize("alias", ["elasticsearch", "opensearch"])
+def test_search_store_alias_lifecycle(alias: str) -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"][alias] == {
         "x-stability": "experimental",
         "x-since": "1.0.0",
     }
     hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
-    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+    assert get_args(hints[f"{alias.upper()}_VECTOR_STORE"]) == (
         str,
         Experimental(since="1.0.0"),
     )
@@ -388,6 +395,9 @@ def test_resolve_clazz_covers_chat_model_java_gemini_and_azure_openai() -> None:
 
 
 def test_resolve_clazz_covers_vector_store_java_and_python() -> None:
+    assert resolve_clazz("elasticsearch", ResourceType.VECTOR_STORE, "java") == (
+        ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE
+    )
     assert resolve_clazz("opensearch", ResourceType.VECTOR_STORE, "java").endswith(
         "OpenSearchVectorStore"
     )

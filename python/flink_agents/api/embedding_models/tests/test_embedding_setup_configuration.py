@@ -52,20 +52,22 @@ class _ProviderSetup(BaseEmbeddingModelSetup):
 
 
 @pytest.mark.parametrize("extras", [{"model": "replacement"}, {}])
-def test_legacy_configuration_rejects_explicit_extras(extras: Any) -> None:
-    class LegacyConfiguration(BaseEmbeddingModelSetupConfiguration):
-        MODEL = _ProviderSetupConfiguration.MODEL
-
-    class LegacySetup(BaseEmbeddingModelSetup):
-        _setup_configuration = LegacyConfiguration
-
-        @property
-        def model_kwargs(self) -> dict[str, Any]:
-            return {"model": self.model}
-
-    assert LegacySetup(connection="conn").model_kwargs == {"model": "default"}
+def test_configuration_without_request_options_rejects_extras(extras: Any) -> None:
     with pytest.raises(ValueError, match="additional_kwargs"):
-        LegacySetup(connection="conn", model="original", additional_kwargs=extras)
+        BaseEmbeddingModelSetupConfiguration.from_arguments(
+            {"connection": "conn", "additional_kwargs": extras}
+        )
+
+
+def test_setup_without_request_options_rejects_reserved_overrides() -> None:
+    class Setup(BaseEmbeddingModelSetup):
+        _setup_configuration = BaseEmbeddingModelSetupConfiguration
+        model: str = "default"
+
+    setup = Setup(connection="conn")
+    assert setup.model_kwargs == {}
+    with pytest.raises(ValueError, match="input"):
+        setup.embed("text", input="other")
 
 
 @pytest.mark.parametrize(

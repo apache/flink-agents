@@ -16,7 +16,7 @@
 
 baseURL = '//nightlies.apache.org/flink/flink-agents-docs-main'
 languageCode = "en-us"
-title = "Apache Flink Agents"
+title = "Apache Flink Agentic Streams"
 enableGitInfo = false
 theme = "book"
 pygmentsUseClasses = true
@@ -29,7 +29,7 @@ pygmentsUseClasses = true
   # Flag to indicate whether an outdated warning should be shown.
   ShowOutDatedWarning = false
 
-  # Keep Flink Agents versions centralized here and use shortcodes in the docs.
+  # Keep Flink Agentic Streams versions centralized here and use shortcodes in the docs.
   # Source/artifact version for this branch, also used by the page version label.
   # Updated by the release/version-update scripts; exposed by the version shortcode.
   Version = "1.0-SNAPSHOT"
@@ -43,13 +43,13 @@ pygmentsUseClasses = true
   # release this should be the same as the regular version
   VersionTitle = "1.0-SNAPSHOT"
 
-  # The branch for this version of Apache Flink Agents
+  # The branch for this version of Apache Flink Agentic Streams
   Branch = "main"
 
-  # The github repository for Apache Flink Agents
-  Repo = "//github.com/apache/flink-agents"
+  # The github repository for Apache Flink Agentic Streams
+  Repo = "//github.com/apache/flink-agentic-streams"
 
-  GithubRepo = "https://github.com/apache/flink-agents.git"
+  GithubRepo = "https://github.com/apache/flink-agentic-streams.git"
 
   ProjectHomepage = "//flink.apache.org"
 

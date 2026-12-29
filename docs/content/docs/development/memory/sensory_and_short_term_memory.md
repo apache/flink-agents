@@ -25,7 +25,7 @@ under the License.
 ## Overview
 ### Sensory Memory
 
-Sensory memory is a temporary storage mechanism in Flink Agents designed for data that only needs to persist during a single agent run.
+Sensory memory is a temporary storage mechanism in Flink Agentic Streams designed for data that only needs to persist during a single agent run.
 
 Sensory memory is automatically cleared after an agent run finishes, which provides isolation between agent runs. It provides a convenient way to store intermediate results, tool call contexts, and other temporary data without the overhead of persistence across multiple runs.
 
@@ -214,7 +214,7 @@ age = (int) memory.get("user.age").getValue();
 
 `MemoryRef` is useful for passing data across multiple actions via memory. For large data, use a `MemoryRef` in events rather than the original data. It provides the following benefits:
 
-* **Reduce the event payload size**: The size of a `MemoryRef` is typically smaller than that of the original data. Events are widely used in Flink Agents for action orchestration, observability, and fault tolerance. Therefore, reducing event size can help avoid unnecessary overhead.
+* **Reduce the event payload size**: The size of a `MemoryRef` is typically smaller than that of the original data. Events are widely used in Flink Agentic Streams for action orchestration, observability, and fault tolerance. Therefore, reducing event size can help avoid unnecessary overhead.
 * **Avoid unnecessary data copy & SerDe**: Only a reference to the data needs to be copied and serialized between actions.
 
 {{< tabs "Memory Reference" >}}

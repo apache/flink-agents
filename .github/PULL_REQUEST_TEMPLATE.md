@@ -1,5 +1,5 @@
 <!--
-* Thank you very much for contributing to Flink Agents.
+* Thank you very much for contributing to Flink Agentic Streams.
 * Please add the relevant components in the PR title. E.g., [api], [runtime], [java], [python], [hotfix], etc.
 -->
 

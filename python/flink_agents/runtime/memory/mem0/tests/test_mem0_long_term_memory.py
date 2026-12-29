@@ -239,6 +239,19 @@ def test_telemetry_does_not_create_a_separate_collection(monkeypatch) -> None:
         config.collection_name = "other"
 
 
+def test_mem0_requires_a_nonempty_fixed_job_id() -> None:
+    store = create_autospec(CollectionManageableVectorStore, instance=True)
+    ctx = _context_for_store(store)
+    with pytest.raises(ValueError, match="job_id"):
+        _init_long_term_memory(ctx, "")
+    store.create_collection_if_not_exists.assert_not_called()
+
+    memory = _init_long_term_memory(ctx, "job")
+    with pytest.raises(ValueError, match="job_id"):
+        memory.job_id = "other-job"
+    assert memory.job_id == "job"
+
+
 def test_mem0_rejects_blank_collection() -> None:
     store = create_autospec(CollectionManageableVectorStore, instance=True)
     ctx = _context_for_store(store)
@@ -513,7 +526,13 @@ def test_delete_all(ltm) -> None:
 
 def test_delete_memory_set(ltm) -> None:
     memory_set = ltm.get_memory_set(name="to_delete_set")
+    sibling = ltm.get_memory_set("sibling")
     memory_set.add(items="Some content")
+    sibling.add(items="Keep this")
+
+    with pytest.raises(ValueError, match="Memory set name"):
+        ltm.delete_memory_set("")
+    assert [item.value for item in memory_set.get()] == ["Some content"]
 
     result = ltm.delete_memory_set(name="to_delete_set")
     assert result is True
@@ -521,6 +540,7 @@ def test_delete_memory_set(ltm) -> None:
     # After deletion, get_memory_set creates a fresh empty set
     new_set = ltm.get_memory_set(name="to_delete_set")
     assert len(new_set.get()) == 0
+    assert [item.value for item in sibling.get()] == ["Keep this"]
 
 
 def test_switch_context(ltm) -> None:

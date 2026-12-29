@@ -22,7 +22,7 @@ under the License.
 ## Security & Threat Model
 
 The [Security & Threat Model](docs/content/docs/operations/security.md) is the
-canonical description of Flink Agents' trust assumptions, security boundaries,
+canonical description of Flink Agentic Streams' trust assumptions, security boundaries,
 and deployment responsibilities. Read the document for the version you use.
 
 ## Reporting a Vulnerability

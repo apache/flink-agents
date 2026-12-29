@@ -26,7 +26,7 @@ under the License.
 
 ## Overview
 
-Flink Agents provides a **declarative YAML API** for defining and orchestrating Agents.
+Flink Agentic Streams provides a **declarative YAML API** for defining and orchestrating Agents.
 It uses the same Events, Actions, and Resources as the Java and Python APIs, described in
 [Core Concepts]({{< ref "docs/development/create-agent/overview#core-concepts" >}}).
 
@@ -855,6 +855,7 @@ Common chat-model aliases:
 | `azure_openai`       | Azure OpenAI (Python)       | Azure OpenAI (Java)         |
 | `bedrock`            | —                           | Bedrock (Java)              |
 | `dashscope`          | Alibaba Cloud Model Studio (DashScope, Python) | —                           |
+| `litellm_router`     | LiteLLM Router (Python)     | —                           |
 | `vllm`               | vLLM (Python)               | vLLM (Java)                 |
 | `watsonx`            | IBM watsonx.ai (Python)     | IBM watsonx.ai (Java)       |
 
@@ -996,14 +997,14 @@ Cross-language support varies by component:
 
 ## YAML API Specification
 
-To help users and coding agents understand the YAML format and validate YAML files, Flink Agents publishes a language-neutral **JSON Schema** for the YAML document. The schema is checked in at {{< gh_link file="docs/yaml-schema.json" name="`docs/yaml-schema.json`" >}} — point your IDE's YAML language server at it for inline validation and autocompletion.
+To help users and coding agents understand the YAML format and validate YAML files, Flink Agentic Streams publishes a language-neutral **JSON Schema** for the YAML document. The schema is checked in at {{< gh_link file="docs/yaml-schema.json" name="`docs/yaml-schema.json`" >}} — point your IDE's YAML language server at it for inline validation and autocompletion.
 
 To check the stability of a YAML field, see `x-stability` and `x-since` in its schema definition.
 For event and resource aliases, see `x-event-aliases` and `x-clazz-aliases`, respectively.
 
 The schema benefits both humans and machines:
 
-- It defines an interface contract, so LLMs and external systems can interact with Flink Agents declaratively.
+- It defines an interface contract, so LLMs and external systems can interact with Flink Agentic Streams declaratively.
 - It is language-neutral, so it doubles as the compatibility contract between the Python and the Java loader.
 
 Schema validation checks the document structure. It does

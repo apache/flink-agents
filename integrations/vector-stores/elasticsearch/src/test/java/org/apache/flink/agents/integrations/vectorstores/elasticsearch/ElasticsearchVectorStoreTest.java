@@ -45,8 +45,7 @@ import java.util.Map;
  * href="https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-basic">Start
  * a single-node cluster in Docker</a> for details.
  *
- * <p>For {@link ElasticsearchVectorStore} doesn't support security check yet, when start the
- * container, should add "-e xpack.security.enabled=false" option.
+ * <p>Set ES_PASSWORD to authenticate as elastic, or omit it for a local unsecured server.
  */
 @EnabledIfEnvironmentVariable(named = "ES_HOST", matches = ".+")
 public class ElasticsearchVectorStoreTest {
@@ -61,6 +60,14 @@ public class ElasticsearchVectorStoreTest {
                                 new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f}));
     }
 
+    private static void configureAuth(ResourceDescriptor.Builder builder) {
+        String password = System.getenv("ES_PASSWORD");
+        if (password != null) {
+            builder.addInitialArgument("username", "elastic")
+                    .addInitialArgument("password", password);
+        }
+    }
+
     @BeforeAll
     public static void initialize() throws Exception {
         String esHost = System.getenv().getOrDefault("ES_HOST", "http://localhost:9200");
@@ -68,9 +75,8 @@ public class ElasticsearchVectorStoreTest {
                 ResourceDescriptor.Builder.newBuilder(ElasticsearchVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "embeddingModel")
                         .addInitialArgument("host", esHost)
-                        .addInitialArgument("dims", 5)
-                        .addInitialArgument("username", "elastic")
-                        .addInitialArgument("password", System.getenv("ES_PASSWORD"));
+                        .addInitialArgument("dims", 5);
+        configureAuth(builder);
         store =
                 new ElasticsearchVectorStore(
                         builder.build(),
@@ -326,17 +332,16 @@ public class ElasticsearchVectorStoreTest {
      * #initialize()}.
      */
     private static BaseVectorStore storeWithK(int k) throws Exception {
-        ResourceDescriptor descriptor =
+        ResourceDescriptor.Builder builder =
                 ResourceDescriptor.Builder.newBuilder(ElasticsearchVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "embeddingModel")
                         .addInitialArgument(
                                 "host",
                                 System.getenv().getOrDefault("ES_HOST", "http://localhost:9200"))
                         .addInitialArgument("dims", 5)
-                        .addInitialArgument("username", "elastic")
-                        .addInitialArgument("password", System.getenv("ES_PASSWORD"))
-                        .addInitialArgument("k", k)
-                        .build();
+                        .addInitialArgument("k", k);
+        configureAuth(builder);
+        ResourceDescriptor descriptor = builder.build();
         BaseVectorStore kStore =
                 new ElasticsearchVectorStore(
                         descriptor,

@@ -28,7 +28,7 @@ under the License.
 ## Overview
 
 Chat models let an Agent send messages to a Large Language Model (LLM) and use its
-responses. In Flink Agents, you configure a model through two named Resources:
+responses. In Flink Agentic Streams, you configure a model through two named Resources:
 
 | Resource | Purpose | Typical settings |
 |---|---|---|
@@ -101,7 +101,7 @@ The selected model must support tool calling to use tools, skills, or sub-agents
 
 To integrate another model provider, extend the stable `BaseChatModelConnection`
 and `BaseChatModelSetup` classes. The setup defines the model configuration; the
-connection translates between Flink Agents and the provider API:
+connection translates between Flink Agentic Streams and the provider API:
 
 ```text
 Setup: model and provider-specific settings

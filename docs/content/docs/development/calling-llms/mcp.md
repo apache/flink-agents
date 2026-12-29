@@ -26,7 +26,7 @@ under the License.
 
 ## Overview
 
-MCP (Model Context Protocol) is a standardized protocol for integrating AI applications with external data sources and tools. Flink Agents provides the support for using prompts and tools from MCP server.
+MCP (Model Context Protocol) is a standardized protocol for integrating AI applications with external data sources and tools. Flink Agentic Streams provides the support for using prompts and tools from MCP server.
 
 MCP tools and prompts are discovered when the operator starts, including for
 internal sub-agents. Building or serializing an agent plan does not contact the
@@ -281,7 +281,7 @@ MCP prompts and tools are managed by external MCP servers and automatically disc
 
 The example assumes that the server at `http://127.0.0.1:8000/mcp` provides a
 `review_analysis_prompt` prompt and a `notify_shipping_manager` tool. Reference
-the exact names exposed by the server in both Java and Python; Flink Agents does
+the exact names exposed by the server in both Java and Python; Flink Agentic Streams does
 not convert them to match language naming conventions.
 
 {{< tabs "Use MCP Prompts and Tools in Agent" >}}
@@ -353,7 +353,7 @@ public class ReviewAnalysisAgent extends Agent {
 
 ### MCP SDK
 
-Flink Agents offers two implementations of MCP support, based on MCP SDKs in different languages (Python and Java). Typically, users do not need to be aware of this, as the framework automatically determines the appropriate implementation based on the language and version. The default behavior is described as follows:
+Flink Agentic Streams offers two implementations of MCP support, based on MCP SDKs in different languages (Python and Java). Typically, users do not need to be aware of this, as the framework automatically determines the appropriate implementation based on the language and version. The default behavior is described as follows:
 
 | Agent Language | JDK Version      | Default Implementation |
 |----------------|------------------|------------------------|

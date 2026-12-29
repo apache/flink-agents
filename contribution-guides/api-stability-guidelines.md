@@ -1,7 +1,7 @@
 # API Stability Guidelines for Contributors
 
 This guide explains how to declare and maintain API stability when contributing
-to Flink Agents. [API.md](../API.md) defines which interfaces are covered;
+to Flink Agentic Streams. [API.md](../API.md) defines which interfaces are covered;
 [API Stability and Compatibility](../docs/content/docs/development/api-stability.md)
 defines the user-facing guarantees and lifecycle rules.
 

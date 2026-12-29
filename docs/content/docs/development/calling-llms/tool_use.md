@@ -54,7 +54,7 @@ and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/Re
 show how to connect a tool to a ReAct Agent and a Flink job.
 
 {{< hint info >}}
-Flink Agents uses a Python function's docstring to describe the tool to the model.
+Flink Agentic Streams uses a Python function's docstring to describe the tool to the model.
 Describe its purpose, parameters, and return value accurately. In Java, use
 `@Tool(description = "...")` and `@ToolParam` to describe the function and name its parameters.
 {{< /hint >}}

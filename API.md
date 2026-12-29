@@ -1,7 +1,7 @@
 # API identification rules
 
 This file defines the interfaces covered by API compatibility management in
-Flink Agents. Developers, coding agents, and checking tools use the same scope.
+Flink Agentic Streams. Developers, coding agents, and checking tools use the same scope.
 Paths are relative to the repository root and scanned recursively; `**` matches
 any directory depth.
 
@@ -31,7 +31,7 @@ any directory depth.
   `python/flink_agents/integrations/**/tests/**`.
 - Third-party options passed through Integration parameters such as
   `additional_kwargs` are excluded. The pass-through parameter itself and
-  Flink Agents' handling rules remain covered.
+  Flink Agentic Streams' handling rules remain covered.
 - Integration implementation class names and fully qualified class-path references.
 
 See [API Stability Guidelines for Contributors](contribution-guides/api-stability-guidelines.md)

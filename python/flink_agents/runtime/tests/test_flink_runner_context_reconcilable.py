@@ -2069,6 +2069,61 @@ def test_result_pickling_preserves_cancellation() -> None:
     assert not store.call_results
 
 
+def echo_tool_input(func: str = "", reconciler: str = "", durable_id: str = "") -> str:
+    return func or reconciler or durable_id
+
+
+@pytest.mark.parametrize(
+    ("asynchronous", "parallelism"), [(False, 1), (True, 1), (True, 3)]
+)
+def test_tool_arguments_do_not_bind_durable_options_on_execution_or_replay(
+    asynchronous: bool, parallelism: int
+) -> None:
+    from flink_agents.api.chat_message import ToolCallBlock
+    from flink_agents.api.events.tool_event import ToolRequestEvent
+    from flink_agents.plan.actions.tool_call_action import process_tool_request
+    from flink_agents.plan.function import PythonFunction
+    from flink_agents.plan.tests.actions.test_tool_call_action import trace_context
+    from flink_agents.plan.tools.function_tool import FunctionTool
+
+    arguments = {"durable_id": "external-id", "reconciler": "alice", "func": "sum"}
+    request = ToolRequestEvent(
+        [
+            ToolCallBlock(call_id=key, name="echo_tool_input", input={key: value})
+            for key, value in arguments.items()
+        ]
+    )
+    tool = MagicMock(
+        spec=Tool,
+        wraps=FunctionTool(func=PythonFunction.from_callable(echo_tool_input)),
+    )
+    config = AgentConfiguration({})
+    config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, asynchronous)
+    config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, parallelism)
+    store = _FakeJavaRunnerContext()
+    for _ in range(2):
+        store.current_call_index = 0
+        runner = _create_runner_context(store, config)
+        try:
+            ctx, events = trace_context(tool)
+            ctx.config = config
+            ctx.durable_execute = runner.durable_execute
+            ctx.durable_execute_async = runner.durable_execute_async
+            ctx.gather = runner.gather
+            _run_async(process_tool_request(request, ctx))
+        finally:
+            _close_runner_context(runner)
+        response = events[0]
+        assert all(response.success.values()), response.error
+        assert {
+            key: result.get_text() for key, result in response.responses.items()
+        } == arguments
+        assert [entry.function_id for entry in store.call_results] == [
+            f"tool-call:{key}" for key in arguments
+        ]
+    assert tool.call.call_count == len(arguments)
+
+
 def test_unserializable_tool_result_stops_later_calls_until_recovery() -> None:
     from flink_agents.api.tools.tool import ToolType
     from flink_agents.plan.actions.tool_call_action import process_tool_request

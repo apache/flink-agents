@@ -251,7 +251,7 @@ public abstract class BaseChatModelSetup extends Resource {
         return specs;
     }
 
-    /** Return a fresh map of effective setup parameters for the connection. */
+    /** Return a fresh, flat map of effective setup parameters for the connection. */
     public Map<String, Object> getParameters() {
         return setupConfiguration.modelParameters();
     }
@@ -340,12 +340,11 @@ public abstract class BaseChatModelSetup extends Resource {
      * and the bound tools are not added.
      *
      * <p>When {@code tools} is empty, the parameters sent to the connection omit {@code
-     * tool_choice}, {@code tool_choice_option} and {@code parallel_tool_calls}, at the top level
-     * and inside a nested {@code additional_kwargs} map.
+     * tool_choice}, {@code tool_choice_option} and {@code parallel_tool_calls}.
      *
-     * <p>For providers declaring request options, pass overrides directly. The setup validates
-     * supplied options before merging them. An explicit null replaces a nullable option for this
-     * call. The {@code additional_kwargs} map is accepted only at setup initialization.
+     * <p>Pass overrides as a flat map. The setup validates supplied options before merging them. An
+     * explicit null replaces a nullable option for this call. The {@code additional_kwargs} map is
+     * accepted only at setup initialization.
      *
      * @param messages the messages to send
      * @param tools the tools to bind to the request
@@ -381,14 +380,6 @@ public abstract class BaseChatModelSetup extends Resource {
     private static Map<String, Object> withoutToolOnlyParams(Map<String, Object> params) {
         Map<String, Object> stripped = new HashMap<>(params);
         stripped.keySet().removeAll(TOOL_ONLY_PARAMS);
-        // TODO: Drop nested filtering once all setups pass flat parameters to the connection.
-        String key = BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.getKey();
-        Object nested = stripped.get(key);
-        if (nested instanceof Map) {
-            Map<Object, Object> nestedCopy = new HashMap<>((Map<?, ?>) nested);
-            nestedCopy.keySet().removeAll(TOOL_ONLY_PARAMS);
-            stripped.put(key, nestedCopy);
-        }
         return stripped;
     }
 

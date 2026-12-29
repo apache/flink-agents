@@ -25,7 +25,7 @@ under the License.
 A hook is a named function bound to a resource and a hook point. Its single
 parameter and return value must have the same declared context type.
 
-Flink Agents currently supports hooks before and after tool calls.
+Flink Agentic Streams currently supports hooks before and after tool calls.
 
 ## Tool Call Hooks
 
@@ -204,10 +204,10 @@ add tools to a model or grant permission to call them.
 Patterns match the full tool resource name. For cross-language agents,
 choose expressions that match the same names in Java and Python.
 
-At startup, Flink Agents discovers MCP tools, then validates bindings.
+At startup, Flink Agentic Streams discovers MCP tools, then validates bindings.
 An unknown MCP server or a missing tool named explicitly in a binding
 causes startup to fail. A pattern may match no tools.
-Flink Agents resolves matching bindings when the agent retrieves a tool.
+Flink Agentic Streams resolves matching bindings when the agent retrieves a tool.
 
 #### Binding Hooks to MCP Tools
 

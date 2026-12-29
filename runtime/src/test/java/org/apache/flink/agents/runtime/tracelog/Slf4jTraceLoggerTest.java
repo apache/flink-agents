@@ -278,7 +278,8 @@ class Slf4jTraceLoggerTest {
         logger.setTruncatedRecordsCounter(truncatedRecords);
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("business-key", "agent-name"),
+                        TraceContext.forAgentRun(
+                                "run-1", "business-key", "agent-name", "attempt-1", Map.of()),
                         "action-name",
                         "input-id");
         TraceContext toolContext =
@@ -290,8 +291,9 @@ class Slf4jTraceLoggerTest {
         TraceRecord record =
                 TraceRecords.failed(
                         toolContext,
-                        "LongErrorType",
-                        "long error message",
+                        "2026-01-01T00:00:01Z",
+                        10.0,
+                        new RuntimeException("long error message"),
                         "long-problem-category");
 
         logger.append(record, TraceLogLevel.STANDARD);

@@ -358,7 +358,7 @@ See [Integrate with Flink]({{< ref "docs/development/integrate_with_flink" >}}) 
 
 ## Run the Example
 
-Install Flink and Flink Agents, get the example source, prepare Ollama, and start a local
+Install Flink and Flink Agentic Streams, get the example source, prepare Ollama, and start a local
 cluster as described in
 [Before You Begin]({{< ref "docs/get-started/quickstart#before-you-begin" >}}). From the
 repository root, submit the job:

@@ -24,11 +24,11 @@ under the License.
 
 ## Overview
 
-Flink Agents can publish memory operations as framework-generated events. These events make it possible to audit what an action read or wrote, subscribe another action to memory changes, and inspect short-lived memory values from the Trace Log for debugging.
+Flink Agentic Streams can publish memory operations as framework-generated events. These events make it possible to audit what an action read or wrote, subscribe another action to memory changes, and inspect short-lived memory values from the Trace Log for debugging.
 
 When an action finishes, the framework folds the memory operations performed by that action into **memory events**. It emits at most one event for each memory scope and operation kind, for example one short-term write event and one sensory write event. Failed or unfinished actions do not emit memory events. An action failure fails the operator task, and recovery rebuilds the interpreter instead of continuing with later actions in the same interpreter instance.
 
-Memory events use the same event infrastructure as other Flink Agents events. They can be written to the [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}), observed by registered `EventListener`s, and used to trigger actions through normal event routing.
+Memory events use the same event infrastructure as other Flink Agentic Streams events. They can be written to the [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}), observed by registered `EventListener`s, and used to trigger actions through normal event routing.
 
 The framework can also emit an **agent-run begin event** (`_agent_run_begin_event`) when an `InputEvent` starts a run for a key. This opt-in event is disabled by default. When enabled, it is emitted before any action in that run executes and carries the key's short-term memory **values** as a flat map. When recorded, Trace Log links it to the triggering `InputEvent` through the virtual Action `agent_run_begin_action`, so the Event and any Actions it triggers remain in the same Trace Tree. Object nodes and empty-object structure are outside the event contract.
 
@@ -127,7 +127,7 @@ agent:
 
 ## Event Types
 
-Flink Agents defines seven memory event types and one run-begin event:
+Flink Agentic Streams defines seven memory event types and one run-begin event:
 
 | Event type | Typed class | Emitted for |
 |------------|-------------|-------------|

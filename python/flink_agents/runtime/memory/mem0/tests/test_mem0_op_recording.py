@@ -145,10 +145,12 @@ def test_add_uses_entry_context_when_another_action_switches_context() -> None:
         future = executor.submit(ltm.add, memory_set, "input")
         assert observation_config_read.wait(timeout=5)
         ltm.switch_context("partition-2", observation_id="action-2")
+        memory_set.name = ""
         resume_operation.set()
         future.result(timeout=5)
 
     assert mem0.add.call_args.kwargs["agent_id"] == "partition"
+    assert mem0.add.call_args.kwargs["run_id"] == "prefs"
 
 
 def test_get_delete_and_search_keep_structured_identity() -> None:
@@ -209,37 +211,55 @@ def test_context_switch_changes_observation_owner_and_current_suppression() -> N
     assert ltm._search_observation_enabled is True
 
 
-def test_empty_partition_key_is_refused_by_set_operations() -> None:
+@pytest.mark.parametrize(
+    ("name", "key", "error"),
+    [
+        ("prefs", None, "not bound to a partition key"),
+        ("prefs", "", "empty partition key"),
+        ("", "partition", "Memory set name"),
+    ],
+)
+def test_set_operations_require_a_name_and_key(
+    name: str, key: str | None, error: str
+) -> None:
     mem0 = MagicMock()
     ltm = _make_ltm(mem0)
-    empty_keyed = MemorySet(name="prefs", ltm=ltm, partition_key="")
+    memory_set = MemorySet(name=name, ltm=ltm, partition_key=key)
 
     for op in (
-        lambda: ltm.add(empty_keyed, "input"),
-        lambda: ltm.get(empty_keyed),
-        lambda: ltm.delete(empty_keyed),
-        lambda: ltm.search(empty_keyed, "query", limit=5),
+        lambda: memory_set.add("input"),
+        memory_set.get,
+        memory_set.delete,
+        lambda: memory_set.search("query", limit=5),
     ):
-        with pytest.raises(ValueError, match="empty partition key"):
+        with pytest.raises(ValueError, match=error):
             op()
 
-    mem0.add.assert_not_called()
-    mem0.get_all.assert_not_called()
-    mem0.delete_all.assert_not_called()
-    mem0.search.assert_not_called()
+    assert not mem0.method_calls
 
 
-def test_empty_partition_key_is_refused_by_memory_set_management() -> None:
+@pytest.mark.parametrize(
+    ("name", "key", "error"),
+    [
+        ("prefs", "", "empty partition key"),
+        ("", "partition", "Memory set name"),
+        (None, "partition", "Memory set name"),
+    ],
+)
+def test_memory_set_management_requires_a_name_and_key(
+    name, key: str, error: str
+) -> None:
     mem0 = MagicMock()
     ltm = _make_ltm(mem0)
-    ltm.switch_context("", observation_id="empty-action")
+    ltm.switch_context(key, observation_id="action")
 
-    with pytest.raises(ValueError, match="empty partition key"):
-        ltm.get_memory_set("prefs")
-    with pytest.raises(ValueError, match="empty partition key"):
-        ltm.delete_memory_set("prefs")
+    with pytest.raises(ValueError, match=error):
+        ltm.get_memory_set(name)
+    with pytest.raises(ValueError, match=error):
+        ltm.delete_memory_set(name)
 
-    mem0.delete_all.assert_not_called()
+    assert not mem0.method_calls
+    assert _drain(ltm) == []
 
 
 def test_memory_set_management_before_any_context_switch_is_refused() -> None:
@@ -301,26 +321,6 @@ def test_observations_stay_with_the_action_that_obtained_the_set() -> None:
         "SEARCH",
         "DELETE_SET",
     ]
-
-
-def test_unbound_memory_set_is_refused_rather_than_widened() -> None:
-    mem0 = MagicMock()
-    ltm = _make_ltm(mem0)
-    unbound = MemorySet(name="prefs", ltm=ltm)
-
-    for op in (
-        lambda: ltm.add(unbound, "input"),
-        lambda: ltm.get(unbound),
-        lambda: ltm.delete(unbound),
-        lambda: ltm.search(unbound, "query", limit=5),
-    ):
-        with pytest.raises(ValueError, match="not bound to a partition key"):
-            op()
-
-    mem0.add.assert_not_called()
-    mem0.get_all.assert_not_called()
-    mem0.delete_all.assert_not_called()
-    mem0.search.assert_not_called()
 
 
 def test_suppression_follows_the_set_not_the_current_context() -> None:

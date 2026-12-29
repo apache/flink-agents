@@ -29,13 +29,13 @@ A running agent produces three kinds of observability data, and each answers a d
 
 - **Metrics** show how much and how fast: Event and Action throughput, input-run outcomes and latency, LLM, Tool and sub-agent calls, and token usage. They go through [Flink's metric system](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/metrics/), so they reach the same reporters and dashboards as the rest of the job.
 - **Logs** carry what your Action code and the framework write through Flink's logging framework, such as warnings and stack traces.
-- **The [Trace Log](#trace-log)** records Events, Action executions and the calls made within Actions as structured JSON, so you can follow what one input did. By default it records only Events; configure `trace-log.targets` to include Actions and component calls.
+- **The [Trace Log](#trace-log)** records Events, Agent Runs, Action executions, and the calls made within Actions as structured JSON, so you can follow what one input did. By default it records Events and Agent Runs; configure `trace-log.targets` to include Actions and component calls.
 
 A typical investigation starts from a metric that looks wrong, such as a rising `numOfInputRunsFailed`, moves to the logs of the affected task for the error, and then to the Trace Log to see which Events and Actions led there.
 
 ## Metrics
 
-Flink Agents registers its metrics with the job's Flink metric system. For the metric types used below (Counter, Meter, Histogram and Gauge), see [Metric types](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/metrics/#metric-types). Latency metrics and `retryWaitMs` are in milliseconds, as their `Ms` suffix shows.
+Flink Agentic Streams registers its metrics with the job's Flink metric system. For the metric types used below (Counter, Meter, Histogram and Gauge), see [Metric types](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/metrics/#metric-types). Latency metrics and `retryWaitMs` are in milliseconds, as their `Ms` suffix shows.
 
 ### Accessing metrics
 
@@ -60,7 +60,7 @@ Each group below the Agent scope is a key-value group: `<action_name>` is the Ac
 
 ### Built-in Metrics
 
-Flink Agents provides built-in metrics for input runs, Events, Actions, execution health, and token usage. Numbers in brackets refer to the notes below each table.
+Flink Agentic Streams provides built-in metrics for input runs, Events, Actions, execution health, and token usage. Numbers in brackets refer to the notes below each table.
 
 #### Event and Action Metrics
 
@@ -91,7 +91,7 @@ Flink Agents provides built-in metrics for input runs, Events, Actions, executio
 
 1. Input-run outcomes and latency samples are local to a task attempt. Input runs already active when a task is restored produce neither outcome counts nor latency samples, and Action executions already active when the task is restored produce no latency sample. An input restored from the pending queue records its outcome and processing latency once it starts in the new attempt, but not its queue or end-to-end latency.
 2. `numOfPendingInputEvents` counts buffered inputs and `numOfActiveInputRuns` counts runs; a run waiting for an asynchronous continuation stays active. Both gauges are rebuilt from Flink state after a restore.
-3. An Action execution stays active while one of its continuation tasks is pending, so the two Action gauges move independently. Scheduling latency is recorded only for the first task of an execution.
+3. An Action execution stays active while one of its continuation tasks is pending, so the two Action gauges move independently. After a restore, tasks are counted as pending until execution starts again. Scheduling latency is recorded only for the first task of an execution.
 
 #### Execution Metrics
 
@@ -237,15 +237,15 @@ You can read the logs of a running job in the Flink Web UI:
 
 ## Trace Log
 
-Trace Log records Events, Action executions, and component calls as structured JSON. By default, it records only Events at `STANDARD` level. Configure [recording targets](#recording-targets) to select other entities or change their level.
+Trace Log records Events, Agent Runs, Action executions, and component calls as structured JSON. By default, it records Events and Agent Runs at `STANDARD` level. Configure [recording targets](#recording-targets) to select other entities or change their level.
 
 Trace Log writes are best effort. A detected write failure does not fail Event processing or the job; the first detected failure is logged at `WARN`, later ones at `DEBUG`, and each one increments `traceLogWriteFailures`. Failures swallowed by the logging backend cannot be reflected in this metric.
 
 ### Recording Targets
 
-Use `trace-log.targets` to choose which entities to record and at which level. Omitting it records only Events at `STANDARD`. An explicit target list replaces that default; an empty list records nothing.
+Use `trace-log.targets` to choose which entities to record and at which level. Omitting it records Events and Agent Runs at `STANDARD`. An explicit target list replaces that default; use `scope: EVENT_ONLY` to record only Events, or an empty list to record nothing.
 
-For example, this configuration records Events, Actions, and component calls at `STANDARD`, with full attributes for the `search` Tool:
+For example, this configuration records all entities at `STANDARD`, with full attributes for the `search` Tool:
 
 ```yaml
 agent:
@@ -303,11 +303,11 @@ agentsEnv.getConfig().set(
 {{< /tab >}}
 {{< /tabs >}}
 
-`TraceLogTarget` provides `all()` and whole-type factories `events()`, `actions()`, `tools()`, `llms()`, `parsers()`, and `subagents()`. The corresponding singular factories accept a name, such as `event("OrderCreated")` or `tool("search")`. All factories accept an optional `TraceLogLevel`. Omitting it preserves inheritance: `tool("search")` inherits the level of a matching Tool type target or `ALL`, as described below. Targets are immutable.
+`TraceLogTarget` provides `all()` and whole-type factories `events()`, `actions()`, `tools()`, `llms()`, `parsers()`, and `subagents()`, plus `agentRuns()` in Java (`agent_runs()` in Python). The corresponding singular factories accept a name, such as `event("OrderCreated")`, `agentRun("OrderAgent")` (`agent_run("OrderAgent")` in Python), or `tool("search")`. All factories accept an optional `TraceLogLevel`. Omitting it preserves inheritance: `tool("search")` inherits the level of a matching Tool type target or `ALL`, as described below. Targets are immutable.
 
 #### Choosing scopes and names
 
-Each target combines a `scope` with an optional `level`. In YAML, `EVENT_ONLY` selects Events, and `ALL` selects all entity types the framework observes. Use a category selector to narrow the selection to a named entity, such as `{tool: search}`. The category keys are `event`, `action`, `tool`, `llm`, `parser`, and `subagent`. A value of `"*"` selects the whole type: `{event: "*"}` is equivalent to `EVENT_ONLY`.
+Each target combines a `scope` with an optional `level`. In YAML, `EVENT_ONLY` selects Events, and `ALL` selects all entity types the framework observes. Use a category selector to narrow the selection to a named entity, such as `{tool: search}`. The category keys are `event`, `agent_run`, `action`, `tool`, `llm`, `parser`, and `subagent`. A value of `"*"` selects the whole type: `{event: "*"}` is equivalent to `EVENT_ONLY`.
 
 For a custom entity type reported through `ExecutionReporter`, use the generic form `{entityType: custom, entityName: name}`; omit `entityName` to select the whole type. `TraceLogTarget.entity("retriever", "catalog")` makes the same selection as `scope: {entityType: retriever, entityName: catalog}`.
 
@@ -316,6 +316,7 @@ For `entityName`, use the logical name from your Agent's code or configuration. 
 | `entityType` | What to use as `entityName` | Example |
 |--------------|----------------------------|---------|
 | `event` | The Event type used when emitting or subscribing to Events. | `OrderCreated` |
+| `agent_run` | The Agent name, or `_agent_run` for an unnamed Agent. | `OrderAgent` |
 | `action` | The name used to declare the Action in the Agent. | `create_order` |
 | `llm` | The registered ChatModel Resource name used by the call. | `primary_model` |
 
@@ -370,7 +371,7 @@ For accepted target shapes, duplicate-target validation, and all observability o
 
 The default output is **SLF4J**. Select **file** output with `trace-log.output-type: FILE` or by setting a nonblank `trace-log.base-dir`; a configured base directory takes precedence over `output-type`.
 
-**SLF4J (default).** Records go to the logger category `org.apache.flink.agents.TraceLog`. In Flink's default log4j2 setup, where `log.file` is set, Flink Agents adds an appender that writes them as plain JSON to `{log.file}.trace-log.log`; in the Flink Web UI, the file is listed in the TaskManager's **Log List**, and it can be passed directly to the [Trace Tree reader](#trace-tree-reader). An existing configuration for this logger is respected. If no dedicated logger is configured and `log.file` is absent, records follow the inherited logging configuration, normally the root logger; a custom appender should write JSON without log prefixes if you want to read it with the Trace Tree reader. If the automatic appender cannot be configured, a warning is logged and the existing logging configuration handles output. All subtasks on a TaskManager share this destination, so each record also carries `jobId`, `taskName` and `subtaskId`.
+**SLF4J (default).** Records go to the logger category `org.apache.flink.agents.TraceLog`. In Flink's default log4j2 setup, where `log.file` is set, Flink Agentic Streams adds an appender that writes them as plain JSON to `{log.file}.trace-log.log`; in the Flink Web UI, the file is listed in the TaskManager's **Log List**, and it can be passed directly to the [Trace Tree reader](#trace-tree-reader). An existing configuration for this logger is respected. If no dedicated logger is configured and `log.file` is absent, records follow the inherited logging configuration, normally the root logger; a custom appender should write JSON without log prefixes if you want to read it with the Trace Tree reader. If the automatic appender cannot be configured, a warning is logged and the existing logging configuration handles output. All subtasks on a TaskManager share this destination, so each record also carries `jobId`, `taskName` and `subtaskId`.
 
 **File.** File output writes one file per operator subtask in `trace-log.base-dir`, or under `java.io.tmpdir/flink-agents` when no base directory is set:
 
@@ -389,12 +390,13 @@ Every record has the top-level integer `schemaVersion`, currently `1`. Incompati
 
 | Field | Meaning |
 |-------|---------|
-| `schemaVersion` | JSON format version, currently `1`; independent of the Flink Agents release and persisted state formats. |
+| `schemaVersion` | JSON format version, currently `1`; independent of the Flink Agentic Streams release and persisted state formats. |
 | `timestamp` | Observation or occurrence time. |
 | `level` | The resolved `STANDARD` or `VERBOSE` level. |
 | `inputRunId`, `businessKey`, `agentName` | Available run identity and agent context. |
 | `entityType`, `entityName` | The observed entity's type and name. For an Event, its routing type is the entity name. |
-| `executionId`, `parentExecutionId` | Identity of an Action execution or component call, and its containing execution when available. These fields are absent for Events. |
+| `executionId`, `parentExecutionId` | Identity of an Agent Run attempt, Action execution, or component call, and its containing execution when available. Absent for Events; Agent Runs have no parent, and Actions reference their Agent Run attempt. |
+| `durationMs` | Elapsed time in milliseconds on terminal (`success` or `failed`) execution records when the start was observed. |
 | `entityMetadata` | Identity, relationship, and execution metadata, such as Event ID, producer, upstream Event, triggering Event, configured model, or token usage. |
 | `status`, `problemCategory` | Progress or outcome, and optional failure classification. These fields are absent for Events. |
 | `attributes` | Event payload or details of the observed execution or call. Only this object is subject to `STANDARD` truncation. |
@@ -427,6 +429,38 @@ When recovery reuses a completed Action, its saved output Events keep their orig
 Event IDs. Trace Log `entityMetadata` records their relationships to the current
 trigger Event.
 
+#### Agent Runs
+
+An `agent_run` record tracks one processing attempt of an Agent Run (started by an input or a timer that opens a new run; timers registered with `CURRENT_RUN_WAIT_FOR_TRIGGER` stay within the current run). Trace Log writes `started` when processing begins, `success` once all triggered Actions and waiting timers complete, or `failed` if an unhandled error terminates the run:
+
+```json
+{
+  "schemaVersion": 1,
+  "timestamp": "2024-01-15T10:30:02Z",
+  "level": "STANDARD",
+  "inputRunId": "run-1",
+  "businessKey": "order-1001",
+  "agentName": "OrderAgent",
+  "entityType": "agent_run",
+  "entityName": "OrderAgent",
+  "executionId": "attempt-1",
+  "status": "success",
+  "durationMs": 120.315,
+  "entityMetadata": {
+    "rootEventId": "event-1",
+    "rootEventType": "_input_event"
+  },
+  "attributes": {}
+}
+```
+
+| `entityMetadata` field | Meaning |
+|---|---|
+| `rootEventId`, `rootEventType` | ID and routing type of the Event that started the run. |
+| `recovered`, `originalStartedAt`, `previousExecutionId` | Added when an active run resumes from a checkpoint, recording the initial start timestamp and the interrupted attempt's `executionId`. |
+
+If a task fails or cancels mid-run, the interrupted attempt may have only a `started` record. When restored from a checkpoint, the run keeps its `inputRunId` and starts a new attempt (`executionId`), and any restored Actions likewise receive new `executionId`s (with `recovered: true` and `previousExecutionId` if they had already started).
+
 An LLM call uses its configured ChatModel Resource as `entityName`:
 
 ```json
@@ -446,6 +480,7 @@ An LLM call uses its configured ChatModel Resource as `entityName`:
     "usage": {"promptTokens": 120, "completionTokens": 30}
   },
   "status": "success",
+  "durationMs": 32.125,
   "attributes": {}
 }
 ```
@@ -496,7 +531,7 @@ Trace Tree 1
       _output_event (output-1)
 ```
 
-The reader links Events through `entityMetadata.eventId`, `upstreamEventId` and `upstreamActionName`, so the default Event-only targets are enough; other records are skipped. It accepts `schemaVersion: 1` and skips records with a missing or unsupported version with a warning. An InputEvent with no upstream Event starts a tree. Shared descendants can appear under several branches, so the result may be a DAG rather than a strict tree, and sibling order does not indicate execution order. If the recording targets filtered out an upstream Event, that part of the tree cannot be rebuilt.
+The reader links Events through `entityMetadata.eventId`, `upstreamEventId` and `upstreamActionName`. Both the default targets and an explicit `EVENT_ONLY` scope supply those Events; execution records are skipped. It accepts `schemaVersion: 1` and skips records with a missing or unsupported version with a warning. An InputEvent with no upstream Event starts a tree. Shared descendants can appear under several branches, so the result may be a DAG rather than a strict tree, and sibling order does not indicate execution order. If the recording targets filtered out an upstream Event, that part of the tree cannot be rebuilt.
 
 The JSON result exposes the same graph:
 
@@ -514,13 +549,13 @@ The JSON result exposes the same graph:
 
 The `flink-agents-integrations-observability-otel` module converts Trace Log records into [OpenTelemetry](https://opentelemetry.io) traces that follow the [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so agent runs can be viewed in any OTLP-compatible backend, such as Jaeger or Grafana Tempo.
 
-The exporter runs **out of band**: it reads Trace Log files and sends spans over OTLP, so it has no effect on the running job and also works on logs from finished runs. It needs execution records, which the default `EVENT_ONLY` target does not write: use `scope: ALL` as in [Recording Targets](#recording-targets), or add a target per type, such as `scope: {action: "*"}` and `scope: {llm: "*"}`, for `action`, `llm`, `tool`, `parser`, and `subagent`.
+The exporter runs **out of band**: it reads Trace Log files and sends spans over OTLP, so it has no effect on the running job and also works on logs from finished runs. Default recording supplies the Agent Run root spans; use `scope: ALL` as in [Recording Targets](#recording-targets), or add category targets alongside `{agent_run: "*"}`, such as `scope: {action: "*"}` and `scope: {llm: "*"}`, for `action`, `llm`, `tool`, `parser`, and `subagent`.
 
 #### Mapping
 
 | Trace Log | OpenTelemetry |
 |---|---|
-| Input run (`inputRunId`) | Trace, with a synthesized `invoke_agent` root span |
+| Input run (`inputRunId`) | Trace, with an `invoke_agent` root span per `agent_run` attempt (`OK` or `ERROR` when finished), or a synthesized `invoke_agent` root span when `agent_run` records are absent |
 | Execution (`executionId` / `parentExecutionId`) | Span / parent span. A child whose parent has no records, for example when targets keep Tools but not Actions, is attached to the root span and keeps the parent id in `flink_agents.parent_execution_id` |
 | `llm` execution | `chat {model}` span, kind CLIENT: `gen_ai.operation.name=chat`, `gen_ai.request.model` from `entityMetadata.model` (span name `chat` when absent), and `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` from the success record's `entityMetadata.usage`. `gen_ai.provider.name` is not set: the record does not carry the provider |
 | `tool` execution | `execute_tool {tool}` span, kind INTERNAL: `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id` from `entityMetadata.toolCallId`, `gen_ai.tool.type` (`function` for function tools, `extension` for remote-function and MCP tools; the raw value is always in `flink_agents.tool.type`), and `gen_ai.agent.name` |
@@ -530,7 +565,7 @@ The exporter runs **out of band**: it reads Trace Log files and sends spans over
 | `businessKey` | `flink_agents.business_key`. It is the keyed-stream key, which is a conversation only in chat-style pipelines, so it is reported as `gen_ai.conversation.id` only when enabled (`--business-key-as-conversation-id`, or `setBusinessKeyAsConversationId(true)`) |
 | Failed execution | Span status `ERROR` with `attributes.errorMessage`; `error.type` from `attributes.errorType`, else `problemCategory` |
 
-Event records are read but do not become spans. Trace and span ids are derived deterministically from `inputRunId` and `executionId`, so exporting the same log twice is idempotent for deduplicating backends; delivery itself is at-least-once. The framework ids are always attached as `flink_agents.*` attributes for correlation with the raw Trace Log. The GenAI semantic conventions are still in development, so the exported attribute set is pinned per Flink Agents release.
+Event records are read but do not become spans. Trace and span ids are derived deterministically from `inputRunId` and `executionId`, so exporting the same log twice is idempotent for deduplicating backends; delivery itself is at-least-once. The framework ids are always attached as `flink_agents.*` attributes for correlation with the raw Trace Log. The GenAI semantic conventions are still in development, so the exported attribute set is pinned per Flink Agentic Streams release.
 
 **Input.** File arguments are read as streams of JSON records with `schemaVersion: 1`, whatever their names; the `level` field and the SLF4J `jobId`, `taskName`, and `subtaskId` fields are ignored. SLF4J output must come from an appender that writes plain JSON, such as the automatic `{log.file}.trace-log.log`. A directory argument is expanded to the `traces-*.log` and `*.trace-log.log` files it contains, as in the Trace Tree reader. Reading every subtask's file is the caller's responsibility; the summary reports what was read.
 

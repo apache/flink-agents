@@ -37,7 +37,7 @@ Embedding models convert text and supported media into vectors that represent
 their meaning. Agents can compare these vectors to find similar content or
 retrieve relevant information.
 
-In Flink Agents, embedding models are essential for:
+In Flink Agentic Streams, embedding models are essential for:
 - **Semantic Search**: Finding relevant documents or information based on meaning rather than exact keyword matches
 - **Text Similarity**: Measuring how similar two pieces of text are in meaning
 - **Knowledge Retrieval**: Enabling agents to find and retrieve relevant context from large knowledge bases
@@ -128,7 +128,7 @@ for the options each provider supports.
 #### Pass provider-specific parameters
 
 Use `additional_kwargs` when the provider supports a request parameter that
-Flink Agents does not expose as a named setup option. For example, to include
+Flink Agentic Streams does not expose as a named setup option. For example, to include
 the OpenAI `user` field in embedding requests, add it to the setup descriptor.
 
 - **Python** — `additional_kwargs={"user": "indexer"}`

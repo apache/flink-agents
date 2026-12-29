@@ -16,10 +16,14 @@
 # limitations under the License.
 #################################################################################
 from typing import Any, Dict
+from unittest.mock import MagicMock
 
 import pytest
 
-from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
+from flink_agents.api.embedding_models.embedding_model import (
+    BaseEmbeddingModelConnection,
+    BaseEmbeddingModelSetup,
+)
 
 
 class _MinimalEmbeddingModelSetup(BaseEmbeddingModelSetup):
@@ -35,3 +39,18 @@ def test_blank_model_raises_value_error(model: str) -> None:
         ValueError, match="Embedding model setup model must not be blank."
     ):
         _MinimalEmbeddingModelSetup(connection="c", model=model)
+
+
+def test_custom_setup_validates_embedding_overrides_without_configuration() -> None:
+    setup = _MinimalEmbeddingModelSetup(connection="c", model="m")
+    connection = MagicMock(spec=BaseEmbeddingModelConnection)
+    setup.connection = connection
+
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.embed("text", additional_kwargs={"dimensions": 256})
+    with pytest.raises(ValueError, match="input"):
+        setup.embed("text", input="other")
+    connection.embed.assert_not_called()
+
+    setup.embed("text", dimensions=256)
+    connection.embed.assert_called_once_with("text", model="m", dimensions=256)

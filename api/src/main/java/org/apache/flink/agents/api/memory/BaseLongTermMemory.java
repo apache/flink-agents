@@ -43,6 +43,7 @@ public interface BaseLongTermMemory extends AutoCloseable {
      *
      * @param name the name of the memory set
      * @return the memory set
+     * @throws IllegalArgumentException if the name is null or empty
      */
     MemorySet getMemorySet(String name) throws Exception;
 
@@ -56,6 +57,7 @@ public interface BaseLongTermMemory extends AutoCloseable {
      *
      * @param name the name of the memory set to delete
      * @return true if the memory set was successfully deleted
+     * @throws IllegalArgumentException if the name is null or empty
      */
     boolean deleteMemorySet(String name) throws Exception;
 

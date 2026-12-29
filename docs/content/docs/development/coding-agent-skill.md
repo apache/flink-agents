@@ -24,14 +24,14 @@ under the License.
 
 # Build with a Coding Agent
 
-The **flink-agents-dev** Skill gives your coding agent Flink Agents-specific
+The **flink-agents-dev** Skill gives your coding agent Flink Agentic Streams-specific
 instructions, reference material, and YAML schemas. Use it to scaffold an
 application, modify an existing Agent, or investigate and validate application code.
 It covers Java, Python, and YAML authoring, subject to the APIs supported by your
-target Flink Agents version.
+target Flink Agentic Streams version.
 
 Install it in your coding agent's environment. It is an optional development
-aid; installing it does not install Flink Agents or add a dependency to your Flink
+aid; installing it does not install Flink Agentic Streams or add a dependency to your Flink
 job. For Skills that an Agent loads while running, see
 [Runtime Skills]({{< ref "docs/development/calling-llms/skills" >}}).
 
@@ -40,21 +40,21 @@ job. For Skills that an Agent loads while running, see
 Run the following command and follow the prompts to select your coding agent:
 
 ```bash
-npx skills add 'apache/flink-agents#{{< branch >}}@flink-agents-dev'
+npx skills add 'apache/flink-agentic-streams#{{< branch >}}@flink-agents-dev'
 ```
 
 This installs the
-[flink-agents-dev Skill](https://github.com/apache/flink-agents/tree/{{< branch >}}/dev/agent-skills/flink-agents-dev)
+[flink-agents-dev Skill](https://github.com/apache/flink-agentic-streams/tree/{{< branch >}}/dev/agent-skills/flink-agents-dev)
 from the `{{< branch >}}` branch, matching this documentation. Use the documentation
-for your target Flink Agents version to install the corresponding Skill. Skill
-updates can be made on that branch without waiting for a new Flink Agents release.
+for your target Flink Agentic Streams version to install the corresponding Skill. Skill
+updates can be made on that branch without waiting for a new Flink Agentic Streams release.
 
 After installation, explicitly ask your coding agent to use `flink-agents-dev`
-when working on a Flink Agents application.
+when working on a Flink Agentic Streams application.
 
 ## Use the Skill
 
-Describe your task and provide any choices you have already made: the Flink Agents
+Describe your task and provide any choices you have already made: the Flink Agentic Streams
 and Flink versions, Agent-definition API, application language, and integrations.
 For an existing application, let the coding agent inspect its dependencies and code.
 The Skill guides the coding agent to resolve missing framework choices before
@@ -78,8 +78,8 @@ functions contain focused TODOs and fail explicitly when invoked.
 For example, to start a project:
 
 ```text
-Use the flink-agents-dev Skill to scaffold a Flink Agents application.
-Help me choose compatible Flink Agents and Flink versions and an Agent API.
+Use the flink-agents-dev Skill to scaffold a Flink Agentic Streams application.
+Help me choose compatible Flink Agentic Streams and Flink versions and an Agent API.
 I want an Agent that classifies incoming support requests.
 Include the project dependencies, a Flink job entry point, and validation steps.
 ```
@@ -115,7 +115,7 @@ missing release schema.
 Review the generated files and the coding agent's validation report before running the
 application. Check that:
 
-- Dependencies and API calls match the target Flink Agents and Flink versions.
+- Dependencies and API calls match the target Flink Agentic Streams and Flink versions.
 - Required configuration and unfinished business logic are clearly identified.
 - YAML validation, imports or compilation, tests, and actual job execution are
   reported separately. Passing schema validation alone does not establish that an

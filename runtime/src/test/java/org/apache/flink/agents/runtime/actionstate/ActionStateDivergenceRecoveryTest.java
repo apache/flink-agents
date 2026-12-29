@@ -21,11 +21,13 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
@@ -44,17 +46,28 @@ import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -63,6 +76,109 @@ import static org.mockito.Mockito.when;
 public class ActionStateDivergenceRecoveryTest {
     private static final AtomicInteger CALLS = new AtomicInteger();
     private static final AtomicInteger READS = new AtomicInteger();
+    private static Object emittedValue;
+
+    /** Payload object whose decimal loses its trailing zero in JSON. */
+    public static class Price {
+        public BigDecimal amount = new BigDecimal("1.10");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})
+    void restoredTaskReusesCompletedAction(String backend) throws Exception {
+        assumeFalse(
+                backend.endsWith("parallel")
+                        && ContinuationActionExecutor.isContinuationSupported());
+        CALLS.set(0);
+        Journal journal = new Journal(backend);
+        Map<String, Action> actions =
+                Map.of("input", action("input", "count", InputEvent.EVENT_TYPE));
+        OperatorSubtaskState checkpoint;
+        // Leave a task in the mailbox queue at the checkpoint, then persist its completion.
+        AgentPlan original = new AgentPlan(actions);
+        original.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        try (var h = harness(original, journal)) {
+            h.open();
+            h.processElement(new StreamRecord<>("one"));
+            checkpoint = h.snapshot(1L, 1L);
+            ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+            assertThat(CALLS.get()).isOne();
+        }
+
+        try (var h = restored(plan(backend, actions), journal, checkpoint)) {
+            ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+            assertThat(CALLS.get()).isOne();
+            assertThat(h.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly("ok");
+        } finally {
+            checkpoint.discardState();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})
+    void restoredUnfinishedTaskReusesDurableCall(String backend) throws Exception {
+        assumeFalse(
+                backend.endsWith("parallel")
+                        && ContinuationActionExecutor.isContinuationSupported());
+        CALLS.set(0);
+        READS.set(0);
+        Journal journal = new Journal(backend);
+        Map<String, Action> actions =
+                Map.of("input", action("input", "failAfterDurableCall", InputEvent.EVENT_TYPE));
+        OperatorSubtaskState checkpoint;
+        AgentPlan original = new AgentPlan(actions);
+        original.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        try (var h = harness(original, journal)) {
+            h.open();
+            h.processElement(new StreamRecord<>("one"));
+            checkpoint = h.snapshot(1L, 1L);
+        }
+
+        AgentPlan plan = plan(backend, actions);
+        try {
+            try (var h = restored(plan, journal, checkpoint)) {
+                ActionExecutionOperator<?, ?> operator =
+                        (ActionExecutionOperator<?, ?>) h.getOperator();
+                assertThatThrownBy(operator::waitInFlightEventsFinished)
+                        .hasRootCauseMessage("after durable call");
+            }
+            try (var h = restored(plan, journal, checkpoint)) {
+                ((ActionExecutionOperator<?, ?>) h.getOperator()).waitInFlightEventsFinished();
+                assertThat(h.extractOutputValues()).containsExactly("result");
+                assertThat(CALLS.get()).isOne();
+            }
+        } finally {
+            checkpoint.discardState();
+        }
+    }
+
+    public static void failAfterDurableCall(Event event, RunnerContext ctx) throws Exception {
+        String result =
+                ctx.durableExecute(
+                        new DurableCallable<String>() {
+                            @Override
+                            public String getId() {
+                                return "call";
+                            }
+
+                            @Override
+                            public Class<String> getResultClass() {
+                                return String.class;
+                            }
+
+                            @Override
+                            public String call() {
+                                CALLS.incrementAndGet();
+                                return "result";
+                            }
+                        });
+        if (READS.incrementAndGet() == 1) {
+            throw new IllegalStateException("after durable call");
+        }
+        ctx.sendEvent(new OutputEvent(result));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"kafka", "fluss", "kafka-parallel", "fluss-parallel"})
@@ -116,6 +232,45 @@ public class ActionStateDivergenceRecoveryTest {
                         "input", action("input", "emitTwoIdentical", InputEvent.EVENT_TYPE),
                         "child", action("child", "count", "step")),
                 6);
+    }
+
+    static Stream<Arguments> valuesWithoutStableJsonForm() {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("trailing zero", new BigDecimal("1.10"));
+        values.put("beyond double precision", new BigDecimal("0.12345678901234567890"));
+        values.put("nested decimal", new ArrayList<>(List.of(new BigDecimal("20.00"))));
+        values.put("instant", Instant.parse("2026-12-22T10:00:00.120Z"));
+        values.put("integer map keys", new HashMap<>(Map.of(9, "a", 10, "b")));
+        values.put("object with decimal", new Price());
+        // Iterates as 1, 16 here, but as 16, 1 once rebuilt with the default capacity.
+        HashSet<Integer> presized = new HashSet<>(64);
+        presized.add(16);
+        presized.add(1);
+        values.put("set with another iteration order", presized);
+        return Stream.of("kafka", "fluss", "kafka-parallel", "fluss-parallel")
+                .flatMap(
+                        backend ->
+                                values.entrySet().stream()
+                                        .map(
+                                                value ->
+                                                        Arguments.of(
+                                                                backend,
+                                                                Named.of(
+                                                                        value.getKey(),
+                                                                        value.getValue()))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("valuesWithoutStableJsonForm")
+    void replayedEventValueStillFindsCompletedAction(String backend, Object value)
+            throws Exception {
+        emittedValue = value;
+        assertNormalRecovery(
+                backend,
+                Map.of(
+                        "input", action("input", "emitValue", InputEvent.EVENT_TYPE),
+                        "child", action("child", "count", "step")),
+                4);
     }
 
     private void assertNormalRecovery(String backend, Map<String, Action> actions, int expected)
@@ -320,6 +475,11 @@ public class ActionStateDivergenceRecoveryTest {
     public static void emitOne(Event event, RunnerContext ctx) {
         CALLS.incrementAndGet();
         ctx.sendEvent(new Event("step", Map.of("value", event.getAttr("input"))));
+    }
+
+    public static void emitValue(Event event, RunnerContext ctx) {
+        CALLS.incrementAndGet();
+        ctx.sendEvent(new Event("step", Map.of("value", emittedValue)));
     }
 
     public static void emitTwo(Event event, RunnerContext ctx) {
