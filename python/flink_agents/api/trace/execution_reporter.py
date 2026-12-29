@@ -36,8 +36,10 @@ _EMPTY_METADATA: Mapping[str, Any] = {}
 class ExecutionEntityTypes:
     """Shared entity type names for observing Actions and calls within Actions."""
 
+    AGENT_RUN = "agent_run"
     ACTION = "action"
     LLM = "llm"
+    MODEL_ROUTER = "model_router"
     PARSER = "parser"
     TOOL = "tool"
     SUBAGENT = "subagent"
@@ -49,6 +51,7 @@ class ExecutionProblemCategories:
 
     ACTION_EXECUTION_FAILED = "action_execution_failed"
     MODEL_CALL_FAILED = "model_call_failed"
+    MODEL_ROUTING_FAILED = "model_routing_failed"
     MODEL_OUTPUT_PARSE_ERROR = "model_output_parse_error"
     TOOL_CALL_FAILED = "tool_call_failed"
 

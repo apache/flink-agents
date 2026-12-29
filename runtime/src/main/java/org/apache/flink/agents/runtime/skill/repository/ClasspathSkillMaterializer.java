@@ -37,20 +37,11 @@ import java.util.jar.JarFile;
 import java.util.stream.Collectors;
 import java.util.zip.ZipException;
 
-/** Classpath resolution shared by native Java repositories and the Python bridge. */
+/** Resolves skill sources using the job user-code class loader. */
 public final class ClasspathSkillMaterializer {
     private static final Logger LOG = LoggerFactory.getLogger(ClasspathSkillMaterializer.class);
 
     private ClasspathSkillMaterializer() {}
-
-    /** Copy the resolved resources into a directory owned and cleaned up by the caller. */
-    public static void materializeInto(
-            String resource, ClassLoader classLoader, Path target, SkillMaterializer.Limits limits)
-            throws IOException {
-        try (SkillMaterializer.Materialized source = materialize(resource, classLoader, limits)) {
-            SkillMaterializer.copyDirectory(source.getDir(), target);
-        }
-    }
 
     public static SkillMaterializer.Materialized materialize(
             String resource, ClassLoader classLoader, SkillMaterializer.Limits limits)

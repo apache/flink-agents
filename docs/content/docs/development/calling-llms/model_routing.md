@@ -451,9 +451,9 @@ The class and its constructor must be public.
 {{< /tab >}}
 {{< /tabs >}}
 
-`RoutingContext` is a read-only view of the request: the messages, prompt arguments, last and first user message, the candidates with their descriptions, the default model, the router name, and the request ID. Put tenant or workload attributes in the prompt arguments when an executor should route on them. `RoutingDecision.of(name)` selects a candidate, `RoutingDecision.builder(name)` in Java or the `RoutingDecision(name, reason=..., score=..., metadata=...)` constructor in Python adds a reason, score, and metadata that appear on the routing event and the response, and `RoutingDecision.abstain()` defers to the default. An exception thrown by `route()` fails the request; the strategy itself is not retried.
+`RoutingContext` is a read-only view of the request: the messages, prompt arguments, last and first user message, the candidates with their descriptions, the default model, the router name, and the request ID. Put tenant or workload attributes in the prompt arguments when an executor should route on them. `RoutingDecision.of(name)` selects a candidate, `RoutingDecision.builder(name)` in Java or the `RoutingDecision(name, reason=..., score=..., metadata=...)` constructor in Python adds a reason, score, and metadata that appear on the `model_router` trace record and the response, and `RoutingDecision.abstain()` defers to the default. An exception thrown by `route()` fails the request; the strategy itself is not retried.
 
-Custom executors must only select. The context exposes no chat API; when the decision should come from a model, use `Strategies.llm(...)` or `Strategies.decision(...)` in Java so the call gets the framework's retries, metrics, and events. Keep constructors free of side effects: an executor may be constructed more than once, for example after recovery.
+Custom executors must only select. The context exposes no chat API; when the decision should come from a model, use `Strategies.llm(...)` or `Strategies.decision(...)` in Java so the call gets the framework's retries, metrics, and Trace Log records. Keep constructors free of side effects: an executor may be constructed more than once, for example after recovery.
 
 ## Call a Router
 
@@ -507,7 +507,7 @@ The router uses the default model when the strategy abstains or is omitted. If y
 | Declaration has an invalid pattern, non-candidate rule target or default, or duplicate/empty candidates | Reject the configuration before processing requests. |
 | Custom strategy throws, or the judge or decision call exhausts retries | Fail the request; do not treat it as abstention or try candidate fallback. |
 | Decision model refuses, answers something other than a choice, or its chosen candidate is below `withMinProbability` or has no reported probability while `withMinProbability` is set | Call the default model. |
-| Decision model's chosen candidate has no reported probability and no `withMinProbability` is set | Call the chosen candidate; the routing event carries no `score`. |
+| Decision model's chosen candidate has no reported probability and no `withMinProbability` is set | Call the chosen candidate; the `model_router` trace record carries no `score`. |
 | Candidate call fails with fallback disabled | Fail the request after applicable retries. |
 | Candidate call fails with fallback enabled | Try the remaining candidates in declaration order, skipping any already attempted. An answer can still trigger [escalation](#quality-triggered-escalation). |
 | All attempted candidates fail | Fail the request. Java reports the last candidate's error and keeps earlier errors as suppressed exceptions; Python reports every attempted candidate's error in one message. |
@@ -626,21 +626,38 @@ Escalation skips models already tried in the same request, including earlier too
 
 ## Observability
 
-The router emits a `ModelRoutingEvent` for the initial selection, including when it uses the default model. Each upgrade emits an event with `decision_source: escalation` and the target tier in `selected_model`. Both events precede the model call, so they appear even if the call fails. A fallback candidate produces a `decision_source: fallback` event only if the router accepts its answer.
+The router reports `model_router` executions to
+[Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}) and
+[OpenTelemetry]({{< ref "docs/operations/monitoring#exporting-to-opentelemetry" >}}):
 
-For event-based requests, subscribe an Action to `EventType.ModelRoutingEvent`
-or inspect [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}).
-In Trace Log, these Events have `entityType: event` and
-`entityName: _model_routing_event`; their fields are under `attributes`.
+- **Initial selection**: `started` -> `success` (including when abstention selects
+  the default), or `failed` with `problemCategory: model_routing_failed` when
+  resolution fails.
+- **Fallback**: reported with `decisionSource: fallback` and `fallbackFrom` when
+  switching to a fallback candidate after a candidate fails, so failed fallback
+  attempts remain visible in causal order.
+- **Escalation**: reported with `decisionSource: escalation`, `escalatedFrom`,
+  `signal`, and `discardedTokens` when a quality check rejects an answer, or
+  `failed` with `problemCategory: model_routing_failed` when a quality signal
+  cannot judge the round.
 
-| Event field | Description |
-|-------------|-------------|
-| `request_id`, `router`, `candidates` | Request identity, router resource name, and candidate names. |
-| `selected_model` | Selected chat model resource name. On a fallback event, the candidate that successfully answered. |
-| `decision_source` | `strategy` for rules/custom selection, `llm_judge` for a judge selection, `decision_model` for a decision model selection, `default` for abstention, `fallback`, or `escalation`. |
-| `fallback_enabled` | Whether fallback is configured, not whether it happened. |
-| `reason`, `score`, `metadata` | Explanation, optional score, and diagnostics for the selection. Escalation metadata includes `signal`, `escalated_from`, and `discarded_tokens`. Decision model scores are probabilities. |
-| `decision_ms` | Decision latency, including judge or decision model calls and retries. Absent on the fallback event. |
+By default, `trace-log.targets` records Events and Agent Runs only. Select
+`model_router` records with `scope: ALL`, `scope: {model_router: "*"}`, or
+`TraceLogTarget.modelRouters()` (`TraceLogTarget.model_routers()` in Python).
+Each record has `entityType: model_router`, `entityName` set to the router
+resource name, `durationMs` on terminal records (including judge, decision-model,
+or verifier calls and retries), and the fields below in `entityMetadata`:
+
+| `entityMetadata` field | Description |
+|------------------------|-------------|
+| `requestId`, `candidates` | Request identity and declared candidate names. |
+| `selectedModel` | Selected chat model resource name (absent on failed records). |
+| `decisionSource` | `strategy` for rules/custom selection, `llm_judge` for a judge selection, `decision_model` for a decision model selection, `default` for abstention, `fallback`, or `escalation`. |
+| `fallbackEnabled` | Whether fallback is configured, not whether it happened. |
+| `fallbackFrom` | Present on `fallback` records: the candidate that just failed. |
+| `escalatedFrom` | Present on `escalation` records (both `success` and `failed`): the tier being evaluated or rejected. |
+| `signal`, `discardedTokens` | Present on successful `escalation` records: the signal that rejected the tier and the tokens discarded by the rejected attempt (omitted on failed escalation records). |
+| `reason`, `score`, `metadata` | Optional explanation, score (probabilities for decision models), and strategy diagnostics when present. |
 
 A successful final `ChatResponseEvent` includes a `model_routing` attribute with
 the router and decision details, plus the fields below. Failed responses do not
@@ -683,16 +700,17 @@ if (routing != null) {
 {{< /tabs >}}
 
 `ctx.chat` returns only `ChatResult`, without the response Event's routing
-attributes. Its internal routing events do not trigger the caller's Action
-listeners.
+attributes; its `model_router` executions are still recorded in Trace Log and
+execution metrics.
 
 Routing decision latency, escalation counts and model token metrics are
 described in [Monitoring]({{< ref "docs/operations/monitoring" >}}). Judge and
 candidate calls sharing the same provider model ID share token counters; use the
-judge event metadata when distinguishing their usage. A discarded answer's
-tokens are still billed and still counted against its model; the
-`routingEscalatedTokens` counter and `escalated_tokens` attribute report them
-separately.
+`model_router` trace record metadata when distinguishing their usage. A discarded
+answer's tokens are still billed and still counted against its model; the
+`routingEscalatedTokens` counter (under
+`action.<action_name>.model_router.<router_name>`) and `escalated_tokens`
+attribute report them separately.
 
 <span id="advanced"></span>
 

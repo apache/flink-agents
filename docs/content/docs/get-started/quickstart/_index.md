@@ -33,7 +33,7 @@ the Agent.
 
 - [Build an Agent]({{< ref "docs/get-started/quickstart/create-agent" >}}) declares Actions
   and Events in Python or Java code, and wires a prompt, a chat model, and a tool together.
-  Start here if you are new to Flink Agents.
+  Start here if you are new to Flink Agentic Streams.
 - [Use the Built-in ReAct Agent]({{< ref "docs/get-started/quickstart/react_agent" >}})
   configures the built-in `ReActAgent` with a prompt, tools, and an output schema, and lets
   the model plan the steps.
@@ -42,7 +42,7 @@ the Agent.
 
 ## Before You Begin
 
-### Install Flink and Flink Agents
+### Install Flink and Flink Agentic Streams
 
 Follow [Setup]({{< ref "docs/get-started/setup" >}}). Note which job type you installed
 for, because every submit command below is shown for both types. A PyFlink job submits with
@@ -54,8 +54,8 @@ The Quickstarts submit the example programs that ship with the repository, so yo
 them locally. Clone the repository:
 
 ```bash
-git clone --branch {{< branch >}} https://github.com/apache/flink-agents.git
-cd flink-agents
+git clone --branch {{< branch >}} https://github.com/apache/flink-agentic-streams.git
+cd flink-agentic-streams
 ```
 
 For a PyFlink job, the same examples are installed inside the `flink_agents` package, at

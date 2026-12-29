@@ -30,7 +30,6 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -121,38 +120,6 @@ class BuiltInEventOptionsTest {
     }
 
     @Test
-    void routingOptionsKeepDetachedMetadataAndCanBeCleared() throws Exception {
-        List<String> tiers = new ArrayList<>(List.of("small"));
-        Map<String, Object> metadata = new HashMap<>(Map.of("tiers", tiers));
-        ModelRoutingEvent event =
-                new ModelRoutingEvent(
-                        UUID.randomUUID(),
-                        "router",
-                        List.of("small"),
-                        "small",
-                        ModelRoutingEvent.SOURCE_STRATEGY,
-                        false);
-        assertThat(
-                        event.withReason("fast")
-                                .withScore(0.9)
-                                .withDecisionMs(2.0)
-                                .withMetadata(metadata))
-                .isSameAs(event);
-        tiers.add("large");
-        metadata.put("extra", true);
-        ModelRoutingEvent restored = (ModelRoutingEvent) roundTrip(event);
-        assertThat(restored.getMetadata()).isEqualTo(Map.of("tiers", List.of("small")));
-        assertThat(restored.getReason()).isEqualTo("fast");
-        assertThat(restored.getScore()).isEqualTo(0.9);
-        assertThat(restored.getDecisionMs()).isEqualTo(2.0);
-
-        event.withReason(null).withScore(null).withDecisionMs(null).withMetadata(null);
-        restored = (ModelRoutingEvent) roundTrip(event);
-        assertThat(restored.getAttributes()).doesNotContainKeys("reason", "score", "decision_ms");
-        assertThat(restored.getMetadata()).isEmpty();
-    }
-
-    @Test
     void clearedMemorySetsAreCopiedAndResetIndependentlyOfTheUpdate() throws Exception {
         List<String> cleared = new ArrayList<>(List.of("old"));
         LongTermUpdateEvent event = new LongTermUpdateEvent("key", Map.of("new", Map.of("id", 1)));
@@ -204,10 +171,7 @@ class BuiltInEventOptionsTest {
                 new ToolRequestEvent("model", List.of(new ToolCallBlock("c", "echo", Map.of())));
         ToolResponseEvent response =
                 new ToolResponseEvent(
-                        request.getId(),
-                        Map.of("c", ToolResponse.text("ok")),
-                        Map.of("c", true),
-                        Map.of());
+                        request.getId(), List.of(ToolResponse.text("ok").withCall("c", "echo")));
         assertThat(request.withChatRequestId(chatRequestId)).isSameAs(request);
         assertThat(response.withChatRequestId(chatRequestId)).isSameAs(response);
         assertThat(ToolRequestEvent.fromEvent(roundTrip(request)).getChatRequestId())

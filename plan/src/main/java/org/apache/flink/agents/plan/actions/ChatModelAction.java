@@ -33,7 +33,6 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.tools.ToolResponse;
@@ -91,10 +90,11 @@ import static org.apache.flink.agents.api.agents.Agent.STRUCTURED_OUTPUT;
  *       "chat:<router>:<candidate>"}), then remaining candidates in declaration order if fallback
  *       is enabled; an answer a quality signal rejects is discarded and the request moves to the
  *       next tier.
- *   <li><b>Observably</b> — a {@link ModelRoutingEvent} records the decision (and further ones for
- *       fallback and escalation outcomes); {@link ModelRoutingExecutor} supplies the {@code
- *       model_routing} extra args stamped on the final response; decision latency feeds {@code
- *       decision_ms} and the {@code routingDecisionLatencyMs} histogram.
+ *   <li><b>Observably</b> — {@code model_router} execution reports record the decision (and further
+ *       ones for fallback and escalation outcomes) as {@code TraceRecord}s; {@link
+ *       ModelRoutingExecutor} supplies the {@code model_routing} extra args stamped on the final
+ *       response; runtime execution metrics derive {@code routingDecisionLatencyMs}, {@code
+ *       routingEscalationCount}, and {@code routingEscalatedTokens} from those records.
  * </ol>
  *
  * <p>A request naming a plain chat model takes the pre-routing path unchanged, including the legacy
@@ -307,7 +307,7 @@ public class ChatModelAction {
             @Nullable String reason)
             throws Exception {
         // The routing layer owns the attempts: the strategy's pick, fallback after a failure,
-        // escalation after a rejected answer, and the routing events and metrics. This action
+        // escalation after a rejected answer, and model_router execution reporting. This action
         // processes the one answer it accepted.
         ModelRoutingExecutor.Result routed;
         try {
@@ -509,8 +509,8 @@ public class ChatModelAction {
         }
 
         List<ChatMessage> messages = new ArrayList<>((List<ChatMessage>) context.get(MESSAGES));
-        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
-            messages.add(ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
+        for (ToolResponse response : event.getResponses()) {
+            messages.add(ChatMessage.tool(response.toResultBlock()));
         }
         // Retain the full history during the model call, but consume this round only once.
         contexts.put(initialRequestId, Collections.singletonMap(MESSAGES, messages));

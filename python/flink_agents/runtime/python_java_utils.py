@@ -15,7 +15,6 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import importlib
 import json
 import typing
 from asyncio import CancelledError as AsyncCancelledError
@@ -82,11 +81,10 @@ from flink_agents.plan.resource.java.java_resource_wrapper import (
     CallableJavaMCPTool,
     CallableJavaTool,
     JavaPrompt,
-    JavaResourceContextWrapper,
     JavaTool,
 )
-from flink_agents.plan.resource_provider import get_java_resource_wrapper
 from flink_agents.runtime.memory.event_attachment_utils import load_event_attachments
+from flink_agents.runtime.resource_cache import ResourceCache
 
 if TYPE_CHECKING:
     from flink_agents.api.decision_models import (
@@ -166,24 +164,6 @@ def get_output_from_output_event(event_json: str) -> Any:
     return cloudpickle.dumps(event.output)
 
 
-def create_resource(
-    resource_module: str, resource_clazz: str, func_kwargs: Dict[str, Any]
-) -> Resource:
-    """Dynamically create a resource instance from module and class name.
-
-    Args:
-        resource_module: The module path containing the resource class
-        resource_clazz: The class name to instantiate
-        func_kwargs: Keyword arguments to pass to the class constructor
-
-    Returns:
-        Resource: An instance of the specified resource class
-    """
-    module = importlib.import_module(resource_module)
-    cls = getattr(module, resource_clazz)
-    return cls(**func_kwargs)
-
-
 def get_model_name(model_setup: Any) -> str:
     """Return the model name resolved by a Python setup."""
     return model_setup.model
@@ -204,19 +184,9 @@ def get_tool_names(model_setup: Any) -> list[str]:
     return model_setup.get_tool_names()
 
 
-def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
-    """Create a ResourceContext wrapper for Java resource adapter.
-
-    Args:
-        j_resource_adapter: Java resource adapter object
-
-    Returns:
-        JavaResourceContextWrapper: A ResourceContext that wraps the
-        Java resource adapter
-    """
-    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
-
-    return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
+def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resource:
+    """Look up an instance in the native cache that owns this scope."""
+    return cache.get_resource(name, ResourceType(resource_type))
 
 
 def from_java_tool(
@@ -305,6 +275,7 @@ def invoke_python_tool(
     module: str,
     qual_name: str,
     kwargs: Dict[str, Any],
+    injected_args: list[str] | None = None,
 ) -> Any:
     """Invoke a Python callable as a tool, passing the provided keyword arguments.
 
@@ -312,9 +283,22 @@ def invoke_python_tool(
     dispatch a Python function tool from a Java chat model without the Python side
     needing to know about Pemja's threading model. The return value is normalized into a
     ``ToolResponse`` and wrapped in an internal envelope. Application metadata
-    is passed through Pemja without JSON serialization.
+    is passed through Pemja without JSON serialization. Invalid arguments are returned
+    as a failed response, because Java cannot read the feedback from a Python exception.
+    ``injected_args`` names the arguments that must not be mentioned to the model.
     """
-    result = _compiled_function_tool(module, qual_name, ()).call(**kwargs)
+    from flink_agents.plan.actions.tool_result_utils import tool_execution_failure
+    from flink_agents.plan.exceptions import InvalidToolArgumentsError
+
+    tool = _compiled_function_tool(
+        module, qual_name, tuple(sorted(set(injected_args or ())))
+    )
+    try:
+        result = tool.call(**kwargs)
+    except InvalidToolArgumentsError as error:
+        if error.model_feedback is None:
+            raise
+        result = tool_execution_failure(None, error)
     return _encode_python_tool_result(result)
 
 
@@ -348,27 +332,6 @@ def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
         j_prompt=j_prompt,
         j_resource_adapter=JavaResourceAdapterImpl(j_resource_adapter),
     )
-
-
-def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
-    """Convert a Java resource object to a Python Resource instance.
-    This function is used to convert a Java resource object to a Python Resource
-    instance.
-
-    Args:
-        type_name: Java resource type name
-        kwargs: Keyword arguments
-    Returns:
-        Resource: Python wrapper for the Java resource
-    """
-    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
-
-    kwargs = dict(kwargs)
-    kwargs["j_resource_adapter"] = JavaResourceAdapterImpl(kwargs["j_resource_adapter"])
-    wrapper = get_java_resource_wrapper(
-        ResourceType(type_name), kwargs["j_resource"], kwargs["j_resource_adapter"]
-    )
-    return wrapper(**kwargs)
 
 
 def embedding_result_to_java(result: Any) -> Dict[str, Any]:
@@ -442,14 +405,6 @@ def get_java_tool_metadata_from_tool(tool: Tool) -> typing.Dict[str, str]:
         "description": tool.metadata.description,
         "inputSchema": json.dumps(tool.metadata.args_schema),
     }
-
-
-def get_long_term_memory(ctx: Any) -> Any:
-    """Return ``ctx.long_term_memory`` (or ``None``). Used by the Java side to
-    avoid relying on Pemja's ``PyObject.getAttr`` semantics for attributes that
-    may be ``None`` or wrapped Pydantic BaseModel instances.
-    """
-    return ctx.long_term_memory
 
 
 def to_python_memory_set(

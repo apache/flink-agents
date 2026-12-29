@@ -187,10 +187,9 @@ public class SubagentAwaitCleanupTest {
 
     public static void receive(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        for (String id : List.of("call-1", "call-2")) {
-            assertThat(response.getSuccess().get(id)).isFalse();
-            assertThat(response.getError().get(id)).contains("remote unavailable");
-        }
+        assertThat(response.getResponses())
+                .hasSize(2)
+                .allSatisfy(child -> assertThat(child.getError()).contains("remote unavailable"));
         ctx.sendEvent(new OutputEvent("handled"));
     }
 

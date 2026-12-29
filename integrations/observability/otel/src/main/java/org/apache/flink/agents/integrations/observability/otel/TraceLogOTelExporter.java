@@ -60,11 +60,11 @@ import static org.apache.flink.agents.integrations.observability.otel.TraceLogOT
  *
  * <p>This is the out-of-band exporter agreed in the Agent Trace design discussions: it reads the
  * Trace Log written by the File or SLF4J trace logger, assembles spans per {@link AgentTraceSpans},
- * and pushes them to any OTLP endpoint. The Trace Log must keep execution records ({@code
- * trace-log.targets} other than the default {@code EVENT_ONLY}). Running out of band means zero
- * impact on the Flink job, and it works retroactively on logs from already finished runs. Because
- * span/trace ids are derived deterministically from the framework ids, exporting the same log twice
- * is idempotent on the backend.
+ * and pushes them to any OTLP endpoint. Default targets include Agent Run attempts. Select
+ * additional execution types to export child spans. Running out of band means zero impact on the
+ * Flink job, and it works retroactively on logs from already finished runs. Because span/trace ids
+ * are derived deterministically from the framework ids, exporting the same log twice is idempotent
+ * on the backend.
  *
  * <p>Input files are streams of JSON objects — the JSONL written by the File trace logger, and also
  * a pretty-printed variant (the parser consumes concatenated JSON objects regardless of line

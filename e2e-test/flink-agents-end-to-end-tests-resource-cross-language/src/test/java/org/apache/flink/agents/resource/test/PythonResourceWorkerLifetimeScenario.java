@@ -22,10 +22,10 @@ import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
@@ -84,22 +84,14 @@ public final class PythonResourceWorkerLifetimeScenario {
                         executionLock::checkReentrant)) {
             Map<ResourceType, Map<String, ResourceProvider>> providers = createProviders();
             ResourceCache resourceCache = new ResourceCache(providers);
-            PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(
-                            resourceCache.getResourceContext(), interpreterManager, null);
-            adapter.open();
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    providers, adapter, resourceCache);
-
-            try {
+            try (PythonResourceScope scope =
+                            new PythonResourceScope(
+                                    interpreterManager,
+                                    new AgentPlan(Map.of(), providers),
+                                    resourceCache);
+                    resourceCache) {
                 executeWorkerLifetimeScenario(
-                        executionLock, interpreterManager, resourceCache, adapter);
-            } finally {
-                try {
-                    resourceCache.close();
-                } finally {
-                    adapter.close();
-                }
+                        executionLock, interpreterManager, resourceCache, scope.adapter);
             }
         }
     }

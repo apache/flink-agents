@@ -62,8 +62,6 @@ final class PythonMediaBridge {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String ERROR_LABEL = "MediaModel";
     private static final String CALL_INTERRUPTED_MESSAGE = "Media model call interrupted";
-    private static final String METHOD_OPEN = "open";
-    private static final String METHOD_CLOSE = "close";
 
     static final String CALL_MEDIA_MODEL_GENERATE = "python_java_utils.call_media_model_generate";
     static final String CALL_MEDIA_MODEL_SUBMIT = "python_java_utils.call_media_model_submit";
@@ -158,17 +156,13 @@ final class PythonMediaBridge {
         }
     }
 
-    void open() {
-        adapter.callMethod(resource, METHOD_OPEN, Map.of());
-    }
-
     void close() throws Exception {
         if (closed) {
             return;
         }
         closed = true;
-        try (resource) {
-            adapter.callMethod(resource, METHOD_CLOSE, Map.of());
+        if (resource != null) {
+            resource.close();
         }
     }
 

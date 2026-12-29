@@ -34,6 +34,11 @@ import java.util.Map;
  */
 public interface SkillRepository extends AutoCloseable {
 
+    /** Source root to share with the Python runtime for filesystem-backed repositories. */
+    default Path getBaseDir() {
+        throw new UnsupportedOperationException("Skill repository has no materialized directory");
+    }
+
     /** Return the named skill, or {@code null} if not found. */
     @Nullable
     AgentSkill getSkill(String name);

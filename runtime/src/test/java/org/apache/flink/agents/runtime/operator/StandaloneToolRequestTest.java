@@ -36,6 +36,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -158,12 +159,7 @@ public class StandaloneToolRequestTest {
                 ctx.sendEvent(
                         new ToolResponseEvent(
                                         foreignToolRequestId,
-                                        Map.of(
-                                                "c",
-                                                org.apache.flink.agents.api.tools.ToolResponse.text(
-                                                        "x")),
-                                        Map.of("c", true),
-                                        Map.of())
+                                        List.of(ToolResponse.text("x").withCall("c", "tool")))
                                 .withChatRequestId(foreignChatRequestId));
                 break;
             default:
@@ -177,9 +173,9 @@ public class StandaloneToolRequestTest {
         RESPONSES.add(response);
         String source = response.getChatRequestId() == null ? "direct" : "chat";
         String text =
-                response.getResponses().values().iterator().next().isSuccess()
-                        ? response.getResponses().values().iterator().next().getText()
-                        : "failed:" + response.getError().values().iterator().next();
+                response.getResponses().get(0).isSuccess()
+                        ? response.getResponses().get(0).getText()
+                        : "failed:" + response.getResponses().get(0).getError();
         ctx.sendEvent(new OutputEvent(source + ":" + text));
     }
 
@@ -258,8 +254,8 @@ public class StandaloneToolRequestTest {
         assertThat(response.getChatRequestId()).isNull();
         assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
-        assertThat(response.getResponses()).containsOnlyKeys("d1");
-        assertThat(response.getSuccess()).containsEntry("d1", true);
+        assertThat(response.getResponses()).hasSize(1);
+        assertThat(response.getResponses().get(0).isSuccess()).isTrue();
     }
 
     @Test
@@ -269,8 +265,8 @@ public class StandaloneToolRequestTest {
         assertThat(MODEL_CALLS.get()).isZero();
         assertThat(RESPONSES).hasSize(1);
         ToolResponseEvent response = RESPONSES.get(0);
-        assertThat(response.getSuccess()).containsEntry("d1", false);
-        assertThat(response.getError().get("d1").toString()).contains("boom failed");
+        assertThat(response.getResponses().get(0).isSuccess()).isFalse();
+        assertThat(response.getResponses().get(0).getError()).contains("boom failed");
         assertThat(response.getChatRequestId()).isNull();
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
     }
@@ -291,7 +287,7 @@ public class StandaloneToolRequestTest {
                 .singleElement()
                 .satisfies(
                         response ->
-                                assertThat(response.getResponses().get("d1").getText())
+                                assertThat(response.getResponses().get(0).getText())
                                         .isEqualTo("echo:direct"));
         assertThat(RESPONSES)
                 .filteredOn(response -> response.getChatRequestId() != null)

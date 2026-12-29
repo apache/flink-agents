@@ -121,10 +121,7 @@ class _FakeJavaBridge:
         return {
             "__flink_agents_tool_result__": "response",
             "metadata": {"server": "java_mcp"},
-            "success": True,
             "error": None,
-            "execution_time_ms": 7,
-            "tool_name": tool.name,
             "blocks": [{"type": "text", "text": str(arguments["a"] + arguments["b"])}],
         }
 
@@ -215,8 +212,7 @@ def test_discovered_tool_executes_in_java() -> None:
     assert [tool.name for tool, _ in bridge.invocations] == ["java_add"]
     assert bridge.invocations[0][1] == {"a": 1, "b": 2}
     assert response.is_success()
-    assert response.execution_time_ms == 7
-    assert response.to_result_block("call-1").text == "3"
+    assert response.get_text() == "3"
 
 
 def test_tools_only_server_advertises_no_prompts() -> None:

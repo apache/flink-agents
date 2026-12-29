@@ -93,8 +93,6 @@ public class PythonPrompt extends Prompt implements PythonResourceWrapper {
             return;
         }
         closed = true;
-        try (prompt) {
-            adapter.callMethod(prompt, "close", Map.of());
-        }
+        prompt.close();
     }
 }

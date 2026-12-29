@@ -47,13 +47,12 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.DecisionModelAction;
+import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
-import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
@@ -214,11 +213,7 @@ public class DecisionModelCrossLanguageTest {
             AgentPlan plan = new AgentPlan(new DecisionAgent());
             plan = MAPPER.readValue(MAPPER.writeValueAsString(plan), AgentPlan.class);
             ResourceCache cache = new ResourceCache(plan.getResourceProviders());
-            PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
-            adapter.open();
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
+            PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
             try {
                 BaseDecisionModelSetup first =
                         (BaseDecisionModelSetup)
@@ -230,6 +225,12 @@ public class DecisionModelCrossLanguageTest {
                         (BaseDecisionModelConnection)
                                 cache.getResource(
                                         "connection", ResourceType.DECISION_MODEL_CONNECTION);
+                assertThat(
+                                interpreter.invoke(
+                                        "decision_fixture.is_cached_connection",
+                                        scope.executor.getPythonRunnerContext(),
+                                        ((PythonResourceWrapper) connection).getPythonResource()))
+                        .isEqualTo(true);
                 DecisionRequest structured =
                         request(Map.of("message", "请退款", "flags", List.of(true, "true")));
                 Map<String, Object> firstParams = requestParams("first-call");
@@ -285,7 +286,7 @@ public class DecisionModelCrossLanguageTest {
                 try {
                     cache.close();
                 } finally {
-                    adapter.close();
+                    scope.close();
                 }
             }
             JsonNode closed =

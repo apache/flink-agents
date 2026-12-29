@@ -27,9 +27,9 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.api.yaml.YamlLoader.LoadedFile;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
@@ -131,14 +131,14 @@ class YamlModelRouterDeclarationTest {
         assertThat(matched.isFallbackEnabled()).isTrue();
         assertThat(matched.getCandidateAttemptOrder()).containsExactly("big", "small");
         assertThat(metadata(matched))
-                .containsEntry("decision_source", ModelRoutingEvent.SOURCE_STRATEGY)
+                .containsEntry("decision_source", ModelRouterExecutionMetadataKeys.SOURCE_STRATEGY)
                 .containsEntry("reason", "matched rule: code");
 
         ModelRouter shared = instantiate(plan, "shared_router");
         ResolvedModelRoute abstained = resolve(shared, "shared_router", "hello");
         assertThat(abstained.getSelectedModel()).isEqualTo("small");
         assertThat(metadata(abstained))
-                .containsEntry("decision_source", ModelRoutingEvent.SOURCE_DEFAULT);
+                .containsEntry("decision_source", ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT);
 
         ResolvedModelRoute custom =
                 resolve(instantiate(plan, "custom_router"), "custom_router", "hello");

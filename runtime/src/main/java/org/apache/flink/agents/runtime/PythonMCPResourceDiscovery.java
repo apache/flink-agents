@@ -22,7 +22,6 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resource.python.PythonMCPPrompt;
 import org.apache.flink.agents.plan.resource.python.PythonMCPServer;
 import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
-import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
@@ -47,19 +46,12 @@ public class PythonMCPResourceDiscovery {
      * and registers them in the cache.
      *
      * @param resourceProviders the resource providers from the agent plan
-     * @param adapter the Python resource adapter
      * @param cache the resource cache to register discovered resources in
      * @throws Exception if a Python MCP server fails to initialize
      */
     public static void discoverPythonMCPResources(
-            Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
-            PythonResourceAdapter adapter,
-            ResourceCache cache)
+            Map<ResourceType, Map<String, ResourceProvider>> resourceProviders, ResourceCache cache)
             throws Exception {
-
-        // Store the adapter on the cache so that future cache.getResource() calls on
-        // non-MCP Python resources (e.g. PythonChatModelSetup) will have the adapter available.
-        cache.setPythonResourceAdapter(adapter);
 
         Map<String, ResourceProvider> servers = resourceProviders.get(MCP_SERVER);
         if (servers == null) {
@@ -72,10 +64,8 @@ public class PythonMCPResourceDiscovery {
                 continue;
             }
             PythonResourceProvider provider = (PythonResourceProvider) rp;
-            provider.setPythonResourceAdapter(adapter);
-
-            PythonMCPServer server = (PythonMCPServer) provider.provide(cache.getResourceContext());
-            cache.put(provider.getName(), MCP_SERVER, server);
+            PythonMCPServer server =
+                    (PythonMCPServer) cache.getResource(provider.getName(), MCP_SERVER);
 
             for (PythonMCPTool tool : server.listTools(provider.getName())) {
                 if (tool.getName().startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {

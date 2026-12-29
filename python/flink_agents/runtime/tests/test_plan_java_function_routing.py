@@ -48,6 +48,7 @@ class _RecordingJavaAdapter:
         method_name: str,
         parameter_types: List[str],
         kwargs: dict,
+        injected_args: List[str],
     ) -> Any:
         self.tool_calls.append(
             (qualname, method_name, list(parameter_types), dict(kwargs))

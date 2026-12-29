@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agents.api.agents.types import OutputSchema
-from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
 from flink_agents.api.chat_models.escalation import (
     Escalation,
     QualityContext,
@@ -43,10 +43,14 @@ from flink_agents.api.decision_models import (
     RefusalAnswer,
 )
 from flink_agents.api.events.chat_event import ChatResponseEvent
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionProblemCategories,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agents.plan.actions.chat_model_action import (
     chat,
@@ -140,6 +144,44 @@ def setup(
     )
     ctx.get_resource.side_effect = get_resource
     ctx.action_metric_group = MagicMock()
+    reports: list[dict] = []
+
+    def _record(status, eid, et, en, md=None, *, ts=None, cat=None) -> None:
+        if et == ExecutionEntityTypes.MODEL_ROUTER:
+            reports.append(
+                {
+                    "status": status,
+                    "execution_id": eid,
+                    "entity_name": en,
+                    "metadata": dict(md or {}),
+                    "timestamp": ts,
+                    "problem_category": cat,
+                }
+            )
+
+    ctx.report_execution_started.side_effect = lambda eid, et, en, md=None: _record(
+        "started", eid, et, en, md
+    )
+    ctx.report_execution_started_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "started", eid, et, en, md, ts=ts
+    )
+    ctx.report_execution_succeeded.side_effect = lambda eid, et, en, md=None: _record(
+        "success", eid, et, en, md
+    )
+    ctx.report_execution_succeeded_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "success", eid, et, en, md, ts=ts
+    )
+    ctx.report_execution_failed.side_effect = (
+        lambda eid, et, en, md, err, cat=None: _record(
+            "failed", eid, et, en, md, cat=cat
+        )
+    )
+    ctx.report_execution_failed_at.side_effect = (
+        lambda eid, et, en, md, err, cat, ts: _record(
+            "failed", eid, et, en, md, ts=ts, cat=cat
+        )
+    )
+    ctx._router_reports = reports
     return ctx, events, models, memory
 
 
@@ -152,8 +194,12 @@ def durable_ids(ctx, *, asynchronous=False):
     return [c.kwargs["durable_id"] for c in durable.call_args_list]
 
 
-def routing_events(events):
-    return [e for e in events if isinstance(e, ModelRoutingEvent)]
+def router_successes(ctx):
+    return [r["metadata"] for r in ctx._router_reports if r["status"] == "success"]
+
+
+def router_failures(ctx):
+    return [r for r in ctx._router_reports if r["status"] == "failed"]
 
 
 def test_empty_answer_moves_the_request_up_a_tier():
@@ -180,17 +226,16 @@ def test_empty_answer_moves_the_request_up_a_tier():
             "discarded_tokens": 12,
         }
     ]
-    hop = routing_events(events)[-1]
-    assert hop.decision_source == "escalation"
-    assert hop.selected_model == "big"
-    assert hop.metadata == {
-        "signal": "structural",
-        "escalated_from": "small",
-        "discarded_tokens": 12,
-    }
+    hop = router_successes(ctx)[-1]
+    assert (
+        hop[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    )
+    assert hop[ModelRouterExecutionMetadataKeys.SELECTED_MODEL] == "big"
+    assert hop[ModelRouterExecutionMetadataKeys.SIGNAL] == "structural"
+    assert hop[ModelRouterExecutionMetadataKeys.ESCALATED_FROM] == "small"
+    assert hop[ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS] == 12
     assert durable_ids(ctx)[-2:] == ["chat:router:small", "chat:router:big"]
-    ctx.action_metric_group.get_counter.assert_any_call("routingEscalationCount")
-    ctx.action_metric_group.get_counter.assert_any_call("routingEscalatedTokens")
 
 
 def test_last_tier_and_cap_accept_on_quality():
@@ -236,6 +281,20 @@ def test_failing_signal_fails_the_request():
     assert "signal broke" in str(events[-1].error)
     models["big"].chat.assert_not_called()
     assert not memory.get("_ROUTING_METADATA_CONTEXT")
+    failures = router_failures(ctx)
+    assert len(failures) == 1
+    assert (
+        failures[0]["problem_category"]
+        == ExecutionProblemCategories.MODEL_ROUTING_FAILED
+    )
+    assert (
+        failures[0]["metadata"][ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    )
+    assert (
+        failures[0]["metadata"][ModelRouterExecutionMetadataKeys.ESCALATED_FROM]
+        == "small"
+    )
 
 
 def test_decision_signal_judges_answers_but_not_tool_requests():
@@ -256,7 +315,11 @@ def test_decision_signal_judges_answers_but_not_tool_requests():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                {"c": ToolResponse.text("found")},
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -306,7 +369,11 @@ def test_unknown_tool_and_repeated_round_escalate():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                {"c": ToolResponse.text("found")},
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -347,6 +414,15 @@ def test_unshapeable_answer_is_a_structural_rejection():
     )
     # The gated tier is called once: the schema failure is not a retry.
     assert models["small"].chat.call_count == 1
+    esc_records = [
+        r
+        for r in ctx._router_reports
+        if r["metadata"].get(ModelRouterExecutionMetadataKeys.DECISION_SOURCE)
+        == ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+    ]
+    assert [r["status"] for r in esc_records] == ["started", "success"]
+    # Output schema rejection records zero-duration escalation (does not include parser time).
+    assert esc_records[0]["timestamp"] == esc_records[1]["timestamp"]
 
 
 @pytest.mark.parametrize(
@@ -415,7 +491,11 @@ def test_cap_counts_hops_from_earlier_rounds():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                {"c": ToolResponse.text("found")},
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -489,7 +569,10 @@ def test_escalation_skips_the_failed_middle_tier():
     models["small"].chat.return_value = result("")
     run(ctx)
     models["big"].chat.assert_called_once()
-    assert [e.selected_model for e in routing_events(events)] == ["big", "last"]
+    assert [
+        m[ModelRouterExecutionMetadataKeys.SELECTED_MODEL]
+        for m in router_successes(ctx)
+    ] == ["big", "small", "last"]
     routing = events[-1].attributes["model_routing"]
     assert [(h["from"], h["to"]) for h in routing["escalations"]] == [("small", "last")]
 
@@ -512,7 +595,11 @@ def test_tool_continuation_skips_the_failed_middle_tier():
         process_chat_request_or_tool_response(
             ToolResponseEvent(
                 events[-1].id,
-                {"c": ToolResponse.text("found")},
+                [
+                    ToolResponse(
+                        call_id="c", tool_name="tool", blocks=[TextBlock(text="found")]
+                    )
+                ],
                 chat_request_id=events[-1].chat_request_id,
             ),
             ctx,
@@ -541,8 +628,18 @@ def test_fallback_skips_a_rejected_tier_and_records_both():
     assert routing["decision_source"] == "fallback"
     assert [e["to"] for e in routing["escalations"]] == ["big"]
     assert models["small"].chat.call_count == 1
-    fallback = [e for e in routing_events(events) if e.decision_source == "fallback"]
-    assert [e.reason for e in fallback] == ["fallback after model 'big' failed"]
+    fallback = [
+        m
+        for m in router_successes(ctx)
+        if m[ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+    ]
+    assert [m[ModelRouterExecutionMetadataKeys.REASON] for m in fallback] == [
+        "fallback after model 'big' failed"
+    ]
+    assert [m[ModelRouterExecutionMetadataKeys.FALLBACK_FROM] for m in fallback] == [
+        "big"
+    ]
 
 
 @pytest.mark.parametrize("tiers_only", [True, False])
@@ -551,7 +648,10 @@ def test_tiers_only_router_starts_on_the_first_tier(tiers_only):
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"), strategy=strategy)
     run(ctx)
     assert events[-1].attributes["model_routing"]["selected_model"] == "small"
-    assert routing_events(events)[0].decision_source == "default"
+    assert (
+        router_successes(ctx)[0][ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+        == ModelRouterExecutionMetadataKeys.SOURCE_DEFAULT
+    )
     assert "route:router" in durable_ids(ctx)
 
 

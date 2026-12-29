@@ -142,10 +142,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
 
     private static Map<String, Object> applyAdditionalKwargs(
             Map<String, Object> arguments, List<ResourceOption<?>> options) {
-        // TODO: Drop the empty-options guard once all providers declare their request options.
-        if (options.isEmpty()) {
-            return arguments;
-        }
         String key = ADDITIONAL_KWARGS.getKey();
         Object raw = arguments.getOrDefault(key, Map.of());
         if (!(raw instanceof Map)) {
@@ -190,10 +186,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     /** Convert only supplied request options. Providers may validate additional constraints. */
     @Experimental(since = ApiVersions.V1_0_0)
     protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
-        // TODO: Remove this bypass once all providers use shared override validation.
-        if (options.isEmpty()) {
-            return arguments;
-        }
         if (arguments.containsKey(ADDITIONAL_KWARGS.getKey())) {
             throw new IllegalArgumentException(
                     ADDITIONAL_KWARGS.getKey() + " is only allowed during setup initialization.");

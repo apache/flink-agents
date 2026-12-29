@@ -16,14 +16,16 @@
 # limitations under the License.
 ################################################################################
 import json
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from pydantic import Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.api.tools.tool_parameter_injection import InjectedArg
+from flink_agents.plan.exceptions import InvalidToolArgumentsError
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_schema import FunctionSchema
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -113,23 +115,26 @@ def test_function_contract(case: dict, bridge: bool) -> None:
         injected_args={"tenant_id": InjectedArg.from_config("tenant")},
     )
 
-    def invoke() -> Any:
-        if bridge:
-            return invoke_python_tool(
-                contract_tool.__module__,
-                "contract_tool",
-                arguments,
-            )["blocks"][0]["text"]
-        return tool.call(**arguments)
-
-    if "error" in case:
-        with pytest.raises(ValueError) as error:
-            invoke()
-        assert str(error.value) == case["error"]
-        assert bridge_resources.calls == 0
+    error = feedback = None
+    if bridge:
+        response = invoke_python_tool(
+            contract_tool.__module__, "contract_tool", arguments, ["tenant_id"]
+        )
+        error = response["error"]
+        result = feedback = response["blocks"][0]["text"]
     else:
-        assert invoke() == case["result"]
+        try:
+            result = tool.call(**arguments)
+        except InvalidToolArgumentsError as invalid:
+            error, feedback = str(invalid), invalid.model_feedback
+
+    assert error == case.get("error")
+    if error is None:
+        assert result == case["result"]
         assert bridge_resources.calls == 1
+    else:
+        assert feedback == case["feedback"]
+        assert bridge_resources.calls == 0
 
 
 def test_metadata_generation_and_roundtrip_are_lossless() -> None:
@@ -209,6 +214,68 @@ def test_call_validates_declared_injection(injection: dict) -> None:
     assert bridge_resources.calls == 0
 
 
+def reject(value: str) -> str:
+    msg = f"rejected {value}"
+    raise ValueError(msg)
+
+
+def scheduled(
+    day: date, code: Annotated[str, AfterValidator(reject)], tenant_day: date
+) -> str:
+    return f"{day}:{code}:{tenant_day}"
+
+
+def test_binding_feedback_preserves_custom_messages_for_visible_arguments() -> None:
+    schema = FunctionSchema(scheduled, ["tenant_day"], tool_name="scheduled")
+    with pytest.raises(InvalidToolArgumentsError, match="BINDING_ERROR") as error:
+        schema.bind({"day": "someday", "code": "c-1", "tenant_day": "secret"})
+    feedback = error.value.model_feedback
+    assert feedback.startswith(
+        "Invalid tool arguments: /code: Value error, rejected c-1; /day: Input should be"
+    )
+    assert "someday" not in feedback
+    assert "tenant_day" not in feedback
+    assert "secret" not in feedback
+
+
+class ById(BaseModel):
+    id: int
+
+
+class ByName(BaseModel):
+    name: str
+
+
+def lookup(target: ById | ByName) -> str:
+    return str(target)
+
+
+def test_feedback_does_not_combine_alternative_object_schemas() -> None:
+    schema = FunctionSchema(lookup, tool_name="lookup")
+    with pytest.raises(InvalidToolArgumentsError) as error:
+        schema.bind({"target": {"id": "oops"}})
+    assert error.value.model_feedback == (
+        "Invalid tool arguments: /target: does not match any of the allowed schemas"
+    )
+
+
+def optional_limit(limit: Annotated[int, Field(ge=1)] | None = None) -> int | None:
+    return limit
+
+
+@pytest.mark.parametrize(
+    ("limit", "problem"),
+    [(0, "must satisfy minimum 1"), ("1", "expected type integer or null")],
+)
+def test_feedback_for_an_optional_argument_names_the_violated_constraint(
+    limit: object, problem: str
+) -> None:
+    schema = FunctionSchema(optional_limit, tool_name="optional_limit")
+    with pytest.raises(InvalidToolArgumentsError) as error:
+        schema.bind({"limit": limit})
+    assert error.value.model_feedback == f"Invalid tool arguments: /limit: {problem}"
+
+
 def constrained_argument(value: Annotated[int, Field(ge=1)] = 2) -> int:
     return value
 
@@ -225,7 +292,11 @@ def test_hidden_parameters_keep_the_complete_argument_contract() -> None:
     for schema in (visible, hidden):
         assert schema.bind({}) == {"value": 2}
         assert schema.bind({"value": 3}) == {"value": 3}
-        with pytest.raises(ValueError, match="INVALID_ARGUMENT /value: minimum"):
+        with pytest.raises(
+            InvalidToolArgumentsError, match="INVALID_ARGUMENT /value: minimum"
+        ) as error:
             schema.bind({"value": 0})
+        # The model must not learn about an argument that is hidden from it.
+        assert (error.value.model_feedback is None) == (schema is hidden)
         with pytest.raises(ValueError, match="INVALID_ARGUMENT /value: type"):
             schema.bind({"value": "3"})

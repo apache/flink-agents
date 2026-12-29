@@ -1,0 +1,72 @@
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="590" viewBox="0 0 900 590"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Poll the approval system with a timer</title>
+  <desc id="desc">The Agent receives keyed business events, submits approval requests, and sets a timer to check each pending request.</desc>
+  <style>
+    text {
+      font: 25px "Chalkboard SE", "Comic Sans MS", "Segoe Print", sans-serif;
+      text-anchor: middle;
+      fill: #1e1e1e;
+      stroke: none;
+      transform-box: fill-box;
+      transform-origin: center;
+      transform: skewX(-6deg) scaleX(1.06);
+    }
+    .links text { font-size: 19px }
+    .links path { stroke-width: 3.4 }
+  </style>
+  <rect width="900" height="590" fill="#f8f9fa"/>
+  <g fill="none" stroke="#1e1e1e" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M333 22 Q325 22 325 30 L326 78 Q326 86 334 86 L568 85 Q576 85 576 77
+             L575 30 Q575 22 567 22 Z"/>
+    <text x="450" y="63">Business events</text>
+    <path d="M333 174 Q325 174 325 182 L325 230 Q325 238 333 238 L567 239 Q575 239 575 231
+             L575 182 Q575 174 567 174 Z"/>
+    <text x="450" y="215">Agent</text>
+
+    <path d="M44 354 Q36 354 36 362 L35 410 Q35 418 43 418 L240 419 Q248 419 248 411
+             L248 361 Q248 353 240 353 Z"/>
+    <text x="142" y="395">Downstream</text>
+    <path stroke-dasharray="8 7" d="M355 353 L545 354 544 419 355 418 Z"/>
+    <text x="450" y="395">Timer</text>
+    <path d="M638 354 Q630 354 630 362 L631 411 Q631 419 639 419 L870 418 Q878 418 878 410
+             L878 361 Q878 353 870 353 Z"/>
+    <text x="754" y="395">Approval system</text>
+    <path d="M638 504 Q630 504 630 512 L630 561 Q630 569 638 569 L869 568 Q877 568 877 560
+             L878 513 Q878 505 870 505 Z"/>
+    <text x="754" y="545">Human</text>
+
+    <g class="links">
+      <path d="M450 97 L449 163 M443 152 L449 163 456 152"/>
+      <text x="495" y="136">keyBy</text>
+      <path d="M444 261 L450 250 457 261 M450 250 L451 342 M444 331 L451 342 457 331"/>
+      <text x="358" y="302">schedule checks</text>
+      <path d="M578 260 L571 249 584 248 M571 249 L754 342 M741 343 L754 342 747 331"/>
+      <text x="757" y="280">submit and poll</text>
+      <path d="M329 249 L142 342 M149 331 L142 342 155 343"/>
+      <text x="168" y="287">result</text>
+      <path d="M681 430 L682 493 M675 482 L682 493 688 482"/>
+      <text x="638" y="468">notify</text>
+      <path d="M718 493 L717 430 M711 441 L717 430 724 441"/>
+      <text x="809" y="468">approve or deny</text>
+    </g>
+  </g>
+</svg>

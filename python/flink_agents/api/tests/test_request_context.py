@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 from pyflink.common import Row
 
-from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decision_models import (
     DecisionRequest,
@@ -111,11 +111,18 @@ def test_each_request_and_response_round_trips_its_own_context() -> None:
         ),
         ToolResponseEvent(
             request_id=request_id,
-            responses={"call-1": ToolResponse.text("ok")},
+            responses=[
+                ToolResponse(
+                    call_id="call-1", tool_name="tool", blocks=[TextBlock(text="ok")]
+                )
+            ],
             user_context=_CONTEXT,
         ),
         ContextRetrievalRequestEvent(
-            query="what is flink", vector_store="store", max_results=2, user_context=_CONTEXT
+            query="what is flink",
+            vector_store="store",
+            max_results=2,
+            user_context=_CONTEXT,
         ),
         ContextRetrievalResponseEvent(
             request_id=request_id,
@@ -126,7 +133,9 @@ def test_each_request_and_response_round_trips_its_own_context() -> None:
         DecisionRequestEvent(
             model="decision", request=decision_request, user_context=_CONTEXT
         ),
-        DecisionResponseEvent.success(request_id, decision_result, user_context=_CONTEXT),
+        DecisionResponseEvent.success(
+            request_id, decision_result, user_context=_CONTEXT
+        ),
         DecisionResponseEvent.failed(
             request_id, "provider down", 2, 3, user_context=_CONTEXT
         ),

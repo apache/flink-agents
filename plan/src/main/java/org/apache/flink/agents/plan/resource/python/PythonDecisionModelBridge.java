@@ -43,10 +43,6 @@ final class PythonDecisionModelBridge implements AutoCloseable {
         this.resource = resource;
     }
 
-    void open() {
-        adapter.callMethod(resource, "open", Map.of());
-    }
-
     DecisionResult decide(
             DecisionRequest request, @Nullable String model, Map<String, Object> requestParams) {
         if (closed) {
@@ -106,8 +102,8 @@ final class PythonDecisionModelBridge implements AutoCloseable {
             return;
         }
         closed = true;
-        try (resource) {
-            adapter.callMethod(resource, "close", Map.of());
+        if (resource != null) {
+            resource.close();
         }
     }
 }

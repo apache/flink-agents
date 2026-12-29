@@ -61,7 +61,6 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
 
     @Override
     public void open() throws Exception {
-        this.adapter.callMethod(chatModelSetup, "open", Collections.emptyMap());
         model = (String) adapter.invoke("python_java_utils.get_model_name", chatModelSetup);
         resolveSkillsFromSources();
     }
@@ -205,8 +204,6 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
             return;
         }
         closed = true;
-        try (chatModelSetup) {
-            adapter.callMethod(chatModelSetup, "close", Map.of());
-        }
+        chatModelSetup.close();
     }
 }

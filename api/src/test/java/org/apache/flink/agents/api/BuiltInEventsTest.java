@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
-import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -36,17 +35,18 @@ import org.apache.flink.agents.api.event.DecisionResponseEvent;
 import org.apache.flink.agents.api.event.LongTermGetEvent;
 import org.apache.flink.agents.api.event.LongTermSearchEvent;
 import org.apache.flink.agents.api.event.LongTermUpdateEvent;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.SensoryReadEvent;
 import org.apache.flink.agents.api.event.SensoryWriteEvent;
 import org.apache.flink.agents.api.event.ShortTermReadEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
@@ -212,19 +212,6 @@ class BuiltInEventsTest {
         return new ChatRequestEvent(FIXED_ID, attrs);
     }
 
-    /** Attributes for a {@link ModelRoutingEvent}. */
-    private static Map<String, Object> routingAttrs() {
-        Map<String, Object> attrs = new LinkedHashMap<>();
-        attrs.put("request_id", REQUEST_ID);
-        attrs.put("router", "test-router");
-        attrs.put("candidates", List.of("model-a", "model-b"));
-        attrs.put("selected_model", "model-a");
-        attrs.put("decision_source", ModelRoutingEvent.SOURCE_DEFAULT);
-        attrs.put("fallback_enabled", false);
-        attrs.put("metadata", new LinkedHashMap<>());
-        return attrs;
-    }
-
     // ── Registry completeness ──────────────────────────────────────────────
 
     @Test
@@ -371,9 +358,7 @@ class BuiltInEventsTest {
                                         Map.of())),
                         new ToolRequestEvent(FIXED_ID, toolAttrs),
                         new ContextRetrievalRequestEvent(FIXED_ID, contextAttrs),
-                        new AgentRunBeginEvent(FIXED_ID, memoryAttrs),
-                        new ShortTermWriteEvent(FIXED_ID, memoryAttrs),
-                        new ModelRoutingEvent(FIXED_ID, routingAttrs()));
+                        new ShortTermWriteEvent(FIXED_ID, memoryAttrs));
 
         for (Event original : typed) {
             Event base = roundTripToBase(original);
@@ -440,23 +425,6 @@ class BuiltInEventsTest {
         assertThat(restored.getSourceTimestamp()).isEqualTo(1_700_000_000_000L);
         assertThat(restored.getAttachment("payload")).isEqualTo("attachment-value");
         assertThat(((InputEvent) restored).getInput()).isEqualTo("hello");
-    }
-
-    @Test
-    void restorePreservesIdentityTimestampAndAttachmentsForModelRoutingEvent() {
-        // ModelRoutingEvent.fromEvent must use the shared reconstruction path to preserve
-        // attachments, identity, and source timestamp.
-        Event base = new Event(FIXED_ID, ModelRoutingEvent.EVENT_TYPE, routingAttrs());
-        base.setSourceTimestamp(1_700_000_000_000L);
-        base.setAttachment("payload", "attachment-value");
-
-        Event restored = BuiltInEvents.restore(base);
-
-        assertThat(restored).isInstanceOf(ModelRoutingEvent.class);
-        assertThat(restored.getId()).isEqualTo(FIXED_ID);
-        assertThat(restored.getSourceTimestamp()).isEqualTo(1_700_000_000_000L);
-        assertThat(restored.getAttachment("payload")).isEqualTo("attachment-value");
-        assertThat(((ModelRoutingEvent) restored).getSelectedModel()).isEqualTo("model-a");
     }
 
     @Test
@@ -608,15 +576,13 @@ class BuiltInEventsTest {
                 ToolRequestEvent.EVENT_TYPE, attrs("model", "test-model", "tool_calls", List.of()));
         byType.put(
                 ToolResponseEvent.EVENT_TYPE,
-                attrs("request_id", REQUEST_ID, "responses", Map.of()));
+                attrs("request_id", REQUEST_ID, "responses", List.of()));
         byType.put(
                 ContextRetrievalRequestEvent.EVENT_TYPE,
                 attrs("query", "what is flink", "vector_store", "test-store", "max_results", 5));
         byType.put(
                 ContextRetrievalResponseEvent.EVENT_TYPE,
                 attrs("request_id", REQUEST_ID, "query", "what is flink", "documents", List.of()));
-        byType.put(ModelRoutingEvent.EVENT_TYPE, routingAttrs());
-        byType.put(AgentRunBeginEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermWriteEvent.EVENT_TYPE, memoryAttrs());
         byType.put(ShortTermReadEvent.EVENT_TYPE, memoryAttrs());
         byType.put(SensoryWriteEvent.EVENT_TYPE, memoryAttrs());
@@ -652,13 +618,58 @@ class BuiltInEventsTest {
 
     @Test
     void toolResponseOmitsTimestampAndRejectsItOnRestore() {
-        ToolResponseEvent response =
-                new ToolResponseEvent(REQUEST_ID, Map.of(), Map.of(), Map.of());
+        ToolResponseEvent response = new ToolResponseEvent(REQUEST_ID, List.of());
         assertThat(response.getAttributes()).doesNotContainKey("timestamp");
         response.setAttr("timestamp", 123L);
         assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unknown attribute 'timestamp'");
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "{\"call_id\":\"b\",\"tool_name\":\"t\"},{\"call_id\":\"b\",\"tool_name\":\"t\"}"
+                        + " | Duplicate tool call ID",
+                "{\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":\"\",\"tool_name\":\"t\"} | call_id must not be empty",
+                "{\"call_id\":123,\"tool_name\":\"t\"} | call_id must be a string",
+                "{\"call_id\":\"b\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":\"\"} | tool_name must not be empty",
+                "{\"call_id\":\"b\",\"tool_name\":123} | tool_name must be a string"
+            })
+    void fromJsonRejectsToolResponseWithoutAValidIdentity(String responses, String reason) {
+        String json =
+                "{\"type\":\"_tool_response_event\",\"attributes\":{\"request_id\":\""
+                        + REQUEST_ID
+                        + "\",\"responses\":["
+                        + responses
+                        + "]}}";
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'")
+                .hasStackTraceContaining(reason);
+    }
+
+    @Test
+    void toolResponseRejectsDuplicateCallIdsOnConstruction() {
+        ToolResponse response = ToolResponse.text("ok").withCall("b", "lookup");
+        assertThatThrownBy(() -> new ToolResponseEvent(REQUEST_ID, List.of(response, response)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate tool call ID in one response event");
+    }
+
+    @Test
+    void toolResponseRejectsTheOldPerCallMapsOnRestore() {
+        Event old = new Event(ToolResponseEvent.EVENT_TYPE, new LinkedHashMap<>());
+        old.setAttr("request_id", REQUEST_ID);
+        old.setAttr("responses", new LinkedHashMap<>());
+        old.setAttr("success", new LinkedHashMap<>());
+        old.setAttr("error", new LinkedHashMap<>());
+        assertThatThrownBy(() -> ToolResponseEvent.fromEvent(old))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     static Stream<String> builtInEventTypes() {
@@ -872,7 +883,7 @@ class BuiltInEventsTest {
                             "_tool_response_event",
                             "\"request_id\":\""
                                     + UUID.randomUUID()
-                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + "\",\"responses\":[],\"chat_request_id\":"
                                     + value));
         }
         return cases.build();
@@ -892,7 +903,7 @@ class BuiltInEventsTest {
                                 "{\"type\":\"_tool_response_event\",\"attributes\":"
                                         + "{\"request_id\":\""
                                         + UUID.randomUUID()
-                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+                                        + "\",\"responses\":[],\"chat_request_id\":null}}");
         assertThat(request.getChatRequestId()).isNull();
         assertThat(response.getChatRequestId()).isNull();
         assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");

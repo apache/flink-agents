@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Long-Term Memory is a persistent storage mechanism in Flink Agents for storing information across multiple agent runs with semantic search capabilities. It provides automatic memory extraction, consolidation, and retrieval.
+Long-Term Memory is a persistent storage mechanism in Flink Agentic Streams for storing information across multiple agent runs with semantic search capabilities. It provides automatic memory extraction, consolidation, and retrieval.
 
 Long-Term Memory currently supports the [Mem0](https://github.com/mem0ai/mem0) backend. Mem0 is an intelligent memory layer that automatically extracts facts from conversations, consolidates related memories, and provides semantic retrieval — eliminating the need for manual memory management.
 
@@ -120,7 +120,9 @@ agentsConfig.set(
 {{< /tabs >}}
 
 {{< hint info >}}
-If `JOB_IDENTIFIER` is not configured, the Flink JobID is used. Restoring the agent's state from a checkpoint or savepoint retains the previous identifier, preserving access to the same long-term memories.
+If you set `JOB_IDENTIFIER`, use a non-empty string and keep it stable across restores.
+If you omit it, Flink Agentic Streams reuses the initial Flink JobID when restoring a checkpoint
+or savepoint, preserving access to the same long-term memories.
 {{< /hint >}}
 
 ## Data Model
@@ -199,9 +201,9 @@ run in those functions. See
 [Using Resources and Memory]({{< ref "docs/development/create-agent/actions#using-resources-and-memory" >}})
 for the access rules and an async search example.
 
-Long-term memory also requires a non-empty partition key. A key of `""` carries no
-isolation in the backing store, so obtaining or using a memory set under one raises
-rather than writing memories that no key can read back.
+Flink Agentic Streams checks the job identifier when it initializes long-term memory.
+It checks the partition key and set name when you obtain, use, or delete a set.
+All three must be non-empty.
 {{< /hint >}}
 
 ### Adding Items
@@ -585,16 +587,22 @@ Long-Term Memory scopes additions, listing, semantic search, and whole-set delet
 by job identifier, partition key, and memory-set name. Explicit ID reads and deletes
 are an exception to these scope rules.
 
-The isolation hierarchy works as follows:
-- **Job-level** (`JOB_IDENTIFIER`): Separates memories by job identifier
-- **Partition-level** (keyed partition key): Separates memories between different keys within the same job
-- **Set-level** (memory set name): Separates memories between different logical categories within the same partition
+Flink Agentic Streams rejects empty identifiers because Mem0 would omit the corresponding
+filter from reads and whole-set deletions.
 
-This means you can reuse the same memory set name across different partitions for
-context-scoped operations.
+| Identifier | Mem0 filter | Additional records that could match without the filter |
+| --- | --- | --- |
+| Job identifier (`JOB_IDENTIFIER`) | `user_id` | The same set and partition key in other jobs sharing the collection |
+| Partition key | `agent_id` | The same set under other keys in the job |
+| Memory set name | `run_id` | Other sets for the same job and partition key |
+
+You can reuse the same set name across partitions. An empty key would leave
+new records without an `agent_id`, so a later read by partition could miss them.
+If your stream can produce empty keys, map them to a non-empty value distinct
+from every other key before keying the stream.
 
 When you explicitly supply IDs to `get` or `delete`, those IDs directly address records
-in the configured backing collection. Flink Agents does not verify that the records
+in the configured backing collection. Flink Agentic Streams does not verify that the records
 belong to the calling set's job identifier, partition key, or set name. The caller is
 responsible for using IDs returned by the intended set's `add` operation and keeping
 them associated with that context. Passing IDs from another context can read or delete
@@ -602,5 +610,3 @@ that context's records if they share the same backing collection. This behavior 
 same in Java and Python and avoids adding ownership-validation reads before deletion.
 
 > **Note:** Partition-level isolation uses a textual identity derived from the logical key instead of `key.hashCode()`. Java keys use `String.valueOf(key)`. Default-serialized PyFlink keys are deserialized and use Python `str`; explicitly typed PyFlink keys use `String.valueOf`, except byte-array keys, which use Python's bytes representation. This avoids hash collisions, but distinct keys may still share a memory context if they produce the same text, for example when custom key types have non-unique `toString()` or `__str__()` implementations. Key representations should therefore be stable and unique, and this isolation should not be treated as a security boundary.
-
-An empty partition key is rejected rather than used. The backing store treats an empty `agent_id` as no filter at all, so an empty key would widen every read and delete to every key in the job, and items added under it would be stored with no partition attribution to read back later. A job that can legitimately produce an empty key must map it to a non-empty placeholder before keying the stream; long-term memory cannot do that mapping itself without changing the identity of keys whose memories are already stored.

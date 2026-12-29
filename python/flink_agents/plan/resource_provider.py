@@ -76,30 +76,18 @@ class ResourceProvider(BaseModel, ABC):
 
 
 class SerializableResourceProvider(ResourceProvider, ABC):
-    """Resource Provider that carries Resource object or serialized object.
-
-    Attributes:
-    ----------
-    module : str
-        The module name of the resource.
-    clazz : str
-        The class name of the resource.
-    resource : Optional[SerializableResource]
-        The original or deserialized instance, excluded from the serialized plan.
-    """
+    """Restore a fresh resource from the plan on each cache miss."""
 
     module: str
     clazz: str
-    resource: SerializableResource | None = Field(exclude=True, default=None)
 
     def provide(
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
-        """Reuse the resource instance and bind it to the current context."""
-        if self.resource is None:
-            self.resource = self._deserialize_resource()
-        self.resource.resource_context = resource_context
-        return self.resource
+        """Bind the runtime context before the cache opens the resource."""
+        resource = self._deserialize_resource()
+        resource.resource_context = resource_context
+        return resource
 
     @abstractmethod
     def _deserialize_resource(self) -> SerializableResource:
@@ -193,13 +181,7 @@ def _instantiate(
 
 
 class PythonSerializableResourceProvider(SerializableResourceProvider):
-    """Resource Provider that carries Resource object or serialized object.
-
-    Attributes:
-    ----------
-    serialized : Dict[str, Any]
-        serialized resource object
-    """
+    """Restore a Python resource from its serialized plan data."""
 
     serialized: Dict[str, Any]
 
@@ -214,7 +196,6 @@ class PythonSerializableResourceProvider(SerializableResourceProvider):
             serialized=resource.model_dump(),
             module=resource.__module__,
             clazz=resource.__class__.__name__,
-            resource=resource,
         )
 
     def _deserialize_resource(self) -> SerializableResource:
@@ -335,6 +316,12 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
     model_config = ConfigDict(serialize_by_alias=True)
     serialized_resource: str = Field(alias="serializedResource")
 
+    _j_resource_adapter: Any = None
+
+    def set_java_resource_adapter(self, adapter: Any) -> None:
+        """Custom tools and prompts need their Java instance to execute."""
+        self._j_resource_adapter = adapter
+
     def _deserialize_resource(self) -> SerializableResource:
         if self.type == ResourceType.TOOL and self.clazz == (
             "org.apache.flink.agents.plan.tools.FunctionTool"
@@ -360,6 +347,11 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
             from flink_agents.api.prompts.prompt import LocalPrompt
 
             return LocalPrompt.model_validate_json(self.serialized_resource)
+        if (
+            self.type in (ResourceType.TOOL, ResourceType.PROMPT)
+            and self._j_resource_adapter is not None
+        ):
+            return self._j_resource_adapter.get_resource_proxy(self.name, self.type)
         msg = f"Unsupported Java serializable resource: {self.clazz}"
         raise NotImplementedError(msg)
 

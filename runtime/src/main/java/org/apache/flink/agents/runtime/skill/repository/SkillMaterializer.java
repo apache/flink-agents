@@ -34,7 +34,6 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.Comparator;
@@ -179,20 +178,6 @@ public final class SkillMaterializer {
     public static Materialized createTempDirectory() throws IOException {
         Path dir = Files.createTempDirectory(TEMP_DIR_PREFIX);
         return new Materialized(dir, registerCleanup(dir));
-    }
-
-    /** Copy a materialized tree without transferring ownership of its source. */
-    public static void copyDirectory(Path source, Path target) throws IOException {
-        try (Stream<Path> paths = Files.walk(source)) {
-            for (Path path : (Iterable<Path>) paths::iterator) {
-                Path destination = target.resolve(source.relativize(path));
-                if (Files.isDirectory(path)) {
-                    Files.createDirectories(destination);
-                } else {
-                    Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-        }
     }
 
     /**

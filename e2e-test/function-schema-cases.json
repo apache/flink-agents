@@ -52,7 +52,8 @@
       },
       "limit": "2"
     },
-    "error": "INVALID_ARGUMENT /limit: type"
+    "error": "INVALID_ARGUMENT /limit: type",
+    "feedback": "Invalid tool arguments: /limit: expected type integer"
   },
   {
     "name": "boolean-number",
@@ -63,7 +64,8 @@
       },
       "limit": true
     },
-    "error": "INVALID_ARGUMENT /limit: type"
+    "error": "INVALID_ARGUMENT /limit: type",
+    "feedback": "Invalid tool arguments: /limit: expected type integer"
   },
   {
     "name": "fraction",
@@ -74,7 +76,8 @@
       },
       "limit": 1.5
     },
-    "error": "INVALID_ARGUMENT /limit: type"
+    "error": "INVALID_ARGUMENT /limit: type",
+    "feedback": "Invalid tool arguments: /limit: expected type integer"
   },
   {
     "name": "range",
@@ -85,7 +88,8 @@
       },
       "limit": 0
     },
-    "error": "INVALID_ARGUMENT /limit: minimum"
+    "error": "INVALID_ARGUMENT /limit: minimum",
+    "feedback": "Invalid tool arguments: /limit: must satisfy minimum 1"
   },
   {
     "name": "null-default",
@@ -96,7 +100,8 @@
       },
       "limit": null
     },
-    "error": "INVALID_ARGUMENT /limit: type"
+    "error": "INVALID_ARGUMENT /limit: type",
+    "feedback": "Invalid tool arguments: /limit: expected type integer"
   },
   {
     "name": "extra",
@@ -107,7 +112,8 @@
       },
       "extra": 1
     },
-    "error": "INVALID_ARGUMENT /: additionalProperties"
+    "error": "INVALID_ARGUMENT /: additionalProperties",
+    "feedback": "Invalid tool arguments: /extra: unexpected argument"
   },
   {
     "name": "constraint",
@@ -117,7 +123,8 @@
         "name": "alice"
       }
     },
-    "error": "INVALID_ARGUMENT /query: minLength"
+    "error": "INVALID_ARGUMENT /query: minLength",
+    "feedback": "Invalid tool arguments: /query: must satisfy minLength 1"
   },
   {
     "name": "nested-type",
@@ -127,7 +134,8 @@
         "name": 1
       }
     },
-    "error": "INVALID_ARGUMENT /options/name: type"
+    "error": "INVALID_ARGUMENT /options/name: type",
+    "feedback": "Invalid tool arguments: /options/name: expected type string"
   },
   {
     "name": "nested-extra",
@@ -138,7 +146,8 @@
         "unknown": 1
       }
     },
-    "error": "INVALID_ARGUMENT /options: additionalProperties"
+    "error": "INVALID_ARGUMENT /options: additionalProperties",
+    "feedback": "Invalid tool arguments: /options/unknown: unexpected argument"
   },
   {
     "name": "injection-overrides-model",
@@ -158,6 +167,16 @@
         "name": "alice"
       }
     },
-    "error": "INVALID_ARGUMENT /: required"
+    "error": "INVALID_ARGUMENT /: required",
+    "feedback": "Invalid tool arguments: /query: missing required argument"
+  },
+  {
+    "name": "several-problems",
+    "arguments": {
+      "options": {},
+      "limit": "2"
+    },
+    "error": "INVALID_ARGUMENT /: required",
+    "feedback": "Invalid tool arguments: /limit: expected type integer; /options/name: missing required argument; /query: missing required argument"
   }
 ]

@@ -29,7 +29,6 @@ import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
@@ -40,11 +39,13 @@ import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
+import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.plan.tools.HookedTool;
-import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
-import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
+import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
+import org.apache.flink.agents.runtime.skill.SkillManager;
 
 import javax.annotation.Nullable;
 
@@ -87,24 +88,13 @@ public class JavaResourceAdapter {
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
-    /** Materialize JAR resources for a Python-owned repository using the job's class loader. */
-    public void extractClasspathSkills(
-            String resource,
-            String targetDirectory,
-            long maxDownloadBytes,
-            long maxExtractEntryBytes,
-            long maxExtractTotalBytes,
-            int maxExtractEntries)
-            throws java.io.IOException {
-        ClasspathSkillMaterializer.materializeInto(
-                resource,
-                userCodeClassLoader,
-                java.nio.file.Path.of(targetDirectory),
-                new SkillMaterializer.Limits(
-                        maxDownloadBytes,
-                        maxExtractEntryBytes,
-                        maxExtractTotalBytes,
-                        maxExtractEntries));
+    /** Python borrows these directories until the owning resource scope closes. */
+    public List<String> getMaterializedSkillSourceDirs() throws Exception {
+        SkillManager manager = ((ResourceContextImpl) resourceContext).getSkillManager();
+        if (manager == null) {
+            throw new IllegalStateException("No skill configuration in the Java resource scope");
+        }
+        return manager.getMaterializedSourceDirs();
     }
 
     /**
@@ -120,6 +110,12 @@ public class JavaResourceAdapter {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
     }
 
+    /** The Python cache applies the calling scope's hooks to the proxy itself. */
+    public Tool getToolForPythonCache(String name) throws Exception {
+        Tool tool = (Tool) resourceContext.getResource(name, ResourceType.TOOL);
+        return tool instanceof HookedTool ? ((HookedTool) tool).getDelegate() : tool;
+    }
+
     /** Whether the Java store supports creating and deleting collections. */
     public boolean supportsCollectionManagement(BaseVectorStore store) {
         return store instanceof CollectionManageableVectorStore;
@@ -133,49 +129,15 @@ public class JavaResourceAdapter {
                 : model;
     }
 
-    /**
-     * Generate the available skills prompt for the given skill names. Used by the Python {@code
-     * JavaResourceContextWrapper} when a Python chat model running in a Java agent needs the skill
-     * discovery prompt.
-     */
-    public String generateAvailableSkillsPrompt(List<String> skillNames) throws Exception {
-        return resourceContext.generateAvailableSkillsPrompt(skillNames);
+    /** Async tools require a RunnerContext. Custom Python tools carry metadata only. */
+    public static boolean canInvokeTool(Tool tool) {
+        return !(tool instanceof AsyncTool || tool instanceof PythonTool);
     }
 
     /** Tool metadata for Python models bound to Java-owned subagents. Execution stays in Java. */
     public String getSubagentToolMetadata(String name) throws Exception {
         return DATA_BLOCK_MAPPER.writeValueAsString(
                 resourceContext.getSubagentTool(name).getMetadata());
-    }
-
-    /** Return absolute directory paths for the given skill names. */
-    public List<String> getSkillDirs(List<String> skillNames) throws Exception {
-        return resourceContext.getSkillDirs(skillNames);
-    }
-
-    /**
-     * Resolve the skill names declared by a set of skill source specs. Used by the Python {@code
-     * JavaResourceContextWrapper} when a Python chat model running in a Java agent was constructed
-     * with a {@code Skills} object: the descriptor carries its sources as a marker, and expanding
-     * that marker into names requires the agent's skill manager, which only the Java side owns.
-     *
-     * <p>The specs cross the boundary as plain {@code {"scheme": ..., "params": {...}}} maps, per
-     * the bridge rule that values crossing into Java stay flattened to primitives, strings, lists,
-     * and maps.
-     *
-     * @param sources the source specs as flat maps
-     * @return the resolved skill names
-     */
-    public List<String> resolveSkillNamesForSources(List<Map<String, Object>> sources)
-            throws Exception {
-        List<SkillSourceSpec> specs = new ArrayList<>();
-        if (sources != null) {
-            ObjectMapper mapper = new ObjectMapper();
-            for (Map<String, Object> source : sources) {
-                specs.add(mapper.convertValue(source, SkillSourceSpec.class));
-            }
-        }
-        return resourceContext.resolveSkillNamesForSources(specs);
     }
 
     /**
@@ -286,15 +248,17 @@ public class JavaResourceAdapter {
      * <p>Arguments include the framework-resolved injection values. The owning Java function tool
      * validates and binds arguments before invocation, using the complete function signature. The
      * response uses an internal envelope to preserve explicit tool failures across the bridge.
+     * {@code injectedArgs} names the arguments that must not be mentioned to the model.
      */
     public Map<String, Object> invokeJavaTool(
             String className,
             String methodName,
             List<String> parameterTypes,
-            Map<String, Object> arguments)
+            Map<String, Object> arguments,
+            List<String> injectedArgs)
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
-        return invokeToolInstance(functionTool(method, List.of()), arguments);
+        return invokeToolInstance(functionTool(method, injectedArgs), arguments);
     }
 
     /** Invoke an already resolved tool in its original scope without another resource lookup. */
@@ -356,10 +320,7 @@ public class JavaResourceAdapter {
         Map<String, Object> result = new HashMap<>();
         result.put(PythonToolResultConverter.RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
-        result.put("success", response.isSuccess());
         result.put("error", response.getError());
-        result.put("execution_time_ms", response.getExecutionTimeMs());
-        result.put("tool_name", response.getToolName());
         result.put("blocks", DATA_BLOCK_MAPPER.convertValue(response.getBlocks(), List.class));
         return result;
     }

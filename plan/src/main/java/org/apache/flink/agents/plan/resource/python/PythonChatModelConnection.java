@@ -62,11 +62,6 @@ public class PythonChatModelConnection extends BaseChatModelConnection
     }
 
     @Override
-    public void open() {
-        adapter.callMethod(chatModel, "open", Map.of());
-    }
-
-    @Override
     public Object getPythonResource() {
         return chatModel;
     }
@@ -111,8 +106,6 @@ public class PythonChatModelConnection extends BaseChatModelConnection
             return;
         }
         closed = true;
-        try (chatModel) {
-            adapter.callMethod(chatModel, "close", Map.of());
-        }
+        chatModel.close();
     }
 }

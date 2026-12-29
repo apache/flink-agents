@@ -44,8 +44,8 @@ import java.util.Map;
  * only decodes it.
  *
  * <p>Abstain ({@link RoutingDecision#abstain()}) → the default model. A returned name that is not a
- * candidate is treated as abstain, with the rejected name kept in the routing event's metadata.
- * Declaration errors (a non-candidate default or rule target) fail at build time.
+ * candidate is treated as abstain, with the rejected name kept in the {@code model_router} trace
+ * record metadata. Declaration errors (a non-candidate default or rule target) fail at build time.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class ModelRouter {
@@ -124,8 +124,8 @@ public final class ModelRouter {
          * Whether to try remaining candidates (in declaration order) after the selected model has
          * exhausted its own retry policy. Applies to the initial routed request only; tool-call
          * rounds keep the already-selected model for conversation coherence. Fallback outcomes are
-         * recorded on the response ({@code model_routing} extra args) and as a second {@code
-         * ModelRoutingEvent} with source {@code fallback}.
+         * recorded on the response ({@code model_routing} extra args) and as a {@code model_router}
+         * trace record with decision source {@code fallback}.
          */
         public Builder fallback(boolean fallback) {
             this.fallback = fallback;

@@ -116,10 +116,13 @@ public class FunctionSchemaBridgeTest {
                 JsonNode javaResult = mapper.readTree((String) interpreter.get("schema_result"));
                 if (test.has("error")) {
                     assertThat(pythonResult.isSuccess()).as(test.get("name").asText()).isFalse();
-                    assertThat(pythonResult.getError()).contains(test.get("error").asText());
+                    assertThat(pythonResult.getError()).isEqualTo(test.get("error").asText());
+                    assertThat(pythonResult.getText()).isEqualTo(test.get("feedback").asText());
                     assertThat(javaResult.get("success").asBoolean()).isFalse();
                     assertThat(javaResult.get("error").asText())
-                            .contains(test.get("error").asText());
+                            .isEqualTo(test.get("error").asText());
+                    assertThat(javaResult.get("result").asText())
+                            .isEqualTo(test.get("feedback").asText());
                     assertThat(calls).isZero();
                     assertThat(((Number) interpreter.invoke("contract.get_calls")).intValue())
                             .isZero();
@@ -136,6 +139,22 @@ public class FunctionSchemaBridgeTest {
                             .isEqualTo(1);
                 }
             }
+
+            // The declaring side hides the injected argument, so the other side must not name it.
+            JsonNode valid = cases.get(0).get("arguments");
+            Map<String, Object> arguments = mapper.convertValue(valid, Map.class);
+            arguments.put("tenant_id", 1);
+            ToolResponse pythonResult = pythonTool.call(new ToolParameters(arguments));
+            assertThat(pythonResult.getError()).contains("INVALID_ARGUMENT /tenant_id: type");
+            assertThat(pythonResult.getText()).isEqualTo("Tool contract_tool execution failed.");
+            interpreter.set("schema_payload", valid.toString());
+            interpreter.exec(
+                    "schema_result = contract.call_java(schema_java_adapter, schema_class, schema_payload, 1)");
+            JsonNode javaResult = mapper.readTree((String) interpreter.get("schema_result"));
+            assertThat(javaResult.get("error").asText())
+                    .isEqualTo("INVALID_ARGUMENT /tenant_id: type");
+            assertThat(javaResult.get("result").asText())
+                    .isEqualTo("Tool contractTool execution failed.");
         }
     }
 }

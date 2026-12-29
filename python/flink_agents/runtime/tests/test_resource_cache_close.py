@@ -21,9 +21,16 @@ These mirror the Java ``ResourceCacheTest`` close tests: a failing resource must
 not strand the resources behind it, the cache clear, or the resource context.
 """
 
+from unittest.mock import patch
+
 import pytest
 
+from flink_agents.api.agents.agent import Agent
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.tools.tool import Tool
+from flink_agents.plan.agent_plan import AgentPlan
+from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.resource_cache import ResourceCache
 
 
@@ -130,3 +137,37 @@ def test_close_returns_normally_when_nothing_fails() -> None:
     assert surviving.closed
     assert cache._cache == {}
     assert context.closed
+
+
+def echo(value: str) -> str:
+    """Return the input unchanged."""
+    return value
+
+
+def test_failed_open_releases_the_instance_and_allows_a_fresh_lookup() -> None:
+    """Retry a registered tool from the same plan after its first open fails."""
+    agent = Agent()
+    agent.add_resource("echo", ResourceType.TOOL, Tool.from_callable(echo))
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    restored = AgentPlan.model_validate_json(
+        plan.model_dump_json(serialize_as_any=True)
+    )
+    cache = ResourceCache(restored.resource_providers)
+
+    with (
+        patch.object(FunctionTool, "open", autospec=True) as start,
+        patch.object(FunctionTool, "close", autospec=True) as close,
+    ):
+        start.side_effect = [RuntimeError("initialization failed"), None]
+        close.side_effect = [RuntimeError("cleanup failed"), None]
+        with pytest.raises(RuntimeError, match="initialization failed"):
+            cache.get_resource("echo", ResourceType.TOOL)
+        failed = start.call_args.args[0]
+        assert close.call_args.args[0] is failed
+
+        healthy = cache.get_resource("echo", ResourceType.TOOL)
+        assert healthy is not failed
+        assert cache.get_resource("echo", ResourceType.TOOL) is healthy
+        cache.close()
+        assert close.call_count == 2
+        assert close.call_args.args[0] is healthy

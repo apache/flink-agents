@@ -67,7 +67,7 @@ public final class PythonRerankModelSetup extends BaseRerankModelSetup
 
     @Override
     public void open() {
-        adapter.callMethod(resource, "open", Map.of());
+        // The Python cache has already opened the setup and resolved its connection.
     }
 
     @Override
@@ -103,8 +103,8 @@ public final class PythonRerankModelSetup extends BaseRerankModelSetup
             return;
         }
         closed = true;
-        try (resource) {
-            adapter.callMethod(resource, "close", Map.of());
+        if (resource != null) {
+            resource.close();
         }
     }
 

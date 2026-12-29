@@ -40,9 +40,6 @@ class EventType:
     OutputEvent: str = "_output_event"
     ChatRequestEvent: str = "_chat_request_event"
     ChatResponseEvent: str = "_chat_response_event"
-    ModelRoutingEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        "_model_routing_event"
-    )
     DecisionRequestEvent: Annotated[str, Experimental(since=V1_0_0)] = (
         "_decision_request_event"
     )
@@ -71,7 +68,4 @@ class EventType:
     )
     LongTermSearchEvent: Annotated[str, Experimental(since=V1_0_0)] = (
         "_long_term_search_event"
-    )
-    AgentRunBeginEvent: Annotated[str, Experimental(since=V1_0_0)] = (
-        "_agent_run_begin_event"
     )

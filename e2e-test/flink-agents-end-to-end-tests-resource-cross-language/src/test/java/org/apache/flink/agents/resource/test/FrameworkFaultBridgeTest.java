@@ -207,10 +207,10 @@ public class FrameworkFaultBridgeTest {
 
     public static void receiveChild(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        if (!Boolean.FALSE.equals(response.getSuccess().get("child-call"))) {
+        if (response.getResponses().get(0).isSuccess()) {
             throw new IllegalStateException("Expected an ordinary child failure");
         }
-        ctx.sendEvent(new OutputEvent(response.getError().get("child-call")));
+        ctx.sendEvent(new OutputEvent(response.getResponses().get(0).getError()));
     }
 
     @Test

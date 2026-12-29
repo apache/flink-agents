@@ -71,7 +71,7 @@ def _manager_with(monkeypatch: pytest.MonkeyPatch, *repos: FakeRepo) -> SkillMan
     monkeypatch.setattr(
         SkillManager,
         "_create_handlers",
-        lambda self, bridge: {"test-close": SkillSourceHandler(opener)},
+        lambda self: {"test-close": SkillSourceHandler(opener)},
     )
     config = Skills(
         sources=[SkillSourceSpec(scheme="test-close", params={}) for _ in repos]
@@ -160,7 +160,7 @@ def test_load_failure_is_not_replaced_by_close_failure(
     monkeypatch.setattr(
         SkillManager,
         "_create_handlers",
-        lambda self, bridge: {"test-load": SkillSourceHandler(opener)},
+        lambda self: {"test-load": SkillSourceHandler(opener)},
     )
     config = Skills(
         sources=[

@@ -45,6 +45,7 @@ class PythonSerializableResourceProviderTest {
 
         Prompt prompt = (Prompt) provider.provide(context);
 
+        assertThat(provider.provide(mock(ResourceContext.class))).isNotSameAs(prompt);
         assertThat(prompt).isExactlyInstanceOf(Prompt.LocalPrompt.class);
         assertThat(prompt.getResourceContext()).isSameAs(context);
         assertThat(prompt.formatString(Map.of("name", "Bob"))).isEqualTo("Hello, Bob!");

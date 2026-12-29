@@ -24,6 +24,6 @@ under the License.
 
 # Versions
 
-An appendix of hosted documentation for all versions of Apache Flink Agents.
+An appendix of hosted documentation for all versions of Apache Flink Agentic Streams.
 
 {{< all_versions >}}

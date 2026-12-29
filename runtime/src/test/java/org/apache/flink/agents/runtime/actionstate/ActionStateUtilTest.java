@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonValue;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
@@ -32,10 +35,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.KEY_SERIALIZER;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
@@ -132,6 +139,103 @@ public class ActionStateUtilTest {
         String divergedKey = generateKey(businessKey, 1L, action, diverged, MAX_PARALLELISM);
 
         assertNotEquals(originalKey, divergedKey);
+    }
+
+    /** Payload whose set is written through Jackson's typed path. */
+    static class TypedPayload {
+        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        public Object values;
+
+        TypedPayload(Object values) {
+            this.values = values;
+        }
+    }
+
+    @Test
+    void equalSetsHaveTheSameKeyInAnyIterationOrder() throws Exception {
+        Action action = new NoOpAction("work-action");
+        Set<Integer> forward = new LinkedHashSet<>(List.of(1, 2));
+        Set<Integer> backward = new LinkedHashSet<>(List.of(2, 1));
+        Set<Integer> other = new LinkedHashSet<>(List.of(1, 3));
+
+        for (Function<Object, Object> wrap :
+                List.<Function<Object, Object>>of(value -> value, TypedPayload::new)) {
+            Event event = occurrence(new Event("step", Map.of("value", wrap.apply(forward))));
+            String key = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+
+            event.setAttr("value", wrap.apply(backward));
+            assertEquals(key, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+            event.setAttr("value", wrap.apply(other));
+            assertNotEquals(key, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+        }
+    }
+
+    /** Payload whose set elements carry their class. */
+    static class Orders {
+        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        public Set<Object> orders;
+
+        Orders(Object... orders) {
+            this.orders = new LinkedHashSet<>(List.of(orders));
+        }
+    }
+
+    static class Buy {
+        public int amount = 1;
+    }
+
+    static class Sell {
+        public int amount = 1;
+    }
+
+    @Test
+    void setElementTypesArePartOfTheKey() throws Exception {
+        Action action = new NoOpAction("work-action");
+        Event event = occurrence(new Event("step", Map.of("value", new Orders(new Buy()))));
+        String buy = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+        event.setAttr("value", new Orders(new Sell()));
+        assertNotEquals(buy, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+
+        event.setAttr("value", new Orders(new Buy(), new Sell()));
+        String both = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+        event.setAttr("value", new Orders(new Sell(), new Buy()));
+        assertEquals(both, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+    }
+
+    /** A set that Jackson writes as an object. */
+    @JsonFormat(shape = JsonFormat.Shape.OBJECT)
+    static class NamedSet extends HashSet<Integer> {
+        public final String name;
+
+        NamedSet(String name) {
+            this.name = name;
+        }
+    }
+
+    /** A set that Jackson writes as a single value. */
+    static class ValueSet extends HashSet<Integer> {
+        private final String name;
+
+        ValueSet(String name) {
+            this.name = name;
+        }
+
+        @JsonValue
+        String name() {
+            return name;
+        }
+    }
+
+    @Test
+    void setsWithTheirOwnJsonFormKeepItInTheKey() throws Exception {
+        Action action = new NoOpAction("work-action");
+        for (Function<String, Object> set :
+                List.<Function<String, Object>>of(NamedSet::new, ValueSet::new)) {
+            Event event = occurrence(new Event("step", Map.of("value", set.apply("a"))));
+            String key = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+            event.setAttr("value", set.apply("b"));
+            assertNotEquals(key, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+        }
     }
 
     @Test

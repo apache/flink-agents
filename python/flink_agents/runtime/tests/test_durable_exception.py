@@ -332,6 +332,54 @@ def test_java_interruption_leaves_pending_slot(use_reconciler: bool) -> None:
     assert store.current_call_index == 0
 
 
+@pytest.mark.parametrize("signal", [KeyboardInterrupt, SystemExit, GeneratorExit])
+@pytest.mark.parametrize("phase", ["completion_only", "reserved", "reconciling"])
+def test_process_exit_does_not_complete_a_sync_durable_call(
+    signal: type[BaseException], phase: str
+) -> None:
+    interruption = signal()
+    attempts = []
+
+    def run(step: str) -> str:
+        attempts.append(step)
+        if len(attempts) == 1:
+            raise interruption
+        return "recovered"
+
+    def call() -> str:
+        return run("call")
+
+    def reconcile() -> str:
+        return run("reconcile")
+
+    store = _FakeJavaRunnerContext()
+    if phase == "reconciling":
+        _preload_pending(store, call)
+    reconciler = None if phase == "completion_only" else reconcile
+    ctx = _create_runner_context(store)
+    try:
+        with pytest.raises(signal) as raised:
+            ctx.durable_execute(call, reconciler=reconciler)
+        assert raised.value is interruption
+    finally:
+        _close_runner_context(ctx)
+    assert store.current_call_index == 0
+    assert [slot.status for slot in store.call_results] == (
+        [] if reconciler is None else ["PENDING"]
+    )
+
+    ctx = _create_runner_context(store)
+    try:
+        assert ctx.durable_execute(call, reconciler=reconciler) == "recovered"
+    finally:
+        _close_runner_context(ctx)
+    assert attempts == [
+        "reconcile" if phase == "reconciling" else "call",
+        "call" if reconciler is None else "reconcile",
+    ]
+    assert [slot.status for slot in store.call_results] == ["SUCCEEDED"]
+
+
 def test_other_java_failure_is_recorded() -> None:
     calls = []
 

@@ -18,7 +18,7 @@
 import pytest
 
 from flink_agents.api.configuration import ConfigOption
-from flink_agents.api.core_options import AgentExecutionOptions, MemoryEventOptions
+from flink_agents.api.core_options import MemoryEventOptions
 from flink_agents.api.events.event import Event
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.events.memory_event import (
@@ -31,6 +31,7 @@ from flink_agents.api.events.memory_event import (
     ShortTermReadEvent,
     ShortTermWriteEvent,
 )
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 
 
 def test_subclasses_pin_types_match_java() -> None:
@@ -228,7 +229,7 @@ def test_config_option_keys_match_java() -> None:
         assert option.get_key() == key
         assert option.get_default_value() is default
 
-    assert AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT.get_key() == (
-        "agent-run.begin-event"
+    assert ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START.get_key() == (
+        "short-term-memory.snapshot-on-run-start"
     )
-    assert AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT.get_default_value() is False
+    assert ShortTermMemoryOptions.SNAPSHOT_ON_RUN_START.get_default_value() is False

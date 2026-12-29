@@ -19,7 +19,7 @@
 package org.apache.flink.agents.plan.routing;
 
 import org.apache.flink.agents.api.context.MemoryObject;
-import org.apache.flink.agents.api.event.ModelRoutingEvent;
+import org.apache.flink.agents.api.trace.ModelRouterExecutionMetadataKeys;
 
 import javax.annotation.Nullable;
 
@@ -49,6 +49,9 @@ public final class RoutingMetadata {
 
     /** Key of the router's name in the block. */
     public static final String ROUTER_KEY = "router";
+
+    /** Key of the decision source in the block. */
+    public static final String DECISION_SOURCE_KEY = "decision_source";
 
     /** Key of the hop list in the block. */
     public static final String ESCALATIONS_KEY = "escalations";
@@ -94,11 +97,11 @@ public final class RoutingMetadata {
         // fallback that stepped in after a failure, else the routing decision.
         String source = route.decisionSource;
         if (escalatedTo.contains(finalModel)) {
-            source = ModelRoutingEvent.SOURCE_ESCALATION;
+            source = ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION;
         } else if (fallbackAttempted) {
-            source = ModelRoutingEvent.SOURCE_FALLBACK;
+            source = ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK;
         }
-        routing.put(ModelRoutingEvent.DECISION_SOURCE_KEY, source);
+        routing.put(DECISION_SOURCE_KEY, source);
         routing.put("fallback_enabled", route.fallbackEnabled);
         routing.put("fallback_attempted", fallbackAttempted);
         routing.put("fallback_models_tried", fallbackModelsTried);
@@ -139,7 +142,7 @@ public final class RoutingMetadata {
         long total = tokens instanceof Number ? ((Number) tokens).longValue() : 0L;
         routing.put(ESCALATED_TOKENS_KEY, total + escalatedTokens);
         if (!escalationHistory.isEmpty()) {
-            routing.put(ModelRoutingEvent.DECISION_SOURCE_KEY, ModelRoutingEvent.SOURCE_ESCALATION);
+            routing.put(DECISION_SOURCE_KEY, ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION);
         }
         return routing;
     }

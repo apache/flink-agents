@@ -74,16 +74,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     @Experimental(since = ApiVersions.V1_0_0)
     protected BaseEmbeddingModelSetupConfiguration(
             Map<String, Object> arguments, List<ResourceOption<?>> requestOptions) {
-        this(arguments, requestOptions, false);
-    }
-
-    // TODO: Remove this overload once OpenAI and Ollama use the shared request options.
-    @Internal
-    protected BaseEmbeddingModelSetupConfiguration(
-            Map<String, Object> arguments,
-            List<ResourceOption<?>> requestOptions,
-            boolean providerHandlesAdditionalKwargs) {
-        super(setupArguments(arguments, requestOptions, providerHandlesAdditionalKwargs));
+        super(setupArguments(arguments, requestOptions));
         this.requestOptions = List.copyOf(requestOptions);
         // get() verifies the exact declaration, not just a matching key.
         this.requestOptions.forEach(this::get);
@@ -112,12 +103,10 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     }
 
     private static Map<String, Object> setupArguments(
-            Map<String, Object> arguments,
-            List<ResourceOption<?>> options,
-            boolean providerHandlesAdditionalKwargs) {
+            Map<String, Object> arguments, List<ResourceOption<?>> options) {
         String extrasKey = ADDITIONAL_KWARGS.getKey();
         if (options.isEmpty()) {
-            if (!providerHandlesAdditionalKwargs && arguments.containsKey(extrasKey)) {
+            if (arguments.containsKey(extrasKey)) {
                 throw new IllegalArgumentException(
                         extrasKey + " is not supported by this embedding setup.");
             }
@@ -176,9 +165,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     /** Convert only supplied declared overrides. Providers may impose additional constraints. */
     @Experimental(since = ApiVersions.V1_0_0)
     protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
-        if (requestOptions.isEmpty()) {
-            return arguments;
-        }
         arguments.keySet().forEach(BaseEmbeddingModelSetupConfiguration::checkRequestKey);
         Map<String, Object> overrides = new HashMap<>(arguments);
         for (ResourceOption<?> option : requestOptions) {

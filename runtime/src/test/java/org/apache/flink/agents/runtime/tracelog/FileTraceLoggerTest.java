@@ -215,7 +215,8 @@ class FileTraceLoggerTest {
         UUID upstreamEventId = UUID.randomUUID();
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("order-1", "agent"),
+                        TraceContext.forAgentRun(
+                                "run-1", "order-1", "agent", "attempt-1", Map.of()),
                         "custom_action",
                         upstreamEventId.toString());
         TraceRecord record =
@@ -585,18 +586,12 @@ class FileTraceLoggerTest {
                                 Map.of("source", "weather")));
         append(logger, new ChatRequestEvent("test-model", List.of(assistant, tool)), null, level);
         ToolResponse toolResponse =
-                ToolResponse.success(
-                                ((ToolResultBlock) tool.getBlocks().get(0)).getBlocks(),
-                                12L,
-                                "weather")
+                ToolResponse.success(((ToolResultBlock) tool.getBlocks().get(0)).getBlocks())
                         .withMetadata(Map.of("source", "weather"));
         append(
                 logger,
                 new ToolResponseEvent(
-                        UUID.randomUUID(),
-                        Map.of("call-1", toolResponse),
-                        Map.of("call-1", true),
-                        Map.of()),
+                        UUID.randomUUID(), List.of(toolResponse.withCall("call-1", "weather"))),
                 null,
                 level);
         logger.flush();
@@ -638,10 +633,10 @@ class FileTraceLoggerTest {
         assertFalse(toolResponseLine.contains("secret"));
         assertFalse(toolResponseLine.contains("X-Amz-Signature"));
         JsonNode loggedToolResponse =
-                objectMapper.readTree(toolResponseLine).at("/attributes/responses/call-1");
+                objectMapper.readTree(toolResponseLine).at("/attributes/responses/0");
         assertEquals(messages.at("/1/blocks/0/blocks"), loggedToolResponse.get("blocks"));
-        assertTrue(loggedToolResponse.get("success").asBoolean());
-        assertEquals(12L, loggedToolResponse.get("execution_time_ms").asLong());
+        assertTrue(loggedToolResponse.get("error").isNull());
+        assertEquals("call-1", loggedToolResponse.get("call_id").asText());
         assertEquals("weather", loggedToolResponse.get("tool_name").asText());
         assertEquals("weather", loggedToolResponse.at("/metadata/source").asText());
 
@@ -753,14 +748,20 @@ class FileTraceLoggerTest {
         logger.setTruncatedRecordsCounter(truncatedRecords);
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("long-business-key", "long-agent-name"),
+                        TraceContext.forAgentRun(
+                                "run-1",
+                                "long-business-key",
+                                "long-agent-name",
+                                "attempt-1",
+                                Map.of()),
                         "long-action-name",
                         "long-trigger-event-id");
         TraceRecord record =
                 TraceRecords.failed(
                         actionContext,
-                        "LongErrorType",
-                        "long error message",
+                        "2026-01-01T00:00:01Z",
+                        10.0,
+                        new RuntimeException("long error message"),
                         "long-problem-category");
 
         logger.append(record, TraceLogLevel.STANDARD);

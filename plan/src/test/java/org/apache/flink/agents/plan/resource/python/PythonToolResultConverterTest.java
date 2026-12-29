@@ -44,17 +44,13 @@ class PythonToolResultConverterTest {
         image.put("type", "image");
         Map<String, Object> bridgeResult = new HashMap<>();
         bridgeResult.put("__flink_agents_tool_result__", "response");
-        bridgeResult.put("success", true);
         bridgeResult.put("error", null);
-        bridgeResult.put("execution_time_ms", 0);
-        bridgeResult.put("tool_name", "lookup");
         bridgeResult.put("blocks", List.of(Map.of("type", "text", "text", "see"), image));
         bridgeResult.put("metadata", Map.of());
 
         ToolResponse response = PythonToolResultConverter.fromBridgeResult(bridgeResult);
 
         assertThat(response.isSuccess()).isTrue();
-        assertThat(response.getToolName()).isEqualTo("lookup");
         assertThat(response.getBlocks())
                 .containsExactly(
                         new TextBlock("see"),

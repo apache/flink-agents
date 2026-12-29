@@ -60,8 +60,6 @@ from flink_agents.api.events.memory_event import (
     ShortTermReadEvent,
     ShortTermWriteEvent,
 )
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
-from flink_agents.api.events.run_event import AgentRunBeginEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 
 
@@ -115,7 +113,6 @@ def _category_fixtures() -> list[Event]:
             vector_store="test-store",
             max_results=5,
         ),
-        AgentRunBeginEvent(key="user-42", value={"user.tier": "gold"}),
         ShortTermWriteEvent(key="user-42", value={"user.tier": "gold"}),
     ]
 
@@ -372,15 +369,6 @@ def _valid_attributes_by_type() -> dict:
     injected key.
     """
     return {
-        ModelRoutingEvent.EVENT_TYPE: {
-            "request_id": _REQUEST_ID,
-            "router": "router",
-            "candidates": ["small"],
-            "selected_model": "small",
-            "decision_source": "strategy",
-            "fallback_enabled": False,
-            "metadata": {},
-        },
         InputEvent.EVENT_TYPE: {"input": "hello"},
         OutputEvent.EVENT_TYPE: {"output": "world"},
         ChatRequestEvent.EVENT_TYPE: {"model": "test-model", "messages": []},
@@ -408,7 +396,7 @@ def _valid_attributes_by_type() -> dict:
             "total_retry_wait_ms": 0,
         },
         ToolRequestEvent.EVENT_TYPE: {"model": "test-model", "tool_calls": []},
-        ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": {}},
+        ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": []},
         ContextRetrievalRequestEvent.EVENT_TYPE: {
             "query": "what is flink",
             "vector_store": "test-store",
@@ -419,7 +407,6 @@ def _valid_attributes_by_type() -> dict:
             "query": "what is flink",
             "documents": [],
         },
-        AgentRunBeginEvent.EVENT_TYPE: _memory_attrs(),
         ShortTermWriteEvent.EVENT_TYPE: _memory_attrs(),
         ShortTermReadEvent.EVENT_TYPE: _memory_attrs(),
         SensoryWriteEvent.EVENT_TYPE: _memory_attrs(),
@@ -461,6 +448,20 @@ def test_tool_response_rejects_timestamp_on_restore() -> None:
     attributes = _valid_attributes_by_type()[ToolResponseEvent.EVENT_TYPE]
     attributes["timestamp"] = 123
     with pytest.raises(ValueError, match="Unknown attribute"):
+        ToolResponseEvent.from_event(
+            Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
+        )
+
+
+def test_tool_response_rejects_the_old_per_call_maps_on_restore() -> None:
+    """The three keyed maps are gone; the event holds one ordered list."""
+    attributes = {
+        "request_id": _REQUEST_ID,
+        "responses": {},
+        "success": {},
+        "error": {},
+    }
+    with pytest.raises(ValueError, match="Unknown attribute|list"):
         ToolResponseEvent.from_event(
             Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
         )
@@ -589,7 +590,7 @@ def _tool_event_json(type_name: str, chat_request_id: object) -> str:
     attributes: dict[str, object] = (
         {"model": "m", "tool_calls": []}
         if type_name == EventType.ToolRequestEvent
-        else {"request_id": str(uuid4()), "responses": {}}
+        else {"request_id": str(uuid4()), "responses": []}
     )
     attributes["chat_request_id"] = chat_request_id
     return json.dumps({"type": type_name, "attributes": attributes})
@@ -621,10 +622,39 @@ def test_from_json_treats_a_null_chat_request_id_as_absent(type_name: str) -> No
     assert "chat_request_id" not in event.attributes
 
 
+@pytest.mark.parametrize(
+    ("identities", "reason"),
+    [
+        ([("b", "lookup"), ("b", "lookup")], "Duplicate tool call ID"),
+        ([(None, "lookup")], "call_id must not be empty"),
+        ([("", "lookup")], "call_id must not be empty"),
+        ([(123, "lookup")], "valid string"),
+        ([("b", None)], "tool_name must not be empty"),
+        ([("b", "")], "tool_name must not be empty"),
+    ],
+)
+def test_from_json_rejects_a_tool_response_without_a_valid_identity(
+    identities: list[tuple[object, object]], reason: str
+) -> None:
+    attributes = {
+        "request_id": str(uuid4()),
+        "responses": [
+            {"call_id": call_id, "tool_name": name} for call_id, name in identities
+        ],
+    }
+    with pytest.raises(
+        ValueError, match="Malformed built-in event of type '_tool_response_event'"
+    ) as raised:
+        Event.from_json(
+            json.dumps({"type": EventType.ToolResponseEvent, "attributes": attributes})
+        )
+    assert reason in str(raised.value.__cause__)
+
+
 def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
     chat_request_id = uuid4()
     request = ToolRequestEvent(model="m", tool_calls=[])
-    response = ToolResponseEvent(request_id=request.id, responses={})
+    response = ToolResponseEvent(request_id=request.id, responses=[])
     for event in (request, response):
         assert event.chat_request_id is None
         assert "chat_request_id" not in event.attributes
@@ -636,7 +666,7 @@ def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
         model="m", tool_calls=[], chat_request_id=chat_request_id
     )
     response = ToolResponseEvent(
-        request_id=request.id, responses={}, chat_request_id=chat_request_id
+        request_id=request.id, responses=[], chat_request_id=chat_request_id
     )
     for event in (request, response):
         restored = Event.from_json(event.model_dump_json())

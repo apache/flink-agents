@@ -32,20 +32,16 @@ import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class JavaResourceAdapterTest {
@@ -245,15 +241,14 @@ public class JavaResourceAdapterTest {
                                 "tenant_id",
                                 "tenant-1",
                                 "request_id",
-                                "request-1"));
+                                "request-1"),
+                        List.of("tenant_id"));
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", true)
                 .containsEntry(
                         "blocks",
-                        List.of(Map.of("type", "text", "text", "tenant-1:request-1:order-1")))
-                .containsEntry("execution_time_ms", 0L);
+                        List.of(Map.of("type", "text", "text", "tenant-1:request-1:order-1")));
         assertThat(result.get("error")).isNull();
     }
 
@@ -267,46 +262,21 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "failingTool",
                         List.of(String.class.getName()),
-                        Map.of("value", "input"));
+                        Map.of("value", "input"),
+                        List.of());
 
         assertThat(result)
                 .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", false)
                 .containsEntry("error", "tool rejected input")
-                .containsEntry("execution_time_ms", 0L);
-        assertThat(result).doesNotContainKey("result");
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void resolveSkillNamesForSourcesConvertsWireMapsAndDelegates() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.resolveSkillNamesForSources(anyList())).thenReturn(List.of("demo"));
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
-
-        List<String> resolved =
-                adapter.resolveSkillNamesForSources(
+                .containsEntry(
+                        "blocks",
                         List.of(
-                                Map.<String, Object>of(
-                                        "scheme", "Local", "params", Map.of("path", "/data"))));
-
-        assertThat(resolved).containsExactly("demo");
-        ArgumentCaptor<List<SkillSourceSpec>> captor = ArgumentCaptor.forClass(List.class);
-        verify(context).resolveSkillNamesForSources(captor.capture());
-        assertThat(captor.getValue())
-                .containsExactly(new SkillSourceSpec("local", Map.of("path", "/data")));
-    }
-
-    @Test
-    void resolveSkillNamesForSourcesReturnsEmptyForNullAndEmptyInput() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.resolveSkillNamesForSources(anyList())).thenReturn(List.of());
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
-
-        assertThat(adapter.resolveSkillNamesForSources(null)).isEmpty();
-        assertThat(adapter.resolveSkillNamesForSources(List.of())).isEmpty();
+                                Map.of(
+                                        "type",
+                                        "text",
+                                        "text",
+                                        "Tool failingTool execution failed.")));
+        assertThat(result).doesNotContainKey("result");
     }
 
     @Tool(description = "Query order.")
@@ -336,15 +306,16 @@ public class JavaResourceAdapterTest {
                         JavaResourceAdapterTest.class.getName(),
                         "mediaResultTool",
                         List.of(),
-                        Map.of());
+                        Map.of(),
+                        List.of());
         org.apache.flink.agents.api.tools.ToolResponse restored =
                 org.apache.flink.agents.plan.resource.python.PythonToolResultConverter
                         .fromBridgeResult(wire);
         assertThat(restored.getBlocks()).hasSize(2);
         assertThat((byte[]) restored.getMetadata().get("internal")).containsExactly((byte) 0xff);
-        assertThat(restored.toResultBlock("id").getMetadata()).isEmpty();
+        assertThat(restored.withCall("id", "tool").toResultBlock().getMetadata()).isEmpty();
         assertThat(restored.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
-        assertThat(restored.toResultBlock("id").getText()).isEqualTo("visible");
+        assertThat(restored.withCall("id", "tool").toResultBlock().getText()).isEqualTo("visible");
     }
 
     @Test

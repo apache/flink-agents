@@ -191,11 +191,11 @@ public class SubagentJavaResourceBridgeTest {
 
     public static void receiveChild(Event event, RunnerContext ctx) {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
-        if (!Boolean.TRUE.equals(response.getSuccess().get(CALL_ID))) {
+        if (response.getResponses().get(0).isError()) {
             throw new IllegalStateException(
-                    "Sub-agent call failed: " + response.getError().get(CALL_ID));
+                    "Sub-agent call failed: " + response.getResponses().get(0).getError());
         }
-        ctx.sendEvent(new OutputEvent(response.getResponses().get(CALL_ID).getText()));
+        ctx.sendEvent(new OutputEvent(response.getResponses().get(0).getText()));
     }
 
     private static ResourceDescriptor connection(int value) {

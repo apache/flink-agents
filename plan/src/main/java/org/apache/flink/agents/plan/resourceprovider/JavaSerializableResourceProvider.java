@@ -18,25 +18,16 @@
 
 package org.apache.flink.agents.plan.resourceprovider;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.resource.Resource;
-import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 
-/**
- * Serializable Resource Provider for Java-based resources.
- *
- * <p>This provider is responsible for creating serializable Java resources during runtime
- * execution.
- */
+/** Restores a Java resource from its serialized plan data. */
 public class JavaSerializableResourceProvider extends SerializableResourceProvider {
-    @JsonIgnore private SerializableResource resource;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final String serializedResource;
-    private static final ObjectMapper objectMapper = new ObjectMapper();
 
     public JavaSerializableResourceProvider(
             String name,
@@ -45,18 +36,6 @@ public class JavaSerializableResourceProvider extends SerializableResourceProvid
             String clazz,
             String serializedResource) {
         super(name, type, module, clazz);
-        this.serializedResource = serializedResource;
-    }
-
-    public JavaSerializableResourceProvider(
-            String name,
-            ResourceType type,
-            String module,
-            String clazz,
-            SerializableResource resource,
-            String serializedResource) {
-        super(name, type, module, clazz);
-        this.resource = resource;
         this.serializedResource = serializedResource;
     }
 
@@ -68,8 +47,7 @@ public class JavaSerializableResourceProvider extends SerializableResourceProvid
                 type,
                 resource.getClass().getPackageName(),
                 resource.getClass().getName(),
-                resource,
-                objectMapper.writeValueAsString(resource));
+                MAPPER.writeValueAsString(resource));
     }
 
     public String getSerializedResource() {
@@ -77,18 +55,9 @@ public class JavaSerializableResourceProvider extends SerializableResourceProvid
     }
 
     @Override
-    public Resource provide(ResourceContext resourceContext) throws Exception {
-        if (resource == null) {
-            resource =
-                    (SerializableResource)
-                            objectMapper.readValue(
-                                    serializedResource,
-                                    Class.forName(
-                                            getClazz(),
-                                            true,
-                                            Thread.currentThread().getContextClassLoader()));
-        }
-        resource.setResourceContext(resourceContext);
-        return resource;
+    protected SerializableResource deserializeResource() throws Exception {
+        Class<?> clazz =
+                Class.forName(getClazz(), true, Thread.currentThread().getContextClassLoader());
+        return MAPPER.readValue(serializedResource, clazz.asSubclass(SerializableResource.class));
     }
 }

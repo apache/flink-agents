@@ -105,8 +105,9 @@ class TestSkillManager:
         assert origin.scheme == "local"
         assert origin.location == str(skills_dir)
 
+    @pytest.mark.parametrize("borrowed", [False, True])
     def test_duplicate_skill_name_last_write_wins_with_new_origin(
-        self, tmp_path: Path
+        self, tmp_path: Path, borrowed: bool
     ) -> None:
         # Two distinct local source dirs each contain a single skill named "dup".
         dir_a = tmp_path / "a"
@@ -117,15 +118,25 @@ class TestSkillManager:
             (skill_dir / "SKILL.md").write_text(
                 f"---\nname: dup\ndescription: dummy ({tag})\n---\nbody {tag}"
             )
-        config = Skills(
-            sources=[
-                SkillSourceSpec(scheme="local", params={"path": str(dir_a)}),
-                SkillSourceSpec(scheme="local", params={"path": str(dir_b)}),
-            ]
+        roots = [str(dir_a), str(dir_b)]
+        config = (
+            Skills.from_classpath("a", "b")
+            if borrowed
+            else Skills.from_local_dir(*roots)
         )
-        manager = SkillManager(config, limits=default_limits())
-        # Second source wins on collision; check via origin.
-        assert manager.get_skill("dup").origin.location == str(dir_b)
+        with SkillManager(
+            config, limits=default_limits(), source_dirs=roots if borrowed else None
+        ) as manager:
+            assert manager.get_skill("dup").origin.location == (
+                "b" if borrowed else str(dir_b)
+            )
+            assert manager.get_skill_dirs("dup") == [str(dir_b / "dup")]
+            assert manager.get_skill_names_for_sources(config.sources) == ["dup", "dup"]
+
+    def test_classpath_requires_java_runtime(self) -> None:
+        with pytest.raises(RuntimeError) as error:
+            SkillManager(Skills.from_classpath("skills"), limits=default_limits())
+        assert "Flink Java runtime bridge" in str(error.value.__cause__)
 
     def test_load_skill_resource(self, skills_dir: Path) -> None:
         """Test loading a skill resource."""
@@ -367,7 +378,7 @@ class TestSkillManagerMixedSources:
         monkeypatch.setattr(
             SkillManager,
             "_create_handlers",
-            lambda self, bridge: {"test-dup-close": SkillSourceHandler(opener)},
+            lambda self: {"test-dup-close": SkillSourceHandler(opener)},
         )
 
         config = Skills(
@@ -425,7 +436,7 @@ class TestSkillManagerMixedSources:
         monkeypatch.setattr(
             SkillManager,
             "_create_handlers",
-            lambda self, bridge: {"test-partial-load": SkillSourceHandler(opener)},
+            lambda self: {"test-partial-load": SkillSourceHandler(opener)},
         )
 
         config = Skills(
@@ -478,7 +489,7 @@ class TestSkillManagerMixedSources:
         monkeypatch.setattr(
             SkillManager,
             "_create_handlers",
-            lambda self, bridge: {"test-badzip-close": SkillSourceHandler(opener)},
+            lambda self: {"test-badzip-close": SkillSourceHandler(opener)},
         )
 
         config = Skills(
@@ -536,7 +547,7 @@ class TestSkillManagerMixedSources:
         monkeypatch.setattr(
             SkillManager,
             "_create_handlers",
-            lambda self, bridge: {"test-register-boom": SkillSourceHandler(opener)},
+            lambda self: {"test-register-boom": SkillSourceHandler(opener)},
         )
 
         config = Skills(

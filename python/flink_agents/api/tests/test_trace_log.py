@@ -26,9 +26,11 @@ from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
     ("entity_type", "plural", "singular"),
     [
         ("event", TraceLogTarget.events, TraceLogTarget.event),
+        ("agent_run", TraceLogTarget.agent_runs, TraceLogTarget.agent_run),
         ("action", TraceLogTarget.actions, TraceLogTarget.action),
         ("tool", TraceLogTarget.tools, TraceLogTarget.tool),
         ("llm", TraceLogTarget.llms, TraceLogTarget.llm),
+        ("model_router", TraceLogTarget.model_routers, TraceLogTarget.model_router),
         ("parser", TraceLogTarget.parsers, TraceLogTarget.parser),
         ("subagent", TraceLogTarget.subagents, TraceLogTarget.subagent),
     ],

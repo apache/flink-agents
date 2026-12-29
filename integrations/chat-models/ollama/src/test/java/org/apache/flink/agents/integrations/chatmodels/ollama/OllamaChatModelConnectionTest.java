@@ -329,8 +329,14 @@ class OllamaChatModelConnectionTest {
                                                 "call-1", "get_weather", Map.of("city", "Paris")),
                                         new ToolCallBlock(
                                                 "call-2", "get_time", Map.of("zone", "CET")))),
-                        ChatMessage.tool(ToolResponse.text("sunny").toResultBlock("call-1")),
-                        ChatMessage.tool(ToolResponse.text("10:00").toResultBlock("call-2")));
+                        ChatMessage.tool(
+                                ToolResponse.text("sunny")
+                                        .withCall("call-1", "tool")
+                                        .toResultBlock()),
+                        ChatMessage.tool(
+                                ToolResponse.text("10:00")
+                                        .withCall("call-2", "tool")
+                                        .toResultBlock()));
 
         OllamaChatRequest request =
                 connection().buildRequest(history, List.of(), params("qwen3:4b"), null);

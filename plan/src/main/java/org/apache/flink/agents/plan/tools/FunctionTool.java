@@ -153,7 +153,7 @@ public class FunctionTool extends Tool {
                 }
                 Object result =
                         pythonResourceAdapter.invokePythonTool(
-                                pf.getModule(), pf.getQualName(), arguments);
+                                pf.getModule(), pf.getQualName(), arguments, getInjectedArgNames());
                 return PythonToolResultConverter.fromBridgeResult(result);
             }
             Object result = function.call(schema.bind(arguments));
@@ -172,7 +172,7 @@ public class FunctionTool extends Tool {
                 throw cancelled;
             }
             UncapturableException.rethrowIfPresent(error);
-            return ToolResponse.error(error);
+            return ToolResultUtils.executionFailure(getName(), error, false);
         }
     }
 

@@ -39,7 +39,7 @@ import java.util.Map;
  * ({@code big}) and everything else to a small model ({@code small}); when no rule matches it
  * abstains and the router uses its default model. The selected model call is a first-class chat in
  * the Trace Log (tokens attributed to that model), and the decision itself is recorded as a {@code
- * ModelRoutingEvent}.
+ * model_router} execution in Trace Log.
  *
  * <p>Model names are illustrative — adjust them to models available on your Ollama server.
  */

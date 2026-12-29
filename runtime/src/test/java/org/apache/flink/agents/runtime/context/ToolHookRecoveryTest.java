@@ -46,6 +46,7 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -99,7 +100,10 @@ class ToolHookRecoveryTest {
             RunnerContextImpl ctx = createContext(state, hooked);
             ToolCallAction.processToolRequest(state.getTaskEvent(), ctx);
             ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.getPendingEvents().get(0));
-            assertThat(response.getResponses().get("call").getText()).isEqualTo("raw-post");
+            ToolResponse replayed = response.getResponses().get(0);
+            assertThat(replayed.getText()).isEqualTo("raw-post");
+            assertThat(replayed.getCallId()).isEqualTo("call");
+            assertThat(replayed.getToolName()).isEqualTo("search");
             state = ActionStateSerde.deserialize(persisted);
             assertThat(state.getCallResultCount()).isOne();
         }
@@ -128,9 +132,12 @@ class ToolHookRecoveryTest {
                 new ToolRequestEvent(
                         "model",
                         List.of(
-                                new ToolCallBlock("1", "search", Map.of("query", "a")),
-                                new ToolCallBlock("2", "search", Map.of("query", "b")),
-                                new ToolCallBlock("3", "search", Map.of("query", "c"))));
+                                new ToolCallBlock(
+                                        "1", "search", new HashMap<>(Map.of("query", "a"))),
+                                new ToolCallBlock(
+                                        "2", "search", new HashMap<>(Map.of("query", "b"))),
+                                new ToolCallBlock(
+                                        "3", "search", new HashMap<>(Map.of("query", "c")))));
         RunnerContextImpl ctx = createContext(new ActionState(request), tool);
 
         assertThatThrownBy(() -> ToolCallAction.processToolRequest(request, ctx))

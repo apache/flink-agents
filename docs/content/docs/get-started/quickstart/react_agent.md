@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
+Flink Agentic Streams provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
 ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. You state the goal in a prompt and expose the capabilities as tools, and the model decides how to reach the goal and when to use them.
 
@@ -277,7 +277,7 @@ See [Integrate with Flink]({{< ref "docs/development/integrate_with_flink" >}}) 
 
 ## Run the Example
 
-Install Flink and Flink Agents, get the example source, prepare Ollama, and start a local
+Install Flink and Flink Agentic Streams, get the example source, prepare Ollama, and start a local
 cluster as described in
 [Before You Begin]({{< ref "docs/get-started/quickstart#before-you-begin" >}}). From the
 repository root, submit the job:

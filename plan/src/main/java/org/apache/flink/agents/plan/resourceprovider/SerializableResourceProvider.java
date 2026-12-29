@@ -18,15 +18,11 @@
 
 package org.apache.flink.agents.plan.resourceprovider;
 
+import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.SerializableResource;
 
-/**
- * Resource provider for serializable resources.
- *
- * <p>This class extends ResourceProvider to indicate that the resource provider is responsible for
- * providing serializable resources. This is important for distributed execution where resources
- * need to be serialized and deserialized across different processes.
- */
+/** Restores a fresh resource from the plan on each cache miss. */
 public abstract class SerializableResourceProvider extends ResourceProvider {
 
     private final String module;
@@ -56,4 +52,13 @@ public abstract class SerializableResourceProvider extends ResourceProvider {
     public String getClazz() {
         return clazz;
     }
+
+    @Override
+    public final SerializableResource provide(ResourceContext resourceContext) throws Exception {
+        SerializableResource resource = deserializeResource();
+        resource.setResourceContext(resourceContext);
+        return resource;
+    }
+
+    protected abstract SerializableResource deserializeResource() throws Exception;
 }

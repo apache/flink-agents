@@ -90,6 +90,23 @@ class BaseChatModelSetupConfigurationTest {
     }
 
     @Test
+    void sharedConfigurationValidatesExtrasAndOverridesWithoutNamedOptions() {
+        Map<String, Object> arguments =
+                Map.of("connection", "server", "additional_kwargs", Map.of("messages", List.of()));
+        assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("messages");
+
+        var config =
+                BaseChatModelSetupConfiguration.fromArguments(
+                        Map.of("connection", "server", "additional_kwargs", Map.of("seed", 7)));
+        assertThat(config.modelParameters()).isEqualTo(Map.of("seed", 7));
+        assertThatThrownBy(() -> config.parseParameters(Map.of("additional_kwargs", Map.of())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("additional_kwargs");
+    }
+
+    @Test
     void returnsFreshParametersForEachCall() {
         Map<String, Object> extras = new HashMap<>(Map.of("seed", 7));
         var config =

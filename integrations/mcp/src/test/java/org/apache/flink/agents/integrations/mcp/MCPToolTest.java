@@ -51,6 +51,8 @@ class MCPToolTest {
     private static final String IMAGE = "iVBORw0KGgo=";
     private static final String AUDIO = "UklGRiQAAABXQVZF";
     private static final String PDF = "JVBERi0xLjQK";
+    private static final TextBlock GENERIC_FAILURE =
+            new TextBlock("Error calling MCP tool 'lookup'.");
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
@@ -270,8 +272,6 @@ class MCPToolTest {
                         DocumentBlock.fromBase64("application/pdf", PDF),
                         ImageBlock.fromBase64("image/png; name=chart", IMAGE),
                         new TextBlock("notes"));
-        assertThat(response.getToolName()).isEqualTo("lookup");
-        assertThat(response.getExecutionTimeMs()).isNotNegative();
     }
 
     @Test
@@ -305,6 +305,7 @@ class MCPToolTest {
                 .isEqualTo(
                         "Error calling MCP tool 'lookup': "
                                 + "MCP tool 'lookup' returned an error: business failure");
+        assertThat(response.getBlocks()).containsExactly(new TextBlock(response.getError()));
     }
 
     @Test
@@ -318,11 +319,9 @@ class MCPToolTest {
 
         ToolResponse response = callWithResult(result);
 
-        assertThat(response.isError()).isTrue();
+        assertThat(response.getBlocks()).containsExactly(GENERIC_FAILURE);
         assertThat(response.getError())
-                .isEqualTo(
-                        "Error calling MCP tool 'lookup': "
-                                + "An embedded MCP blob resource has no media type (mimeType).");
+                .isEqualTo("An embedded MCP blob resource has no media type (mimeType).");
     }
 
     @Test
@@ -333,7 +332,9 @@ class MCPToolTest {
                 McpSchema.CallToolResult.builder()
                         .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
                         .build();
-        ChatMessage message = ChatMessage.tool(callWithResult(result).toResultBlock("call-1"));
+        ChatMessage message =
+                ChatMessage.tool(
+                        callWithResult(result).withCall("call-1", "lookup").toResultBlock());
 
         assertThatThrownBy(
                         () ->

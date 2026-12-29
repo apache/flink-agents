@@ -22,7 +22,6 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -38,9 +37,9 @@ import java.util.Map;
  *
  * <p>Abstention ({@link #abstain()}) is the intended way to defer to the default model. A name that
  * is not one of the router's candidates is treated as abstention: the router selects its default
- * model and records the rejected name and reason in the routing event's metadata ({@code
- * rejected_model}, {@code rejected_reason}). This applies to fresh decisions and to persisted
- * decisions replayed after the candidate set changed.
+ * model and records the rejected name and reason in the {@code model_router} trace record's
+ * metadata ({@code rejected_model}, {@code rejected_reason}). This applies to fresh decisions and
+ * to persisted decisions replayed after the candidate set changed.
  *
  * <p>JSON-serializable so it can be persisted/replayed as a durable {@code "route"} call result.
  */
@@ -54,7 +53,6 @@ public final class RoutingDecision implements Serializable {
     private final String reason;
     private final Double score;
     private final Map<String, Object> metadata;
-    private final Double decisionMs;
 
     @JsonCreator
     public RoutingDecision(
@@ -62,8 +60,7 @@ public final class RoutingDecision implements Serializable {
             @JsonProperty("abstain") boolean abstain,
             @JsonProperty("reason") String reason,
             @JsonProperty("score") Double score,
-            @JsonProperty("metadata") Map<String, Object> metadata,
-            @JsonProperty("decision_ms") Double decisionMs) {
+            @JsonProperty("metadata") Map<String, Object> metadata) {
         // Invariants hold on every construction path — including JSON deserialization, which is
         // the path durable replay takes.
         if (abstain && selectedModel != null) {
@@ -79,28 +76,16 @@ public final class RoutingDecision implements Serializable {
         this.reason = reason;
         this.score = score;
         this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
-        this.decisionMs = decisionMs;
     }
 
     /** A decision selecting the given candidate model. */
     public static RoutingDecision of(String selectedModel) {
-        return new RoutingDecision(selectedModel, false, null, null, Collections.emptyMap(), null);
+        return new RoutingDecision(selectedModel, false, null, null, Collections.emptyMap());
     }
 
     /** A decision to abstain, deferring to the router's default model. */
     public static RoutingDecision abstain() {
-        return new RoutingDecision(null, true, null, null, Collections.emptyMap(), null);
-    }
-
-    /**
-     * Copy of this decision stamped with the strategy's wall-clock time. Framework-recorded inside
-     * the durable {@code "route"} call, so — when an action-state store is configured — a replayed
-     * decision reports its <em>original</em> latency, not the replay's. Without a store (the
-     * default) the decision re-executes on recovery and reports fresh timing.
-     */
-    @Internal
-    public RoutingDecision withDecisionMs(double decisionMs) {
-        return new RoutingDecision(selectedModel, abstain, reason, score, metadata, decisionMs);
+        return new RoutingDecision(null, true, null, null, Collections.emptyMap());
     }
 
     /** Start building a rich decision (with reason/score/metadata) for the given model. */
@@ -130,13 +115,6 @@ public final class RoutingDecision implements Serializable {
 
     public Map<String, Object> getMetadata() {
         return Collections.unmodifiableMap(metadata);
-    }
-
-    /** Strategy wall-clock time in milliseconds, if recorded (see {@link #withDecisionMs}). */
-    @Nullable
-    @JsonProperty("decision_ms")
-    public Double getDecisionMs() {
-        return decisionMs;
     }
 
     @Override
@@ -177,7 +155,7 @@ public final class RoutingDecision implements Serializable {
         }
 
         public RoutingDecision build() {
-            return new RoutingDecision(selectedModel, false, reason, score, metadata, null);
+            return new RoutingDecision(selectedModel, false, reason, score, metadata);
         }
     }
 }

@@ -83,7 +83,7 @@ class JavaSerializableResourceProviderTest {
     }
 
     @Test
-    void provideBindsResourceContextToRegisteredInstance() throws Exception {
+    void provideRestoresAnIndependentInstanceForEachContext() throws Exception {
         Prompt prompt = Prompt.fromText("Hello {name}");
         JavaSerializableResourceProvider provider =
                 JavaSerializableResourceProvider.createResourceProvider(
@@ -92,7 +92,10 @@ class JavaSerializableResourceProviderTest {
 
         Resource provided = provider.provide(context);
 
-        assertThat(provided).isSameAs(prompt);
+        Resource other = provider.provide(mock(ResourceContext.class));
+
+        assertThat(provided).isNotSameAs(prompt).isNotSameAs(other);
+        assertThat(prompt.getResourceContext()).isNull();
         assertThat(provided.getResourceContext()).isSameAs(context);
     }
 }

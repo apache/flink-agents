@@ -69,7 +69,8 @@ public final class Strategies {
      * skills. Descriptor-declared bindings are rejected at plan construction. A {@code
      * ChatModelSetup} implementation that adds them dynamically without declaring them in its
      * descriptor is an invalid judge: its replies stop parsing as verdicts and every request
-     * abstains to the router's default model (visible in the routing events as abstains).
+     * abstains to the router's default model (visible in {@code model_router} trace records as
+     * {@code default} decisions).
      *
      * <p>The judge receives the complete message list (and the rendered request when the target
      * setup binds a prompt); use {@link RoutingStrategy#withMaxContextChars(int)} to cap the

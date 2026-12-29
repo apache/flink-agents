@@ -115,7 +115,7 @@ structured output from a successful `ChatResponseEvent`, as shown below.
 For a `RowTypeInfo` schema, the result is a `Row` with each field converted to its
 declared type. Use JSON numbers for numeric fields and ISO-8601 strings with a
 UTC offset for `Instant` fields. Missing fields or incompatible values cause
-parsing to fail. Flink Agents preserves explicit `null` values and ignores extra
+parsing to fail. Flink Agentic Streams preserves explicit `null` values and ignores extra
 fields.
 
 {{< tabs "Read the Result" >}}
@@ -225,9 +225,10 @@ Native path:  ChatRequestEvent → model call (tool loop, no schema)
 | Anthropic | Java, Python | `claude-opus-4-6`, `-4-7`, `-4-8`, `-5`; `claude-sonnet-4-6`, `-5`; `claude-fable-5`; `claude-mythos-5`; `claude-mythos-preview`; and the `claude-opus-4-5`, `claude-sonnet-4-5`, `claude-haiku-4-5` aliases and their dated versions | You supply `output_config.format`. The schema has an open-keyed field. |
 | Amazon Bedrock | Java | A fixed list of Converse models (a regional or global inference-profile prefix is ignored). ARNs are never recommended. | |
 | Gemini | Java | `gemini-*` text models. Image, TTS, audio, live, transcribe, embedding and omni variants are excluded. | The request binds tools. The schema has a `JsonNode` field. |
+| LiteLLM Router | Python | None. A group can route to different backends. | Use `NATIVE` only with backends that accept the requested JSON schema, including all fallbacks. |
 | Ollama | Java, Python | Any model | |
 | watsonx | Java, Python | Any model | |
-| DashScope | Python | Models such as `qwen3.7-max`, `qwen3.7-plus`, `qwen3.7-flash`, `qwen3.8-max`, and `qwen3.8-flash`. See [DashScope's JSON Schema support](https://help.aliyun.com/en/model-studio/qwen-structured-output) and [Flink Agents usage requirements]({{< ref "docs/development/calling-llms/chat-models/providers#dashscope-structured-output" >}}). | |
+| DashScope | Python | Models such as `qwen3.7-max`, `qwen3.7-plus`, `qwen3.7-flash`, `qwen3.8-max`, and `qwen3.8-flash`. See [DashScope's JSON Schema support](https://help.aliyun.com/en/model-studio/qwen-structured-output) and [Flink Agentic Streams usage requirements]({{< ref "docs/development/calling-llms/chat-models/providers#dashscope-structured-output" >}}). | |
 
 Notes:
 

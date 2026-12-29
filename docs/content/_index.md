@@ -1,5 +1,5 @@
 ---
-title: Apache Flink Agents Documentation 
+title: Apache Flink Agentic Streams Documentation 
 type: docs
 bookToc: false
 ---
@@ -22,13 +22,13 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-# Apache Flink Agents Documentation
+# Apache Flink Agentic Streams Documentation
 
 {{< columns >}}
-## Try Flink Agents
+## Try Flink Agentic Streams
 
-If you’re interested in playing around with Flink Agents, check out our [get started documentation]({{< ref "docs/get-started/overview" >}}). 
-It provides a step by step introduction on how to install Flink Agents and build agents with it.
+If you’re interested in playing around with Flink Agentic Streams, check out our [get started documentation]({{< ref "docs/get-started/overview" >}}). 
+It provides a step by step introduction on how to install Flink Agentic Streams and build agents with it.
 
 ### Quickstart
 
@@ -49,22 +49,22 @@ It provides a step by step introduction on how to install Flink Agents and build
 
 <--->
 
-## Get Help with Flink Agents
+## Get Help with Flink Agentic Streams
 
 If you have questions or need support, don't hesitate to ask! We welcome you to join our Slack workspace or attend our weekly Community Sync for real-time interaction and updates.
 
 ### Slack
 
 See the [Apache Flink website](https://flink.apache.org/what-is-flink/community/#slack) for how to join the slack workspace.
-- [#flink-agents-user](https://apache-flink.slack.com/archives/C09KP5YUWE8) is for user-facing discussions and trouble-shootings.
-- [#flink-agents-dev](https://apache-flink.slack.com/archives/C097QF5HG8J) is for development related discussions.
+- [#flink-agentic-streams-user](https://apache-flink.slack.com/archives/C09KP5YUWE8) is for user-facing discussions and trouble-shootings.
+- [#flink-agentic-streams-dev](https://apache-flink.slack.com/archives/C097QF5HG8J) is for development related discussions.
 
 ### Community Sync
 
-There is a weekly online sync. Everyone is welcome to join. Please find the schedule, agenda for the next sync, and records of previous syncs in this [github discussion page](https://github.com/apache/flink-agents/discussions/419).
+There is a weekly online sync. Everyone is welcome to join. Please find the schedule, agenda for the next sync, and records of previous syncs in this [github discussion page](https://github.com/apache/flink-agentic-streams/discussions/419).
 
 <footer class="docs-home-meta">
-<p>Flink Agents is developed under the umbrella of <a href="https://flink.apache.org/">Apache Flink</a>.</p>
+<p>Flink Agentic Streams is developed under the umbrella of <a href="https://flink.apache.org/">Apache Flink</a>.</p>
 {{< build_time >}}
 </footer>
 

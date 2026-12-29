@@ -157,7 +157,7 @@ public final class PythonMediaModelSetup {
 
         @Override
         public void open() throws Exception {
-            bridge.open();
+            // The Python cache has already opened the setup and resolved its connection.
         }
 
         @Override
@@ -233,7 +233,7 @@ public final class PythonMediaModelSetup {
 
         @Override
         public void open() throws Exception {
-            bridge.open();
+            // The Python cache has already opened the setup and resolved its connection.
         }
 
         @Override
@@ -309,7 +309,7 @@ public final class PythonMediaModelSetup {
 
         @Override
         public void open() throws Exception {
-            bridge.open();
+            // The Python cache has already opened the setup and resolved its connection.
         }
 
         @Override
@@ -385,7 +385,7 @@ public final class PythonMediaModelSetup {
 
         @Override
         public void open() throws Exception {
-            bridge.open();
+            // The Python cache has already opened the setup and resolved its connection.
         }
 
         @Override

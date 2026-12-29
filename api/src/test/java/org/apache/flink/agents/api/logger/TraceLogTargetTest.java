@@ -77,6 +77,12 @@ class TraceLogTargetTest {
                         TraceLogTarget::event,
                         TraceLogTarget::event),
                 category(
+                        "agent_run",
+                        TraceLogTarget::agentRuns,
+                        TraceLogTarget::agentRuns,
+                        TraceLogTarget::agentRun,
+                        TraceLogTarget::agentRun),
+                category(
                         "action",
                         TraceLogTarget::actions,
                         TraceLogTarget::actions,
@@ -94,6 +100,12 @@ class TraceLogTargetTest {
                         TraceLogTarget::llms,
                         TraceLogTarget::llm,
                         TraceLogTarget::llm),
+                category(
+                        "model_router",
+                        TraceLogTarget::modelRouters,
+                        TraceLogTarget::modelRouters,
+                        TraceLogTarget::modelRouter,
+                        TraceLogTarget::modelRouter),
                 category(
                         "parser",
                         TraceLogTarget::parsers,

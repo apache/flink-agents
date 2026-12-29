@@ -49,14 +49,14 @@ IBM watsonx.ai, Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
   precedence before validation.
 - Model parameters cannot contain `messages`, `tools`, or `output_schema`.
 - Pass overrides directly to `chat()` for a single call. Each override replaces
-  the entire value, including maps. Flink Agents validates only the named model
+  the entire value, including maps. Flink Agentic Streams validates only the named model
   parameters you override.
 
 ### Provider Capabilities
 
 {{< hint warning >}}
-A content block that Flink Agents can represent is not necessarily supported by
-the selected provider integration or model. The table describes the Flink Agents
+A content block that Flink Agentic Streams can represent is not necessarily supported by
+the selected provider integration or model. The table describes the Flink Agentic Streams
 integrations on this page, not every capability of the upstream services.
 The selected model, deployment, and server must also support the requested
 input and tool calling.
@@ -68,6 +68,7 @@ input and tool calling.
 | [OpenAI Chat Completions](#multimodal-input), [Azure OpenAI](#azure-openai), [vLLM](#vllm) | Java, Python | User messages: images by URL or Base64; WAV/MP3 audio and documents by Base64. See the conversion and model restrictions below. |
 | [OpenAI Responses](#responses-api) | Java | User messages: images by URL or Base64; documents by URL or Base64. No audio or video. |
 | [Anthropic](#anthropic) | Java, Python | User messages: JPEG/PNG/GIF/WebP images and PDF documents by URL or Base64; plain-text documents by Base64. |
+| [LiteLLM Router](#litellm-router) | Python | Text only. |
 | [Ollama](#ollama) | Java, Python | User messages: Base64 images, sent separately from text; requires a vision model. |
 | [Gemini](#gemini) | Java | User messages: images, audio, video and documents by URL or Base64. |
 | [Amazon Bedrock](#amazon-bedrock) | Java | User messages: images, documents, video and audio by Base64 or `s3://` URI, in the Converse formats listed below. |
@@ -76,8 +77,8 @@ input and tool calling.
 All listed integrations can send tool definitions and return tool calls when the
 selected model supports them. Register the tools and reference them from the setup;
 see [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}) for declaration
-and execution behavior. Media support above applies to user messages; tool results
-are covered below, and other roles carry text only. Media that the integration does
+and execution behavior. Media support above applies to user messages; tool results and
+responses are covered below, and system messages carry text only. Media that the integration does
 not support raises `UnsupportedContentBlockException` in Java or
 `UnsupportedContentBlockError` in Python before the request is sent. Media accepted
 by the integration can still be rejected by the model service if the selected model
@@ -93,10 +94,16 @@ request is sent.
 | [OpenAI Chat Completions](#multimodal-input), [Azure OpenAI](#azure-openai), [vLLM](#vllm) | Not supported |
 | [OpenAI Responses](#responses-api) | Images and documents by URL or Base64. No audio or video. |
 | [Anthropic](#anthropic) | JPEG/PNG/GIF/WebP images and PDF documents by URL or Base64; plain-text documents by Base64. |
+| [LiteLLM Router](#litellm-router) | Not supported |
 | [Ollama](#ollama) | Not supported |
 | [Gemini](#gemini) | PNG/JPEG/WebP images and PDF or plain-text documents by URL or Base64. No audio or video. |
 | [Amazon Bedrock](#amazon-bedrock) | Not supported |
 | [IBM watsonx.ai](#watsonx-ibm-watsonxai) | Not supported |
+
+**Media in responses.** Gemini returns media that the model generates as media blocks of the
+response message, and DashScope returns generated images for `task="image_generation"`. The other
+integrations do not return generated media. Only Gemini accepts media in an assistant message, so
+a conversation history that contains a response with media cannot be sent to another integration.
 
 The implementation language does not limit the Agent API you can use: see
 [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}})
@@ -274,10 +281,10 @@ Java callers using a cross-language setup use prompting with `AUTO` or `PROMPT`.
 The bridge cannot pass a schema for native output, so selecting `NATIVE` raises
 an error.
 
-For native structured output, Flink Agents builds `response_format` from
+For native structured output, Flink Agentic Streams builds `response_format` from
 `output_schema`. Setting `response_format` yourself, either in `additional_kwargs`
 or as a keyword argument to `chat()`, causes an error. When native structured
-output is not used for chat or media understanding, Flink Agents passes through
+output is not used for chat or media understanding, Flink Agentic Streams passes through
 any supplied `response_format` unchanged.
 
 #### Run the DashScope Example
@@ -310,7 +317,7 @@ Model availability and specifications may change. Always check the official Alib
 
 ### Amazon Bedrock
 
-Amazon Bedrock provides access to a wide range of foundation models from leading AI providers through a unified API. The Flink Agents Bedrock integration uses the [Converse API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html), which provides a consistent interface across all supported models with native tool calling support. Authentication is handled via SigV4 using the AWS default credentials chain. No API keys are required.
+Amazon Bedrock provides access to a wide range of foundation models from leading AI providers through a unified API. The Flink Agentic Streams Bedrock integration uses the [Converse API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html), which provides a consistent interface across all supported models with native tool calling support. Authentication is handled via SigV4 using the AWS default credentials chain. No API keys are required.
 
 {{< hint info >}}
 The Amazon Bedrock chat integration currently has a Java implementation only. To use Amazon Bedrock from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
@@ -886,7 +893,7 @@ Model availability depends on your Azure region and subscription. Always check t
 
 ### Gemini
 
-Google Gemini provides cloud-based chat models through the Gemini Developer API and Vertex AI. The Flink Agents Gemini integration uses the official Google Gen AI SDK and supports text conversations, system instructions, tool calling, and media in user messages and tool results.
+Google Gemini provides cloud-based chat models through the Gemini Developer API and Vertex AI. The Flink Agentic Streams Gemini integration uses the official Google Gen AI SDK and supports text conversations, system instructions, tool calling, and media in user messages and tool results.
 
 {{< hint warning >}}
 Vertex AI support is experimental. The connection path has been smoke-tested during construction but has not yet been verified end to end.
@@ -939,18 +946,18 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `connection` | String | Required | Name of the Gemini connection resource |
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
-| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `max_output_tokens` | long | Model default | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. Omit it for image generation models, which do not support it. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
-call. Supply a positive value to override `max_output_tokens`.
+A `null` override clears `temperature`, `max_output_tokens`, `top_p`, `top_k`, or
+`stop_sequences` for that call.
 Direct calls to the connection must supply a model.
 
-If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
+If you previously relied on a temperature of `0.1` or a `max_output_tokens` of `1024`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `additional_kwargs` in the setup to use its default instead of passing `null`.
 
 #### Usage Example
 
@@ -989,7 +996,9 @@ public class MyAgent extends Agent {
 | `TextBlock` | a `text` part |
 | `ImageBlock`, `AudioBlock`, `VideoBlock`, `DocumentBlock` | Base64 data as an `inlineData` part, or a URL as a `fileData` part with `fileUri`; both carry the block's media type as `mimeType` |
 
-The integration does not restrict URLs, or media types in user messages: the model must accept the media type, and the endpoint must be able to fetch the URL, which differs between the Gemini Developer API and Vertex AI. Audio, video and other media types in tool results, and media in assistant messages, raise `UnsupportedContentBlockException` before the request is sent.
+The integration does not restrict URLs, or media types in user messages: the model must accept the media type, and the endpoint must be able to fetch the URL, which differs between the Gemini Developer API and Vertex AI. Audio, video and other media types in tool results raise `UnsupportedContentBlockException` before the request is sent.
+
+**Multimodal output.** Media parts of a response become image, audio, video or document blocks by their MIME type, in response order: inline data becomes a Base64 source and file data a URL source. Interim images that the model marks as thoughts are left out. An assistant message with media can be sent back in the conversation history, in the same form as in a user message. If Gemini returned a thought signature with a media or text part, such as the first text part after the model's thoughts, the block keeps it in its `metadata` under `thought_signature`, and it goes back with that part in an assistant message.
 
 #### Available Models
 
@@ -998,6 +1007,132 @@ Visit the [Gemini models documentation](https://ai.google.dev/gemini-api/docs/mo
 {{< hint warning >}}
 Model availability and names may differ between the Gemini Developer API and Vertex AI. Always check the official Gemini documentation before implementing in production.
 {{< /hint >}}
+
+### LiteLLM Router {#litellm-router}
+
+Install `flink-agents[litellm]` in the Python job environment to use this experimental integration. The [LiteLLM Router SDK](https://docs.litellm.ai/docs/routing) runs inside the worker. An agent can call a setup directly or use a Flink [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) to select it. The setup keeps its prompt, tools and skills while LiteLLM chooses a backend.
+
+#### Bailian primary and backup
+
+Set `DASHSCOPE_API_KEY` in the worker environment. Choose the [DashScope API base](https://docs.litellm.ai/docs/providers/dashscope) for your region. This example uses the international endpoint. Register both descriptors on your agent and send chat requests to `assistant`.
+
+```python
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+
+
+def register_models(agent):
+    base = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    agent.add_resource(
+        "pool",
+        ResourceType.CHAT_MODEL_CONNECTION,
+        ResourceDescriptor(
+            clazz=ResourceName.ChatModel.LITELLM_ROUTER_CONNECTION,
+            model_list=[
+                {
+                    "model_name": "primary",
+                    "litellm_params": {
+                        "model": "dashscope/qwen-plus",
+                        "api_base": base,
+                    },
+                },
+                {
+                    "model_name": "backup",
+                    "litellm_params": {
+                        "model": "dashscope/qwen-turbo",
+                        "api_base": base,
+                    },
+                },
+            ],
+            router_kwargs={
+                "routing_strategy": "simple-shuffle",
+                "num_retries": 1,
+                "timeout": 30,
+                "fallbacks": [{"primary": ["backup"]}],
+            },
+        ),
+    )
+    agent.add_resource(
+        "assistant",
+        ResourceType.CHAT_MODEL,
+        ResourceDescriptor(
+            clazz=ResourceName.ChatModel.LITELLM_ROUTER_SETUP,
+            connection="pool",
+            model="primary",
+            additional_kwargs={"temperature": 0.2},
+        ),
+    )
+```
+
+The equivalent YAML uses the `litellm_router` alias for both resources.
+
+```yaml
+agents:
+  - name: support
+    chat_model_connections:
+      - name: pool
+        clazz: litellm_router
+        model_list:
+          - model_name: primary
+            litellm_params:
+              model: dashscope/qwen-plus
+              api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+          - model_name: backup
+            litellm_params:
+              model: dashscope/qwen-turbo
+              api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+        router_kwargs:
+          routing_strategy: simple-shuffle
+          num_retries: 1
+          timeout: 30
+          fallbacks:
+            - primary: [backup]
+    chat_model_setups:
+      - name: assistant
+        clazz: litellm_router
+        connection: pool
+        model: primary
+        additional_kwargs:
+          temperature: 0.2
+```
+
+#### Choosing deployments
+
+Give deployments the same `model_name` to balance traffic across them. To use a different model after a failure, give it a separate group name and add it to `fallbacks`. Use model group names as fallback targets. The connection rejects dictionary targets because they can override request parameters during failover. The setup selects the initial group. Each result records that group in `metadata["model_group"]` and the model LiteLLM reports in `model`.
+
+Set `routing_strategy` in `router_kwargs`. The connection supports `simple-shuffle` (the default), `least-busy`, `latency-based-routing` and `usage-based-routing`. The same choices apply to entries in `routing_groups`. Flink runs asynchronous chat calls on worker threads, so each call still uses LiteLLM's synchronous API.
+
+For a custom strategy, omit `routing_strategy`, `routing_strategy_args` and `routing_groups`. Put the following class in an importable module such as `my_app.routing` on each worker. This example always selects the same deployment, even if it is unhealthy.
+
+```python
+from litellm.router import CustomRoutingStrategyBase
+
+
+class FixedDeployment(CustomRoutingStrategyBase):
+    def __init__(self, router, index):
+        self.router = router
+        self.index = index
+
+    def get_available_deployment(self, model, **kwargs):
+        return self.router.registry().deployments(model)[self.index]
+```
+
+Set `custom_strategy_class="my_app.routing.FixedDeployment"` and `custom_strategy_args={"index": 0}` on the connection. The connection supplies the Router at runtime. Only the class path and arguments travel in the job plan.
+
+#### Execution and recovery
+
+Setups that use the same connection share a Router. Calls can overlap, so custom strategies must handle concurrent requests. Each worker rebuilds its Router after restart. Flink checkpoints exclude local routing counters. To share cooldowns and usage across workers, set `redis_host` and `redis_port` in `router_kwargs` and use consistent deployment IDs. Shared counters do not guarantee a strict global quota.
+
+LiteLLM tries the configured deployments within one durable call. Its `num_retries` defaults to zero. Flink's `max-retries` repeats the entire call after LiteLLM runs out of candidates. One retry at each layer can send four requests to a failing endpoint. Flink counts only its own retries. Recovery reuses recorded results, but an interruption before recording can repeat a request.
+
+#### Requests and results
+
+Use `additional_kwargs` for generation settings. Per-call values take precedence. Flink executes tools and sends their results back through the same setup. Every backend should support the tools you bind. Leave `tools` unset in Router defaults and deployments so Flink can make tool-free finalization calls. Keep `drop_params` disabled when binding tools. The connection rejects streaming and media. Keep routing settings on the connection and avoid overriding messages, tools, model, streaming or schema settings through `extra_body`.
+
+LiteLLM 1.114.0 returns the same token counts when a provider omits usage and when it reports two zeros. In both cases the connection returns `usage=None`. It preserves a zero count alongside a positive count.
+
+`AUTO` and `PROMPT` describe the output schema in the prompt. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose backends that accept the schema. For native calls, leave `response_format` unset and `drop_params` disabled in the request, Router defaults and every deployment on the connection. Flink checks these settings before LiteLLM selects a backend. If another group needs a fixed format, give it a separate connection. The connection rejects `additional_drop_params` that remove `response_format`, `tools` or any of their nested fields. If every backend rejects the schema, the call fails.
+
+Java jobs can use `PythonResourceDescriptor` with the `LITELLM_ROUTER_CONNECTION` and `LITELLM_ROUTER_SETUP` constants under `ResourceName.ChatModel.Python`. Install the Python extra on the TaskManagers and set `type: python` for these YAML resources. When calling a Python setup from Java, use prompt-based structured output and bind tools on the setup. The bridge cannot pass a native schema or a nonempty per-call tool list.
 
 ### Ollama
 
@@ -1348,7 +1483,7 @@ See [Provider Capabilities](#provider-capabilities) for other integrations.
 The OpenAI Responses integration currently has a Java implementation only. To use OpenAI Responses API from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
 {{< /hint >}}
 
-The Flink Agents Responses integration sends images and documents from user messages
+The Flink Agentic Streams Responses integration sends images and documents from user messages
 and tool results, but not audio or video; see **Multimodal input** below. Its capabilities
 differ from the Chat Completions integration above, even when both connect to OpenAI.
 
@@ -1457,11 +1592,11 @@ Model availability and specifications may change. Always check the official Open
 
 ### vLLM
 
-[vLLM](https://docs.vllm.ai) serves open-weight models behind an OpenAI-compatible API and is a popular choice for self-hosted production deployments. Flink Agents provides a dedicated connection that reuses the OpenAI integration with vLLM-friendly defaults, in both Java and Python.
+[vLLM](https://docs.vllm.ai) serves open-weight models behind an OpenAI-compatible API and is a popular choice for self-hosted production deployments. Flink Agentic Streams provides a dedicated connection that reuses the OpenAI integration with vLLM-friendly defaults, in both Java and Python.
 
 #### Prerequisites
 
-1. Install vLLM and start a server. For agent use, enable automatic tool calling — Flink Agents sends tools without a named `tool_choice`, so the server needs `--enable-auto-tool-choice` plus a model-specific `--tool-call-parser` (for Qwen2.5, vLLM recommends `hermes`):
+1. Install vLLM and start a server. For agent use, enable automatic tool calling — Flink Agentic Streams sends tools without a named `tool_choice`, so the server needs `--enable-auto-tool-choice` plus a model-specific `--tool-call-parser` (for Qwen2.5, vLLM recommends `hermes`):
 
    ```bash
    vllm serve Qwen/Qwen2.5-7B-Instruct --enable-auto-tool-choice --tool-call-parser hermes

@@ -20,13 +20,19 @@
 import logging
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Generic, TypeVar
 from uuid import UUID
 
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.api.trace import (
+    ExecutionEntityTypes,
+    ExecutionProblemCategories,
+    ExecutionReporters,
+    ModelRouterExecutionMetadataKeys,
+)
 from flink_agents.plan.routing import escalation_evaluator
 from flink_agents.plan.routing import metadata as routing_metadata
 from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
@@ -95,8 +101,8 @@ async def execute(
     still be rejected, where the caller leaves the output schema to ``judge``.
     For a tiered route, ``judge`` decides whether the answer escalates: a rejected
     answer is discarded before any of its tool calls runs, and the request moves to
-    the next untried higher tier. A fallback answer and every hop are
-    announced with a ``ModelRoutingEvent``. The round's block is returned, not
+    the next untried higher tier. Fallback selections and escalations are
+    reported as ``model_router`` executions. The round's block is returned, not
     stored: the caller saves it for a tool loop or attaches it to the response.
     """
     policy = selection.escalation if judge is not None else None
@@ -123,6 +129,8 @@ async def execute(
             continue
         attempted.add(candidate)
         tried.append(candidate)
+        if selection.is_router and via_fallback:
+            _report_fallback(initial_request_id, selection, candidate, failed[-1], ctx)
         next_tier = (
             escalation_evaluator.next_untried_tier(
                 policy, candidate, escalations, attempted
@@ -143,11 +151,15 @@ async def execute(
             fallback_attempted = True
             continue
         if next_tier is not None and judge is not None:
+            eval_start = _utc_now_iso()
             try:
                 decision, result, schema_discarded = await judge(
                     candidate, result, next_tier
                 )
             except escalation_evaluator.SignalFailure as error:
+                _report_escalation_failure(
+                    initial_request_id, selection, candidate, eval_start, error, ctx
+                )
                 # A signal that cannot judge the round fails the logical request.
                 raise ModelRoutingExecutionException([candidate], [error]) from error
             if decision is not None:
@@ -157,23 +169,16 @@ async def execute(
                 )
                 escalated_tokens += discarded
                 history.append(_escalation_record(decision, discarded))
-                _record_escalation_metrics(ctx, discarded)
-                ctx.send_event(
-                    ModelRoutingEvent(
-                        request_id=initial_request_id,
-                        router=selection.requested_model,
-                        candidates=selection.candidates,
-                        selected_model=decision.to_tier,
-                        decision_source="escalation",
-                        fallback_enabled=selection.fallback_enabled,
-                        reason=decision.reason,
-                        score=decision.score,
-                        metadata={
-                            "signal": decision.signal,
-                            "escalated_from": decision.from_tier,
-                            "discarded_tokens": discarded,
-                        },
-                    )
+                esc_end = _utc_now_iso()
+                esc_start = esc_end if decision.from_output_schema else eval_start
+                _report_escalation(
+                    initial_request_id,
+                    selection,
+                    decision,
+                    discarded,
+                    esc_start,
+                    esc_end,
+                    ctx,
                 )
                 _logger.info(
                     "Chat request %s escalated from '%s' to '%s' on router '%s' "
@@ -192,19 +197,6 @@ async def execute(
                 continue
         block = None
         if selection.is_router:
-            if via_fallback:
-                ctx.send_event(
-                    ModelRoutingEvent(
-                        request_id=initial_request_id,
-                        router=selection.requested_model,
-                        candidates=selection.candidates,
-                        selected_model=candidate,
-                        decision_source="fallback",
-                        fallback_enabled=selection.fallback_enabled,
-                        reason=f"fallback after model '{failed[-1]}' failed",
-                        metadata=selection.metadata,
-                    )
-                )
             block = routing_metadata.build(
                 selection,
                 candidate,
@@ -245,11 +237,127 @@ def _escalation_record(
     return record
 
 
-def _record_escalation_metrics(ctx: RunnerContext, discarded_tokens: int) -> None:
-    metrics = ctx.action_metric_group
-    if metrics is not None:
-        metrics.get_counter("routingEscalationCount").inc()
-        metrics.get_counter("routingEscalatedTokens").inc(discarded_tokens)
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _report_fallback(
+    request_id: UUID,
+    selection: ResolvedModelRoute,
+    candidate: str,
+    failed_model: str,
+    ctx: RunnerContext,
+) -> None:
+    now = _utc_now_iso()
+    metadata: dict[str, Any] = {
+        ModelRouterExecutionMetadataKeys.REQUEST_ID: str(request_id),
+        ModelRouterExecutionMetadataKeys.CANDIDATES: list(selection.candidates),
+        ModelRouterExecutionMetadataKeys.SELECTED_MODEL: candidate,
+        ModelRouterExecutionMetadataKeys.DECISION_SOURCE: (
+            ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+        ),
+        ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED: selection.fallback_enabled,
+        ModelRouterExecutionMetadataKeys.FALLBACK_FROM: failed_model,
+        ModelRouterExecutionMetadataKeys.REASON: (
+            f"fallback after model '{failed_model}' failed"
+        ),
+    }
+    if selection.metadata:
+        metadata[ModelRouterExecutionMetadataKeys.METADATA] = dict(selection.metadata)
+    execution_id = ExecutionReporters.started_at(
+        ctx,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        now,
+    )
+    ExecutionReporters.succeeded_at(
+        ctx,
+        execution_id,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        now,
+    )
+
+
+def _report_escalation(
+    request_id: UUID,
+    selection: ResolvedModelRoute,
+    decision: "EscalationDecision",
+    discarded_tokens: int,
+    started_at: str,
+    finished_at: str,
+    ctx: RunnerContext,
+) -> None:
+    metadata: dict[str, Any] = {
+        ModelRouterExecutionMetadataKeys.REQUEST_ID: str(request_id),
+        ModelRouterExecutionMetadataKeys.CANDIDATES: list(selection.candidates),
+        ModelRouterExecutionMetadataKeys.SELECTED_MODEL: decision.to_tier,
+        ModelRouterExecutionMetadataKeys.DECISION_SOURCE: (
+            ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+        ),
+        ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED: selection.fallback_enabled,
+        ModelRouterExecutionMetadataKeys.ESCALATED_FROM: decision.from_tier,
+        ModelRouterExecutionMetadataKeys.SIGNAL: decision.signal,
+        ModelRouterExecutionMetadataKeys.DISCARDED_TOKENS: discarded_tokens,
+    }
+    if decision.reason is not None:
+        metadata[ModelRouterExecutionMetadataKeys.REASON] = decision.reason
+    if decision.score is not None:
+        metadata[ModelRouterExecutionMetadataKeys.SCORE] = decision.score
+    execution_id = ExecutionReporters.started_at(
+        ctx,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        started_at,
+    )
+    ExecutionReporters.succeeded_at(
+        ctx,
+        execution_id,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        finished_at,
+    )
+
+
+def _report_escalation_failure(
+    request_id: UUID,
+    selection: ResolvedModelRoute,
+    candidate: str,
+    started_at: str,
+    error: BaseException,
+    ctx: RunnerContext,
+) -> None:
+    finished_at = _utc_now_iso()
+    metadata: dict[str, Any] = {
+        ModelRouterExecutionMetadataKeys.REQUEST_ID: str(request_id),
+        ModelRouterExecutionMetadataKeys.CANDIDATES: list(selection.candidates),
+        ModelRouterExecutionMetadataKeys.DECISION_SOURCE: (
+            ModelRouterExecutionMetadataKeys.SOURCE_ESCALATION
+        ),
+        ModelRouterExecutionMetadataKeys.FALLBACK_ENABLED: selection.fallback_enabled,
+        ModelRouterExecutionMetadataKeys.ESCALATED_FROM: candidate,
+    }
+    execution_id = ExecutionReporters.started_at(
+        ctx,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        started_at,
+    )
+    ExecutionReporters.failed_at(
+        ctx,
+        execution_id,
+        ExecutionEntityTypes.MODEL_ROUTER,
+        selection.requested_model,
+        metadata,
+        error,
+        ExecutionProblemCategories.MODEL_ROUTING_FAILED,
+        finished_at,
+    )
 
 
 def resolve_route_after_tool_calls(
