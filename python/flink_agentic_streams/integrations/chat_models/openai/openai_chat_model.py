@@ -497,12 +497,20 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             kwargs.pop("response_format", None)
             request["response_format"] = _native_response_format(output_schema)
 
-        response = self.client.chat.completions.create(
-            messages=convert_to_openai_messages(messages),
-            tools=tool_specs or NOT_GIVEN,
-            extra_body=kwargs or None,
-            **request,
-        )
+        openai_messages = convert_to_openai_messages(messages)
+        client = self.client
+        try:
+            response = client.chat.completions.create(
+                messages=openai_messages,
+                tools=tool_specs or NOT_GIVEN,
+                extra_body=kwargs or None,
+                **request,
+            )
+        finally:
+            # Close per-call SDK-owned clients without closing a caller-supplied
+            # http_client, because OpenAI.close() closes the underlying transport.
+            if not self.reuse_client and self._http_client is None:
+                client.close()
 
         choice = response.choices[0]
         return ChatResult(
