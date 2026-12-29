@@ -336,13 +336,7 @@ lookup, and the call executes in Java. Discovery needs the Java runtime, so a jo
 running only a Python runner reports the absent Java resource bridge at startup
 instead of resolving the name.
 
-`model_routers` carries the same arguments as a programmatic `ModelRouter`
-descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,
-`strategy_args`, `strategy_executor_class`, `default_model`, and `fallback`.
-Java YAML sets `type: java`. Python YAML omits `type` and uses the Python
-implementation. The plan checks the declaration when it is built. See
-[Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}})
-for both languages and for which strategies each runtime accepts.
+Under `model_routers`, declare `candidates` and configure a routing strategy, `escalation_tiers`, or both. Java YAML sets `type: java`. Python YAML omits `type` and uses the Python implementation. See [Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}}) for the full list of fields and supported strategies.
 
 **Sub-agents** are registered under `subagents` as `AGENT` Resources. Internal
 sub-agents reference another Agent in the same file or already loaded into the same
@@ -399,7 +393,7 @@ hooks:
 
 Only Java hooks accept `parameter_types`. It defaults to a single `HookContext`
 parameter. For a method that takes `ToolHookContext`, specify
-`parameter_types: [org.apache.flink.agents.api.hooks.ToolHookContext]`.
+`parameter_types: [org.apache.flink.agenticstreams.api.hooks.ToolHookContext]`.
 
 **Binding hooks on tool declarations**
 
@@ -925,7 +919,7 @@ Model-router alias:
 | ----- | -------------- | ------------ |
 | `router` | ModelRouter | ModelRouter |
 
-The full alias tables live in `flink_agents.api.yaml.aliases` (Python) and `org.apache.flink.agents.api.yaml.Aliases` (Java).
+The full alias tables live in `flink_agentic_streams.api.yaml.aliases` (Python) and `org.apache.flink.agenticstreams.api.yaml.Aliases` (Java).
 
 ### Cross-language agents
 

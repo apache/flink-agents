@@ -21,7 +21,7 @@ set -e
 
 # List of files that need to be updated
 POM_FILES=(
-    "e2e-test/flink-agents-end-to-end-tests-integration/pom.xml"
+    "e2e-test/flink-agentic-streams-end-to-end-tests-integration/pom.xml"
     "dist/pom.xml"
 )
 

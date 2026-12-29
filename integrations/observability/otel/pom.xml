@@ -24,13 +24,13 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations-observability</artifactId>
+        <artifactId>flink-agentic-streams-integrations-observability</artifactId>
         <version>1.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>flink-agents-integrations-observability-otel</artifactId>
-    <name>Flink Agents : Integrations: Observability: OpenTelemetry</name>
+    <artifactId>flink-agentic-streams-integrations-observability-otel</artifactId>
+    <name>Flink Agentic Streams : Integrations: Observability: OpenTelemetry</name>
     <packaging>jar</packaging>
 
     <dependencyManagement>
@@ -49,7 +49,7 @@ under the License.
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
 

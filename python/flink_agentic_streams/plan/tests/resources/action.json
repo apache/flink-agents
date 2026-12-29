@@ -1,0 +1,29 @@
+{
+    "name": "legal",
+    "exec": {
+        "func_type": "PythonFunction",
+        "module": "flink_agentic_streams.plan.tests.test_action",
+        "qualname": "legal_signature"
+    },
+    "trigger_conditions": [
+        "_input_event"
+    ],
+    "config": {
+        "__config_type__": "python",
+        "output_schema": {
+            "__pydantic_model__": true,
+            "module": "flink_agentic_streams.api.agents.types",
+            "class": "OutputSchema",
+            "value": {
+                "output_schema": {
+                    "names": [
+                        "result"
+                    ],
+                    "types": [
+                        "Integer"
+                    ]
+                }
+            }
+        }
+    }
+}

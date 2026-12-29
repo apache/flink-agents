@@ -272,8 +272,8 @@ Java and Python can configure the same selection with `TraceLogTarget` through `
 {{< tab "python" >}}
 
 ```python
-from flink_agents.api.core_options import TraceLogOptions
-from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
+from flink_agentic_streams.api.core_options import TraceLogOptions
+from flink_agentic_streams.api.trace_log import TraceLogLevel, TraceLogTarget
 
 agents_env.get_config().set(
     TraceLogOptions.TARGETS,
@@ -289,9 +289,9 @@ agents_env.get_config().set(
 
 ```java
 import java.util.List;
-import org.apache.flink.agents.api.logger.TraceLogOptions;
-import org.apache.flink.agents.api.logger.TraceLogLevel;
-import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agenticstreams.api.logger.TraceLogOptions;
+import org.apache.flink.agenticstreams.api.logger.TraceLogLevel;
+import org.apache.flink.agenticstreams.api.logger.TraceLogTarget;
 
 agentsEnv.getConfig().set(
         TraceLogOptions.TARGETS,
@@ -518,11 +518,11 @@ A truncated field changes JSON type. Consumers requiring the full attribute sche
 
 ### Trace Tree Reader
 
-The `flink-agents-trace-tree` command is installed with the Python wheel. It rebuilds Event causal trees from Trace Log records. Pass a file, or a directory containing `traces-*.log` or `*.trace-log.log` files; both JSONL and pretty-printed JSON are supported.
+The `flink-agentic-streams-trace-tree` command is installed with the Python wheel. It rebuilds Event causal trees from Trace Log records. Pass a file, or a directory containing `traces-*.log` or `*.trace-log.log` files; both JSONL and pretty-printed JSON are supported.
 
 ```bash
-flink-agents-trace-tree /path/to/trace-logs --format text
-flink-agents-trace-tree /path/to/traces-job-task-0.log --format json
+flink-agentic-streams-trace-tree /path/to/trace-logs --format text
+flink-agentic-streams-trace-tree /path/to/traces-job-task-0.log --format json
 ```
 
 For an InputEvent handled by `process_order` that sends an OutputEvent, the text view is:
@@ -583,7 +583,7 @@ Command line:
 
 ```bash
 java -cp <otel module jar, its runtime dependencies, and slf4j-api> \
-  org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporter \
+  org.apache.flink.agenticstreams.integrations.observability.otel.TraceLogOTelExporter \
   --endpoint http://localhost:4317 --protocol grpc --service-name my-agent-job \
   [--batch-size 512] [--business-key-as-conversation-id] \
   /tmp/flink-agent-logs

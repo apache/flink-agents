@@ -19,7 +19,7 @@ set -e
 
 show_help() {
     cat <<EOF
-Build Flink Agents Java and Python artifacts
+Build Flink Agentic Streams Java and Python artifacts
 
 Usage: $0 [options]
 
@@ -75,8 +75,8 @@ if $build_java; then
 fi
 
 if $build_python; then
-  # copy flink-agents-dist jars to python lib with version subdirectories
-  PYTHON_LIB_DIR=${PROJECT_ROOT}/python/flink_agents/lib
+  # copy flink-agentic-streams-dist jars to python lib with version subdirectories
+  PYTHON_LIB_DIR=${PROJECT_ROOT}/python/flink_agentic_streams/lib
   rm -rf ${PYTHON_LIB_DIR}
   mkdir -p ${PYTHON_LIB_DIR}
 
@@ -87,15 +87,15 @@ if $build_python; then
   # Copy common JAR (shared dependencies, ~110MB)
   echo "Processing common dependencies..."
   mkdir -p "${PYTHON_LIB_DIR}/common"
-  common_jar="${DIST_DIR}/common/target/flink-agents-dist-common-${PROJECT_VERSION}.jar"
+  common_jar="${DIST_DIR}/common/target/flink-agentic-streams-dist-common-${PROJECT_VERSION}.jar"
   if [ -f "$common_jar" ]; then
     cp "$common_jar" "${PYTHON_LIB_DIR}/common/"
-    echo "  Copied: flink-agents-dist-common-${PROJECT_VERSION}.jar"
+    echo "  Copied: flink-agentic-streams-dist-common-${PROJECT_VERSION}.jar"
   else
     echo "  Warning: Common JAR file not found at $common_jar"
   fi
 
-  # Copy thin JARs for each Flink version (only flink-agents code, ~1MB each)
+  # Copy thin JARs for each Flink version (only flink-agentic-streams code, ~1MB each)
   for version_dir in "${DIST_DIR}"/flink-*; do
     if [ -d "$version_dir" ]; then
       version_name=$(basename "$version_dir")
@@ -105,10 +105,10 @@ if $build_python; then
       mkdir -p "${PYTHON_LIB_DIR}/${version_name}"
 
       # Find and copy the thin JAR file
-      thin_jar="${version_dir}/target/flink-agents-dist-${version_name}-${PROJECT_VERSION}-thin.jar"
+      thin_jar="${version_dir}/target/flink-agentic-streams-dist-${version_name}-${PROJECT_VERSION}-thin.jar"
       if [ -f "$thin_jar" ]; then
         cp "$thin_jar" "${PYTHON_LIB_DIR}/${version_name}/"
-        echo "  Copied: flink-agents-dist-${version_name}-${PROJECT_VERSION}-thin.jar"
+        echo "  Copied: flink-agentic-streams-dist-${version_name}-${PROJECT_VERSION}-thin.jar"
       else
         echo "  Warning: Thin JAR file not found at $thin_jar"
       fi

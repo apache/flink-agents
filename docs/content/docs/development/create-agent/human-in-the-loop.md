@@ -368,13 +368,13 @@ from time import time_ns
 
 from pydantic import BaseModel
 
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.agents.types import OutputSchema
-from flink_agents.api.chat_message import ChatMessage
-from flink_agents.api.decorators import action
-from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
-from flink_agents.api.events.event import Event, InputEvent, OutputEvent
-from flink_agents.api.runner_context import RunnerContext, TimerMode
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.agents.types import OutputSchema
+from flink_agentic_streams.api.chat_message import ChatMessage
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
+from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEvent
+from flink_agentic_streams.api.runner_context import RunnerContext, TimerMode
 
 
 class ScalingAdvice(BaseModel):
@@ -471,17 +471,17 @@ class JobOperationsAgent(Agent):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.EventType;
-import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.chat.messages.ChatMessage;
-import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.context.TimerMode;
-import org.apache.flink.agents.api.event.ChatRequestEvent;
-import org.apache.flink.agents.api.event.ChatResponseEvent;
+import org.apache.flink.agenticstreams.api.Event;
+import org.apache.flink.agenticstreams.api.EventType;
+import org.apache.flink.agenticstreams.api.InputEvent;
+import org.apache.flink.agenticstreams.api.OutputEvent;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.Action;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.context.TimerMode;
+import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
+import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -795,14 +795,14 @@ from time import time_ns
 from approval_service import get_approval_status, submit_approval
 from pydantic import BaseModel
 
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.agents.types import OutputSchema
-from flink_agents.api.chat_message import ChatMessage
-from flink_agents.api.decorators import action
-from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
-from flink_agents.api.events.event import Event, InputEvent, OutputEvent
-from flink_agents.api.events.event_type import EventType
-from flink_agents.api.runner_context import RunnerContext, TimerMode
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.agents.types import OutputSchema
+from flink_agentic_streams.api.chat_message import ChatMessage
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
+from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEvent
+from flink_agentic_streams.api.events.event_type import EventType
+from flink_agentic_streams.api.runner_context import RunnerContext, TimerMode
 
 
 POLL_INTERVAL_MS = 5 * 60 * 1000
@@ -902,17 +902,17 @@ class JobOperationsAgent(Agent):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.EventType;
-import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.chat.messages.ChatMessage;
-import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.context.TimerMode;
-import org.apache.flink.agents.api.event.ChatRequestEvent;
-import org.apache.flink.agents.api.event.ChatResponseEvent;
+import org.apache.flink.agenticstreams.api.Event;
+import org.apache.flink.agenticstreams.api.EventType;
+import org.apache.flink.agenticstreams.api.InputEvent;
+import org.apache.flink.agenticstreams.api.OutputEvent;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.Action;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.context.TimerMode;
+import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
+import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 
 import java.time.Duration;
 import java.time.Instant;

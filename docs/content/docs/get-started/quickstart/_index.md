@@ -58,8 +58,8 @@ git clone --branch {{< branch >}} https://github.com/apache/flink-agentic-stream
 cd flink-agentic-streams
 ```
 
-For a PyFlink job, the same examples are installed inside the `flink_agents` package, at
-`python/flink_agents/examples/quickstart` in that tree. Each Quickstart gives both submit
+For a PyFlink job, the same examples are installed inside the `flink_agentic_streams` package, at
+`python/flink_agentic_streams/examples/quickstart` in that tree. Each Quickstart gives both submit
 commands.
 
 A Java Quickstart needs the examples JAR, which the repository build produces. Build from

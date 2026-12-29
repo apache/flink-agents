@@ -126,7 +126,7 @@ agent.addAction(
 {{< /tabs >}}
 
 Both examples register the Action as `clean_review` through the first argument.
-In Java, `JavaFunction` is imported from `org.apache.flink.agents.api.function`;
+In Java, `JavaFunction` is imported from `org.apache.flink.agenticstreams.api.function`;
 the final `null` means no Action-specific configuration is supplied.
 
 ## Trigger Conditions
@@ -316,10 +316,10 @@ Define the Java handler in `com/example/ReviewActions.java`:
 ```java
 package com.example;
 
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.Event;
+import org.apache.flink.agenticstreams.api.InputEvent;
+import org.apache.flink.agenticstreams.api.OutputEvent;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
 
 public class ReviewActions {
     public static void cleanReview(Event event, RunnerContext ctx) {
@@ -333,10 +333,10 @@ Then register that method in the Python Agent. `JavaFunction.for_action` takes t
 qualified Java class name and method name:
 
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import action
-from flink_agents.api.events.event_type import EventType
-from flink_agents.api.function import JavaFunction
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import action
+from flink_agentic_streams.api.events.event_type import EventType
+from flink_agentic_streams.api.function import JavaFunction
 
 
 class ReviewTextAgent(Agent):
@@ -351,8 +351,8 @@ class ReviewTextAgent(Agent):
 Define the Python handler in `my_pkg/handlers.py`:
 
 ```python
-from flink_agents.api.events.event import Event, InputEvent, OutputEvent
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEvent
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 
 def clean_review(event: Event, ctx: RunnerContext) -> None:
@@ -364,10 +364,10 @@ Then register that function in the Java Agent. `PythonFunction.of` takes the Pyt
 module name and function name. Apply `@Action` to the `static final` field:
 
 ```java
-import org.apache.flink.agents.api.EventType;
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agenticstreams.api.EventType;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.Action;
+import org.apache.flink.agenticstreams.api.function.PythonFunction;
 
 public class ReviewTextAgent extends Agent {
     @Action(EventType.InputEvent)
@@ -986,7 +986,7 @@ and applies the change only if it is still applicable.
 {{< tab "Python" >}}
 ```python
 from datetime import datetime, timedelta, timezone
-from flink_agents.api.runner_context import TimerMode
+from flink_agentic_streams.api.runner_context import TimerMode
 
 @action(EventType.InputEvent)
 @staticmethod
@@ -1040,7 +1040,7 @@ def check_approval(event: Event, ctx: RunnerContext) -> None:
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
-import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agenticstreams.api.context.TimerMode;
 
 @Action(EventType.InputEvent)
 public static void requestApproval(Event event, RunnerContext ctx) throws Exception {

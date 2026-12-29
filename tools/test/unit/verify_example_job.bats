@@ -448,7 +448,7 @@ create_fake_executable() {
     PYTHON_CALLS="$BATS_TEST_TMPDIR/python-calls"
     export PYTHON_CALLS
     mkdir -p "$ROOT_DIR/python/dist" "$VENV_DIR/bin"
-    : > "$ROOT_DIR/python/dist/flink_agents-0.3.0-py3-none-any.whl"
+    : > "$ROOT_DIR/python/dist/flink_agentic_streams-1.0.0-py3-none-any.whl"
     printf '%s\n' \
         '#!/usr/bin/env bash' \
         'printf "%s\\n" "$*" >> "$PYTHON_CALLS"' \

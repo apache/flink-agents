@@ -204,7 +204,7 @@ When you know which interface your model requires, set `api_type="text"` or
 Routing selects the SDK interface; it does not verify model availability or
 capabilities.
 
-See {{< gh_link file="python/flink_agents/integrations/chat_models/dashscope_chat_model.py" name="Complete automatic routing rules" >}}.
+See {{< gh_link file="python/flink_agentic_streams/integrations/chat_models/dashscope_chat_model.py" name="Complete automatic routing rules" >}}.
 
 #### Image Input
 
@@ -291,10 +291,10 @@ any supplied `response_format` unchanged.
 
 After [setting up PyFlink]({{< ref "docs/get-started/setup" >}}), activate the
 Python environment and set `DASHSCOPE_API_KEY`. Run
-{{< gh_link file="python/flink_agents/examples/dashscope_multimodal_example.py" name="`dashscope_multimodal_example.py`" >}} with the following command.
+{{< gh_link file="python/flink_agentic_streams/examples/dashscope_multimodal_example.py" name="`dashscope_multimodal_example.py`" >}} with the following command.
 
 ```shell
-python -m flink_agents.examples.dashscope_multimodal_example
+python -m flink_agentic_streams.examples.dashscope_multimodal_example
 ```
 
 The job sends an image URL and a text prompt to `qwen3-vl-plus` and prints the
@@ -1017,7 +1017,7 @@ Install `flink-agents[litellm]` in the Python job environment to use this experi
 Set `DASHSCOPE_API_KEY` in the worker environment. Choose the [DashScope API base](https://docs.litellm.ai/docs/providers/dashscope) for your region. This example uses the international endpoint. Register both descriptors on your agent and send chat requests to `assistant`.
 
 ```python
-from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 
 def register_models(agent):

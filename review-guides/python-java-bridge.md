@@ -39,7 +39,7 @@ Run both language lanes. A bridge change verified on one side only is untested.
 - Python: from `python/`, run `uv sync --extra test`, then `uv pip install
   "apache-flink==$(mvn -q -N --batch-mode -f ../pom.xml help:evaluate
   -Dexpression=flink.version -DforceStdout)"`, then `uv run --no-sync pytest
-  flink_agents/runtime flink_agents/api flink_agents/plan`. PyFlink is not a
+  flink_agentic_streams/runtime flink_agentic_streams/api flink_agentic_streams/plan`. PyFlink is not a
   declared test dependency and the event types import it, so collection fails
   without it.
 

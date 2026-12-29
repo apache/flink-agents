@@ -22,6 +22,6 @@ agents:
         model: decision-model
     actions:
       - name: consume
-        function: org.apache.flink.agents.api.yaml.LoaderTargets:increment
+        function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:increment
         type: java
         trigger_conditions: [decision_response]

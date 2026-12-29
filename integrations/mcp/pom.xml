@@ -22,19 +22,19 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations</artifactId>
+        <artifactId>flink-agentic-streams-integrations</artifactId>
         <version>1.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>flink-agents-integrations-mcp</artifactId>
-    <name>Flink Agents : Integrations: MCP</name>
+    <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
+    <name>Flink Agentic Streams : Integrations: MCP</name>
     <packaging>jar</packaging>
 
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -75,10 +75,10 @@ under the License.
                         <artifactId>maven-compiler-plugin</artifactId>
                         <configuration>
                             <excludes>
-                                <exclude>org/apache/flink/agents/integrations/mcp/**/*.java</exclude>
+                                <exclude>org/apache/flink/agenticstreams/integrations/mcp/**/*.java</exclude>
                             </excludes>
                             <testExcludes>
-                                <testExclude>org/apache/flink/agents/integrations/mcp/**/*.java</testExclude>
+                                <testExclude>org/apache/flink/agenticstreams/integrations/mcp/**/*.java</testExclude>
                             </testExcludes>
                         </configuration>
                     </plugin>

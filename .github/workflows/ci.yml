@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-name: Flink Agents CI
+name: Flink Agentic Streams CI
 
 on:
   push:
@@ -199,7 +199,7 @@ jobs:
         with:
           path: |
             ~/.m2/repository
-            !~/.m2/repository/org/apache/flink/flink-agents*/**
+            !~/.m2/repository/org/apache/flink/flink-agentic-streams*/**
           key: maven-${{ runner.os }}-${{ runner.arch }}-${{ matrix.java-version }}-${{ hashFiles('**/pom.xml') }}
       - name: Install python
         id: python
@@ -272,12 +272,12 @@ jobs:
           for module in dist/flink-*; do
             test -s "$module"/target/*-thin.jar
           done
-          test -s dist/common/target/flink-agents-dist-common-*.jar
-          test -s e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar
-          test -s e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar
+          test -s dist/common/target/flink-agentic-streams-dist-common-*.jar
+          test -s e2e-test/flink-agentic-streams-end-to-end-tests-agent-plan-compatibility/target/flink-agentic-streams-*.jar
+          test -s e2e-test/flink-agentic-streams-end-to-end-tests-resource-cross-language/target/*-tests.jar
           cd ~/.m2/repository/org/apache/flink
-          tar --exclude='flink-agents-dist-flink-*' --exclude='flink-agents-dist-common' \
-            -cf "$GITHUB_WORKSPACE/modules.tar" flink-agents*
+          tar --exclude='flink-agentic-streams-dist-flink-*' --exclude='flink-agentic-streams-dist-common' \
+            -cf "$GITHUB_WORKSPACE/modules.tar" flink-agentic-streams*
       - uses: actions/upload-artifact@v4
         with:
           name: modules-${{ matrix.java-version }}
@@ -287,11 +287,11 @@ jobs:
         with:
           name: python-jars-${{ matrix.java-version }}
           path: |
-            api/target/flink-agents-api-*.jar
-            dist/common/target/flink-agents-dist-common-*.jar
+            api/target/flink-agentic-streams-api-*.jar
+            dist/common/target/flink-agentic-streams-dist-common-*.jar
             dist/flink-*/target/*-thin.jar
-            e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar
-            e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar
+            e2e-test/flink-agentic-streams-end-to-end-tests-agent-plan-compatibility/target/flink-agentic-streams-*.jar
+            e2e-test/flink-agentic-streams-end-to-end-tests-resource-cross-language/target/*-tests.jar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -299,7 +299,7 @@ jobs:
         if: matrix.java-version == '17'
         with:
           name: dist-1.20
-          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-1.20
+          path: ~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-1.20
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -307,7 +307,7 @@ jobs:
         if: matrix.java-version == '21'
         with:
           name: dist-2.0
-          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.0
+          path: ~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-2.0
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -315,7 +315,7 @@ jobs:
         if: matrix.java-version == '21'
         with:
           name: dist-2.1
-          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.1
+          path: ~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-2.1
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -323,7 +323,7 @@ jobs:
         if: matrix.java-version == '21'
         with:
           name: dist-2.2
-          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.2
+          path: ~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-2.2
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -331,7 +331,7 @@ jobs:
         if: matrix.java-version == '21'
         with:
           name: dist-2.3
-          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.3
+          path: ~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-2.3
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -443,7 +443,7 @@ jobs:
           path: distribution
       - name: Install the selected distribution
         run: |
-          dest=~/.m2/repository/org/apache/flink/flink-agents-dist-flink-${{ matrix.flink-version }}
+          dest=~/.m2/repository/org/apache/flink/flink-agentic-streams-dist-flink-${{ matrix.flink-version }}
           mkdir -p "$dest"
           cp -R distribution/. "$dest/"
       - name: Install ollama
