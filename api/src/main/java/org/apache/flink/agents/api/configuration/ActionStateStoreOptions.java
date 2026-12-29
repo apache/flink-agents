@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.configuration;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import java.util.Map;
+
 /** External action state store configuration. */
 @Stable(since = ApiVersions.V1_0_0)
 public final class ActionStateStoreOptions {
@@ -69,6 +71,18 @@ public final class ActionStateStoreOptions {
                                     + "checkpoints. Enabling this may cause completed Actions to run again "
                                     + "when restoring older checkpoints or savepoints. Mutually exclusive "
                                     + "with action-state-store.kafka.cleanup-control-topic.")
+                    .build();
+
+    @SuppressWarnings("unchecked")
+    public static final ConfigOption<Map<String, String>> KAFKA_PROPERTIES =
+            ConfigOption.builder(
+                            "action-state-store.kafka.properties",
+                            (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .defaultValue(Map.of())
+                    .description(
+                            "Kafka client properties passed to the Kafka Action State Store and "
+                                    + "cleanup clients. Use for SASL/SSL settings. Store-managed "
+                                    + "settings take precedence.")
                     .build();
 
     public static final ConfigOption<String> KAFKA_CLEANUP_CONTROL_TOPIC =

@@ -33,6 +33,7 @@ import java.util.Set;
 
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_PROPERTIES;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
@@ -42,6 +43,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests for {@link KafkaActionStateCleanupCoordinator}. */
 class KafkaActionStateCleanupCoordinatorTest {
+
+    @Test
+    void testClientPropertiesForwardPrefixedKafkaSettings() {
+        AgentConfiguration configuration = new AgentConfiguration();
+        configuration.set(KAFKA_BOOTSTRAP_SERVERS, "broker:9092");
+        configuration.set(
+                KAFKA_PROPERTIES,
+                Map.of(
+                        "security.protocol", "SASL_SSL",
+                        "sasl.jaas.config", "login-module",
+                        "bootstrap.servers", "ignored:9092"));
+
+        assertThat(KafkaActionStateCleanupCoordinator.commonClientProperties(configuration))
+                .containsEntry("bootstrap.servers", "broker:9092")
+                .containsEntry("security.protocol", "SASL_SSL")
+                .containsEntry("sasl.jaas.config", "login-module");
+    }
 
     @Test
     void testCommitsBeforeDeleteAndMarksAppliedAfterVerification() throws Exception {

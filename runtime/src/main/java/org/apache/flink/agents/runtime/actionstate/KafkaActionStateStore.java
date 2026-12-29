@@ -745,8 +745,9 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
     }
 
-    private Properties createCommonKafkaConfig() {
-        Properties props = new Properties();
+    @VisibleForTesting
+    Properties createCommonKafkaConfig() {
+        Properties props = KafkaClientProperties.from(agentConfiguration);
         props.put(BOOTSTRAP_SERVERS_CONFIG, agentConfiguration.get(KAFKA_BOOTSTRAP_SERVERS));
         return props;
     }
@@ -763,7 +764,8 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
     }
 
-    private Properties createProducerProp() {
+    @VisibleForTesting
+    Properties createProducerProp() {
         Properties producerProps = new Properties();
         producerProps.putAll(createCommonKafkaConfig());
         producerProps.put(KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);

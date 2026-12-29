@@ -173,6 +173,82 @@ public class AgentConfigurationTest {
         assertEquals(config.getConfData(), restored.getConfig().getConfData());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void mapValuedOptionsReadExplicitAndFlattenedEntries() throws Exception {
+        ConfigOption<Map<String, String>> option =
+                ConfigOption.builder(
+                                "custom.properties",
+                                (Class<Map<String, String>>) (Class<?>) Map.class)
+                        .defaultValue(Map.of())
+                        .build();
+
+        assertEquals(Map.of(), new AgentConfiguration().get(option));
+
+        AgentConfiguration flattened =
+                new AgentConfiguration(
+                        Map.of(
+                                "custom.properties.security.protocol",
+                                "SASL_SSL",
+                                "custom.properties.max.request.size",
+                                1048576,
+                                "custom.properties.enabled",
+                                true));
+        assertEquals(
+                Map.of(
+                        "security.protocol", "SASL_SSL",
+                        "max.request.size", "1048576",
+                        "enabled", "true"),
+                flattened.get(option));
+
+        AgentConfiguration explicit = new AgentConfiguration();
+        explicit.set(option, Map.of("security.protocol", "SASL_SSL"));
+        assertEquals(Map.of("security.protocol", "SASL_SSL"), explicit.get(option));
+        assertEquals(
+                Map.of("security.protocol", "SASL_SSL"),
+                explicit.getConfData().get("custom.properties"));
+
+        explicit.setString("custom.properties.old", "value");
+        explicit.set(option, Map.of("security.protocol", "PLAINTEXT"));
+        assertEquals(Map.of("security.protocol", "PLAINTEXT"), explicit.get(option));
+        assertFalse(explicit.getConfData().containsKey("custom.properties.old"));
+
+        ObjectMapper mapper = new ObjectMapper();
+        AgentConfiguration restored =
+                new AgentConfiguration(
+                        mapper.readValue(
+                                mapper.writeValueAsString(explicit.getConfData()), Map.class));
+        assertEquals(Map.of("security.protocol", "PLAINTEXT"), restored.get(option));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void explicitEmptyMapOverridesMapOptionDefault() {
+        ConfigOption<Map<String, String>> option =
+                ConfigOption.builder(
+                                "custom.properties",
+                                (Class<Map<String, String>>) (Class<?>) Map.class)
+                        .defaultValue(Map.of("security.protocol", "PLAINTEXT"))
+                        .build();
+        AgentConfiguration config = new AgentConfiguration(Map.of("custom.properties", Map.of()));
+        assertThat(config.get(option)).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mapOptionRejectsNonMapValue() {
+        ConfigOption<Map<String, String>> option =
+                ConfigOption.builder(
+                                "custom.properties",
+                                (Class<Map<String, String>>) (Class<?>) Map.class)
+                        .build();
+        AgentConfiguration config =
+                new AgentConfiguration(Map.of("custom.properties", "not-a-map"));
+        assertThatThrownBy(() -> config.get(option))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected java.util.Map");
+    }
+
     @ParameterizedTest
     @ValueSource(classes = {Integer.class, Long.class, Float.class, Double.class})
     void rejectsInvalidNumericStrings(Class<? extends Number> type) {
