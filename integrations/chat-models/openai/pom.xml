@@ -22,19 +22,19 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations-chat-models</artifactId>
+        <artifactId>flink-agentic-streams-integrations-chat-models</artifactId>
         <version>1.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>flink-agents-integrations-chat-models-openai</artifactId>
-    <name>Flink Agents : Integrations: Chat Models: OpenAI</name>
+    <artifactId>flink-agentic-streams-integrations-chat-models-openai</artifactId>
+    <name>Flink Agentic Streams : Integrations: Chat Models: OpenAI</name>
     <packaging>jar</packaging>
 
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
 
@@ -46,7 +46,7 @@ under the License.
 
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-common</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-common</artifactId>
             <version>${project.version}</version>
         </dependency>
 

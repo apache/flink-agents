@@ -27,8 +27,8 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>org.apache.flink</groupId>
-    <artifactId>flink-agents</artifactId>
-    <name>Flink Agents : </name>
+    <artifactId>flink-agentic-streams</artifactId>
+    <name>Flink Agentic Streams : </name>
     <!-- TODO: build website and update url -->
     <url>https://flink.apache.org</url>
     <version>1.0-SNAPSHOT</version>

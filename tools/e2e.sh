@@ -19,7 +19,7 @@
 DEFAULT_FLINK_VERSION="2.3"
 
 function require_jar {
-  local module="flink-agents-end-to-end-tests-$1"
+  local module="flink-agentic-streams-end-to-end-tests-$1"
   local classifier="${2:-}"
   local jars=("$project_root/e2e-test/$module/target/$module-"*"$classifier.jar")
   if [[ ${#jars[@]} -ne 1 || ! -s "${jars[0]}" ]]; then

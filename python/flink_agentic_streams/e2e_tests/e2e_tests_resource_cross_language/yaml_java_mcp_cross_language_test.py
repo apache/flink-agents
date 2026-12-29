@@ -56,12 +56,12 @@ _REPO_ROOT = current_dir.parent.parent.parent.parent
 _CROSS_LANGUAGE_TARGET = (
     _REPO_ROOT
     / "e2e-test"
-    / "flink-agents-end-to-end-tests-resource-cross-language"
+    / "flink-agentic-streams-end-to-end-tests-resource-cross-language"
     / "target"
 )
 _TEST_JARS = sorted(
     _CROSS_LANGUAGE_TARGET.glob(
-        "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
+        "flink-agentic-streams-end-to-end-tests-resource-cross-language-*-tests.jar"
     )
 )
 _TEST_JAR = (
@@ -72,7 +72,7 @@ _TEST_JAR = (
 _MCP_SERVER_SCRIPT = (
     _REPO_ROOT
     / "e2e-test"
-    / "flink-agents-end-to-end-tests-resource-cross-language"
+    / "flink-agentic-streams-end-to-end-tests-resource-cross-language"
     / "src"
     / "test"
     / "resources"
@@ -145,7 +145,7 @@ def _run_agent(yaml_file: str, agent_name: str, tmp_path: Path) -> None:
     reason=(
         "Cross-language test-jar is missing; run "
         "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
+        "flink-agentic-streams-end-to-end-tests-resource-cross-language' first."
     ),
 )
 @pytest.mark.skipif(
@@ -166,7 +166,7 @@ def test_yaml_java_mcp_cross_language_agent(tmp_path: Path) -> None:
     reason=(
         "Cross-language test-jar is missing; run "
         "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
+        "flink-agentic-streams-end-to-end-tests-resource-cross-language' first."
     ),
 )
 @pytest.mark.skipif(

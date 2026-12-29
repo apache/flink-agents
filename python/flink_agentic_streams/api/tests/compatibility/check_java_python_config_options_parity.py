@@ -592,7 +592,7 @@ def main() -> None:
 
     current_dir = Path(__file__).parent
 
-    jars = Path(current_dir).glob("../../../../../api/target/flink-agents-api-*.jar")
+    jars = Path(current_dir).glob("../../../../../api/target/flink-agentic-streams-api-*.jar")
     jar_urls = [f"file:///{jar.resolve()}" for jar in jars]
     add_jars_to_context_class_loader(jar_urls)
 

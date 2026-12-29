@@ -285,16 +285,17 @@ EOF
     FLINK_HOME="$BATS_TEST_TMPDIR/flink"
     FLINK_MAJOR_MINOR="2.3"
     mkdir -p "$ROOT_DIR/dist/flink-2.3/target" "$FLINK_HOME/lib"
-    printf '<project>\n<version>ignored-parent</version>\n<version>0.3-SNAPSHOT</version>\n</project>\n' \
+    printf '<project>\n<version>ignored-parent</version>\n<version>1.0-SNAPSHOT</version>\n</project>\n' \
         > "$ROOT_DIR/pom.xml"
-    : > "$ROOT_DIR/dist/flink-2.3/target/flink-agents-dist-flink-2.3-0.3-SNAPSHOT.jar"
+    : > "$ROOT_DIR/dist/flink-2.3/target/flink-agentic-streams-dist-flink-2.3-1.0-SNAPSHOT.jar"
     : > "$FLINK_HOME/lib/flink-agents-dist-flink-2.3-0.3.0.jar"
+    : > "$FLINK_HOME/lib/flink-agentic-streams-dist-flink-2.3-1.0.0.jar"
 
     stage_dist_jars
 
-    local jars=("$FLINK_HOME/lib"/flink-agents-dist-*.jar)
+    local jars=("$FLINK_HOME/lib"/*.jar)
     [ "${#jars[@]}" -eq 1 ]
-    [ "$(basename "${jars[0]}")" = "flink-agents-dist-flink-2.3-0.3-SNAPSHOT.jar" ]
+    [ "$(basename "${jars[0]}")" = "flink-agentic-streams-dist-flink-2.3-1.0-SNAPSHOT.jar" ]
 }
 
 # ---------------------------------------------------------------------------

@@ -114,7 +114,7 @@ jobs:
         uses: astral-sh/setup-uv@v4
         with:
           version: "latest"
-      - name: Build flink-agents
+      - name: Build flink-agentic-streams
         run: bash tools/build.sh
       - name: Run e2e tests
         run: bash tools/e2e.sh --skip-build

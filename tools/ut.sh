@@ -250,7 +250,7 @@ java_tests() {
         local all_passed=true
         for version in "${flink_versions[@]}"; do
             echo "Running E2E tests for Flink ${version}..."
-            mvn --batch-mode --no-transfer-progress test -pl 'e2e-test/flink-agents-end-to-end-tests-integration' -Pflink-${version} -Dsurefire.rerunFailingTestsCount=2 ${SPOTLESS_FLAG}
+            mvn --batch-mode --no-transfer-progress test -pl 'e2e-test/flink-agentic-streams-end-to-end-tests-integration' -Pflink-${version} -Dsurefire.rerunFailingTestsCount=2 ${SPOTLESS_FLAG}
 
             if [ $? -ne 0 ]; then
                 echo "E2E tests failed for Flink ${version}" >&2
@@ -273,7 +273,7 @@ java_tests() {
 
         local all_passed=true
 
-        exclude_list="!e2e-test/flink-agents-end-to-end-tests-integration,!e2e-test/flink-agents-end-to-end-tests-resource-cross-language"
+        exclude_list="!e2e-test/flink-agentic-streams-end-to-end-tests-integration,!e2e-test/flink-agentic-streams-end-to-end-tests-resource-cross-language"
 
         mvn -T16 --batch-mode --no-transfer-progress test -fae -pl "${exclude_list}" ${SPOTLESS_FLAG}
         testcode=$?

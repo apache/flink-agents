@@ -30,11 +30,11 @@ def main() -> None:
     root = Path(__file__).resolve().parents[5]
     jars = [
         jar
-        for jar in root.glob("api/target/flink-agents-api-*.jar")
+        for jar in root.glob("api/target/flink-agentic-streams-api-*.jar")
         if not jar.name.endswith(("-tests.jar", "-sources.jar", "-javadoc.jar"))
     ]
     if len(jars) != 1:
-        msg = f"Expected one built flink-agents-api JAR, found {jars}"
+        msg = f"Expected one built flink-agentic-streams-api JAR, found {jars}"
         raise RuntimeError(msg)
     add_jars_to_context_class_loader([jars[0].as_uri()])
     jvm = get_gateway().jvm

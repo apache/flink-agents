@@ -197,13 +197,13 @@ def await_release(
 def _flink_agents_version() -> str:
     """Report the installed distribution version, or ``unknown`` if there is none."""
     try:
-        return version("flink-agents")
+        return version("flink-agentic-streams")
     except PackageNotFoundError:
         return "unknown"
 
 
 def _runtime_identity() -> Dict[str, Any]:
-    """Describe the flink-agents installation this process is actually running.
+    """Describe the flink-agentic-streams installation this process is actually running.
 
     The probe is ``flink_agentic_streams.api.memory_object`` rather than the ``flink_agentic_streams``
     package. ``flink_agentic_streams/__init__.py`` is a single ``pkgutil.extend_path`` call, so

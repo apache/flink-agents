@@ -21,18 +21,18 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-examples</artifactId>
-    <name>Flink Agents : Examples</name>
+    <artifactId>flink-agentic-streams-examples</artifactId>
+    <name>Flink Agentic Streams : Examples</name>
 
     <dependencies>
         <!-- Flink-Agents API -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
             <scope>provided</scope>
         </dependency>
@@ -61,7 +61,7 @@ under the License.
         <!-- Running in IDE require enable run with provided dependencies. -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-ide-support</artifactId>
+            <artifactId>flink-agentic-streams-ide-support</artifactId>
             <version>${project.version}</version>
             <scope>provided</scope>
         </dependency>

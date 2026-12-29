@@ -57,7 +57,7 @@ def main() -> None:
     from pyflink.util.java_utils import add_jars_to_context_class_loader
 
     root = Path(__file__).resolve().parents[5]
-    jars = root.glob("api/target/flink-agents-api-*.jar")
+    jars = root.glob("api/target/flink-agentic-streams-api-*.jar")
     add_jars_to_context_class_loader([jar.as_uri() for jar in jars])
     jvm = get_gateway().jvm
     class_loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()

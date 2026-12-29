@@ -85,7 +85,7 @@ make_binary_release() {
 
   # Copy jars from all dist sub-modules
   for module in "${DIST_MODULES[@]}"; do
-    DIST_JAR_NAME="flink-agents-dist-${module}-${RELEASE_VERSION}.jar"
+    DIST_JAR_NAME="flink-agentic-streams-dist-${module}-${RELEASE_VERSION}.jar"
 
     cd dist/${module}/target
     cp $DIST_JAR_NAME ${RELEASE_DIR}
@@ -103,7 +103,7 @@ make_binary_release() {
 
 make_python_release() {
   FLINK_AGENTS_VERSION=${RELEASE_VERSION/-SNAPSHOT/.dev0}
-  PYTHON_SDIST="flink_agents-${FLINK_AGENTS_VERSION}.tar.gz"
+  PYTHON_SDIST="flink_agentic_streams-${FLINK_AGENTS_VERSION}.tar.gz"
 
   ${PYTHON_BIN} - <<'PY'
 import json
