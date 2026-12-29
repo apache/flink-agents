@@ -19,7 +19,13 @@ import importlib
 import json
 from typing import Any, Callable
 
-from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pyflink.common.typeinfo import BasicType, BasicTypeInfo, RowTypeInfo
 
 from flink_agents.api.api_versions import V1_0_0
@@ -28,10 +34,24 @@ from flink_agents.api.stability import experimental, internal
 
 @experimental(since=V1_0_0)
 class OutputSchema(BaseModel):
-    """Util class to help serialize and deserialize output schema json."""
+    """Wrap a Pydantic model or Flink row type for structured output.
+
+    Pydantic forward references must resolve when the schema is constructed.
+    Providers may impose additional constraints when rendering JSON Schema.
+    """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     output_schema: type[BaseModel] | RowTypeInfo
+
+    @field_validator("output_schema")
+    @classmethod
+    def _resolve_references(
+        cls, schema: type[BaseModel] | RowTypeInfo
+    ) -> type[BaseModel] | RowTypeInfo:
+        if isinstance(schema, type):
+            # Keep validator locals out of the model's type namespace.
+            schema.model_rebuild(_parent_namespace_depth=0)
+        return schema
 
     @model_serializer
     def __custom_serializer(self) -> dict[str, Any]:

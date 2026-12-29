@@ -129,12 +129,13 @@ def test_verifier_input_lists_prompt_arguments_without_user_text():
     )
 
 
-def test_can_escalate_honours_tiers_and_cap():
+def test_next_untried_tier_honours_tiers_and_cap():
     policy = Escalation.tiers("small", "big", "last").max_escalations(1)
-    assert evaluator.can_escalate(policy, "small", 0)
-    assert not evaluator.can_escalate(policy, "big", 1)
-    assert not evaluator.can_escalate(policy, "last", 0)
-    assert not evaluator.can_escalate(policy, "fallback", 0)
+    assert evaluator.next_untried_tier(policy, "small", 0, set()) == "big"
+    assert evaluator.next_untried_tier(policy, "small", 0, {"big"}) == "last"
+    assert evaluator.next_untried_tier(policy, "big", 1, set()) is None
+    assert evaluator.next_untried_tier(policy, "last", 0, set()) is None
+    assert evaluator.next_untried_tier(policy, "fallback", 0, set()) is None
 
 
 def test_signal_class_must_implement_quality_signal():

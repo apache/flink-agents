@@ -104,6 +104,17 @@ def router_of(saved: dict[str, Any] | None) -> str | None:
     return router if isinstance(router, str) else None
 
 
+def attempted_models(saved: dict[str, Any] | None) -> set[str]:
+    """Recover the models reached by selection, fallback or escalation."""
+    if not saved:
+        return set()
+    tried = set(saved.get("fallback_models_tried") or [])
+    if selected := saved.get("selected_model"):
+        tried.add(selected)
+    tried.update(hop["to"] for hop in saved.get(ESCALATIONS_KEY) or [])
+    return tried
+
+
 def recorded_escalations(saved: dict[str, Any] | None) -> int:
     """Hops already recorded in a saved block."""
     history = None if saved is None else saved.get(ESCALATIONS_KEY)

@@ -159,7 +159,7 @@ class EscalationEvaluatorTest {
                 UUID.randomUUID(),
                 "router",
                 "small",
-                0,
+                "big",
                 List.of(ChatMessage.user("find it")),
                 Map.of(),
                 ChatAttemptResults.of("small", new ToolingSetup(), response),

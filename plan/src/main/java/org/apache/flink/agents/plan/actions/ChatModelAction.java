@@ -17,8 +17,11 @@
  */
 package org.apache.flink.agents.plan.actions;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
@@ -254,7 +257,10 @@ public class ChatModelAction {
         } else if (outputSchema instanceof OutputSchema) {
             return new RowJsonCodec(((OutputSchema) outputSchema).getSchema()).deserialize(output);
         }
-        throw new RuntimeException(String.format("Unsupported output schema %s.", outputSchema));
+        throw InvalidDefinitionException.from(
+                (JsonParser) null,
+                String.format("Unsupported output schema %s.", outputSchema),
+                (JavaType) null);
     }
 
     private static boolean handleHardLimitExceeded(
