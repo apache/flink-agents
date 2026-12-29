@@ -19,16 +19,12 @@ from typing import Any, Callable
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import BaseModel, Field
-from pyflink.common.typeinfo import Types
+from pydantic import BaseModel
 
 from flink_agentic_streams.api.agents.react_agent import (
     _DEFAULT_CHAT_MODEL,
-    _DEFAULT_NATIVE_SCHEMA_PROMPT,
-    _DEFAULT_SCHEMA_PROMPT,
     ReActAgent,
 )
-from flink_agentic_streams.api.agents.types import render_row_type_json_schema
 from flink_agentic_streams.api.chat_message import MessageRole
 from flink_agentic_streams.api.events.event import InputEvent
 from flink_agentic_streams.api.prompts.prompt import Prompt
@@ -41,15 +37,7 @@ from flink_agentic_streams.api.skills import Skills
 
 # Named rather than imported so building an agent needs no chat model on the path;
 # a descriptor records the class and resolves it only when the resource is created.
-_CHAT_MODEL_CLASS = (
-    "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
-)
-
-# Pinned as a literal, identical to the Java test's, so the two languages cannot drift.
-_NATIVE_SCHEMA_INSTRUCTION = (
-    "The final response must include the information for every required field of"
-    " the following schema. It does not need to be in JSON format. Schema: "
-)
+_CHAT_MODEL_CLASS = "flink_agentic_streams.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
 
 
 class Person(BaseModel):
@@ -65,17 +53,6 @@ class Unrenderable(BaseModel):
     cb: Callable[[int], int]
 
 
-class FieldLess(BaseModel):
-    """A schema declaring no fields."""
-
-
-class Described(BaseModel):
-    """A schema with a described required field and an optional one."""
-
-    name: str = Field(description="Full legal name of the person")
-    nickname: str | None = None
-
-
 def _agent(output_schema: Any) -> ReActAgent:
     return ReActAgent(
         chat_model=ResourceDescriptor(
@@ -83,20 +60,6 @@ def _agent(output_schema: Any) -> ReActAgent:
         ),
         output_schema=output_schema,
     )
-
-
-def _schema_prompt(agent: ReActAgent) -> str:
-    """The prompt text the agent derived from the output schema."""
-    return agent._resources[ResourceType.PROMPT][_DEFAULT_SCHEMA_PROMPT].template
-
-
-def _native_schema_prompt(agent: ReActAgent) -> str:
-    """The prompt text the agent uses when the schema is applied natively."""
-    return agent._resources[ResourceType.PROMPT][_DEFAULT_NATIVE_SCHEMA_PROMPT].template
-
-
-def _expected_prompt(rendered: Any) -> str:
-    return f"The final response should be json format, and match the schema {rendered}."
 
 
 def _bare_agent() -> ReActAgent:
@@ -167,21 +130,18 @@ def test_undeclared_prompts_are_not_looked_up() -> None:
     ctx.get_resource.assert_not_called()
 
 
-def test_declared_output_schema_inserts_schema_instruction() -> None:
-    """A declared output schema inserts the schema instruction before the user message."""
+def test_start_forwards_schema_without_model_lookup_or_instructions() -> None:
+    """Only the chat action needs to know how the model will apply the schema."""
     ctx, sent_events = _context_without_prompt()
-    output_schema = _start_action_config(_agent(Person))["output_schema"]
-    ctx.get_action_config_value = MagicMock(
-        side_effect=lambda key: output_schema if key == "output_schema" else None
-    )
-    ctx.get_resource = MagicMock(return_value=Prompt.from_text("match the schema"))
+    agent = _agent(Person)
+    config = _start_action_config(agent)
+    ctx.get_action_config_value = MagicMock(side_effect=lambda key: config.get(key))
 
     ReActAgent.start_action(InputEvent(input="review the diff"), ctx)
 
-    messages = sent_events[0].messages
-    assert [m.text for m in messages] == ["match the schema", "review the diff"]
-    assert messages[1].role == MessageRole.USER
-    ctx.get_resource.assert_any_call(_DEFAULT_SCHEMA_PROMPT, ResourceType.PROMPT)
+    assert _sole_user_text(sent_events) == "review the diff"
+    assert sent_events[0].output_schema.output_schema is Person
+    ctx.get_resource.assert_not_called()
 
 
 def test_declared_prompt_that_cannot_be_resolved_is_reported() -> None:
@@ -232,70 +192,6 @@ def test_unrenderable_output_schema_raises_naming_the_model() -> None:
     """A schema that cannot be rendered fails at construction, not at the provider."""
     with pytest.raises(TypeError, match="Unrenderable cannot be rendered"):
         _agent(Unrenderable)
-
-
-def test_field_less_output_schema_reaches_the_schema_prompt() -> None:
-    """A schema declaring no fields renders, and reaches the prompt as rendered."""
-    assert _schema_prompt(_agent(FieldLess)) == _expected_prompt(
-        FieldLess.model_json_schema()
-    )
-
-
-def test_renderable_output_schema_keeps_the_schema_prompt() -> None:
-    """An ordinary schema yields the prompt built from its rendered JSON Schema."""
-    assert _schema_prompt(_agent(Person)) == _expected_prompt(
-        Person.model_json_schema()
-    )
-
-
-def test_row_type_info_output_schema_renders_json_schema_in_the_prompt() -> None:
-    """A flat RowTypeInfo reaches the prompt as its JSON Schema."""
-    row_type = Types.ROW_NAMED(["name"], [Types.STRING()])
-    assert _schema_prompt(_agent(row_type)) == _expected_prompt(
-        '{"type":"object","properties":{"name":{"type":"string"}},'
-        '"required":["name"],"additionalProperties":false}'
-    )
-
-
-def test_row_type_info_without_json_type_keeps_the_prompt_fallback() -> None:
-    """A row with a field no JSON Schema type fits keeps its own prompt text."""
-    row_type = Types.ROW_NAMED(["initial"], [Types.CHAR()])
-    agent = _agent(row_type)
-    assert _schema_prompt(agent) == _expected_prompt(row_type)
-    assert _native_schema_prompt(agent) == f"{_NATIVE_SCHEMA_INSTRUCTION}{row_type}"
-
-
-def test_row_type_info_with_duplicate_names_keeps_the_prompt_fallback() -> None:
-    """A row with duplicate field names keeps its own prompt text."""
-    row_type = Types.ROW_NAMED(["x", "x"], [Types.STRING(), Types.INT()])
-    agent = _agent(row_type)
-    assert _schema_prompt(agent) == _expected_prompt(row_type)
-    assert _native_schema_prompt(agent) == f"{_NATIVE_SCHEMA_INSTRUCTION}{row_type}"
-
-
-def test_renderable_output_schema_registers_the_native_schema_prompt() -> None:
-    """The native prompt carries the same rendered schema as the JSON prompt."""
-    assert (
-        _native_schema_prompt(_agent(Person))
-        == f"{_NATIVE_SCHEMA_INSTRUCTION}{Person.model_json_schema()}"
-    )
-
-
-def test_native_schema_prompt_shows_field_descriptions_and_required_fields() -> None:
-    """The native prompt keeps each field's description and the required list."""
-    prompt = _native_schema_prompt(_agent(Described))
-
-    assert "'description': 'Full legal name of the person'" in prompt
-    assert "'required': ['name']" in prompt
-
-
-def test_row_type_info_output_schema_registers_the_native_schema_prompt() -> None:
-    """A flat RowTypeInfo reaches the native prompt as its JSON Schema."""
-    row_type = Types.ROW_NAMED(["name"], [Types.STRING()])
-    assert (
-        _native_schema_prompt(_agent(row_type))
-        == f"{_NATIVE_SCHEMA_INSTRUCTION}{render_row_type_json_schema(row_type)}"
-    )
 
 
 def test_unsupported_output_schema_type_reports_the_type() -> None:

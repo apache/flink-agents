@@ -254,14 +254,18 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /**
-     * The setup's request-shaping step, shared by {@link #chat} and by the model-routing judge
-     * (which must route on exactly what the selected model will receive): renders the bound {@link
-     * Prompt} (if any) with the prompt args and prepends it to the non-empty conversation messages,
-     * then injects the skill-discovery prompt (if any). Returns the input unchanged when neither is
-     * configured.
+     * Prepare messages for a direct chat or a routing judge. The chat action uses the same two
+     * stages separately so it can retain the rendered application prompt for quality checks.
      */
     @Internal
     public List<ChatMessage> prepareRequestMessages(
+            List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return injectFrameworkInstructions(renderPrompt(messages, promptArgs), null, true);
+    }
+
+    /** Render the application prompt before framework instructions are added. */
+    @Internal
+    public List<ChatMessage> renderPrompt(
             List<ChatMessage> messages, Map<String, Object> promptArgs) {
         // Format input messages if set prompt. Read via the accessor so subclasses that override
         // getPrompt() are honored — the same contract the routing layer inspects.
@@ -288,17 +292,38 @@ public abstract class BaseChatModelSetup extends Resource {
                     promptMessages.add(message);
                 }
             }
-            messages = promptMessages;
-        }
-
-        if (this.skillDiscoveryPrompt != null) {
-            // Right after the first system message, or at the head when there is none.
-            int idx = ChatMessage.findFirstSystemMessage(messages) + 1;
-            List<ChatMessage> mutated = new ArrayList<>(messages);
-            mutated.add(idx, new ChatMessage(MessageRole.SYSTEM, this.skillDiscoveryPrompt));
-            messages = mutated;
+            return promptMessages;
         }
         return messages;
+    }
+
+    /**
+     * Insert request-only instructions after the first system message, or at the start. Keep the
+     * rendered application messages intact for quality checks. Tool-free closing turns omit skills.
+     */
+    @Internal
+    public List<ChatMessage> injectFrameworkInstructions(
+            List<ChatMessage> rendered, @Nullable String schemaInstruction, boolean includeSkills) {
+        List<ChatMessage> request = new ArrayList<>(rendered);
+        int index = ChatMessage.findFirstSystemMessage(request) + 1;
+        if (schemaInstruction != null && !schemaInstruction.isEmpty()) {
+            request.add(index++, ChatMessage.system(schemaInstruction));
+        }
+        if (includeSkills && skillDiscoveryPrompt != null && !skillDiscoveryPrompt.isEmpty()) {
+            request.add(index, ChatMessage.system(skillDiscoveryPrompt));
+        }
+        return request;
+    }
+
+    /** Bind tools on the setup's side of the language bridge and send the prepared request. */
+    @Internal
+    public ChatResult chatWithBoundTools(
+            List<ChatMessage> rendered, @Nullable String schemaInstruction) {
+        return chat(
+                injectFrameworkInstructions(rendered, schemaInstruction, true),
+                getTools(),
+                Map.of(),
+                null);
     }
 
     public ChatResult chat(

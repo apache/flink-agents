@@ -22,7 +22,9 @@ from unittest.mock import MagicMock
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelConnection
 from flink_agentic_streams.api.chat_result import ChatResult
+from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource_context import ResourceContext
+from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.integrations.chat_models.openai.openai_chat_model import (
     OpenAIChatModelSetup,
 )
@@ -35,7 +37,12 @@ class ModelNameConnection(BaseChatModelConnection):
 
     def chat(self, messages: Sequence[ChatMessage], **kwargs: Any) -> ChatResult:
         model = kwargs["model"]
-        return ChatResult(message=ChatMessage.assistant(model), model=model)
+        texts = [message.text for message in messages]
+        answer = model
+        if "schema" in texts:
+            assert len(kwargs["tools"]) == 1
+            answer = "|".join(texts)
+        return ChatResult(message=ChatMessage.assistant(answer), model=model)
 
 
 def create_setup(mode: str) -> OpenAIChatModelSetup:
@@ -49,6 +56,11 @@ def create_setup(mode: str) -> OpenAIChatModelSetup:
         connection="connection", resource_context=context, **options
     )
     setup.open()
+    setup.prompt = Prompt.from_messages(
+        [ChatMessage.system("{task}"), ChatMessage.user("example")]
+    )
+    setup.skill_discovery_prompt = "skills"
+    setup.tools = [MagicMock(spec=Tool)]
     return setup
 
 
@@ -63,6 +75,10 @@ def check_java_setup(resource: Any, adapter: Any, expected: str) -> bool:
         )
         assert wrapper.model == expected
         messages = [ChatMessage.user("hello")]
+        rendered = wrapper.render_prompt(messages, {"task": "review"})
+        assert [msg.text for msg in rendered] == ["review", "example", "hello"]
+        result = wrapper.chat_with_bound_tools(rendered, "schema")
+        assert result.text == "review|schema|skills|example|hello"
         # Exercise both normal setup calls and the explicit-empty-tools bridge.
         for call_options in ({}, {"tools": []}):
             result = wrapper.chat(messages, **call_options)

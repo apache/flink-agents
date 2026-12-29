@@ -18,13 +18,8 @@
 
 package org.apache.flink.agenticstreams.api.agents;
 
-import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.json.JsonWriteFeature;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.lang3.ClassUtils;
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.EventType;
@@ -38,21 +33,15 @@ import org.apache.flink.agenticstreams.api.annotation.Stable;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
-import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.skills.Skills;
-import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 
@@ -64,49 +53,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 
 /**
  * Built-in ReAct Agent implementation based on the function call ability of llm.
  *
- * <p>When an output schema is given, the agent adds a system instruction describing it. If the chat
- * model applies the schema natively, the instruction describes the schema's fields without
- * requiring JSON, and the schema is applied on the final conversion. Otherwise it asks for a JSON
- * response matching the schema.
+ * <p>The chat action applies the output schema using the selected model's strategy.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class ReActAgent extends Agent {
-    private static final Logger LOG = LoggerFactory.getLogger(ReActAgent.class);
-
     private static final String DEFAULT_CHAT_MODEL = "_default_chat_model";
-    private static final String DEFAULT_SCHEMA_PROMPT = "_default_schema_prompt";
-    private static final String DEFAULT_NATIVE_SCHEMA_PROMPT = "_default_native_schema_prompt";
     private static final String DEFAULT_USER_PROMPT = "_default_user_prompt";
-
-    // Kept byte-identical to the Python _NATIVE_SCHEMA_PROMPT_PREFIX.
-    private static final String NATIVE_SCHEMA_PROMPT_PREFIX =
-            "The final response must include the information for every required field of the"
-                    + " following schema. It does not need to be in JSON format. Schema: ";
 
     private static final String SKILLS_ARGUMENT = "skills";
     private static final String SKILLS_SOURCES_ARGUMENT = "skills_sources";
     private static final String SKILLS_RESOURCE_NAME = "_react_agent_skills";
 
-    /**
-     * Action config flag recording that this agent registered {@link #DEFAULT_USER_PROMPT}, as
-     * {@code output_schema} does for {@link #DEFAULT_SCHEMA_PROMPT}. A sub-agent's resource lookup
-     * falls back to the root agent's resources, so {@link #startAction} looks up a built-in prompt
-     * only when the running scope's own action config declares it; otherwise an unconfigured child
-     * would pick up a parent ReActAgent's prompt under the same name.
-     */
+    // Look up the user prompt only when declared locally. A sub-agent's resource lookup
+    // can otherwise resolve its parent's prompt under the same name.
     private static final String HAS_USER_PROMPT = "has_user_prompt";
 
     private static final ObjectMapper mapper = new ObjectMapper();
-
-    /** Writes lowercase hex digits in escapes, as Python's {@code json.dumps} does. */
-    private static final ObjectMapper ROW_SCHEMA_MAPPER =
-            new ObjectMapper(
-                    JsonFactory.builder().disable(JsonWriteFeature.WRITE_HEX_UPPER_CASE).build());
 
     /** Creates a builder with a non-null chat model descriptor, which is never modified. */
     public static Builder builder(ResourceDescriptor chatModel) {
@@ -125,42 +91,11 @@ public class ReActAgent extends Agent {
 
         if (builder.budget != null) actionConfig.put("budget", builder.budget);
         if (outputSchema != null) {
-            String jsonSchema;
             if (outputSchema instanceof RowTypeInfo) {
-                RowTypeInfo rowType = (RowTypeInfo) outputSchema;
-                String rowSchema = renderRowTypeJsonSchema(rowType);
-                jsonSchema = rowSchema != null ? rowSchema : rowType.toString();
-                outputSchema = new OutputSchema(rowType);
+                outputSchema = new OutputSchema((RowTypeInfo) outputSchema);
             } else if (outputSchema instanceof Class) {
-                Class<?> schemaClass = (Class<?>) outputSchema;
-                try {
-                    jsonSchema = mapper.generateJsonSchema(schemaClass).getSchemaNode().toString();
-                } catch (JsonMappingException | IllegalArgumentException e) {
-                    // Both are reachable: a class whose getters disagree on a property name fails
-                    // the mapping, and one that would not serialize as a JSON object at all is
-                    // refused by the generator with an IllegalArgumentException naming no remedy.
-                    throw new IllegalArgumentException(
-                            String.format(
-                                    "Output schema %s cannot be rendered as a JSON Schema, so it"
-                                            + " cannot constrain the response. Use a schema whose"
-                                            + " fields are all JSON-Schema-renderable, or pass no"
-                                            + " output schema. Rendering it reported: %s",
-                                    schemaClass.getName(), e.getMessage()),
-                            e);
-                } catch (StackOverflowError e) {
-                    // The generator carries no cycle guard, so a class that reaches itself
-                    // through its own members recurses until the stack is gone. A separate clause
-                    // rather than another type on the union above because the error carries no
-                    // message to quote, so this case has to name the cause itself.
-                    throw new IllegalArgumentException(
-                            String.format(
-                                    "Output schema %s is self-referential, so rendering it as a"
-                                            + " JSON Schema does not terminate and it cannot"
-                                            + " constrain the response. Use a schema that does not"
-                                            + " refer back to itself, or pass no output schema.",
-                                    schemaClass.getName()),
-                            e);
-                }
+                // Keep reporting unrenderable classes at agent construction.
+                OutputSchemaRenderer.render(outputSchema);
             } else {
                 throw new IllegalArgumentException(
                         String.format(
@@ -168,16 +103,6 @@ public class ReActAgent extends Agent {
                                         + " a Pojo class.",
                                 outputSchema.getClass().getName()));
             }
-            Prompt schemaPrompt =
-                    Prompt.fromText(
-                            String.format(
-                                    "The final response should be json format, and match the schema %s",
-                                    jsonSchema));
-            this.addResource(DEFAULT_SCHEMA_PROMPT, ResourceType.PROMPT, schemaPrompt);
-            this.addResource(
-                    DEFAULT_NATIVE_SCHEMA_PROMPT,
-                    ResourceType.PROMPT,
-                    Prompt.fromText(NATIVE_SCHEMA_PROMPT_PREFIX + jsonSchema));
             actionConfig.put("output_schema", outputSchema);
         }
 
@@ -198,58 +123,6 @@ public class ReActAgent extends Agent {
         if (builder.skills != null && !builder.skills.getSources().isEmpty()) {
             this.addResource(SKILLS_RESOURCE_NAME, ResourceType.SKILLS, builder.skills);
         }
-    }
-
-    /**
-     * Returns the JSON Schema of {@code rowType}: every field required, with no additional
-     * properties.
-     *
-     * @return the schema as compact JSON, or {@code null} when a field has no supported mapping in
-     *     this renderer, such as a char, date or instant field, which the caller then describes
-     *     another way.
-     */
-    @Nullable
-    private static String renderRowTypeJsonSchema(RowTypeInfo rowType) {
-        ObjectNode schema = ROW_SCHEMA_MAPPER.createObjectNode();
-        schema.put("type", "object");
-        ObjectNode properties = schema.putObject("properties");
-        ArrayNode required = ROW_SCHEMA_MAPPER.createArrayNode();
-        String[] names = rowType.getFieldNames();
-        for (int i = 0; i < names.length; i++) {
-            String jsonType = jsonType(rowType.getTypeAt(i));
-            if (jsonType == null) {
-                return null;
-            }
-            properties.putObject(names[i]).put("type", jsonType);
-            required.add(names[i]);
-        }
-        schema.set("required", required);
-        schema.put("additionalProperties", false);
-        try {
-            return ROW_SCHEMA_MAPPER.writeValueAsString(schema);
-        } catch (JsonProcessingException e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    @Nullable
-    private static String jsonType(TypeInformation<?> type) {
-        if (BasicTypeInfo.STRING_TYPE_INFO.equals(type)) {
-            return "string";
-        } else if (BasicTypeInfo.BOOLEAN_TYPE_INFO.equals(type)) {
-            return "boolean";
-        } else if (BasicTypeInfo.BYTE_TYPE_INFO.equals(type)
-                || BasicTypeInfo.SHORT_TYPE_INFO.equals(type)
-                || BasicTypeInfo.INT_TYPE_INFO.equals(type)
-                || BasicTypeInfo.LONG_TYPE_INFO.equals(type)
-                || BasicTypeInfo.BIG_INT_TYPE_INFO.equals(type)) {
-            return "integer";
-        } else if (BasicTypeInfo.FLOAT_TYPE_INFO.equals(type)
-                || BasicTypeInfo.DOUBLE_TYPE_INFO.equals(type)
-                || BasicTypeInfo.BIG_DEC_TYPE_INFO.equals(type)) {
-            return "number";
-        }
-        return null;
     }
 
     private static ResourceDescriptor withSkillsSources(
@@ -374,61 +247,11 @@ public class ReActAgent extends Agent {
 
         Object outputSchema = ctx.getActionConfigValue("output_schema");
 
-        if (outputSchema != null) {
-            Prompt schemaPrompt = declaredPrompt(ctx, DEFAULT_SCHEMA_PROMPT);
-            // A plan built before the native prompt existed has none, and then adds no
-            // instruction on the native path.
-            Prompt instruction =
-                    appliesSchemaNatively(ctx, outputSchema)
-                            ? promptOrNull(ctx, DEFAULT_NATIVE_SCHEMA_PROMPT)
-                            : schemaPrompt;
-            if (instruction != null) {
-                List<ChatMessage> instruct =
-                        instruction.formatMessages(MessageRole.SYSTEM, Map.of());
-                int index = ChatMessage.findFirstSystemMessage(inputMessages);
-                inputMessages.addAll(index + 1, instruct);
-            }
-        }
-
         ReActLoopBudget budget = (ReActLoopBudget) ctx.getActionConfigValue("budget");
         ctx.sendEvent(
                 new ChatRequestEvent(DEFAULT_CHAT_MODEL, inputMessages)
                         .withOutputSchema(outputSchema)
                         .withBudget(budget));
-    }
-
-    @Nullable
-    private static Prompt promptOrNull(RunnerContext ctx, String name) {
-        try {
-            return (Prompt) ctx.getResource(name, ResourceType.PROMPT);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Whether the default chat model enforces the schema through the provider. If so, the loop is
-     * told the schema's fields without being asked for JSON, and the schema is applied on the final
-     * conversion. Any failure to answer, other than cancellation, keeps the JSON instruction: an
-     * infeasible NATIVE strategy is reported by the chat model call itself.
-     */
-    private static boolean appliesSchemaNatively(RunnerContext ctx, Object outputSchema) {
-        try {
-            Resource chatModel = ctx.getResource(DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL);
-            return chatModel instanceof BaseChatModelSetup
-                    && ((BaseChatModelSetup) chatModel)
-                            .willApplyNativeStructuredOutput(outputSchema);
-        } catch (CancellationException e) {
-            throw e;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            LOG.debug(
-                    "Keeping the JSON schema instruction: native structured output is unresolved.",
-                    e);
-            return false;
-        }
     }
 
     /**

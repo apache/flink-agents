@@ -1129,6 +1129,26 @@ def test_chat_without_tools_sends_the_prepared_request_and_bound_tools(
     assert connection.captured_kwargs == {"top_p": 1}
 
 
+def test_prepared_chat_inserts_instructions_before_user_only_prompt() -> None:
+    """Each call adds only its own instructions and leaves the rendered prompt intact."""
+    setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
+    setup.prompt = Prompt.from_messages([ChatMessage.user("Task: {task}")])
+    setup.skill_discovery_prompt = "skills"
+    rendered = setup.render_prompt([], {"task": "review"})
+    task = ChatMessage.user("Task: review")
+
+    setup.chat_with_bound_tools(rendered, "schema")
+    assert connection.captured_messages == [
+        ChatMessage.system("schema"),
+        ChatMessage.system("skills"),
+        task,
+    ]
+
+    setup.chat_with_bound_tools(rendered)
+    assert connection.captured_messages == [ChatMessage.system("skills"), task]
+    assert rendered == [task]
+
+
 def test_empty_tools_drop_tool_only_params_without_schema() -> None:
     setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
     setup.setup_params = _params_with_tool_choice()

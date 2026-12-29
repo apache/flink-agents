@@ -63,6 +63,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -151,7 +152,8 @@ class ChatModelActionContextRecoveryTest {
         RunnerContext ctx = context(newMemory(new ArrayList<>()), sentEvents, null);
         BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
         when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.renderPrompt(any(), any())).thenCallRealMethod();
+        when(chatModel.chatWithBoundTools(eq(request.getMessages()), contains("qty")))
                 .thenReturn(new ChatResult(ChatMessage.assistant("{\"qty\":7}")));
 
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);

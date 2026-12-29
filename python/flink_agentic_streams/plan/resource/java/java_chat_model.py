@@ -247,16 +247,45 @@ class JavaChatModelSetup(BaseChatModelSetup):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
     ) -> List[ChatMessage]:
+        return self._prepare(
+            self._j_resource.prepareRequestMessages, messages, prompt_args
+        )
+
+    @override
+    def render_prompt(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+    ) -> List[ChatMessage]:
+        return self._prepare(self._j_resource.renderPrompt, messages, prompt_args)
+
+    def _prepare(
+        self,
+        method: Any,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None,
+    ) -> List[ChatMessage]:
         java_messages = [
             _to_java_chat_message(self._j_resource_adapter, message)
             for message in messages
         ]
         return [
             from_java_chat_message(message)
-            for message in self._j_resource.prepareRequestMessages(
-                java_messages, prompt_args or {}
-            )
+            for message in method(java_messages, prompt_args or {})
         ]
+
+    @override
+    def chat_with_bound_tools(
+        self, messages: Sequence[ChatMessage], schema_instruction: str | None = None
+    ) -> ChatResult:
+        java_messages = [
+            _to_java_chat_message(self._j_resource_adapter, message)
+            for message in messages
+        ]
+        # Pass a string even without a schema so Pemja can resolve the Java method.
+        return from_java_chat_result(
+            self._j_resource.chatWithBoundTools(java_messages, schema_instruction or "")
+        )
 
     @override
     def will_apply_native_structured_output(

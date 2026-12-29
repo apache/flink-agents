@@ -22,6 +22,7 @@ package org.apache.flink.agenticstreams.resource.test;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAICompletionsSetup;
@@ -39,8 +40,10 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /** Exercises model defaults and overrides through both real chat setup bridges. */
 public class ChatModelDefaultsBridgeTest {
@@ -94,6 +97,13 @@ public class ChatModelDefaultsBridgeTest {
                     pythonSetup.open();
                     assertThat(pythonSetup.getModel()).isEqualTo(expected);
                     List<ChatMessage> messages = List.of(ChatMessage.user("hello"));
+                    List<ChatMessage> rendered =
+                            pythonSetup.renderPrompt(messages, Map.of("task", "review"));
+                    assertThat(rendered)
+                            .extracting(ChatMessage::getText)
+                            .containsExactly("review", "example", "hello");
+                    assertThat(pythonSetup.chatWithBoundTools(rendered, "schema").getText())
+                            .isEqualTo("review|schema|skills|example|hello");
                     ChatResult result = pythonSetup.chat(messages, Map.of(), Map.of());
                     assertThat(result.getText()).isEqualTo(expected);
                     assertThat(result.getModel()).isEqualTo(expected);
@@ -116,6 +126,11 @@ public class ChatModelDefaultsBridgeTest {
         public FixtureSetup(Map<String, Object> arguments) {
             super(new ResourceDescriptor(OpenAICompletionsSetup.class.getName(), arguments), null);
             connection = new ModelNameConnection();
+            prompt =
+                    Prompt.fromMessages(
+                            List.of(ChatMessage.system("{task}"), ChatMessage.user("example")));
+            skillDiscoveryPrompt = "skills";
+            tools.add(mock(Tool.class));
         }
     }
 
@@ -129,7 +144,12 @@ public class ChatModelDefaultsBridgeTest {
         public ChatResult chat(
                 List<ChatMessage> messages, List<Tool> tools, Map<String, Object> modelParams) {
             String model = (String) modelParams.get("model");
-            return new ChatResult(ChatMessage.assistant(model), model, null, null, null, null);
+            String text = model;
+            if (messages.stream().anyMatch(m -> "schema".equals(m.getText()))) {
+                assertThat(tools).hasSize(1);
+                text = messages.stream().map(ChatMessage::getText).collect(Collectors.joining("|"));
+            }
+            return new ChatResult(ChatMessage.assistant(text), model, null, null, null, null);
         }
     }
 }

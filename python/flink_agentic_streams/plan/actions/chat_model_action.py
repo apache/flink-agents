@@ -30,8 +30,14 @@ from pydantic import BaseModel
 from pyflink.common.typeinfo import RowTypeInfo
 
 from flink_agentic_streams.api.agents.agent import STRUCTURED_OUTPUT
-from flink_agentic_streams.api.agents.types import OutputSchema
-from flink_agentic_streams.api.chat_message import ChatMessage, ToolCallBlock
+from flink_agentic_streams.api.agents.types import (
+    OutputSchema,
+    render_output_schema_text,
+)
+from flink_agentic_streams.api.chat_message import (
+    ChatMessage,
+    ToolCallBlock,
+)
 from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.core_options import (
     AgentExecutionOptions,
@@ -101,6 +107,13 @@ _FINALIZE_DIRECTIVE = (
 _logger = logging.getLogger(__name__)
 
 
+@dataclass
+class _SchemaRenderFailure:
+    """A declaration error must bypass retries and fallback, including on replay."""
+
+    message: str
+
+
 class _InvocationFailure(Exception):
     """Textual provider failure recovered from durable execution."""
 
@@ -167,17 +180,23 @@ def _error_text(error: Exception) -> str:
     )
 
 
+def _schema_instruction(schema: OutputSchema, *, native: bool) -> str:
+    rendered = render_output_schema_text(schema)
+    prefix = (
+        "The final response must include the information for every required field of"
+        " the following schema. It does not need to be in JSON format. Schema: "
+        if native
+        else "The final response should be json format, and match the schema "
+    )
+    return prefix + rendered
+
+
 def _invoke_chat(
     chat_model: "BaseChatModelSetup",
     messages: List[ChatMessage],
     prompt_args: Dict | None,
-    *,
-    prepared: bool = False,
 ) -> tuple[ChatResult | None, str | None]:
     try:
-        if prepared:
-            # The prompt is already rendered, so the bound tools go in explicitly.
-            return chat_model.chat(messages, tools=chat_model._get_tools()), None
         return chat_model.chat(messages, prompt_args=prompt_args), None
     except (CancelledError, InterruptedError):
         raise
@@ -242,11 +261,6 @@ def _handle_hard_limit_exceeded(
         return False
     _send_failure(request_id, RuntimeError(reason), ctx, user_context)
     return True
-
-
-def _closing_messages(messages: List[ChatMessage]) -> List[ChatMessage]:
-    instruction = "Give your final answer now using the information already available. Do not call tools."
-    return [*messages, ChatMessage.user(instruction)]
 
 
 def _clear_request_context(memory: MemoryObject, request_id: UUID) -> None:
@@ -580,8 +594,7 @@ class _ChatAttemptResult:
     structured_output: Any
     # Whether the schema travels through the provider's native structured output.
     apply_native_schema: bool = False
-    # The messages the candidate was sent, its bound prompt rendered; the escalation
-    # gate judges against these instead of rendering the prompt a second time.
+    # The gate reuses the rendered application prompt without request-only instructions.
     sent_messages: List[ChatMessage] | None = None
 
 
@@ -647,31 +660,47 @@ async def _chat_with_retries(
     llm_metadata = {LLMExecutionMetadataKeys.MODEL: chat_model.model}
     final_error = None
     sent_messages = messages
-    # A gated Python candidate renders its prompt inside its durable call and
-    # journals the rendered messages, so the gate sees the request the candidate
-    # answered and recovery replays it without rendering again. A Java candidate
-    # renders on the Java side.
-    render_in_call = (
-        gated and not final_turn and not isinstance(chat_model, JavaChatModelSetup)
-    )
 
     @wraps(chat_model.chat)
     def invoke(
         messages: List[ChatMessage], prompt_args: Dict | None
-    ) -> tuple[ChatResult | None, str | None]:
-        return _invoke_chat(chat_model, messages, prompt_args)
-
-    def invoke_rendered(
-        messages: List[ChatMessage], prompt_args: Dict | None
-    ) -> tuple[ChatResult | None, str | None, List[ChatMessage] | None]:
+    ) -> tuple[Any, ...]:
+        if output_schema is None and not gated and not final_turn:
+            return _invoke_chat(chat_model, messages, prompt_args)
         try:
-            prepared = chat_model.prepare_request_messages(messages, prompt_args)
+            rendered = list(chat_model.render_prompt(messages, prompt_args))
+            instruction = None
+            if output_schema is not None:
+                try:
+                    instruction = _schema_instruction(
+                        output_schema, native=apply_native_schema
+                    )
+                except (TypeError, ValueError) as error:
+                    return None, _SchemaRenderFailure(_error_text(error))
+
+            if final_turn:
+                request = chat_model.inject_framework_instructions(
+                    rendered, instruction, include_skills=False
+                )
+                request.append(
+                    ChatMessage.user(
+                        "Give your final answer now using the information already "
+                        "available. Do not call tools."
+                    )
+                )
+                result = _invoke_finalization(
+                    chat_model,
+                    request,
+                    output_schema if apply_native_schema else None,
+                )
+            else:
+                result = chat_model.chat_with_bound_tools(rendered, instruction), None
         except (CancelledError, InterruptedError):
             raise
         except Exception as error:
-            _logger.debug("Chat prompt rendering failed", exc_info=True)
-            return None, _error_text(error), None
-        return (*_invoke_chat(chat_model, prepared, None, prepared=True), prepared)
+            _logger.debug("Chat provider failed", exc_info=True)
+            return None, _error_text(error)
+        return (*result, rendered) if gated else result
 
     def invoke_final(
         prepared_messages: List[ChatMessage], schema: OutputSchema | None
@@ -724,49 +753,34 @@ async def _chat_with_retries(
         for attempt in range(num_retries + 1):
             # Persistence/recovery failures must escape the request-failure boundary,
             # so durable calls stay outside the try blocks below.
-            if final_turn:
-                try:
-                    prepared = chat_model.prepare_request_messages(
-                        messages, prompt_args
-                    )
-                except (CancelledError, InterruptedError):
-                    raise
-                except Exception as error:
-                    if retry_after(attempt, error):
-                        continue
-                    break
-                sent_messages = prepared
-            if final_turn:
-                response, failure, execution_id = await finalize_response(
-                    prepared, output_schema if apply_native_schema else None
+            execution_id = ExecutionReporters.started(
+                ctx, ExecutionEntityTypes.LLM, model, llm_metadata
+            )
+            response, failure, *rendered = await _durable_invoke(
+                ctx,
+                invoke,
+                messages,
+                prompt_args=prompt_args,
+                chat_async=chat_async,
+                durable_id=f"{durable_id}:final" if final_turn else durable_id,
+            )
+            if isinstance(failure, _SchemaRenderFailure):
+                error = _InvocationFailure(failure.message)
+                ExecutionReporters.failed(
+                    ctx,
+                    execution_id,
+                    ExecutionEntityTypes.LLM,
+                    model,
+                    llm_metadata,
+                    error,
+                    ExecutionProblemCategories.MODEL_CALL_FAILED,
                 )
-            else:
-                execution_id = ExecutionReporters.started(
-                    ctx, ExecutionEntityTypes.LLM, model, llm_metadata
-                )
-                if render_in_call:
-                    response, failure, rendered = await _durable_invoke(
-                        ctx,
-                        invoke_rendered,
-                        messages,
-                        prompt_args,
-                        chat_async=chat_async,
-                        durable_id=durable_id,
-                    )
-                    if rendered is not None:
-                        sent_messages = rendered
-                else:
-                    response, failure = await _durable_invoke(
-                        ctx,
-                        invoke,
-                        messages,
-                        chat_async=chat_async,
-                        prompt_args=prompt_args,
-                        durable_id=durable_id,
-                    )
-                budget_utils.update_token_budget_state(
-                    ctx.sensory_memory, initial_request_id, response
-                )
+                raise ModelRoutingExecutionException([model], [error])
+            if rendered:
+                sent_messages = rendered[0]
+            budget_utils.update_token_budget_state(
+                ctx.sensory_memory, initial_request_id, response
+            )
             try:
                 response = _accept_model_response(
                     ctx,
@@ -990,10 +1004,6 @@ async def _chat_resolved(
     budget_reason: str | None = None,
 ) -> None:
     """Execute an initial selection or an already concrete tool follow-up."""
-    invocation_messages = (
-        _closing_messages(messages) if budget_reason is not None else messages
-    )
-
     final_turn = budget_reason is not None
 
     async def attempt(
@@ -1002,7 +1012,7 @@ async def _chat_resolved(
         result = await _chat_with_retries(
             initial_request_id,
             candidate,
-            invocation_messages,
+            messages,
             prompt_args,
             output_schema,
             ctx,
@@ -1023,11 +1033,7 @@ async def _chat_resolved(
         # structural check or a declared signal is discarded before any of its
         # tool calls runs.
         policy = selection.escalation
-        sent = result.sent_messages or messages
-        if final_turn:
-            # As in Java, the gate judges the answer against the task, without the
-            # closing instruction appended last.
-            sent = sent[:-1]
+        sent = result.sent_messages if result.sent_messages is not None else messages
         decision = await escalation_evaluator.evaluate(
             policy,
             initial_request_id,

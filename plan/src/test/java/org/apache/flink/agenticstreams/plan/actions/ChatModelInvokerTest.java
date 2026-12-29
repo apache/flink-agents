@@ -423,7 +423,8 @@ class ChatModelInvokerTest {
         BaseChatModelSetup model = mock(BaseChatModelSetup.class);
         RunnerContext ctx = syncContext(model);
         when(model.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(model.chat(any(), any(), any())).thenReturn(ChatFixtures.response("the answer"));
+        when(model.chatWithBoundTools(any(), any()))
+                .thenReturn(ChatFixtures.response("the answer"));
         IllegalStateException failure = new IllegalStateException("state persistence failed");
         when(ctx.durableExecute(any()))
                 .thenAnswer(
@@ -463,7 +464,8 @@ class ChatModelInvokerTest {
         BaseChatModelSetup model = mock(BaseChatModelSetup.class);
         RunnerContext ctx = syncContext(model);
         when(model.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(model.chat(any(), any(), any())).thenReturn(ChatFixtures.response("the answer is 42"));
+        when(model.chatWithBoundTools(any(), any()))
+                .thenReturn(ChatFixtures.response("the answer is 42"));
         when(model.chat(any(), any(), any(), any()))
                 .thenReturn(
                         ChatFixtures.response("not-json"),
@@ -517,7 +519,7 @@ class ChatModelInvokerTest {
                         0L);
 
         assertEquals(4, next[0]);
-        verify(model, times(2)).chat(any(), any(), any());
+        verify(model, times(2)).chatWithBoundTools(any(), any());
         verify(model, times(2)).chat(any(), any(), any(), any());
         assertEquals(1, replayed.retryCount);
         assertEquals(first.response.getText(), replayed.response.getText());

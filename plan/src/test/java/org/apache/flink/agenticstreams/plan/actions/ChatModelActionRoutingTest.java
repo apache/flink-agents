@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.plan.actions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
+import org.apache.flink.agenticstreams.api.agents.OutputSchemaRenderer;
 import org.apache.flink.agenticstreams.api.agents.ReActLoopBudget;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
@@ -30,7 +31,9 @@ import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.CustomRoutingExecutor;
 import org.apache.flink.agenticstreams.api.chat.model.routing.RoutingContext;
@@ -95,6 +98,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -160,12 +164,12 @@ public class ChatModelActionRoutingTest {
         }
 
         @Override
-        public List<ChatMessage> prepareRequestMessages(
+        public List<ChatMessage> renderPrompt(
                 List<ChatMessage> messages, Map<String, Object> promptArgs) {
             if (prepareFailure != null) {
                 throw prepareFailure;
             }
-            return super.prepareRequestMessages(messages, promptArgs);
+            return super.renderPrompt(messages, promptArgs);
         }
 
         // This fake binds no connection, so it answers the gate itself: a test chooses the native
@@ -1220,6 +1224,84 @@ public class ChatModelActionRoutingTest {
     }
 
     @Test
+    void fallbackReplacesNativeFieldInstructionsWithJsonInstructions() throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "big")
+                                .strategy(Strategies.rules(Map.of("small", "hi")))
+                                .defaultModel("small")
+                                .fallback(true)
+                                .build(),
+                        null);
+        List<List<ChatMessage>> calls = new ArrayList<>();
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router)
+                        .withRetryBudget(0, 0)
+                        .register(
+                                "small",
+                                autoSetup(NativeStructuredOutputSupport.NATIVE_RECOMMENDED, calls))
+                        .register(
+                                "big", autoSetup(NativeStructuredOutputSupport.INFEASIBLE, calls));
+        List<ChatMessage> history = List.of(ChatMessage.system("task"), ChatMessage.user("hi"));
+        ChatRequestEvent request =
+                new ChatRequestEvent("router", history).withOutputSchema(Answer.class);
+
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+
+        assertThat(((Answer) ctx.chatResponse().getStructuredOutput()).answer).isEqualTo("42");
+        assertThat(calls).hasSize(2);
+        assertThat(calls)
+                .allSatisfy(
+                        messages -> {
+                            assertThat(messages).hasSize(3);
+                            assertThat(messages.get(0)).isEqualTo(history.get(0));
+                            assertThat(messages.get(1).getRole()).isEqualTo(MessageRole.SYSTEM);
+                            assertThat(messages.get(1).getText()).contains("\"answer\"");
+                            assertThat(messages.get(2)).isEqualTo(history.get(1));
+                        });
+        assertThat(calls.get(0).get(1).getText()).contains("does not need to be in JSON");
+        assertThat(calls.get(1).get(1).getText()).contains("match the schema");
+        assertThat(request.getMessages()).containsExactlyElementsOf(history);
+    }
+
+    public static class Answer {
+        public String answer;
+    }
+
+    private static BaseChatModelSetup autoSetup(
+            NativeStructuredOutputSupport support, List<List<ChatMessage>> calls) {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor("fake", Map.of("connection", "test"));
+        BaseChatModelConnection provider =
+                new BaseChatModelConnection(descriptor, null) {
+                    @Override
+                    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+                            Object schema, List<Tool> tools, Map<String, Object> params) {
+                        return support;
+                    }
+
+                    @Override
+                    public ChatResult chat(
+                            List<ChatMessage> messages,
+                            List<Tool> tools,
+                            Map<String, Object> params) {
+                        calls.add(List.copyOf(messages));
+                        if (calls.size() == 1) {
+                            throw new RuntimeException("down");
+                        }
+                        return ChatFixtures.response("{\"answer\":\"42\"}");
+                    }
+                };
+        class Setup extends TestingChatSetup {
+            Setup() {
+                super(descriptor, null);
+                connection = provider;
+            }
+        }
+        return new Setup();
+    }
+
+    @Test
     void directNativeSchemaRequestUsesDistinctFinalizationDurableCallId() throws Exception {
         FakeRunnerContext ctx =
                 new FakeRunnerContext(null)
@@ -1256,22 +1338,36 @@ public class ChatModelActionRoutingTest {
                 .containsExactly("route:router", "chat:router:big", "chat:router:big:final");
     }
 
-    @Test
-    void recoveredNativeRequestReplaysBothCallsWithoutTheModel() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recoveredNativeRequestSkipsSchemaRenderingAndProvider(boolean closing) throws Exception {
         FakeChatModel model = new FakeChatModel().withNativeStructuredOutput();
         FakeRunnerContext ctx =
                 new FakeRunnerContext(null)
                         .register("plain", model)
-                        .seedDurable("chat", ChatFixtures.response("the answer is 42"))
                         .seedDurable("chat:final", ChatFixtures.response("{\"answer\":\"7\"}"));
-        ChatModelAction.processChatRequestOrToolResponse(
+        ChatRequestEvent request =
                 new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")))
                         .withPromptArgs(Map.of())
-                        .withOutputSchema(Map.class),
-                ctx);
+                        .withOutputSchema(Map.class);
+        if (closing) {
+            ReActLoopBudgetUtils.saveBudgetState(
+                    ctx.getSensoryMemory(),
+                    request.getId(),
+                    Map.of("turns_left", 0L, "mode", "SOFT"));
+        } else {
+            ctx.seedDurable("chat", ChatFixtures.response("the answer is 42"));
+        }
+
+        try (var renderer = mockStatic(OutputSchemaRenderer.class)) {
+            ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+            renderer.verifyNoInteractions();
+        }
+        assertThat(ctx.durableCallIds)
+                .isEqualTo(closing ? List.of("chat:final") : List.of("chat", "chat:final"));
         assertThat(model.callCount).isZero();
         assertThat(model.structuredRequests).isEmpty();
-        assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("{\"answer\":\"7\"}");
+        assertThat(ctx.chatResponse().getStructuredOutput()).isEqualTo(Map.of("answer", "7"));
     }
 
     @Test

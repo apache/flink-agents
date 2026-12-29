@@ -764,6 +764,26 @@ class BaseChatModelTest {
     }
 
     @Test
+    void preparedChatInsertsInstructionsBeforeUserOnlyPromptWithoutChangingIt() {
+        RecordingConnection connection = new RecordingConnection();
+        RecordingChatModelSetup setup =
+                new RecordingChatModelSetup(
+                        connection, Prompt.fromMessages(List.of(ChatMessage.user("Task: {task}"))));
+        setup.skillDiscoveryPrompt = "skills";
+        List<ChatMessage> rendered = setup.renderPrompt(List.of(), Map.of("task", "review"));
+        ChatMessage task = ChatMessage.user("Task: review");
+
+        setup.chatWithBoundTools(rendered, "schema");
+        assertEquals(
+                List.of(ChatMessage.system("schema"), ChatMessage.system("skills"), task),
+                connection.capturedMessages);
+
+        setup.chatWithBoundTools(rendered, null);
+        assertEquals(List.of(ChatMessage.system("skills"), task), connection.capturedMessages);
+        assertEquals(List.of(task), rendered);
+    }
+
+    @Test
     @DisplayName("chat() fills prompt template from promptArgs parameter")
     void testChatFillsTemplateFromPromptArgsParameter() {
         RecordingConnection connection = new RecordingConnection();

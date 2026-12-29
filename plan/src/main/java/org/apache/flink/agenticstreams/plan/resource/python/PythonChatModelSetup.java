@@ -87,25 +87,47 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
                 "ChatModelSetup is not initialized. Cannot perform chat operation.");
 
         Map<String, Object> kwargs = new HashMap<>(modelParams);
+        kwargs.put("prompt_args", promptArgs != null ? promptArgs : Collections.emptyMap());
+        return invokeChat("chat", messages, kwargs);
+    }
 
+    @Override
+    public ChatResult chatWithBoundTools(
+            List<ChatMessage> rendered, @Nullable String schemaInstruction) {
+        Map<String, Object> kwargs = new HashMap<>();
+        if (schemaInstruction != null) {
+            kwargs.put("schema_instruction", schemaInstruction);
+        }
+        return invokeChat("chat_with_bound_tools", rendered, kwargs);
+    }
+
+    private ChatResult invokeChat(
+            String method, List<ChatMessage> messages, Map<String, Object> kwargs) {
         try (PythonObjectScope scope = new PythonObjectScope()) {
             List<Object> pythonMessages = new ArrayList<>();
             for (ChatMessage message : messages) {
                 pythonMessages.add(scope.own(adapter.toPythonChatMessage(message)));
             }
-
             kwargs.put("messages", pythonMessages);
-            kwargs.put("prompt_args", promptArgs != null ? promptArgs : Collections.emptyMap());
-
-            Object pythonMessageResponse =
-                    scope.own(adapter.callMethod(chatModelSetup, "chat", kwargs));
-            return adapter.fromPythonChatResult(pythonMessageResponse);
+            return adapter.fromPythonChatResult(
+                    scope.own(adapter.callMethod(chatModelSetup, method, kwargs)));
         }
     }
 
     @Override
     public List<ChatMessage> prepareRequestMessages(
             List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return prepare("prepare_request_messages", messages, promptArgs);
+    }
+
+    @Override
+    public List<ChatMessage> renderPrompt(
+            List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return prepare("render_prompt", messages, promptArgs);
+    }
+
+    private List<ChatMessage> prepare(
+            String method, List<ChatMessage> messages, Map<String, Object> promptArgs) {
         try (PythonObjectScope scope = new PythonObjectScope()) {
             List<Object> pythonMessages = new ArrayList<>();
             for (ChatMessage message : messages) {
@@ -115,7 +137,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
                     scope.own(
                             adapter.callMethod(
                                     chatModelSetup,
-                                    "prepare_request_messages",
+                                    method,
                                     Map.of(
                                             "messages",
                                             pythonMessages,
@@ -164,18 +186,9 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
             throw new UnsupportedOperationException(
                     "Explicit non-empty tools or an output schema cannot cross the Python setup bridge.");
         }
-        try (PythonObjectScope scope = new PythonObjectScope()) {
-            List<Object> pythonMessages = new ArrayList<>();
-            for (ChatMessage message : messages) {
-                pythonMessages.add(scope.own(adapter.toPythonChatMessage(message)));
-            }
-            Map<String, Object> kwargs =
-                    new HashMap<>(modelParams == null ? Map.of() : modelParams);
-            kwargs.put("messages", pythonMessages);
-            kwargs.put("tools", List.of());
-            return adapter.fromPythonChatResult(
-                    scope.own(adapter.callMethod(chatModelSetup, "chat", kwargs)));
-        }
+        Map<String, Object> kwargs = new HashMap<>(modelParams == null ? Map.of() : modelParams);
+        kwargs.put("tools", List.of());
+        return invokeChat("chat", messages, kwargs);
     }
 
     @Override

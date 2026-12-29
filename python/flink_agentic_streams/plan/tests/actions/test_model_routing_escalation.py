@@ -18,7 +18,7 @@
 """Quality-triggered escalation through the chat model action."""
 
 import asyncio
-from typing import ClassVar
+from typing import Callable, ClassVar
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -63,6 +63,7 @@ from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
 )
 from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
+    _bind_prepared_chat,
     _create_mock_runner_context,
 )
 
@@ -127,7 +128,7 @@ def setup(
         model.allowed_script_dirs = []
         model.skills = []
         model._get_tools.return_value = [tool]
-        model.prepare_request_messages.side_effect = lambda messages, args: messages
+        _bind_prepared_chat(model)
     ctx, events, _, memory = _create_mock_runner_context(
         models["small"],
         max_retries=max_retries,
@@ -392,6 +393,25 @@ class _Answer(BaseModel):
     value: int
 
 
+def test_unrenderable_schema_fails_before_any_model_call():
+    class InvalidAnswer(BaseModel):
+        callback: Callable[[int], int]
+
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big"), fallback=True, max_retries=1
+    )
+    run(ctx, schema=OutputSchema(output_schema=InvalidAnswer))
+
+    assert events[-1].is_failed
+    assert "InvalidAnswer cannot be rendered" in events[-1].error
+    assert [i for i in durable_ids(ctx) if i.startswith("chat:")] == [
+        "chat:router:small"
+    ]
+    for model in models.values():
+        model.chat.assert_not_called()
+    models["big"].will_apply_native_structured_output.assert_not_called()
+
+
 def test_deferred_schema_can_be_completed_before_routing():
     class DeferredAnswer(BaseModel):
         model_config = ConfigDict(defer_build=True)
@@ -446,6 +466,10 @@ def test_incompatible_row_field_escalates_before_the_response_is_emitted(
     run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([field_type], ["value"])))
     response = events[-1]
     assert response.structured_output.value == expected
+    for name in ("small", "big"):
+        instruction = models[name].chat.call_args.args[0][0].text
+        assert "match the schema" in instruction
+        assert '"required":["value"]' in instruction
     assert response.routing_metadata["escalations"][0]["signal"] == "structural"
     assert models["small"].chat.call_count == models["big"].chat.call_count == 1
 
@@ -482,6 +506,11 @@ def test_native_schema_failure_escalates_and_discards_the_finalizing_call():
         "answer could not be shaped into the output schema:"
     )
     assert escalation["discarded_tokens"] == 11
+    native_messages = models["small"].chat.call_args_list[0].args[0]
+    prompt_messages = models["big"].chat.call_args.args[0]
+    assert len(native_messages) == len(prompt_messages) == 2
+    assert "does not need to be in JSON" in native_messages[0].text
+    assert "match the schema" in prompt_messages[0].text
 
 
 def test_cap_counts_hops_from_earlier_rounds():
@@ -668,6 +697,19 @@ class SeesMessages(QualitySignal):
         return QualityVerdict.accept()
 
 
+def test_schema_instruction_only_reaches_provider():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    models["small"].chat.return_value = result('{"value": 42}')
+    SeesMessages.seen.clear()
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+
+    assert events[0].structured_output == _Answer(value=42)
+    assert "match the schema" in models["small"].chat.call_args.args[0][0].text
+    assert SeesMessages.seen == [["question"]]
+
+
 def test_signal_sees_the_prompt_the_candidate_received():
     # A bound prompt can render differently each time; the gate must judge the
     # request the candidate answered, not a second rendering of it.
@@ -676,7 +718,7 @@ def test_signal_sees_the_prompt_the_candidate_received():
     )
     small = models["small"]
     renders = iter(["A", "B"])
-    small.prepare_request_messages.side_effect = lambda messages, args: [
+    small.render_prompt.side_effect = lambda messages, args: [
         ChatMessage.system(next(renders)),
         *messages,
     ]

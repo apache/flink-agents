@@ -31,7 +31,9 @@ There are two ways to get the model to follow the schema:
 - **Native:** the schema is sent in the provider's own structured-output parameter (for example OpenAI `response_format` or Anthropic `output_config.format`). The provider constrains the model's output to the schema.
 - **Prompt:** the model is asked in the prompt text to reply in JSON that matches the schema, and the framework parses the reply. This works with every model, but nothing enforces the shape.
 
-You choose a *strategy*, and each provider connection reports whether it can apply the schema natively. The framework combines the two for every request.
+You choose a *strategy*, and each provider connection reports whether it can apply the schema natively. The built-in chat action combines the two for each model it tries. Both the ReAct Agent and custom actions that send a `ChatRequestEvent` get the corresponding schema instruction automatically.
+
+If your custom action already includes the schema or JSON formatting rules in its prompt, remove those instructions to avoid duplicates or conflicts. Keep any guidance about what the fields mean.
 
 ## Declare a Schema
 
@@ -42,7 +44,7 @@ A schema is one of:
 | Typed class | Pydantic `BaseModel` subclass | POJO `Class` |
 | Flink row type | `RowTypeInfo` | `RowTypeInfo` |
 
-Only a typed class can be applied natively. A `RowTypeInfo` always uses the prompt path. For a flat `RowTypeInfo` whose fields are all string, boolean or numeric types, the ReAct Agent describes the schema to the model as JSON Schema with every field required and `additionalProperties: false`. Other row types keep their existing behavior.
+Only a typed class can be applied natively. A `RowTypeInfo` always uses the prompt path. For a flat `RowTypeInfo` whose fields are all string, boolean or numeric types, the chat action describes the schema to the model as JSON Schema with every field required and `additionalProperties: false`. Other row types keep their existing behavior.
 
 Pass the schema to a [ReAct Agent]({{< ref "docs/development/react_agent" >}}) with `output_schema`, or put it on a `ChatRequestEvent` when you [send chat requests yourself]({{< ref "docs/development/calling-llms/chat" >}}).
 
@@ -66,12 +68,7 @@ agent = ReActAgent(chat_model=chat_model_descriptor, output_schema=Review)
 ctx.send_event(
     ChatRequestEvent(
         model="my_chat_model",
-        messages=[
-            ChatMessage.user(
-                "Review the text below. Reply in JSON with the fields"
-                f" summary and sentiment.\n\n{text}"
-            )
-        ],
+        messages=[ChatMessage.user(f"Review the text below.\n\n{text}")],
         output_schema=OutputSchema(output_schema=Review),
     )
 )
@@ -96,11 +93,7 @@ ReActAgent agent =
 ctx.sendEvent(
         new ChatRequestEvent(
                 "myChatModel",
-                List.of(
-                        ChatMessage.user(
-                                "Review the text below. Reply in JSON with the fields"
-                                        + " summary and sentiment.\n\n"
-                                        + text)))
+                List.of(ChatMessage.user("Review the text below.\n\n" + text)))
                 .withOutputSchema(Review.class));
 ```
 {{< /tab >}}
@@ -162,7 +155,7 @@ Set `structured_output_strategy` on the chat model **setup** (not the connection
 |---|---|
 | `AUTO` (default) | Native when the connection recommends native output for the model (see [Provider Support](#provider-support)). Otherwise the prompt path, silently. This includes a request that cannot carry the schema. |
 | `NATIVE` | Native whenever the request can carry the schema, even for a model that is not on the recommended list. If it cannot (for example a `RowTypeInfo` schema, or a blocker listed in [Provider Support](#provider-support)), it raises `IllegalArgumentException` (Java) or `ValueError` (Python) before any model call. |
-| `PROMPT` | Never native. |
+| `PROMPT` | Ask the model for JSON matching the schema and parse its reply. |
 
 {{< tabs "Choose a Strategy" >}}
 
@@ -201,15 +194,16 @@ The events your actions send and handle are the same on both paths. These points
 Prompt path:  ChatRequestEvent → model call (tool loop)
                                → parse JSON answer → ChatResponseEvent
 
-Native path:  ChatRequestEvent → model call (tool loop, no schema)
+Native path:  ChatRequestEvent → model call (tool loop, schema in prompt only)
                                → one conversion call (schema, no tools)
                                → parse answer → ChatResponseEvent
 ```
 
-- **The schema applies to the final answer only.** Tool-calling turns run without it, so tools work as usual.
-- **Native output adds one conversion call after the tool loop.** The model is asked to convert its answer into the schema's format without adding information. This adds latency and cost to each request. The conversion response is the `response` on the `ChatResponseEvent`.
-- **The prompt path has no conversion call.** The framework does not add the schema to your messages. The ReAct Agent adds its own instruction. In a custom action, ask for JSON that matches the schema in your own prompt. Do this even under `AUTO`, because the request falls back to the prompt path whenever native output does not apply.
-- **The ReAct Agent adjusts its prompt to the path.** On the native path it only asks the model to include the information for every required field, because the conversion call formats it. If it cannot tell whether the call will be native, it keeps the JSON instruction.
+- **Native constraints apply only to the final answer.** During the tool loop the schema is described in the prompt, so tools work as usual.
+- **Native output normally adds one conversion call after the tool loop.** The model converts its answer into the schema's format without adding information. This adds latency and cost. The conversion response is the `response` on the `ChatResponseEvent`. When a soft budget limit forces a final answer, the chat action disables tools and applies the native schema directly in that call.
+- **The prompt path has no conversion call.** The chat action asks the model to return JSON matching the schema. This also applies when `AUTO` falls back to the prompt path.
+- **The native path asks for the information needed for every required field.** The model can answer in prose because the conversion call handles formatting.
+- **Instructions follow the selected model.** Each model receives one schema instruction per tool-loop request. The chat action inserts it after the first system message in the rendered prompt, or at the start if there is none. Skill discovery follows the schema instruction when enabled. These instructions stay out of conversation history and quality checks, so a fallback or escalation can use a different strategy.
 - **A reply that cannot be parsed fails the request.** You get a failed `ChatResponseEvent` after the configured retries. See [Handle Success and Failure]({{< ref "docs/development/calling-llms/chat#handle-success-and-failure" >}}).
 
 ## Provider Support
@@ -283,7 +277,7 @@ The connection's `api_version` must be `2024-08-01` or later, for example `2024-
 List the values the model should return, in the form the model reads back:
 
 - **Python:** a Pydantic `Enum` lists its values. A string enum gives `"type": "string"` and a numeric enum gives `"type": "integer"`.
-- **Java:** the native schema lists each constant under the value Jackson serializes it to, typed as that value: a `@JsonProperty` name, a `@JsonValue` result, or the Java name. An integer `@JsonValue` gives `"type": "integer"`. An enum with `@JsonFormat(shape = OBJECT)` and no other Jackson customization is listed by its constant names, which a default `ObjectMapper` reads back. Jackson reads the values back by default when a `@JsonValue` method returns a `String` or an integral primitive or wrapper; other return types, such as floating-point, `boolean`, `BigInteger` or `Object`, may need matching deserialization support, such as a `@JsonCreator`. The ReAct Agent's prompt text uses a different generator (see [Java POJOs](#java-pojos)).
+- **Java:** the native schema lists each constant under the value Jackson serializes it to, typed as that value: a `@JsonProperty` name, a `@JsonValue` result, or the Java name. An integer `@JsonValue` gives `"type": "integer"`. An enum with `@JsonFormat(shape = OBJECT)` and no other Jackson customization is listed by its constant names, which a default `ObjectMapper` reads back. Jackson reads the values back by default when a `@JsonValue` method returns a `String` or an integral primitive or wrapper; other return types, such as floating-point, `boolean`, `BigInteger` or `Object`, may need matching deserialization support, such as a `@JsonCreator`. The chat action's prompt text uses a different generator (see [Java POJOs](#java-pojos)).
 
 {{< tabs "Enum Fields" >}}
 
@@ -325,9 +319,11 @@ public enum Sentiment {
 
 ### Java POJOs
 
-- **Descriptions and required fields.** `@JsonPropertyDescription` and `@JsonClassDescription` are sent in the native schema, and every field is required (an `Optional` field is required but nullable on OpenAI, Azure OpenAI and Anthropic). The ReAct Agent's *prompt text* is rendered by a different generator, which has no descriptions, and lists a field as required only when it has `@JsonProperty(required = true)`. The prompt path therefore describes the schema less fully than the native path.
+Java POJOs used as output schemas must support JSON round-tripping with a default Jackson `ObjectMapper`.
+
+- **Descriptions and required fields.** `@JsonPropertyDescription` and `@JsonClassDescription` are sent in the native schema, and every field is required (an `Optional` field is required but nullable on OpenAI, Azure OpenAI and Anthropic). The chat action's *prompt text* is rendered by a different generator, which has no descriptions, and lists a field as required only when it has `@JsonProperty(required = true)`. The prompt path therefore describes the schema less fully than the native path.
 - **`Map` and `JsonNode` fields.** On OpenAI, Azure OpenAI, Anthropic and vLLM, a schema with either field uses the prompt path under `AUTO` and fails under `NATIVE`. The native schema would describe the field as an empty object that allows no keys, so the model could only return `{}`. Gemini keeps a `Map` native and types its values, but blocks a `JsonNode` field the same way. Ollama and watsonx type the map values. To stay native everywhere, use a nested class.
-- **Recursive types.** The ReAct Agent rejects a self-referential POJO at construction time. Bedrock also rejects a recursive schema.
+- **Recursive types.** A self-referential POJO cannot be rendered as a schema instruction. The ReAct Agent rejects it at construction time. A custom chat request fails before the model call.
 
 ### Python Models
 

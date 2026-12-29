@@ -758,7 +758,17 @@ class BaseChatModelSetup(Resource):
         prompt_args: Mapping[str, Any] | None = None,
     ) -> Sequence[ChatMessage]:
         """Render the setup prompt and skill discovery for a chat request."""
-        # Apply prompt template
+        return self.inject_framework_instructions(
+            self.render_prompt(messages, prompt_args)
+        )
+
+    @internal
+    def render_prompt(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+    ) -> Sequence[ChatMessage]:
+        """Render the application prompt before adding framework instructions."""
         if self.prompt is not None:
             str_prompt_args: Dict[str, str] = (
                 {k: str(v) for k, v in prompt_args.items()} if prompt_args else {}
@@ -772,15 +782,33 @@ class BaseChatModelSetup(Resource):
             for msg in messages:
                 if len(msg.blocks) > 0 or msg.role == MessageRole.ASSISTANT:
                     prompt_messages.append(msg)
-            messages = prompt_messages
-
-        if self.skill_discovery_prompt:
-            # Right after the first system message, or at the head when there
-            # is none.
-            index = find_first_system_message(messages) + 1
-            injected = [ChatMessage.system(self.skill_discovery_prompt)]
-            messages = list(messages[:index]) + injected + list(messages[index:])
+            return prompt_messages
         return messages
+
+    @internal
+    def inject_framework_instructions(
+        self,
+        rendered: Sequence[ChatMessage],
+        schema_instruction: str | None = None,
+        *,
+        include_skills: bool = True,
+    ) -> list[ChatMessage]:
+        """Insert schema then skills into a copy, keeping the prompt for checks."""
+        request = list(rendered)
+        index = find_first_system_message(request) + 1
+        skills = self.skill_discovery_prompt if include_skills else None
+        request[index:index] = [
+            ChatMessage.system(text) for text in (schema_instruction, skills) if text
+        ]
+        return request
+
+    @internal
+    def chat_with_bound_tools(
+        self, messages: Sequence[ChatMessage], schema_instruction: str | None = None
+    ) -> ChatResult:
+        """Bind tools in the setup's language and send the prepared request."""
+        request = self.inject_framework_instructions(messages, schema_instruction)
+        return self.chat(request, tools=self._get_tools())
 
     def chat(
         self,
