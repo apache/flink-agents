@@ -159,6 +159,9 @@ public class ElasticsearchVectorStoreTest {
         // test delete specific document
         store.delete(Collections.singletonList("doc1"), name, null, Collections.emptyMap());
         Thread.sleep(1000);
+        Assertions.assertTrue(store.getByIds(List.of("doc1"), name).isEmpty());
+        Assertions.assertEquals(
+                List.of(documents.get(1)), store.getByIds(List.of("doc1", "doc2"), name));
         List<Document> remain = store.get(null, name, null, null, Collections.emptyMap());
         remain.forEach(document -> document.setScore(null));
         Assertions.assertEquals(1, remain.size());
