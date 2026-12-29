@@ -180,6 +180,11 @@ public class ResourceCacheTest {
         }
 
         @Override
+        public List<PyObject> getMcpResources(String serverName, ResourceType type) {
+            return List.of();
+        }
+
+        @Override
         public void close() {}
 
         @Override

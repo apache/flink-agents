@@ -194,6 +194,19 @@ def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resourc
     return cache._get_resource(name, ResourceType(resource_type))
 
 
+def get_mcp_resources(
+    cache: ResourceCache, server_name: str, resource_type: str
+) -> list[Resource]:
+    """Return the Python instances registered at startup before applying tool hooks."""
+    result = cache.get_resource_context().get_mcp_resources(server_name)
+    if resource_type == ResourceType.TOOL.value:
+        return result.tools
+    if resource_type == ResourceType.PROMPT.value:
+        return result.prompts
+    msg = f"Unsupported MCP resource type: {resource_type}"
+    raise ValueError(msg)
+
+
 def chat_with_java_tools(
     connection: "BaseChatModelConnection",
     messages: list["ChatMessage"],

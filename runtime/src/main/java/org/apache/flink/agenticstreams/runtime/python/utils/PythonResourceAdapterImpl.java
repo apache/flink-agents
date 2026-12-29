@@ -21,6 +21,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
@@ -84,6 +85,18 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
         return (PyObject)
                 interpreterManager.invokeOnOwner(
                         GET_RESOURCE, pythonResourceCache, resourceName, resourceType);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<PyObject> getMcpResources(String serverName, ResourceType type) {
+        // These handles live as long as the cache, just like those returned by getResource.
+        return (List<PyObject>)
+                interpreterManager.invokeOnOwner(
+                        PYTHON_MODULE_PREFIX + "get_mcp_resources",
+                        pythonResourceCache,
+                        serverName,
+                        type.getValue());
     }
 
     @Override

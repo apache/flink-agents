@@ -83,33 +83,26 @@ class JavaMCPPrompt(JavaPrompt):
 
 
 class JavaMCPServer(Resource):
-    """Python view of a Java MCP server, so the Python runtime can discover it.
-
-    This wrapper holds the Java instance and asks it directly what it lists,
-    returning ``JavaMCPTool`` and ``JavaMCPPrompt`` wrappers so the Python
-    discovery flow registers them in its own cache. That is what lets
-    ``has_resource`` and ``get_resource`` answer for Java-owned MCP resources
-    through the ordinary lookup, instead of a Java-only fallback on every miss.
-    """
+    """Non-owning view of the Java server's startup discovery result."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    _j_resource: Any
+    _j_discovery_result: Any
     _j_resource_adapter: JavaResourceAdapter
 
     def __init__(
         self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
     ) -> None:
-        """Wrap the Java server instance the resource provider resolved.
+        """Wrap the Java server's discovery result.
 
         Args:
-            j_resource: The Java MCP server instance.
+            j_resource: The Java MCPDiscoveryResult for this server.
             j_resource_adapter: The Java resource adapter for method invocation.
             **kwargs: The declared arguments, which Java already applied when it
                 created the server, plus the resource context.
         """
         super().__init__(resource_context=kwargs.pop("resource_context", None))
-        self._j_resource = j_resource
+        self._j_discovery_result = j_resource
         self._j_resource_adapter = j_resource_adapter
 
     @classmethod
@@ -120,21 +113,19 @@ class JavaMCPServer(Resource):
 
     def list_tools(self) -> List[JavaMCPTool]:
         """Return the tools the Java server advertises, as Java wrappers."""
-        return [self._wrap_tool(j_tool) for j_tool in self._j_resource.listTools()]
+        return [
+            self._wrap_tool(j_tool) for j_tool in self._j_discovery_result.getTools()
+        ]
 
     def list_prompts(self) -> List[JavaMCPPrompt]:
         """Return the prompts the Java server advertises, as Java wrappers."""
-        # A custom server may advertise tools only and not implement listPrompts()
-        # at all, so ask first, the way JavaMCPResourceDiscovery does.
-        if not self._j_resource.supportsPrompts():
-            return []
         return [
             JavaMCPPrompt(
                 j_prompt=j_prompt,
                 j_resource_adapter=self._j_resource_adapter,
                 name=j_prompt.getName(),
             )
-            for j_prompt in self._j_resource.listPrompts()
+            for j_prompt in self._j_discovery_result.getPrompts()
         ]
 
     def close(self) -> None:

@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
@@ -45,6 +46,9 @@ public interface PythonResourceAdapter extends AutoCloseable {
      * @return the retrieved resource object
      */
     PyObject getResource(String resourceName, String resourceType);
+
+    /** Borrow the tools or prompts already discovered by this scope's Python cache. */
+    List<PyObject> getMcpResources(String serverName, ResourceType type);
 
     /**
      * Converts a Java ChatMessage object to its Python equivalent.

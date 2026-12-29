@@ -59,6 +59,10 @@ class JavaResourceAdapter(Protocol):
         """Format a Java prompt into flat message maps, resolving its role in Java."""
         ...
 
+    def getMcpResources(self, server_name: str) -> Any:
+        """Return the tools and prompts registered by Java at startup."""
+        ...
+
     def getToolMetadata(self, tool: Any) -> dict[str, str]:
         """Flatten the metadata of a Java tool instance the caller holds."""
         ...

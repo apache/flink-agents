@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.plan.resource.python.PythonToolResultConv
 import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
 import org.apache.flink.agenticstreams.plan.tools.HookedTool;
+import org.apache.flink.agenticstreams.runtime.resource.MCPDiscoveryResult;
 import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agenticstreams.runtime.skill.SkillManager;
 
@@ -110,6 +111,11 @@ public class JavaResourceAdapter {
      */
     public Resource getResource(String name, String typeValue) throws Exception {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+    }
+
+    /** Share the Java discovery result with the Python cache during scope initialization. */
+    public MCPDiscoveryResult getMcpResources(String serverName) {
+        return ((ResourceContextImpl) resourceContext).getMcpResources(serverName);
     }
 
     /** The Python cache applies the calling scope's hooks to the proxy itself. */

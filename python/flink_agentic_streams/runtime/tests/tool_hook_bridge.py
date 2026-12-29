@@ -185,7 +185,11 @@ def prepare_mcp(ctx: ToolHookContext) -> ToolHookContext:
 class EchoMCPServer(MCPServer):
     """Expose one tool through discovery without contacting a remote server."""
 
+    _listings: int = 0
+
     def list_tools(self) -> list[MCPTool]:
+        self._listings += 1
+        assert self._listings == 1, "The Java proxy repeated Python MCP discovery"
         return [
             MCPTool(
                 metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),

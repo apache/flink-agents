@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 import pemja.core.object.PyObject;
 
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -37,6 +39,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PythonMCPResourceTest {
+
+    @Test
+    void releasesAllHandlesWhenToolMetadataLookupFails() throws Exception {
+        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+        PyObject serverObject = mock(PyObject.class);
+        PythonMCPServer server =
+                new PythonMCPServer(
+                        adapter,
+                        serverObject,
+                        mock(ResourceDescriptor.class),
+                        mock(ResourceContext.class));
+        PyObject first = mock(PyObject.class);
+        PyObject second = mock(PyObject.class);
+        PyObject third = mock(PyObject.class);
+        when(adapter.getMcpResources("server", ResourceType.TOOL))
+                .thenReturn(List.of(first, second, third));
+        String metadata = "python_java_utils.get_java_tool_metadata_from_tool";
+        when(adapter.invoke(metadata, first))
+                .thenReturn(Map.of("name", "lookup", "description", "Lookup", "inputSchema", "{}"));
+        RuntimeException failure = new IllegalStateException("metadata unavailable");
+        when(adapter.invoke(metadata, second)).thenThrow(failure);
+
+        assertThatThrownBy(() -> server.listTools("server")).isSameAs(failure);
+        verify(first).close();
+        verify(second).close();
+        verify(third).close();
+        verify(serverObject, never()).close();
+        server.close();
+    }
 
     @Test
     void closesDiscoveredResourcesOnce() throws Exception {
@@ -51,19 +82,18 @@ class PythonMCPResourceTest {
                         mock(ResourceDescriptor.class),
                         mock(ResourceContext.class));
 
-        when(adapter.callMethod(serverObject, "list_tools", Map.of()))
-                .thenReturn(List.of(toolObject));
+        when(adapter.getMcpResources("server", ResourceType.TOOL)).thenReturn(List.of(toolObject));
         when(adapter.invoke("python_java_utils.get_java_tool_metadata_from_tool", toolObject))
                 .thenReturn(
                         Map.of(
                                 "name", "tool",
                                 "description", "description",
                                 "inputSchema", "{}"));
-        when(adapter.callMethod(serverObject, "list_prompts", Map.of()))
+        when(adapter.getMcpResources("server", ResourceType.PROMPT))
                 .thenReturn(List.of(promptObject));
 
         PythonMCPTool tool = server.listTools("server").get(0);
-        PythonMCPPrompt prompt = server.listPrompts().get(0);
+        PythonMCPPrompt prompt = server.listPrompts("server").get(0);
 
         verify(toolObject, never()).close();
         verify(promptObject, never()).close();

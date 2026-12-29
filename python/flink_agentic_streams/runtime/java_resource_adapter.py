@@ -59,6 +59,10 @@ class JavaResourceAdapterImpl:
         """Resolve a resource from the Java resource context."""
         return self._require_bridge(name).getResource(name, resource_type)
 
+    def getMcpResources(self, server_name: str) -> Any:
+        """Resolve the Java startup discovery result in the declaring scope."""
+        return self._require_bridge(server_name).getMcpResources(server_name)
+
     def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
         """Return the embedding model bound by the Java store."""
         return self._bridge.getVectorStoreEmbeddingModel(store)

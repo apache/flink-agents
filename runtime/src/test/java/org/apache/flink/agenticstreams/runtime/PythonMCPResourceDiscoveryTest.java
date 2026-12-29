@@ -60,7 +60,7 @@ class PythonMCPResourceDiscoveryTest {
         when(provider.getName()).thenReturn("remote");
         when(provider.provide(any(), same(adapter))).thenReturn(server);
         when(server.listTools("remote")).thenReturn(List.of(tool));
-        when(server.listPrompts()).thenReturn(List.of(prompt));
+        when(server.listPrompts("remote")).thenReturn(List.of(prompt));
         when(tool.getName()).thenReturn("lookup");
         when(prompt.getName()).thenReturn("ask");
         try (ResourceCache parent = new ResourceCache(Map.of());
@@ -160,7 +160,7 @@ class PythonMCPResourceDiscoveryTest {
         when(serverProvider.getName()).thenReturn("server");
         when(serverProvider.provide(any(), same(adapter))).thenReturn(server);
         when(server.listTools("server")).thenReturn(List.of(tool));
-        when(server.listPrompts()).thenReturn(List.of(prompt));
+        when(server.listPrompts("server")).thenReturn(List.of(prompt));
         when(tool.getName()).thenReturn("tool");
         when(prompt.getName()).thenReturn("prompt");
 

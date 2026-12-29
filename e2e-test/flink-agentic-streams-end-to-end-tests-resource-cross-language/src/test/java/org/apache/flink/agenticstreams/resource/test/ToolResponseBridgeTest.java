@@ -305,17 +305,12 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    /** A declared tool owns its counter. Discovered tools share the server's counter. */
+    /** Each tool instance counts its own calls, including those from the other runtime. */
     public static class CounterTool extends Tool {
-        private final AtomicInteger calls;
+        private final AtomicInteger calls = new AtomicInteger();
 
         public CounterTool() {
-            this(new AtomicInteger());
-        }
-
-        CounterTool(AtomicInteger calls) {
             super(new ToolMetadata("counter", "Count calls", "{}"));
-            this.calls = calls;
         }
 
         @Override
@@ -330,9 +325,8 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    /** Each discovery returns a fresh tool backed by the server's counter. */
+    /** Listing twice would create two independent counters. */
     public static class CounterServer extends Resource {
-        private final AtomicInteger calls = new AtomicInteger();
 
         public CounterServer(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
@@ -344,7 +338,7 @@ public class ToolResponseBridgeTest {
         }
 
         public List<Tool> listTools() {
-            return List.of(new CounterTool(calls));
+            return List.of(new CounterTool());
         }
 
         public boolean supportsPrompts() {
@@ -354,7 +348,7 @@ public class ToolResponseBridgeTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void pythonConnectionSharesDeclaredToolOrMcpServerState(boolean declared) throws Exception {
+    void pythonConnectionSharesDeclaredOrDiscoveredTool(boolean declared) throws Exception {
         Agent agent =
                 new Agent()
                         .addResource("python_label", ResourceType.TOOL, pythonLabelTool())

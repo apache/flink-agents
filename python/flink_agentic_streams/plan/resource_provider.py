@@ -302,7 +302,11 @@ class JavaResourceProvider(ResourceProvider):
             return java_resource_adapter.create_subagent_resource(
                 self.descriptor, resource_context
             )
-        j_resource = java_resource_adapter.getResource(self.name, self.type.value)
+        j_resource = (
+            java_resource_adapter.getMcpResources(self.name)
+            if self.type == ResourceType.MCP_SERVER
+            else java_resource_adapter.getResource(self.name, self.type.value)
+        )
 
         wrapper = get_java_resource_wrapper(
             self.type, j_resource, java_resource_adapter

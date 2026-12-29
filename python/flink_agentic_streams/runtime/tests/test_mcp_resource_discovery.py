@@ -148,6 +148,7 @@ def test_startup_discovers_and_registers_tools_and_prompts(
         prompts={"remote": [_prompt("ask_sum")]},
     )
     cache = _cache(_agent("remote"))
+    cache.set_java_resource_adapter(Mock())
 
     discover_mcp_resources(cache)
 
@@ -158,12 +159,40 @@ def test_startup_discovers_and_registers_tools_and_prompts(
     assert cache.get_resource("ask_sum", ResourceType.PROMPT).name == "ask_sum"
     assert isinstance(cache.get_resource("remote", ResourceType.MCP_SERVER), MCPServer)
 
+    result = cache.get_resource_context().get_mcp_resources("remote")
+    assert result.tools[0] is lookup
+    assert result.prompts[0] is cache.get_resource("ask_sum", ResourceType.PROMPT)
+
     lookup.close()
     cache.get_resource("ask_sum", ResourceType.PROMPT).close()
     assert fake.closed == []
 
     cache.close()
     assert fake.closed == ["remote"]
+
+
+def test_discovery_is_local_to_the_declaring_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _FakeServers(monkeypatch, tools={"remote": [_tool("lookup")]})
+    parent = _cache(_agent("remote"))
+    parent.set_java_resource_adapter(Mock())
+    discover_mcp_resources(parent)
+
+    _FakeServers(monkeypatch)
+    plan = AgentPlan.from_agent(_agent("remote"), AgentConfiguration())
+    child = ResourceCache(plan.resource_providers, parent=parent)
+    child.set_java_resource_adapter(Mock())
+    with pytest.raises(
+        RuntimeError, match="MCP server 'remote' has not been discovered"
+    ):
+        child.get_resource_context().get_mcp_resources("remote")
+    discover_mcp_resources(child)
+    assert child.get_resource_context().get_mcp_resources("remote").tools == []
+    parent_result = parent.get_resource_context().get_mcp_resources("remote")
+    assert parent_result.tools[0] is parent.get_resource("lookup", ResourceType.TOOL)
+    child.close()
+    parent.close()
 
 
 def cached_remote_result(ctx: ToolHookContext) -> ToolHookContext:
