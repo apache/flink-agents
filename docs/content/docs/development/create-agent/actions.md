@@ -950,6 +950,11 @@ Outputs use the timer's deadline as their record timestamp and are emitted befor
 the triggering Watermark. If the deadline is at or before an already forwarded
 Watermark, the outputs are late data.
 
+Downstream operators ignore idle inputs when advancing their Watermark. Before
+forwarding `IDLE`, the Agent finishes active and queued runs and forwards any
+pending Watermarks. If the input becomes `ACTIVE` before then, the Agent stays
+active downstream. A future Event Timer alone does not delay `IDLE`.
+
 ### Canceling a Timer
 
 Cancel a pending timer by its ID:
