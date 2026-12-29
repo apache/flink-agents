@@ -665,6 +665,128 @@ class GeminiChatModelConnectionTest {
 
     @Test
     @DisplayName(
+            "chat() merges parallel tool results across an intervening SYSTEM message and keeps"
+                    + " distinct tool rounds separate")
+    void testChatSendsParallelToolResultsInSingleUserContentTurn() throws Exception {
+        AtomicReference<JsonNode> requestBody = new AtomicReference<>();
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/",
+                exchange -> {
+                    try {
+                        requestBody.set(mapper.readTree(exchange.getRequestBody()));
+                        byte[] body =
+                                ("{\"candidates\":[{\"content\":{\"role\":\"model\","
+                                                + "\"parts\":[{\"text\":\"Tokyo is 71.6F at 15:00.\"}]},"
+                                                + "\"finishReason\":\"STOP\"}]}")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, body.length);
+                        exchange.getResponseBody().write(body);
+                    } finally {
+                        exchange.close();
+                    }
+                });
+        server.start();
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            GeminiChatModelConnection connection =
+                    new GeminiChatModelConnection(descriptor("test-key", baseUrl), NOOP);
+            try {
+                List<ChatMessage> conversation =
+                        List.of(
+                                ChatMessage.system("You are a helpful assistant."),
+                                ChatMessage.user(
+                                        "Check weather and time in Tokyo, then convert to F."),
+                                ChatMessage.assistant(
+                                        List.of(
+                                                new ToolCallBlock(
+                                                        "call_1",
+                                                        "get_weather",
+                                                        Map.of("city", "Tokyo")),
+                                                new ToolCallBlock(
+                                                        "call_2",
+                                                        "get_time",
+                                                        Map.of("city", "Tokyo")))),
+                                ChatMessage.tool(
+                                        new ToolResultBlock(
+                                                "call_1", List.of(new TextBlock("22C")), false)),
+                                ChatMessage.system("extra guidance"),
+                                ChatMessage.tool(
+                                        new ToolResultBlock(
+                                                "call_2", List.of(new TextBlock("15:00")), false)),
+                                ChatMessage.assistant(
+                                        List.of(
+                                                new ToolCallBlock(
+                                                        "call_3",
+                                                        "to_fahrenheit",
+                                                        Map.of("celsius", 22)))),
+                                ChatMessage.tool(
+                                        new ToolResultBlock(
+                                                "call_3", List.of(new TextBlock("71.6F")), false)));
+
+                connection.chat(conversation, List.of(), Map.of("model", CAPABLE_MODEL));
+
+                JsonNode contents = requestBody.get().path("contents");
+                assertThat(contents.isArray()).isTrue();
+                assertThat(contents).hasSize(5);
+                assertThat(contents.get(0).path("role").asText()).isEqualTo("user");
+                assertThat(contents.get(1).path("role").asText()).isEqualTo("model");
+                assertThat(contents.get(1).path("parts")).hasSize(2);
+
+                JsonNode round1ToolTurn = contents.get(2);
+                assertThat(round1ToolTurn.path("role").asText()).isEqualTo("user");
+                JsonNode round1Parts = round1ToolTurn.path("parts");
+                assertThat(round1Parts).hasSize(2);
+                assertThat(round1Parts.get(0).path("functionResponse").path("name").asText())
+                        .isEqualTo("get_weather");
+                assertThat(
+                                round1Parts
+                                        .get(0)
+                                        .path("functionResponse")
+                                        .path("response")
+                                        .path("result")
+                                        .asText())
+                        .isEqualTo("22C");
+                assertThat(round1Parts.get(1).path("functionResponse").path("name").asText())
+                        .isEqualTo("get_time");
+                assertThat(
+                                round1Parts
+                                        .get(1)
+                                        .path("functionResponse")
+                                        .path("response")
+                                        .path("result")
+                                        .asText())
+                        .isEqualTo("15:00");
+
+                assertThat(contents.get(3).path("role").asText()).isEqualTo("model");
+                assertThat(contents.get(3).path("parts")).hasSize(1);
+
+                JsonNode round2ToolTurn = contents.get(4);
+                assertThat(round2ToolTurn.path("role").asText()).isEqualTo("user");
+                JsonNode round2Parts = round2ToolTurn.path("parts");
+                assertThat(round2Parts).hasSize(1);
+                assertThat(round2Parts.get(0).path("functionResponse").path("name").asText())
+                        .isEqualTo("to_fahrenheit");
+                assertThat(
+                                round2Parts
+                                        .get(0)
+                                        .path("functionResponse")
+                                        .path("response")
+                                        .path("result")
+                                        .asText())
+                        .isEqualTo("71.6F");
+            } finally {
+                connection.close();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName(
             "applyAdditionalKwargs forwards top_k, top_p and stop_sequences onto the "
                     + "GenerateContentConfig")
     void testApplyAdditionalKwargs() {
