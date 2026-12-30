@@ -362,6 +362,15 @@ class OllamaChatModelConnection(BaseChatModelConnection):
             finish_reason=reason,
         )
 
+    @override
+    def close(self) -> None:
+        """Close the underlying Ollama HTTP client."""
+        if self.__client is not None:
+            try:
+                _close_ollama_client(self.__client)
+            finally:
+                self.__client = None
+
     @staticmethod
     def __convert_to_ollama_messages(messages: Sequence[ChatMessage]) -> List[Message]:
         # Preserve text, user images and tool calls. Reasoning is
@@ -412,6 +421,17 @@ class OllamaChatModelConnection(BaseChatModelConnection):
                 )
             )
         return ollama_messages
+
+
+def _close_ollama_client(client: Client) -> None:
+    """Close an Ollama SDK client or its underlying ``httpx.Client``."""
+    close = getattr(client, "close", None)
+    if callable(close):
+        close()
+        return
+    http_client = getattr(client, "_client", None)
+    if http_client is not None:
+        http_client.close()
 
 
 def _unsupported(block: MediaBlock, reason: str) -> UnsupportedContentBlockError:

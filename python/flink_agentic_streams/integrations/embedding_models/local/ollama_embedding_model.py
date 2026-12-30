@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Dict
 
 from ollama import Client
 from pydantic import Field
+from typing_extensions import override
 
 from flink_agentic_streams.api.api_versions import V1_0_0
 from flink_agentic_streams.api.configuration import NonBlank, NumericRange
@@ -41,6 +42,17 @@ from flink_agentic_streams.api.stability import experimental, stable
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MODEL = "nomic-embed-text"
 _UNSET = object()
+
+
+def _close_ollama_client(client: Client) -> None:
+    """Close an Ollama SDK client or its underlying ``httpx.Client``."""
+    close = getattr(client, "close", None)
+    if callable(close):
+        close()
+        return
+    http_client = getattr(client, "_client", None)
+    if http_client is not None:
+        http_client.close()
 
 
 def _check_keep_alive(keep_alive: Any) -> None:
@@ -213,6 +225,15 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
         if self.__client is None:
             self.__client = Client(host=self.host, timeout=self.timeout)
         return self.__client
+
+    @override
+    def close(self) -> None:
+        """Close the underlying Ollama HTTP client."""
+        if self.__client is not None:
+            try:
+                _close_ollama_client(self.__client)
+            finally:
+                self.__client = None
 
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
