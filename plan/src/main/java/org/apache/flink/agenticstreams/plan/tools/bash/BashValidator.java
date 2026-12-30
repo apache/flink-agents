@@ -147,12 +147,14 @@ public final class BashValidator {
             return Optional.of(
                     "Disallowed shell construct '" + node.getType() + "' in: '" + snippet + "'");
         }
-        if ("string".equals(node.getType())
+        if (("string".equals(node.getType()) || "translated_string".equals(node.getType()))
                 && containsLineContinuation(nodeText(node, command))) {
             // Bash removes a backslash-newline pair inside a double-quoted string before
             // parsing, but tree-sitter-bash keeps it as literal string content. A "$(" that
             // follows the continuation is therefore not a command_substitution node here
-            // while bash still runs it.
+            // while bash still runs it. $"..." is a double-quoted string too: tree-sitter
+            // parses it as $ + string in argument position and as translated_string (which
+            // contains a string child) elsewhere.
             return Optional.of("Line continuation inside a double-quoted string is not allowed.");
         }
         if ("expansion".equals(node.getType()) && usesExpansionOperator(node)) {

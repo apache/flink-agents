@@ -198,11 +198,19 @@ class BashValidatorTest {
     @Test
     void lineContinuationInsideDoubleQuotedStringIsRejected() {
         // Bash removes the backslash-newline before parsing, which hides the
-        // command substitution from tree-sitter-bash.
-        assertEquals(
-                Optional.of("Line continuation inside a double-quoted string is not allowed."),
-                BashValidator.validate(
-                        "echo \"ok $\\\n(touch /tmp/x)\"", List.of("echo"), List.of(), null));
+        // command substitution from tree-sitter-bash. $"..." is a double-quoted
+        // string too (tree-sitter parses it as $ + string, or as
+        // translated_string containing a string).
+        for (String command :
+                List.of(
+                        "echo \"ok $\\\n(touch /tmp/x)\"",
+                        "echo $\"$\\\n(touch /tmp/x)\"",
+                        "x=$\"$\\\n(touch /tmp/x)\" echo hi")) {
+            assertEquals(
+                    Optional.of("Line continuation inside a double-quoted string is not allowed."),
+                    BashValidator.validate(command, List.of("echo"), List.of(), null),
+                    command);
+        }
     }
 
     @Test

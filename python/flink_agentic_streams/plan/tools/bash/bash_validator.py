@@ -128,11 +128,16 @@ def _walk(
     if node.is_named and node.type not in _ALLOWED_NAMED:
         snippet = node.text.decode("utf-8", errors="replace")[:80]
         return f"Disallowed shell construct '{node.type}' in: {snippet!r}"
-    if node.type == "string" and _contains_line_continuation(node.text):
+    if node.type in ("string", "translated_string") and (
+        _contains_line_continuation(node.text)
+    ):
         # Bash removes a backslash-newline pair inside a double-quoted string
         # before parsing, but tree-sitter-bash keeps it as literal string
         # content. A ``$(`` that follows the continuation is therefore not a
         # ``command_substitution`` node here while bash still runs it.
+        # ``$"..."`` is a double-quoted string too: tree-sitter parses it as
+        # ``$`` + ``string`` in argument position and as ``translated_string``
+        # (which contains a ``string`` child) elsewhere.
         return "Line continuation inside a double-quoted string is not allowed."
     if node.type == "expansion" and _uses_expansion_operator(node):
         snippet = node.text.decode("utf-8", errors="replace")[:80]

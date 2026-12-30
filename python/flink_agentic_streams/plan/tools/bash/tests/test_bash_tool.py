@@ -251,11 +251,23 @@ class TestValidateCommand:
 
     # -- line continuations and parameter-expansion operators --------------
 
-    def test_reject_line_continuation_in_double_quoted_string(self) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'echo "ok $\\\n(touch /tmp/x)"',
+            'echo $"$\\\n(touch /tmp/x)"',
+            'x=$"$\\\n(touch /tmp/x)" echo hi',
+        ],
+    )
+    def test_reject_line_continuation_in_double_quoted_string(
+        self, command: str
+    ) -> None:
         # Bash removes the backslash-newline before parsing, which hides the
-        # command substitution from tree-sitter-bash.
+        # command substitution from tree-sitter-bash. $\"...\" is a
+        # double-quoted string too (tree-sitter parses it as $ + string, or as
+        # translated_string containing a string).
         assert validate_command(
-            'echo "ok $\\\n(touch /tmp/x)"', ["echo"], []
+            command, ["echo"], []
         ) == "Line continuation inside a double-quoted string is not allowed."
 
     def test_allow_line_continuation_outside_double_quotes(self) -> None:
