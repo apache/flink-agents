@@ -19,27 +19,41 @@ on:
   schedule:
     - cron: '0 0 * * *' # Deploy every day
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Documentation branch to publish
+        type: choice
+        required: true
+        default: main
+        options:
+          - main
+          - release-0.4
+          - release-0.3
+          - release-0.2
+          - release-0.1
 
 jobs:
   build-documentation:
     if: github.repository == 'apache/flink-agentic-streams'
     name: "Build doc"
     runs-on: ubuntu-latest
+    env:
+      # Update when a release becomes stable, after its branch has been cut.
+      STABLE_BRANCH: release-0.4
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        branch:
-          - release-0.4
-          - release-0.3
-          - main
-          - release-0.2
-          - release-0.1
+        # Schedule only main and the stable release. Manual runs publish one branch.
+        branch: >-
+          ${{ github.event_name == 'schedule'
+              && fromJSON('["main", "stable"]')
+              || fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
 
     steps:
       - uses: actions/checkout@v3
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ matrix.branch == 'stable' && env.STABLE_BRANCH || matrix.branch }}
 
       - name: Set documentation paths
         run: |
@@ -55,7 +69,7 @@ jobs:
 
           if [ "${currentBranch}" = "main" ]; then
             echo "flink_alias=release-1.0" >> "${GITHUB_ENV}"
-          elif [ "${currentBranch}" = "release-0.4" ]; then
+          elif [ "${currentBranch}" = "${STABLE_BRANCH}" ]; then
             echo "flink_alias=latest" >> "${GITHUB_ENV}"
           fi
 
