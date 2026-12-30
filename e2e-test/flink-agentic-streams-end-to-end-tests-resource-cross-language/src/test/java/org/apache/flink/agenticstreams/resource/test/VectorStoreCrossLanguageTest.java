@@ -111,7 +111,7 @@ public class VectorStoreCrossLanguageTest {
                                 interpreter, () -> new PythonInterpreter(config));
                 PythonObjectScope scope = new PythonObjectScope()) {
             interpreter.exec("from flink_agentic_streams.runtime import python_java_utils");
-            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager, null);
+            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager);
             List<Document> hits =
                     List.of(
                             new Document("zero", Map.of(), null, null, 0.0f),

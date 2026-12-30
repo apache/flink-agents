@@ -27,7 +27,6 @@ import org.apache.flink.agenticstreams.api.tools.MCPServerNameProvider;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
-import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.plan.subagent.SubagentConstants;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
@@ -373,11 +372,7 @@ public class ResourceCache implements AutoCloseable {
 
     private Resource initializeResource(ResourceProvider provider) throws Exception {
         PythonResourceAdapter adapter = pythonResourceAdapter;
-        if (adapter != null && provider instanceof PythonResourceProvider) {
-            ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
-        }
-
-        Resource resource = provider.provide(resourceContext);
+        Resource resource = provider.provide(resourceContext, adapter);
         try {
             initializeHook(resource);
             if (adapter != null && resource instanceof FunctionTool) {

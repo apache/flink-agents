@@ -85,7 +85,7 @@ public class PythonMCPResourceDiscovery {
                         cache.localMcpServerForTool(tool.getName()));
                 cache.put(tool.getName(), TOOL, tool);
             }
-            for (PythonMCPPrompt prompt : server.listPrompts()) {
+            for (PythonMCPPrompt prompt : server.listPrompts(provider.getName())) {
                 JavaMCPResourceDiscovery.checkNameFree(
                         cache,
                         PROMPT,

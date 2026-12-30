@@ -27,6 +27,7 @@ import org.apache.flink.agenticstreams.plan.resourceprovider.JavaResourceProvide
 import org.apache.flink.agenticstreams.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.runtime.ResourceCacheTest.TestTool;
+import org.apache.flink.agenticstreams.runtime.resource.MCPDiscoveryResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -175,8 +176,37 @@ public class JavaMCPResourceDiscoveryTest {
         assertThat(cache.getResource("add", TOOL)).isInstanceOf(FakeMCPTool.class);
         assertThat(cache.getResource("subtract", TOOL)).isInstanceOf(FakeMCPTool.class);
         assertThat(cache.getResource("ask_sum", PROMPT)).isInstanceOf(FakeMCPPrompt.class);
+        MCPDiscoveryResult result = cache.getResourceContext().getMcpResources("myServer");
+        assertThat(result.getTools())
+                .containsExactly(
+                        cache.getResource("add", TOOL), cache.getResource("subtract", TOOL));
+        assertThat(result.getPrompts()).containsExactly(cache.getResource("ask_sum", PROMPT));
         cache.close();
         assertThat(server.closeCalls).isEqualTo(1);
+    }
+
+    @Test
+    void testDiscoveryIsLocalToTheDeclaringScope() throws Exception {
+        FakeMCPServer server = new FakeMCPServer(List.of(new FakeMCPTool("add")), List.of(), false);
+        var parentProviders =
+                buildProviders("remote", new StubJavaResourceProvider("remote", server));
+        var childProviders =
+                buildProviders(
+                        "remote",
+                        new StubJavaResourceProvider(
+                                "remote", new FakeMCPServer(List.of(), List.of(), false)));
+        try (ResourceCache parent = new ResourceCache(parentProviders);
+                ResourceCache child =
+                        new ResourceCache(childProviders, getClass().getClassLoader(), parent)) {
+            JavaMCPResourceDiscovery.discoverJavaMCPResources(parentProviders, parent);
+            assertThatThrownBy(() -> child.getResourceContext().getMcpResources("remote"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("MCP server 'remote' has not been discovered");
+            JavaMCPResourceDiscovery.discoverJavaMCPResources(childProviders, child);
+            assertThat(child.getResourceContext().getMcpResources("remote").getTools()).isEmpty();
+            assertThat(parent.getResourceContext().getMcpResources("remote").getTools())
+                    .containsExactly(parent.getResource("add", TOOL));
+        }
     }
 
     @Test

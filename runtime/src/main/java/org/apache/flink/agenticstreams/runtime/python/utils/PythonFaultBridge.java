@@ -22,7 +22,9 @@ import org.apache.flink.util.ExceptionUtils;
 import pemja.core.PythonException;
 import pemja.core.PythonInterpreter;
 
-/** Preserves marked faults before Pemja turns a Python exception into a cause-less exception. */
+import java.util.concurrent.CancellationException;
+
+/** Preserves framework faults and cancellation across Pemja. */
 final class PythonFaultBridge {
     static final String ENTRY_POINT = "_flink_agents_bridge.invoke";
     // Pemja's bare-global lookup caches a borrowed reference and decrefs it when the next
@@ -69,6 +71,17 @@ final class PythonFaultBridge {
         Object[] envelope = (Object[]) value;
         if (envelope.length == 2 && Boolean.TRUE.equals(envelope[0])) {
             return envelope[1];
+        }
+        if (envelope.length == 3
+                && Boolean.FALSE.equals(envelope[0])
+                && envelope[2] instanceof String) {
+            CancellationException cancellation = new CancellationException((String) envelope[2]);
+            if ("INTERRUPTED".equals(envelope[1])) {
+                cancellation.initCause(new InterruptedException(cancellation.getMessage()));
+            } else if (!"CANCELLED".equals(envelope[1])) {
+                throw invalidEnvelope();
+            }
+            throw cancellation;
         }
         if (envelope.length != 5
                 || !Boolean.FALSE.equals(envelope[0])

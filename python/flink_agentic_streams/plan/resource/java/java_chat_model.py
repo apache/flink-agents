@@ -30,7 +30,6 @@ from flink_agentic_streams.api.chat_models.chat_model import (
 )
 from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.configuration import NonBlank
-from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.plan.resource.java.conversions import (
@@ -53,12 +52,7 @@ def _to_java_chat_message(
 
 
 class JavaChatModelConnection(BaseChatModelConnection):
-    """Java-based implementation of ChatModelConnection that wraps a Java chat model
-    object.
-
-    This class serves as a bridge between Python and Java chat model environments, but
-    unlike JavaChatModelSetup, it does not provide direct chat functionality in Python.
-    """
+    """Forward a Python setup's chat request to a Java connection."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="ignore")
 
@@ -68,7 +62,7 @@ class JavaChatModelConnection(BaseChatModelConnection):
     def __init__(
         self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
     ) -> None:
-        """Creates a new JavaChatModelSetup.
+        """Wrap the resolved Java resource.
 
         Args:
             j_resource: The Java resource object
@@ -92,11 +86,7 @@ class JavaChatModelConnection(BaseChatModelConnection):
         output_schema: OutputSchema | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        """Chat by forwarding the request to the wrapped Java connection.
-
-        This connection serves as a Java resource wrapper only.
-        Chat operations should be performed on the Java side using the underlying Java
-        chat model object.
+        """Forward messages and model-facing tool metadata to the Java connection.
 
         A non-``None`` ``output_schema`` is rejected: only messages, tools and kwargs
         cross to the Java three-argument ``chat``, so a schema forwarded here would be
@@ -109,12 +99,10 @@ class JavaChatModelConnection(BaseChatModelConnection):
             _to_java_chat_message(self._j_resource_adapter, message)
             for message in messages
         ]
-        java_tools = [
-            self._j_resource_adapter.getResource(tool.name, ResourceType.TOOL.value)
-            for tool in tools
-        ]
-        j_response_message = self._j_resource.chat(java_messages, java_tools, kwargs)
-
+        metadata = [tool.metadata.model_dump(mode="json") for tool in tools or ()]
+        j_response_message = self._j_resource_adapter.chatWithPythonTools(
+            self._j_resource, java_messages, metadata, kwargs
+        )
         return from_java_chat_result(j_response_message)
 
 

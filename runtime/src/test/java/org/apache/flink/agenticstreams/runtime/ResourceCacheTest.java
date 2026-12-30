@@ -180,6 +180,11 @@ public class ResourceCacheTest {
         }
 
         @Override
+        public List<PyObject> getMcpResources(String serverName, ResourceType type) {
+            return List.of();
+        }
+
+        @Override
         public void close() {}
 
         @Override
@@ -216,11 +221,6 @@ public class ResourceCacheTest {
         @Override
         public VectorStoreQueryResult fromPythonVectorStoreQueryResult(
                 PyObject pythonVectorStoreQueryResult) {
-            return null;
-        }
-
-        @Override
-        public Object convertToPythonTool(org.apache.flink.agenticstreams.api.tools.Tool tool) {
             return null;
         }
 
@@ -489,7 +489,7 @@ public class ResourceCacheTest {
         RuntimeException closeFailure = new RuntimeException("close failed");
         Resource resource = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(org.mockito.ArgumentMatchers.any())).thenReturn(resource);
+        when(provider.provide(any(), any())).thenReturn(resource);
         doThrow(openFailure).when(resource).open();
         doAnswer(
                         invocation -> {
@@ -594,7 +594,7 @@ public class ResourceCacheTest {
         Resource ancestor = mock(Resource.class);
         Resource local = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(any(ResourceContext.class))).thenReturn(local);
+        when(provider.provide(any(ResourceContext.class), any())).thenReturn(local);
         ResourceCache parent = new ResourceCache(Map.of());
         parent.put("model", parentType, ancestor);
         ResourceCache child =
@@ -629,11 +629,14 @@ public class ResourceCacheTest {
     void inheritedResourcesRemainOwnedByTheirDeclaringScope() throws Exception {
         Resource router = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(any(ResourceContext.class))).thenReturn(router);
+        when(provider.provide(any(ResourceContext.class), any())).thenReturn(router);
         ResourceCache parent =
                 new ResourceCache(Map.of(ResourceType.MODEL_ROUTER, Map.of("model", provider)));
         ResourceCache child = new ResourceCache(Map.of(), getClass().getClassLoader(), parent);
         ResourceCache grandchild = new ResourceCache(Map.of(), getClass().getClassLoader(), child);
+        PythonResourceAdapter parentAdapter = new TestPythonResourceAdapter();
+        parent.bindPythonResourceAdapter(parentAdapter);
+        grandchild.bindPythonResourceAdapter(new TestPythonResourceAdapter());
         // An unrelated resource type does not shadow the inherited router.
         child.put("model", ResourceType.TOOL, mock(Resource.class));
 
@@ -641,7 +644,7 @@ public class ResourceCacheTest {
         verifyNoInteractions(provider, router);
         assertThat(grandchild.getResource("model", ResourceType.MODEL_ROUTER)).isSameAs(router);
         assertThat(parent.getResource("model", ResourceType.MODEL_ROUTER)).isSameAs(router);
-        verify(provider).provide(any(ResourceContext.class));
+        verify(provider).provide(parent.getResourceContext(), parentAdapter);
         verify(router).open();
         grandchild.close();
         child.close();
@@ -655,7 +658,7 @@ public class ResourceCacheTest {
         Resource inherited = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
         IllegalStateException failure = new IllegalStateException("local model failed");
-        when(provider.provide(any(ResourceContext.class))).thenThrow(failure);
+        when(provider.provide(any(ResourceContext.class), any())).thenThrow(failure);
         ResourceCache parent = new ResourceCache(Map.of());
         parent.put("model", ResourceType.CHAT_MODEL, inherited);
         ResourceCache child =

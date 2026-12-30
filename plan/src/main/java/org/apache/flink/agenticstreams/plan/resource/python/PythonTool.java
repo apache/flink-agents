@@ -26,11 +26,22 @@ import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.tools.ToolType;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 
-/** Metadata for a custom tool that a Java chat model can expose and a Python action executes. */
+/** Model-facing definition of a Python tool without an execution handle. */
 public final class PythonTool extends Tool {
     public PythonTool(JsonNode metadata) throws IOException {
         super(readMetadata(metadata));
+    }
+
+    /** Flatten a Java tool definition for Python's read_java_tool_metadata. */
+    public static Map<String, String> toPythonMetadata(ToolMetadata metadata) {
+        Map<String, String> result = new HashMap<>();
+        result.put("name", metadata.getName());
+        result.put("description", metadata.getDescription());
+        result.put("inputSchema", metadata.getInputSchema());
+        return result;
     }
 
     /** Read the model-facing metadata shared by Python function tools and custom tools. */

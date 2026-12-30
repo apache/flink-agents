@@ -409,7 +409,9 @@ class _FakeProvider:
     def __init__(self, resource: Any) -> None:
         self._resource = resource
 
-    def provide(self, resource_context: Any, config: Any) -> Any:
+    def provide(
+        self, resource_context: Any, config: Any, java_resource_adapter: Any = None
+    ) -> Any:
         """Return the pre-built resource."""
         return self._resource
 

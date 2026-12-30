@@ -54,7 +54,7 @@ from flink_agentic_streams.api.rerank_models.rerank_model import (
     RerankQuery,
 )
 from flink_agentic_streams.api.resource import Resource, ResourceType
-from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata, ToolType
+from flink_agentic_streams.api.tools.tool import Tool, ToolType
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
     CollectionManageableVectorStore,
@@ -78,10 +78,9 @@ from flink_agentic_streams.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agentic_streams.plan.resource.java.java_resource_wrapper import (
-    CallableJavaMCPTool,
-    CallableJavaTool,
     JavaPrompt,
     JavaTool,
+    read_java_tool_metadata,
 )
 from flink_agentic_streams.runtime.memory.event_attachment_utils import (
     load_event_attachments,
@@ -89,6 +88,9 @@ from flink_agentic_streams.runtime.memory.event_attachment_utils import (
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 if TYPE_CHECKING:
+    from flink_agentic_streams.api.chat_message import ChatMessage
+    from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelConnection
+    from flink_agentic_streams.api.chat_result import ChatResult
     from flink_agentic_streams.api.decision_models import (
         BaseDecisionModelConnection,
         BaseDecisionModelSetup,
@@ -188,29 +190,32 @@ def get_tool_names(model_setup: Any) -> list[str]:
 
 def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resource:
     """Look up an instance in the native cache that owns this scope."""
-    return cache.get_resource(name, ResourceType(resource_type))
+    # The calling Java scope applies its own hooks to the proxy.
+    return cache._get_resource(name, ResourceType(resource_type))
 
 
-def from_java_tool(
-    j_tool: Any, adapter: Any = None, mcp_metadata: dict[str, Any] | None = None
-) -> JavaTool:
-    """Expose Java tool metadata and forward calls when a sync adapter is available."""
-    name = j_tool.getName()
-    metadata = ToolMetadata(
-        name=name,
-        description=j_tool.getDescription(),
-        args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
-    )
-    if adapter is None:
-        return JavaTool(metadata=metadata)
-    if mcp_metadata is not None:
-        return CallableJavaMCPTool(
-            metadata=metadata,
-            j_tool=j_tool,
-            adapter=adapter,
-            execution_metadata=mcp_metadata,
-        )
-    return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
+def get_mcp_resources(
+    cache: ResourceCache, server_name: str, resource_type: str
+) -> list[Resource]:
+    """Return the Python instances registered at startup before applying tool hooks."""
+    result = cache.get_resource_context().get_mcp_resources(server_name)
+    if resource_type == ResourceType.TOOL.value:
+        return result.tools
+    if resource_type == ResourceType.PROMPT.value:
+        return result.prompts
+    msg = f"Unsupported MCP resource type: {resource_type}"
+    raise ValueError(msg)
+
+
+def chat_with_java_tools(
+    connection: "BaseChatModelConnection",
+    messages: list["ChatMessage"],
+    metadata: list[dict[str, str]],
+    model_params: dict[str, Any],
+) -> "ChatResult":
+    """Bind Java tool definitions to the request without retaining Java instances."""
+    tools = [JavaTool(metadata=read_java_tool_metadata(item)) for item in metadata]
+    return connection.chat(messages=messages, tools=tools, **model_params)
 
 
 def get_python_tool_metadata(

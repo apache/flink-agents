@@ -18,10 +18,8 @@
 """Python action consuming a YAML-declared Java MCP server.
 
 The agent declares ``mcp_servers`` with ``clazz: mcp`` and ``type: java``, so the
-Python runtime sees a ``JavaMCPServer`` wrapper. Python discovery asks the Java
-server instance what it advertises and registers the ``add`` tool and the
-``ask_sum`` prompt in its own resource cache, so this action resolves them by
-name like any other declared resource, without a Python declaration of its own.
+Python runtime sees a ``JavaMCPServer`` wrapper. Python discovery registers the
+``add`` tool and ``ask_sum`` prompt from the Java cache's discovery result.
 The tool call itself executes in Java, so this covers the bridge invocation as
 well as metadata resolution.
 

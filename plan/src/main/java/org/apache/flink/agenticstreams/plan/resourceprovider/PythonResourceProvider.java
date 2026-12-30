@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.plan.resource.python.CallablePythonTool;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelConnection;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonDecisionModelConnection;
@@ -37,6 +38,8 @@ import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapte
 import org.apache.flink.agenticstreams.plan.resource.python.PythonVectorStore;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
+
+import javax.annotation.Nullable;
 
 import java.util.Map;
 import java.util.Objects;
@@ -85,8 +88,6 @@ public class PythonResourceProvider extends ResourceProvider {
                         Map.entry(ResourceType.RERANK_MODEL, PythonRerankModelSetup::new));
     }
 
-    protected PythonResourceAdapter pythonResourceAdapter;
-
     public PythonResourceProvider(String name, ResourceType type, ResourceDescriptor descriptor) {
         super(name, type);
         if (!"python".equals(descriptor.getLanguage())) {
@@ -96,30 +97,36 @@ public class PythonResourceProvider extends ResourceProvider {
         this.descriptor = descriptor;
     }
 
-    public void setPythonResourceAdapter(PythonResourceAdapter pythonResourceAdapter) {
-        this.pythonResourceAdapter = pythonResourceAdapter;
-    }
-
     public ResourceDescriptor getDescriptor() {
         return descriptor;
     }
 
     @Override
     public Resource provide(ResourceContext resourceContext) throws Exception {
-        if (getType() == ResourceType.TOOL) {
+        return provide(resourceContext, null);
+    }
+
+    @Override
+    public Resource provide(
+            ResourceContext resourceContext, @Nullable PythonResourceAdapter adapter)
+            throws Exception {
+        if (getType() == ResourceType.TOOL && descriptor.getModule().isEmpty()) {
             return JavaResourceProvider.provideBuiltInTool(getName(), descriptor, resourceContext);
         }
-        checkState(pythonResourceAdapter != null, "PythonResourceAdapter is not set");
+        checkState(adapter != null, "PythonResourceAdapter is not set");
 
+        if (getType() == ResourceType.TOOL) {
+            return CallablePythonTool.fromCache(getName(), adapter, resourceContext);
+        }
         WrapperFactory factory = WrapperFactories.BY_TYPE.get(getType());
         if (factory == null) {
             throw new UnsupportedOperationException(
                     "Unsupported python resource type: " + getType());
         }
 
-        PyObject pyResource = pythonResourceAdapter.getResource(getName(), getType().getValue());
+        PyObject pyResource = adapter.getResource(getName(), getType().getValue());
         try {
-            return factory.create(pythonResourceAdapter, pyResource, descriptor, resourceContext);
+            return factory.create(adapter, pyResource, descriptor, resourceContext);
         } catch (Throwable constructionFailure) {
             try {
                 pyResource.close();

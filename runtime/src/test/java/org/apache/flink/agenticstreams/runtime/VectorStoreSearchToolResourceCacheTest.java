@@ -64,7 +64,7 @@ class VectorStoreSearchToolResourceCacheTest {
 
     private static ResourceProvider providerOf(BaseVectorStore store) throws Exception {
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(any())).thenReturn(store);
+        when(provider.provide(any(), any())).thenReturn(store);
         return provider;
     }
 
@@ -101,7 +101,7 @@ class VectorStoreSearchToolResourceCacheTest {
             workers.shutdownNow();
         }
 
-        verify(storeProvider, times(1)).provide(any());
+        verify(storeProvider, times(1)).provide(any(), any());
         verify(store, times(1)).open();
         verify(store, times(2)).query(any());
 

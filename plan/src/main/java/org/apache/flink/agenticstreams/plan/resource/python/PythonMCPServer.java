@@ -22,13 +22,12 @@ import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
-import javax.annotation.Nullable;
-
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 
 public class PythonMCPServer extends Resource implements PythonResourceWrapper {
     private final PyObject server;
@@ -38,11 +37,10 @@ public class PythonMCPServer extends Resource implements PythonResourceWrapper {
     /**
      * Creates a new PythonMCPServer.
      *
-     * @param adapter The Python resource adapter (required by PythonResourceProvider's
-     *     reflection-based instantiation but not used directly in this implementation)
-     * @param server The Python MCP Server object
+     * @param adapter Bridge to the Python scope that discovered the resources
+     * @param server The Python MCP server instance
      * @param descriptor The resource descriptor
-     * @param getResource Function to retrieve resources by name and type
+     * @param resourceContext The declaring Java scope
      */
     public PythonMCPServer(
             PythonResourceAdapter adapter,
@@ -54,36 +52,38 @@ public class PythonMCPServer extends Resource implements PythonResourceWrapper {
         this.adapter = adapter;
     }
 
-    @SuppressWarnings("unchecked")
-    public List<PythonMCPTool> listTools() {
-        return listTools(null);
+    public List<PythonMCPTool> listTools(String serverName) {
+        return wrapResources(
+                serverName,
+                ResourceType.TOOL,
+                tool -> new PythonMCPTool(adapter, tool, serverName));
     }
 
-    @SuppressWarnings("unchecked")
-    public List<PythonMCPTool> listTools(@Nullable String mcpServerName) {
-        Object result = adapter.callMethod(server, "list_tools", Collections.emptyMap());
-        if (result instanceof List) {
-            List<Object> pythonTools = (List<Object>) result;
-            List<PythonMCPTool> tools = new ArrayList<>(pythonTools.size());
-            for (Object pyTool : pythonTools) {
-                tools.add(new PythonMCPTool(adapter, (PyObject) pyTool, mcpServerName));
-            }
-            return tools;
-        }
-        return Collections.emptyList();
+    public List<PythonMCPPrompt> listPrompts(String serverName) {
+        return wrapResources(
+                serverName, ResourceType.PROMPT, prompt -> new PythonMCPPrompt(adapter, prompt));
     }
 
-    public List<PythonMCPPrompt> listPrompts() {
-        Object result = adapter.callMethod(server, "list_prompts", Collections.emptyMap());
-        if (result instanceof List) {
-            List<Object> pythonPrompts = (List<Object>) result;
-            List<PythonMCPPrompt> prompts = new ArrayList<>(pythonPrompts.size());
-            for (Object pythonPrompt : pythonPrompts) {
-                prompts.add(new PythonMCPPrompt(adapter, (PyObject) pythonPrompt));
+    private <T> List<T> wrapResources(
+            String serverName, ResourceType type, Function<PyObject, T> factory) {
+        List<PyObject> handles = adapter.getMcpResources(serverName, type);
+        try {
+            List<T> proxies = new ArrayList<>(handles.size());
+            for (PyObject handle : handles) {
+                proxies.add(factory.apply(handle));
             }
-            return prompts;
+            return proxies;
+        } catch (Throwable failure) {
+            // No proxy has escaped yet, including those created before the failure.
+            for (PyObject handle : handles) {
+                try {
+                    handle.close();
+                } catch (Throwable closeFailure) {
+                    ExceptionUtils.firstOrSuppressed(closeFailure, failure);
+                }
+            }
+            throw failure;
         }
-        return Collections.emptyList();
     }
 
     @Override

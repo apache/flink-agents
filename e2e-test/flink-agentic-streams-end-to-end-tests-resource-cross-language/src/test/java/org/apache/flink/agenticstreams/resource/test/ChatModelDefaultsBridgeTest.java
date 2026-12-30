@@ -65,8 +65,7 @@ public class ChatModelDefaultsBridgeTest {
                     "from flink_agentic_streams.runtime.tests import chat_model_defaults_bridge as bridge");
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(null, getClass().getClassLoader());
-            PythonResourceAdapterImpl pythonAdapter =
-                    new PythonResourceAdapterImpl(null, manager, null);
+            PythonResourceAdapterImpl pythonAdapter = new PythonResourceAdapterImpl(null, manager);
             for (String mode : new String[] {"omitted", "null", "explicit"}) {
                 Map<String, Object> arguments = new HashMap<>();
                 arguments.put("connection", "connection");

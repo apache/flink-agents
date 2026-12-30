@@ -94,7 +94,8 @@ public abstract class BaseChatModelConnection extends Resource {
      * Process a chat request and return a chat response.
      *
      * @param messages the input chat messages
-     * @param tools the tools can be called by the model
+     * @param tools tool definitions to send to the model. When the setup runs in Python, these
+     *     carry only metadata. Return tool calls in the response for the framework to execute.
      * @param modelParams the additional arguments passed to the model
      * @return the chat response containing model outputs
      */
@@ -142,7 +143,8 @@ public abstract class BaseChatModelConnection extends Resource {
      * what a connection does with the same POJO.
      *
      * @param messages the input chat messages
-     * @param tools the tools can be called by the model
+     * @param tools tool definitions to send to the model. When the setup runs in Python, these
+     *     carry only metadata. Return tool calls in the response for the framework to execute.
      * @param modelParams the additional arguments passed to the model
      * @param outputSchema the schema the response should conform to, or null for an unconstrained
      *     response

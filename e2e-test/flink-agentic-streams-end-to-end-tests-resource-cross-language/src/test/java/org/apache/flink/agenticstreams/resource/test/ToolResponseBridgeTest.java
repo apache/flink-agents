@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.annotation.ToolParam;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
@@ -47,6 +48,7 @@ import org.apache.flink.agenticstreams.api.tools.ToolType;
 import org.apache.flink.agenticstreams.integrations.chatmodels.openai.OpenAICompletionsSetup;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
+import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
 import org.apache.flink.agenticstreams.runtime.JavaMCPResourceDiscovery;
@@ -61,6 +63,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import pemja.core.PythonException;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 
@@ -69,6 +72,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -119,7 +123,7 @@ public class ToolResponseBridgeTest {
                                 "flink_agentic_streams.runtime.tests.tool_response_bridge",
                                 "media_response"),
                         Map.of());
-        tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
+        tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager));
         ToolResponse response = tool.call(new ToolParameters(Map.of()));
         assertThat(response.isSuccess()).as(response.getError()).isTrue();
         assertThat(response.getText()).isEqualTo("beforeafter");
@@ -140,6 +144,37 @@ public class ToolResponseBridgeTest {
     }
 
     @Test
+    void pythonToolPropagatesFailuresToTheJavaCaller() throws Exception {
+        Agent agent =
+                new Agent()
+                        .addResource(
+                                "fail",
+                                ResourceType.TOOL,
+                                new PythonResourceDescriptor(
+                                        "flink_agentic_streams.runtime.tests.tool_response_bridge",
+                                        "FailingTool",
+                                        Map.of()));
+        AgentPlan plan = new AgentPlan(agent);
+        ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+        try (PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
+                cache) {
+            Tool tool = (Tool) cache.getResource("fail", ResourceType.TOOL);
+            assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("failure", "framework"))))
+                    .isInstanceOf(UncapturableException.class);
+            for (String kind : List.of("cancel", "async_cancel")) {
+                assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("failure", kind))))
+                        .isInstanceOf(CancellationException.class);
+            }
+            assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("failure", "interrupt"))))
+                    .isInstanceOf(CancellationException.class)
+                    .hasCauseInstanceOf(InterruptedException.class);
+            assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("failure", "ordinary"))))
+                    .isInstanceOf(PythonException.class)
+                    .hasMessageContaining("ordinary");
+        }
+    }
+
+    @Test
     void preservesFailedResponseBlocksAndErrorFromPythonTool() {
         FunctionTool tool =
                 FunctionTool.forResource(
@@ -148,7 +183,7 @@ public class ToolResponseBridgeTest {
                                 "flink_agentic_streams.runtime.tests.tool_response_bridge",
                                 "failed_response"),
                         Map.of());
-        tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
+        tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager));
         ToolResponse response = tool.call(new ToolParameters(Map.of()));
         assertThat(response.isError()).isTrue();
         assertThat(response.getError()).isEqualTo("diagnostic only");
@@ -270,17 +305,12 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    /** A declared tool owns its counter. Discovered tools share the server's counter. */
+    /** Each tool instance counts its own calls, including those from the other runtime. */
     public static class CounterTool extends Tool {
-        private final AtomicInteger calls;
+        private final AtomicInteger calls = new AtomicInteger();
 
         public CounterTool() {
-            this(new AtomicInteger());
-        }
-
-        CounterTool(AtomicInteger calls) {
             super(new ToolMetadata("counter", "Count calls", "{}"));
-            this.calls = calls;
         }
 
         @Override
@@ -295,9 +325,8 @@ public class ToolResponseBridgeTest {
         }
     }
 
-    /** Each discovery returns a fresh tool backed by the server's counter. */
+    /** Listing twice would create two independent counters. */
     public static class CounterServer extends Resource {
-        private final AtomicInteger calls = new AtomicInteger();
 
         public CounterServer(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
@@ -309,7 +338,7 @@ public class ToolResponseBridgeTest {
         }
 
         public List<Tool> listTools() {
-            return List.of(new CounterTool(calls));
+            return List.of(new CounterTool());
         }
 
         public boolean supportsPrompts() {
@@ -319,7 +348,7 @@ public class ToolResponseBridgeTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void pythonConnectionSharesDeclaredToolOrMcpServerState(boolean declared) throws Exception {
+    void pythonConnectionSharesDeclaredOrDiscoveredTool(boolean declared) throws Exception {
         Agent agent =
                 new Agent()
                         .addResource("python_label", ResourceType.TOOL, pythonLabelTool())
@@ -348,18 +377,18 @@ public class ToolResponseBridgeTest {
             BaseChatModelConnection model =
                     (BaseChatModelConnection)
                             cache.getResource("connection", ResourceType.CHAT_MODEL_CONNECTION);
-            // Each chat invokes both the supplied proxies and the ones resolved by name.
-            for (int i = 0; i < 2; i++) {
-                String tenant = "tenant" + i;
-                String result =
-                        model.chat(
-                                        List.of(ChatMessage.user(tenant)),
-                                        List.of(counter, label),
-                                        Map.of())
-                                .getText();
-                assertThat(result)
-                        .isEqualTo(tenant + "-" + (2 * i + 1) + "," + tenant + "-" + (2 * i + 2));
-            }
+            assertThat(
+                            model.chat(
+                                            List.of(ChatMessage.user("hello")),
+                                            List.of(counter, label),
+                                            Map.of())
+                                    .getText())
+                    .isEqualTo("counter, python_label");
+            assertThat(counter.call(new ToolParameters()).getText()).isEqualTo("1");
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.call_counter", scope.executor.getPythonRunnerContext()))
+                    .isEqualTo("2");
         }
     }
 
@@ -397,28 +426,48 @@ public class ToolResponseBridgeTest {
                 plan.getConfig());
     }
 
-    @Test
-    void javaChatModelResolvesHookedPythonFunctionAndCustomTool() throws Exception {
+    public static class LookupConnection extends BaseChatModelConnection {
+        public LookupConnection(ResourceDescriptor descriptor, ResourceContext context) {
+            super(descriptor, context);
+        }
+
+        @Override
+        public ChatResult chat(
+                List<ChatMessage> messages, List<Tool> tools, Map<String, Object> modelParams) {
+            assertThat(tools).hasOnlyElementsOfType(PythonTool.class);
+            assertThat(tools.get(1).getDescription()).isEqualTo("Look up an item");
+            assertThat(tools.get(1).getMetadata().getInputSchema()).contains("query");
+            return new ChatResult(
+                    ChatMessage.assistant(tools.get(0).getName() + ", " + tools.get(1).getName()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void javaChatModelResolvesHookedPythonFunctionAndCustomTool(boolean descriptor)
+            throws Exception {
         AgentPlan plan =
                 mapper.readValue(
                         (String)
                                 interpreter.invoke(
                                         "bridge.custom_tool_plan",
-                                        OpenAICompletionsSetup.class.getName()),
+                                        OpenAICompletionsSetup.class.getName(),
+                                        LookupConnection.class.getName(),
+                                        descriptor),
                         AgentPlan.class);
         try (ResourceCache cache = cacheWithHooks(plan);
                 PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
-            cache.put(
-                    "connection",
-                    ResourceType.CHAT_MODEL_CONNECTION,
-                    new ChatModelDefaultsBridgeTest.ModelNameConnection());
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.chat_with_lookup",
+                                    scope.executor.getPythonRunnerContext()))
+                    .isEqualTo("lookup, inline");
             BaseChatModelSetup model =
                     (BaseChatModelSetup) cache.getResource("model", ResourceType.CHAT_MODEL);
             assertThat(model.getTools())
                     .extracting(Tool::getName)
                     .containsExactly("lookup", "search");
             Tool tool = model.getTools().get(0);
-            assertThat(tool).isInstanceOf(PythonTool.class);
             assertThat(tool.getDescription()).isEqualTo("Look up an item");
             assertThat(tool.getToolType()).isEqualTo(ToolType.REMOTE_FUNCTION);
             assertThat(
@@ -426,8 +475,8 @@ public class ToolResponseBridgeTest {
                                     .at("/properties/query/type")
                                     .asText())
                     .isEqualTo("string");
-            assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of("query", "flink"))))
-                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThat(tool.call(new ToolParameters(Map.of("query", "flink"))).getText())
+                    .isEqualTo("Found flink-hooked");
             Tool search = model.getTools().get(1);
             assertThat(search.call(new ToolParameters(Map.of("query", "flink"))).getText())
                     .isEqualTo("Found flink-hooked");

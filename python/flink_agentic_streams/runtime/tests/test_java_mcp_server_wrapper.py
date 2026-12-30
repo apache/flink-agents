@@ -17,10 +17,8 @@
 #################################################################################
 """Discovery of a Java MCP server through the Python resource cache.
 
-A Java server arrives as a ``JavaMCPServer`` wrapper holding the Java instance.
-Python discovery asks that instance what it advertises and registers Java
-wrappers for it, so the ordinary ``has_resource``/``get_resource`` lookup
-answers for Java-owned MCP resources, and no Java-only fallback path exists.
+Python discovery wraps the tools and prompts already registered by Java.
+The Python cache resolves these proxies through ordinary resource lookup.
 """
 
 from typing import Any
@@ -62,50 +60,33 @@ class _FakeJavaPrompt:
         self.closes += 1
 
 
-class _FakeJavaServer:
-    """Stand-in for a Java ``MCPServer`` instance."""
+class _FakeJavaDiscoveryResult:
+    """Stand-in for a Java ``MCPDiscoveryResult``."""
 
     def __init__(
         self, tools: list[_FakeJavaTool], prompts: list[_FakeJavaPrompt]
     ) -> None:
         self.tools = tools
         self.prompts = prompts
-        self.listed_tools = 0
-        self.listed_prompts = 0
 
-    def listTools(self) -> list[_FakeJavaTool]:
-        self.listed_tools += 1
+    def getTools(self) -> list[_FakeJavaTool]:
         return self.tools
 
-    def supportsPrompts(self) -> bool:
-        return True
-
-    def listPrompts(self) -> list[_FakeJavaPrompt]:
-        self.listed_prompts += 1
+    def getPrompts(self) -> list[_FakeJavaPrompt]:
         return self.prompts
-
-
-class _ToolsOnlyJavaServer:
-    """Stand-in for a custom server that advertises tools only."""
-
-    def listTools(self) -> list[_FakeJavaTool]:
-        return [_FakeJavaTool("java_add", "Add two numbers")]
-
-    def supportsPrompts(self) -> bool:
-        return False
 
 
 class _FakeJavaBridge:
     """Stand-in for the Java resource adapter, recording what crosses it."""
 
-    def __init__(self, server: Any) -> None:
-        self.server = server
-        self.lookups: list[tuple[str, str]] = []
+    def __init__(self, result: _FakeJavaDiscoveryResult) -> None:
+        self.result = result
+        self.lookups: list[str] = []
         self.invocations: list[tuple[Any, dict[str, Any]]] = []
 
-    def getResource(self, name: str, resource_type: str) -> Any:
-        self.lookups.append((name, resource_type))
-        return self.server
+    def getMcpResources(self, server_name: str) -> _FakeJavaDiscoveryResult:
+        self.lookups.append(server_name)
+        return self.result
 
     def getToolMetadata(self, tool: _FakeJavaTool) -> dict[str, str]:
         return {
@@ -137,8 +118,8 @@ def _java_mcp_provider(name: str) -> JavaResourceProvider:
     )
 
 
-def _server() -> _FakeJavaServer:
-    return _FakeJavaServer(
+def _discovery_result() -> _FakeJavaDiscoveryResult:
+    return _FakeJavaDiscoveryResult(
         [_FakeJavaTool("java_add", "Add two numbers")],
         [_FakeJavaPrompt("ask_sum")],
     )
@@ -154,25 +135,21 @@ def _cache_with_java_server(bridge: _FakeJavaBridge) -> ResourceCache:
 
 
 def test_java_declaration_becomes_a_server_wrapper() -> None:
-    bridge = _FakeJavaBridge(_server())
+    bridge = _FakeJavaBridge(_discovery_result())
     cache = _cache_with_java_server(bridge)
 
     server = cache.get_resource("java_mcp", ResourceType.MCP_SERVER)
 
     assert isinstance(server, JavaMCPServer)
-    # The generic creation path resolved the Java instance and handed it over.
-    assert bridge.lookups == [("java_mcp", "mcp_server")]
+    assert bridge.lookups == ["java_mcp"]
 
 
 def test_discovery_registers_the_advertised_tools_and_prompts() -> None:
-    server = _server()
-    cache = _cache_with_java_server(_FakeJavaBridge(server))
+    result = _discovery_result()
+    cache = _cache_with_java_server(_FakeJavaBridge(result))
 
     discover_mcp_resources(cache)
 
-    # The wrapper asks the Java instance directly, without a listing bridge method.
-    assert server.listed_tools == 1
-    assert server.listed_prompts == 1
     # has_resource now answers for Java-owned names, because they are registered
     # here instead of being resolved lazily through a Java-only fallback.
     assert cache.has_resource("java_add", ResourceType.TOOL)
@@ -198,8 +175,8 @@ def test_discovery_registers_the_advertised_tools_and_prompts() -> None:
 
 
 def test_discovered_tool_executes_in_java() -> None:
-    server = _server()
-    bridge = _FakeJavaBridge(server)
+    result = _discovery_result()
+    bridge = _FakeJavaBridge(result)
     cache = _cache_with_java_server(bridge)
     discover_mcp_resources(cache)
 
@@ -207,8 +184,8 @@ def test_discovered_tool_executes_in_java() -> None:
 
     # The wrapper holds the Java tool instance, so the call crosses with it instead
     # of resolving the tool by resource name on every invocation.
-    assert bridge.invocations[0][0] is server.tools[0]
-    assert bridge.lookups == [("java_mcp", "mcp_server")]
+    assert bridge.invocations[0][0] is result.tools[0]
+    assert bridge.lookups == ["java_mcp"]
     assert [tool.name for tool, _ in bridge.invocations] == ["java_add"]
     assert bridge.invocations[0][1] == {"a": 1, "b": 2}
     assert response.is_success()
@@ -216,20 +193,19 @@ def test_discovered_tool_executes_in_java() -> None:
 
 
 def test_tools_only_server_advertises_no_prompts() -> None:
-    cache = _cache_with_java_server(_FakeJavaBridge(_ToolsOnlyJavaServer()))
-
+    result = _FakeJavaDiscoveryResult(
+        [_FakeJavaTool("java_add", "Add two numbers")], []
+    )
+    cache = _cache_with_java_server(_FakeJavaBridge(result))
     discover_mcp_resources(cache)
 
-    # A custom server may support tools only and not implement listPrompts() at
-    # all, which Java discovery tolerates; asking supportsPrompts() first keeps
-    # the Python side from failing on a method the server does not declare.
     assert cache.has_resource("java_add", ResourceType.TOOL)
     assert not cache.has_resource("ask_sum", ResourceType.PROMPT)
 
 
 def test_closing_the_cache_leaves_the_java_instances_to_java() -> None:
-    server = _server()
-    cache = _cache_with_java_server(_FakeJavaBridge(server))
+    result = _discovery_result()
+    cache = _cache_with_java_server(_FakeJavaBridge(result))
     discover_mcp_resources(cache)
 
     cache.close()
@@ -237,4 +213,4 @@ def test_closing_the_cache_leaves_the_java_instances_to_java() -> None:
     # Java owns the server and everything it advertises. Closing the Python scope
     # must not reach through the wrapper and close Java's prompt, which would also
     # close the server each wrapper shares.
-    assert server.prompts[0].closes == 0
+    assert result.prompts[0].closes == 0

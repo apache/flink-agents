@@ -29,7 +29,9 @@ import javax.annotation.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -95,7 +97,9 @@ public class JavaMCPResourceDiscovery {
                             + "' requires JDK 17+. Run this job on JDK 17+ or declare a"
                             + " Python MCP server.");
         }
-        Object mcpServer = cache.getResource(serverName, MCP_SERVER);
+        Resource mcpServer = cache.getResource(serverName, MCP_SERVER);
+        List<Resource> registeredTools = new ArrayList<>();
+        List<Resource> registeredPrompts = new ArrayList<>();
 
         try {
             Method listToolsMethod = mcpServer.getClass().getMethod("listTools");
@@ -115,6 +119,7 @@ public class JavaMCPResourceDiscovery {
                 checkNameFree(
                         cache, TOOL, toolName, serverName, cache.localMcpServerForTool(toolName));
                 cache.put(toolName, TOOL, tool);
+                registeredTools.add(tool);
             }
 
             Method supportsPromptsMethod = mcpServer.getClass().getMethod("supportsPrompts");
@@ -129,9 +134,12 @@ public class JavaMCPResourceDiscovery {
                     checkNameFree(
                             cache, PROMPT, promptName, serverName, promptOwners.get(promptName));
                     cache.put(promptName, PROMPT, prompt);
+                    registeredPrompts.add(prompt);
                     promptOwners.put(promptName, serverName);
                 }
             }
+            cache.getResourceContext()
+                    .registerMcpResources(serverName, registeredTools, registeredPrompts);
         } catch (IllegalArgumentException nameProblem) {
             throw nameProblem;
         } catch (Exception e) {
