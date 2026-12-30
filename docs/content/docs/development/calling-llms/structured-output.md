@@ -202,7 +202,7 @@ Native path:  ChatRequestEvent → model call (tool loop, schema in prompt only)
 - **Native constraints apply only to the final answer.** During the tool loop the schema is described in the prompt, so tools work as usual.
 - **Native output normally adds one conversion call after the tool loop.** The model converts its answer into the schema's format without adding information. This adds latency and cost. The conversion response is the `response` on the `ChatResponseEvent`. When a soft budget limit forces a final answer, the chat action disables tools and applies the native schema directly in that call.
 - **The prompt path has no conversion call.** The chat action asks the model to return JSON matching the schema. This also applies when `AUTO` falls back to the prompt path.
-- **The native path asks for the information needed for every required field.** The model can answer in prose because the conversion call handles formatting.
+- **The native path asks for the information needed for every required field.** The provider enforces the output format when the native schema is applied.
 - **Instructions follow the selected model.** Each model receives one schema instruction per tool-loop request. The chat action inserts it after the first system message in the rendered prompt, or at the start if there is none. Skill discovery follows the schema instruction when enabled. These instructions stay out of conversation history and quality checks, so a fallback or escalation can use a different strategy.
 - **A reply that cannot be parsed fails the request.** You get a failed `ChatResponseEvent` after the configured retries. See [Handle Success and Failure]({{< ref "docs/development/calling-llms/chat#handle-success-and-failure" >}}).
 

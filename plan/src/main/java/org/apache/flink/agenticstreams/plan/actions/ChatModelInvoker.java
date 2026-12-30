@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
@@ -80,8 +81,7 @@ public final class ChatModelInvoker {
         String prefix =
                 nativeSchema
                         ? "The final response must include the information for every required field"
-                                + " of the following schema. It does not need to be in JSON format."
-                                + " Schema: "
+                                + " of the following schema. Schema: "
                         : "The final response should be json format, and match the schema ";
         return prefix + OutputSchemaRenderer.render(schema);
     }
@@ -356,14 +356,14 @@ public final class ChatModelInvoker {
                     @Override
                     public InvocationOutcome call() throws Exception {
                         try {
-                            if (outputSchema == null && !deferOutputSchema && !finalTurn) {
-                                return new InvocationOutcome(
-                                        chatModel.chat(
-                                                new ArrayList<>(messages), promptArgs, Map.of()),
-                                        null);
-                            }
+                            // Keep a gated attempt's application prompt separate from provider-only
+                            // instructions.
+                            boolean preRender = deferOutputSchema || finalTurn;
                             List<ChatMessage> rendered =
-                                    chatModel.renderPrompt(new ArrayList<>(messages), promptArgs);
+                                    preRender
+                                            ? chatModel.renderPrompt(
+                                                    new ArrayList<>(messages), promptArgs)
+                                            : messages;
                             String instruction = null;
                             if (outputSchema != null) {
                                 try {
@@ -375,23 +375,20 @@ public final class ChatModelInvoker {
                                     return failure;
                                 }
                             }
-                            ChatResult answer;
+                            List<ChatMessage> input = rendered;
+                            ChatRequest.Builder request =
+                                    ChatRequest.builder()
+                                            .promptArgs(preRender ? null : promptArgs)
+                                            .schemaInstruction(instruction);
                             if (finalTurn) {
-                                List<ChatMessage> request =
-                                        chatModel.injectFrameworkInstructions(
-                                                rendered, instruction, false);
-                                request.add(
+                                input = new ArrayList<>(rendered);
+                                input.add(
                                         ChatMessage.user(
                                                 "Give your final answer now using the information already available. Do not call tools."));
-                                answer =
-                                        chatModel.chat(
-                                                request,
-                                                List.of(),
-                                                Map.of(),
-                                                nativeSchema ? outputSchema : null);
-                            } else {
-                                answer = chatModel.chatWithBoundTools(rendered, instruction);
+                                request.tools(List.of())
+                                        .outputSchema(nativeSchema ? outputSchema : null);
                             }
+                            ChatResult answer = chatModel.chat(request.messages(input).build());
                             InvocationOutcome outcome = new InvocationOutcome(answer, null);
                             outcome.renderedMessages = deferOutputSchema ? rendered : null;
                             return outcome;
@@ -687,7 +684,12 @@ public final class ChatModelInvoker {
                         try {
                             return new InvocationOutcome(
                                     chatModel.chat(
-                                            finalizeMessages, List.of(), Map.of(), outputSchema),
+                                            ChatRequest.builder()
+                                                    .messages(finalizeMessages)
+                                                    .promptArgs(null)
+                                                    .tools(List.of())
+                                                    .outputSchema(outputSchema)
+                                                    .build()),
                                     null);
                         } catch (Exception e) {
                             if (Thread.currentThread().isInterrupted()

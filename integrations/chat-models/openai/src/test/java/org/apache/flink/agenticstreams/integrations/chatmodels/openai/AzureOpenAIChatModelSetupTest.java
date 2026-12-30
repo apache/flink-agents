@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -97,7 +98,10 @@ class AzureOpenAIChatModelSetupTest {
             AzureOpenAIChatModelConnection connection = connection(endpoint);
             try {
                 AzureOpenAIChatModelSetup setup = openSetup(descriptor, connection);
-                setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")), Map.of(), Map.of());
+                setup.chat(
+                        ChatRequest.builder()
+                                .messages(List.of(new ChatMessage(MessageRole.USER, "hi")))
+                                .build());
                 return STRICT_JSON.readTree(endpoint.lastRequestBody());
             } finally {
                 connection.close();
@@ -345,7 +349,7 @@ class AzureOpenAIChatModelSetupTest {
                                 .build();
                 AzureOpenAIChatModelSetup setup = openSetup(descriptor, connection);
                 List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "hi"));
-                setup.chat(messages, Map.of(), Map.of());
+                setup.chat(ChatRequest.builder().messages(messages).build());
                 JsonNode initial = STRICT_JSON.readTree(endpoint.lastRequestBody());
                 assertThat(initial.path("seed").intValue()).isEqualTo(7);
                 assertThat(initial.has("model_of_azure_deployment")).isFalse();
@@ -368,7 +372,13 @@ class AzureOpenAIChatModelSetupTest {
                                 3,
                                 "metadata",
                                 Map.of("call", "b"));
-                assertThat(setup.chat(messages, Map.of(), overrides).getModel())
+                assertThat(
+                                setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .modelParams(overrides)
+                                                        .build())
+                                        .getModel())
                         .isEqualTo("gpt-4.1");
                 JsonNode body = STRICT_JSON.readTree(endpoint.lastRequestBody());
                 assertThat(body.path("model").textValue()).isEqualTo("another-deployment");
@@ -382,7 +392,14 @@ class AzureOpenAIChatModelSetupTest {
                 assertThat(body.has("additional_kwargs")).isFalse();
                 assertThat(body.has("model_of_azure_deployment")).isFalse();
 
-                assertThat(setup.chat(messages, List.of(), null, null).getModel())
+                assertThat(
+                                setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .build())
+                                        .getModel())
                         .isEqualTo("gpt-4o-mini");
                 JsonNode restored = STRICT_JSON.readTree(endpoint.lastRequestBody());
                 assertThat(restored).isEqualTo(initial);
@@ -399,7 +416,16 @@ class AzureOpenAIChatModelSetupTest {
                 nullable.put("temperature", null);
                 nullable.put("max_completion_tokens", null);
                 nullable.put("model_of_azure_deployment", null);
-                assertThat(setup.chat(messages, List.of(), nullable, null).getModel()).isNull();
+                assertThat(
+                                setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(nullable)
+                                                        .build())
+                                        .getModel())
+                        .isNull();
                 JsonNode cleared = STRICT_JSON.readTree(endpoint.lastRequestBody());
                 assertThat(cleared.path("temperature").isNull()).isTrue();
                 assertThat(cleared.path("max_completion_tokens").isNull()).isTrue();
@@ -424,7 +450,13 @@ class AzureOpenAIChatModelSetupTest {
             try {
                 AzureOpenAIChatModelSetup setup = openSetup(chatDescriptor().build(), connection);
                 List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "hi"));
-                assertThatThrownBy(() -> setup.chat(messages, Map.of(), singletonMap(key, value)))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .modelParams(singletonMap(key, value))
+                                                        .build()))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(key);
                 assertThat(endpoint.lastRequestBody()).isNull();

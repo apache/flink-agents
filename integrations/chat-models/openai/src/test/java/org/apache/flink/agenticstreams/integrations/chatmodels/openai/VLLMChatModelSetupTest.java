@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.openai.core.ObjectMappers;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
@@ -156,10 +157,12 @@ class VLLMChatModelSetupTest {
                 setup.open();
                 List<ChatMessage> messages = List.of(ChatMessage.user("hi"));
                 setup.chat(
-                        messages,
-                        List.of(new OpenAICompletionsSetupTest.StubTool("echo")),
-                        Map.of("top_k", 8),
-                        null);
+                        ChatRequest.builder()
+                                .messages(messages)
+                                .promptArgs(null)
+                                .tools(List.of(new OpenAICompletionsSetupTest.StubTool("echo")))
+                                .modelParams(Map.of("top_k", 8))
+                                .build());
                 assertThat(endpoint.lastQuery().split("&"))
                         .containsExactlyInAnyOrder("route=served", "version=v1");
                 JsonNode body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
@@ -173,20 +176,38 @@ class VLLMChatModelSetupTest {
                 assertThat(body.has("extra_query")).isFalse();
                 assertThat(body.path("parallel_tool_calls").isBoolean()).isTrue();
                 assertThat(body.path("parallel_tool_calls").booleanValue()).isFalse();
-                setup.chat(messages, List.of(), Collections.singletonMap("top_p", null), null);
+                setup.chat(
+                        ChatRequest.builder()
+                                .messages(messages)
+                                .promptArgs(null)
+                                .tools(List.of())
+                                .modelParams(Collections.singletonMap("top_p", null))
+                                .build());
                 body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
                 assertThat(body.path("top_p").isNull()).isTrue();
                 assertThat(body.path("top_k").intValue()).isEqualTo(20);
                 assertThat(setup.getParameters()).containsEntry("top_p", 0.7);
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of("top_p", 0), null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(Map.of("top_p", 0))
+                                                        .build()))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("top_p");
                 assertThatThrownBy(
                                 () ->
                                         setup.chat(
-                                                messages,
-                                                Map.of(),
-                                                Map.of("additional_kwargs", Map.of("top_p", 1))))
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .modelParams(
+                                                                Map.of(
+                                                                        "additional_kwargs",
+                                                                        Map.of("top_p", 1)))
+                                                        .build()))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("additional_kwargs");
             } finally {

@@ -21,6 +21,9 @@ import org.apache.flink.agenticstreams.api.agents.OutputSchema;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualitySignal;
@@ -32,6 +35,7 @@ import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
@@ -97,10 +101,8 @@ class ChatModelActionEscalationTest {
                         ChatFixtures.response(
                                 "strong", Map.of("promptTokens", 1L, "completionTokens", 1L))) {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            Map<String, Object> args,
-                            Map<String, Object> params) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
                         try {
                             Map<String, Object> state =
                                     ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), id);
@@ -112,7 +114,7 @@ class ChatModelActionEscalationTest {
                         if (closing)
                             assertThat(messages.get(messages.size() - 1).getText())
                                     .contains("Do not call tools");
-                        return super.chat(messages, args, params);
+                        return super.chat(request);
                     }
                 };
         FakeDecisionModel verifier = new FakeDecisionModel(verdict(0.1));
@@ -418,13 +420,9 @@ class ChatModelActionEscalationTest {
         FakeChatModel small =
                 new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}")) {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            List<Tool> tools,
-                            Map<String, Object> params,
-                            Object schema) {
-                        assertThat(messages.get(0).getText()).contains("match the schema");
-                        return super.chat(messages, tools, params, schema);
+                    public ChatResult chat(ChatRequest request) {
+                        assertThat(request.getSchemaInstruction()).contains("match the schema");
+                        return super.chat(request);
                     }
                 };
         FakeRunnerContext ctx = new FakeRunnerContext(router).register("small", small);
@@ -623,13 +621,12 @@ class ChatModelActionEscalationTest {
                         ChatFixtures.response(
                                 "draft", Map.of("promptTokens", 20L, "completionTokens", 10L))) {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            List<Tool> tools,
-                            Map<String, Object> modelParams,
-                            Object schema) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
+                        Object schema = request.getOutputSchema();
+
                         if (schema == null) {
-                            return super.chat(messages, tools, modelParams, null);
+                            return super.chat(request);
                         }
                         structuredRequests.add(List.copyOf(messages));
                         return nullResponse
@@ -1616,10 +1613,26 @@ class ChatModelActionEscalationTest {
     void schemaPrecedesExamplesAndTheGateSeesOnlyTheApplicationPrompt(
             boolean gated, boolean closing) throws Exception {
         List<List<ChatMessage>> requests = new ArrayList<>();
-        class Setup extends FakeChatModel {
+        class Setup extends TestingChatSetup {
             int renders;
 
             Setup() {
+                super(
+                        new ResourceDescriptor("test", Map.of("connection", "fake", "model", "m")),
+                        null);
+                connection =
+                        new BaseChatModelConnection(
+                                new ResourceDescriptor("provider", Map.of()), null) {
+                            @Override
+                            public ChatResult chat(
+                                    List<ChatMessage> messages,
+                                    List<Tool> selected,
+                                    Map<String, Object> params) {
+                                assertThat(selected).hasSize(closing ? 0 : 1);
+                                requests.add(messages);
+                                return ChatFixtures.response("{\"answer\":\"42\"}");
+                            }
+                        };
                 skillDiscoveryPrompt = "skills";
                 tools.add(new LookupTool());
             }
@@ -1631,26 +1644,6 @@ class ChatModelActionEscalationTest {
                                 ChatMessage.system("task " + ++renders),
                                 ChatMessage.user("example {n}"),
                                 ChatMessage.assistant("demo")));
-            }
-
-            @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    Map<String, Object> promptArgs,
-                    Map<String, Object> params) {
-                throw new AssertionError(
-                        "Prepared requests must skip the prompt-rendering overload.");
-            }
-
-            @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    List<Tool> selected,
-                    Map<String, Object> params,
-                    Object schema) {
-                assertThat(selected).hasSize(closing ? 0 : 1);
-                requests.add(messages);
-                return ChatFixtures.response("{\"answer\":\"42\"}");
             }
         }
         Setup setup = new Setup();
@@ -1706,11 +1699,9 @@ class ChatModelActionEscalationTest {
                     }
 
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            List<Tool> tools,
-                            Map<String, Object> modelParams,
-                            Object schema) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
+
                         received.add(messages);
                         return ChatFixtures.response("Bonjour");
                     }

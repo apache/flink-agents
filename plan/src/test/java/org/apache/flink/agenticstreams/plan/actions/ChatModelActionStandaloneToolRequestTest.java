@@ -21,6 +21,7 @@ import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
@@ -59,12 +60,11 @@ class ChatModelActionStandaloneToolRequestTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             seen.add(describe(messages));
-            return super.chat(messages, promptArgs, modelParams);
+            return super.chat(request);
         }
     }
 

@@ -34,6 +34,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -805,13 +806,24 @@ class WatsonxChatModelConnectionTest {
             overrides.put("max_completion_tokens", "25");
             overrides.put("temperature", "0");
             overrides.put("metadata", Map.of("call", 2));
-            setup.chat(messages, Map.of(), overrides);
+            setup.chat(ChatRequest.builder().messages(messages).modelParams(overrides).build());
             overrides.remove("model");
             overrides.put("max_tokens", 10);
             overrides.put("temperature", null);
             overrides.put("max_completion_tokens", null);
-            setup.chat(messages, List.of(), overrides, null);
-            setup.chat(messages, List.of(), null, null);
+            setup.chat(
+                    ChatRequest.builder()
+                            .messages(messages)
+                            .promptArgs(null)
+                            .tools(List.of())
+                            .modelParams(overrides)
+                            .build());
+            setup.chat(
+                    ChatRequest.builder()
+                            .messages(messages)
+                            .promptArgs(null)
+                            .tools(List.of())
+                            .build());
 
             JsonNode first = requests.get(0);
             assertThat(first.path("project_id").asText()).isEqualTo("explicit");
@@ -847,14 +859,30 @@ class WatsonxChatModelConnectionTest {
                             entry("model", " "),
                             entry("additional_kwargs", Map.of()))) {
                 Map<String, Object> params = Map.of(invalid.getKey(), invalid.getValue());
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), params, null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(params)
+                                                        .build()))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(invalid.getKey());
             }
             for (String option : List.of("model", "extract_reasoning")) {
                 overrides.clear();
                 overrides.put(option, null);
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), overrides, null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(overrides)
+                                                        .build()))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(option);
             }

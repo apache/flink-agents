@@ -179,7 +179,15 @@ class BaseChatModelSetupConfigurationTest {
         setup.connection = mock(BaseChatModelConnection.class);
         for (Object extras : Arrays.asList(null, Map.of(), Map.of("seed", 7))) {
             Map<String, Object> overrides = Collections.singletonMap("additional_kwargs", extras);
-            assertThatThrownBy(() -> setup.chat(List.of(), List.of(), overrides, null))
+            assertThatThrownBy(
+                            () ->
+                                    setup.chat(
+                                            ChatRequest.builder()
+                                                    .messages(List.of())
+                                                    .promptArgs(null)
+                                                    .tools(List.of())
+                                                    .modelParams(overrides)
+                                                    .build()))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("additional_kwargs");
         }

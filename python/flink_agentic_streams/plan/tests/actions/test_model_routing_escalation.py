@@ -63,8 +63,8 @@ from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
 )
 from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
-    _bind_prepared_chat,
     _create_mock_runner_context,
+    _stub_prompt_rendering,
 )
 
 
@@ -128,7 +128,7 @@ def setup(
         model.allowed_script_dirs = []
         model.skills = []
         model._get_tools.return_value = [tool]
-        _bind_prepared_chat(model)
+        _stub_prompt_rendering(model)
     ctx, events, _, memory = _create_mock_runner_context(
         models["small"],
         max_retries=max_retries,
@@ -467,7 +467,7 @@ def test_incompatible_row_field_escalates_before_the_response_is_emitted(
     response = events[-1]
     assert response.structured_output.value == expected
     for name in ("small", "big"):
-        instruction = models[name].chat.call_args.args[0][0].text
+        instruction = models[name].chat.call_args.kwargs["schema_instruction"]
         assert "match the schema" in instruction
         assert '"required":["value"]' in instruction
     assert response.routing_metadata["escalations"][0]["signal"] == "structural"
@@ -506,11 +506,11 @@ def test_native_schema_failure_escalates_and_discards_the_finalizing_call():
         "answer could not be shaped into the output schema:"
     )
     assert escalation["discarded_tokens"] == 11
-    native_messages = models["small"].chat.call_args_list[0].args[0]
-    prompt_messages = models["big"].chat.call_args.args[0]
-    assert len(native_messages) == len(prompt_messages) == 2
-    assert "does not need to be in JSON" in native_messages[0].text
-    assert "match the schema" in prompt_messages[0].text
+    native = models["small"].chat.call_args_list[0]
+    prompt = models["big"].chat.call_args
+    assert native.args[0] == prompt.args[0] == [ChatMessage.user("question")]
+    assert "every required field" in native.kwargs["schema_instruction"]
+    assert "match the schema" in prompt.kwargs["schema_instruction"]
 
 
 def test_cap_counts_hops_from_earlier_rounds():
@@ -706,7 +706,10 @@ def test_schema_instruction_only_reaches_provider():
     run(ctx, schema=OutputSchema(output_schema=_Answer))
 
     assert events[0].structured_output == _Answer(value=42)
-    assert "match the schema" in models["small"].chat.call_args.args[0][0].text
+    assert (
+        "match the schema"
+        in models["small"].chat.call_args.kwargs["schema_instruction"]
+    )
     assert SeesMessages.seen == [["question"]]
 
 
@@ -726,7 +729,7 @@ def test_signal_sees_the_prompt_the_candidate_received():
 
     def chat(messages, prompt_args=None, tools=None) -> ChatResult:
         # Like a real setup: render the prompt unless the messages are prepared.
-        if tools is None:
+        if prompt_args is not None:
             messages = small.prepare_request_messages(messages, prompt_args)
         sent.append([m.text for m in messages])
         return result()

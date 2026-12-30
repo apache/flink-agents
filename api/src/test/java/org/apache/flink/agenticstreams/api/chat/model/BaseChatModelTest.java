@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -102,10 +103,9 @@ class BaseChatModelTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             // Simple test implementation that echoes the last user message
 
             String lastUserContent = "";
@@ -166,9 +166,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        formattedPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -187,9 +189,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        formattedPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -203,9 +207,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        emptyPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        emptyPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -227,9 +233,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        multiPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        multiPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertTrue(response.getText().contains("Second message - this should be the response"));
@@ -248,9 +256,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        formattedPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertTrue(response.getText().startsWith("Custom Response:"));
     }
@@ -265,9 +275,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        systemOnlyPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        systemOnlyPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -285,9 +297,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        formattedPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         // Verify response structure
         assertNotNull(response.getMessage().getBlocks());
@@ -555,17 +569,20 @@ class BaseChatModelTest {
                         NullPointerException.class,
                         () ->
                                 setup.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        List.of(),
-                                        Map.of(),
-                                        String.class));
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .outputSchema(String.class)
+                                                .build()));
         assertTrue(e.getMessage().contains("open()"), e.getMessage());
     }
 
     @Test
-    @DisplayName(
-            "Explicit chat() sends the messages and tools as given, without the bound prompt,"
-                    + " skill message or tools")
+    @DisplayName("Prepared messages with explicit tools skip the bound prompt, skills and tools")
     void testExplicitChatSendsMessagesAndToolsAsGiven() {
         StructuredRecordingConnection connection =
                 new StructuredRecordingConnection(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
@@ -580,7 +597,13 @@ class BaseChatModelTest {
         Tool given = new StubTool("given", "help", "{\"type\":\"object\"}");
         List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "hi"));
 
-        setup.chat(messages, List.of(given), Map.of(), String.class);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of(given))
+                        .outputSchema(String.class)
+                        .build());
 
         assertEquals(messages, connection.capturedMessages);
         assertEquals(List.of(given), connection.capturedTools);
@@ -597,11 +620,24 @@ class BaseChatModelTest {
                         connection, null, StructuredOutputStrategy.AUTO, SETUP_PARAMS);
         List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "hi"));
 
-        setup.chat(messages, List.of(), Map.of("temperature", 0.9), String.class);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .modelParams(Map.of("temperature", 0.9))
+                        .outputSchema(String.class)
+                        .build());
         assertEquals(
                 Map.of("model", "setup-model", "temperature", 0.9), connection.capturedModelParams);
 
-        setup.chat(messages, List.of(), null, String.class);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .outputSchema(String.class)
+                        .build());
         assertEquals(SETUP_PARAMS, connection.capturedModelParams);
     }
 
@@ -615,7 +651,8 @@ class BaseChatModelTest {
                         connection, null, StructuredOutputStrategy.AUTO, SETUP_PARAMS);
         List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "hi"));
 
-        setup.chat(messages, List.of(), Map.of(), null);
+        setup.chat(
+                ChatRequest.builder().messages(messages).promptArgs(null).tools(List.of()).build());
 
         assertEquals(messages, connection.capturedMessages);
         // The schema-carrying connection overload records its tools; it was not reached.
@@ -628,10 +665,12 @@ class BaseChatModelTest {
         RecordingChatModelSetup setup =
                 new RecordingChatModelSetup(connection, null, null, paramsWithToolChoice());
         setup.chat(
-                List.of(ChatMessage.user("finish")),
-                List.of(),
-                Map.of("temperature", 0.2, "tool_choice", "required"),
-                null);
+                ChatRequest.builder()
+                        .messages(List.of(ChatMessage.user("finish")))
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .modelParams(Map.of("temperature", 0.2, "tool_choice", "required"))
+                        .build());
         assertEquals(
                 Map.of("model", "setup-model", "temperature", 0.2, "top_p", 0.5),
                 connection.capturedModelParams);
@@ -660,7 +699,13 @@ class BaseChatModelTest {
                 new RecordingChatModelSetup(
                         connection, null, StructuredOutputStrategy.AUTO, setupParams);
 
-        setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")), List.of(), null, String.class);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(List.of(new ChatMessage(MessageRole.USER, "hi")))
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .outputSchema(String.class)
+                        .build());
 
         assertEquals(Map.of("model", "setup-model", "top_p", 0.5), connection.capturedModelParams);
         assertEquals(paramsWithToolChoice(), setupParams);
@@ -676,9 +721,10 @@ class BaseChatModelTest {
                         connection, null, StructuredOutputStrategy.AUTO, paramsWithToolChoice());
 
         setup.chat(
-                List.of(ChatMessage.user("hi")),
-                Map.of(),
-                Map.of("temperature", 0.2, "tool_choice", "required"));
+                ChatRequest.builder()
+                        .messages(List.of(ChatMessage.user("hi")))
+                        .modelParams(Map.of("temperature", 0.2, "tool_choice", "required"))
+                        .build());
 
         assertEquals(
                 Map.of("model", "setup-model", "temperature", 0.2, "top_p", 0.5),
@@ -696,10 +742,12 @@ class BaseChatModelTest {
         Tool tool = new StubTool("given", "help", "{\"type\":\"object\"}");
 
         setup.chat(
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                List.of(tool),
-                null,
-                String.class);
+                ChatRequest.builder()
+                        .messages(List.of(new ChatMessage(MessageRole.USER, "hi")))
+                        .promptArgs(null)
+                        .tools(List.of(tool))
+                        .outputSchema(String.class)
+                        .build());
 
         assertEquals(paramsWithToolChoice(), connection.capturedModelParams);
     }
@@ -719,9 +767,7 @@ class BaseChatModelTest {
     }
 
     @Test
-    @DisplayName(
-            "chat(messages, promptArgs, modelParams) sends the prepared request and the bound tools"
-                    + " to the connection")
+    @DisplayName("chat() sends the prepared request and the bound tools" + " to the connection")
     void testChatSendsPreparedRequestAndBoundToolsToConnection() {
         List<Tool> sentTools = new ArrayList<>();
         RecordingConnection connection =
@@ -749,7 +795,12 @@ class BaseChatModelTest {
         setup.getTools().add(bound);
         Map<String, Object> modelParams = Map.of("temperature", 0.9, "tool_choice", "required");
 
-        setup.chat(List.of(new ChatMessage(MessageRole.USER, "")), Map.of("task", 7), modelParams);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(List.of(new ChatMessage(MessageRole.USER, "")))
+                        .promptArgs(Map.of("task", 7))
+                        .modelParams(modelParams)
+                        .build());
 
         assertEquals(
                 List.of(
@@ -764,6 +815,37 @@ class BaseChatModelTest {
     }
 
     @Test
+    void promptRenderingAndToolBindingAreIndependent() {
+        RecordingConnection connection = new RecordingConnection();
+        RecordingChatModelSetup setup =
+                new RecordingChatModelSetup(
+                        connection,
+                        Prompt.fromMessages(List.of(ChatMessage.system("Task: {task}"))));
+        setup.skillDiscoveryPrompt = "skills";
+        List<ChatMessage> history = List.of(ChatMessage.user("hi"));
+        setup.chat(ChatRequest.builder().messages(history).tools(List.of()).build());
+        assertThat(connection.capturedMessages)
+                .extracting(ChatMessage::getText)
+                .containsExactly("Task: {task}", "hi");
+
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(history)
+                        .promptArgs(Map.of("task", "review"))
+                        .tools(List.of())
+                        .schemaInstruction("schema")
+                        .build());
+        assertThat(connection.capturedMessages)
+                .extracting(ChatMessage::getText)
+                .containsExactly("Task: review", "schema", "hi");
+
+        setup.chat(ChatRequest.builder().messages(history).promptArgs(null).build());
+        assertThat(connection.capturedMessages)
+                .extracting(ChatMessage::getText)
+                .containsExactly("skills", "hi");
+    }
+
+    @Test
     void preparedChatInsertsInstructionsBeforeUserOnlyPromptWithoutChangingIt() {
         RecordingConnection connection = new RecordingConnection();
         RecordingChatModelSetup setup =
@@ -773,12 +855,17 @@ class BaseChatModelTest {
         List<ChatMessage> rendered = setup.renderPrompt(List.of(), Map.of("task", "review"));
         ChatMessage task = ChatMessage.user("Task: review");
 
-        setup.chatWithBoundTools(rendered, "schema");
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(rendered)
+                        .promptArgs(null)
+                        .schemaInstruction("schema")
+                        .build());
         assertEquals(
                 List.of(ChatMessage.system("schema"), ChatMessage.system("skills"), task),
                 connection.capturedMessages);
 
-        setup.chatWithBoundTools(rendered, null);
+        setup.chat(ChatRequest.builder().messages(rendered).promptArgs(null).build());
         assertEquals(List.of(ChatMessage.system("skills"), task), connection.capturedMessages);
         assertEquals(List.of(task), rendered);
     }
@@ -790,7 +877,11 @@ class BaseChatModelTest {
         Prompt prompt = Prompt.fromText("Task: {key}");
         RecordingChatModelSetup setup = new RecordingChatModelSetup(connection, prompt);
 
-        setup.chat(Collections.emptyList(), Map.of("key", "value"), Map.of());
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(Collections.emptyList())
+                        .promptArgs(Map.of("key", "value"))
+                        .build());
 
         assertNotNull(connection.capturedMessages);
         assertEquals(1, connection.capturedMessages.size());
@@ -805,7 +896,7 @@ class BaseChatModelTest {
         RecordingChatModelSetup setup = new RecordingChatModelSetup(connection, prompt);
 
         ChatMessage userMessage = ChatMessage.user("hello").withMetadata(Map.of("key", "value"));
-        setup.chat(List.of(userMessage), Map.of(), Map.of());
+        setup.chat(ChatRequest.builder().messages(List.of(userMessage)).build());
 
         assertNotNull(connection.capturedMessages);
         assertEquals(2, connection.capturedMessages.size());
@@ -820,7 +911,11 @@ class BaseChatModelTest {
         Prompt prompt = Prompt.fromText("Task: {key}");
         RecordingChatModelSetup setup = new RecordingChatModelSetup(connection, prompt);
 
-        setup.chat(Collections.emptyList(), Map.of("key", "v1"), Map.of());
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(Collections.emptyList())
+                        .promptArgs(Map.of("key", "v1"))
+                        .build());
         assertNotNull(connection.capturedMessages);
         assertEquals(1, connection.capturedMessages.size());
         assertEquals("Task: v1", connection.capturedMessages.get(0).getText());
@@ -829,7 +924,11 @@ class BaseChatModelTest {
                 ChatMessage.tool(
                         new ToolResultBlock(
                                 "call", List.of(new TextBlock("tool result {key}")), false));
-        setup.chat(List.of(toolResponse), Map.of("key", "v1"), Map.of());
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(List.of(toolResponse))
+                        .promptArgs(Map.of("key", "v1"))
+                        .build());
         assertEquals(2, connection.capturedMessages.size());
         assertEquals("Task: v1", connection.capturedMessages.get(0).getText());
         assertEquals(
@@ -1074,9 +1173,11 @@ class BaseChatModelTest {
 
         ChatResult response =
                 chatModel.chat(
-                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        formattedPrompt.formatMessages(
+                                                MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertNotNull(response);
         assertTrue(response.getText().length() > 0);

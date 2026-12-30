@@ -57,8 +57,8 @@ from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
 )
 from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
-    _bind_prepared_chat,
     _create_mock_runner_context,
+    _stub_prompt_rendering,
 )
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
@@ -739,7 +739,7 @@ def test_soft_fallback_wraps_failure_and_closes_each_attempt_once(chat_async):
         {str(request_id): {"router": "router"}, other_id: {"router": "other"}},
     )
     for name, model in models.items():
-        _bind_prepared_chat(model)
+        _stub_prompt_rendering(model)
         model.chat.side_effect = ValueError(f"{name} unavailable")
 
     run(ctx, request_id=request_id)

@@ -32,7 +32,10 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
@@ -41,8 +44,9 @@ import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ToolResponseEvent;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
 import org.apache.flink.agenticstreams.api.trace.LLMExecutionMetadataKeys;
@@ -71,16 +75,17 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
@@ -128,7 +133,7 @@ class ChatModelActionRetryTest {
 
         // Wire up ChatModel
         when(mockChatModel.getConnectionName()).thenReturn("test-connection");
-        bindPreparedChat(mockChatModel);
+        stubPromptRendering(mockChatModel);
 
         // Wire up RunnerContext
         when(mockCtx.getResource(anyString(), eq(ResourceType.CHAT_MODEL)))
@@ -242,7 +247,8 @@ class ChatModelActionRetryTest {
                         ChatMessage.assistant(
                                 List.of(new ToolCallBlock("unexpected", "lookup", Map.of()))));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(nativeConversion);
-        when(mockChatModel.chat(any(), eq(List.of()), any(), any())).thenReturn(toolReply);
+        when(mockChatModel.chat(argThat(r -> r != null && List.of().equals(r.getTools()))))
+                .thenReturn(toolReply);
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         assertThat(sentEvents).hasSize(1);
         ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));
@@ -250,8 +256,13 @@ class ChatModelActionRetryTest {
         assertThat(response.getError()).contains("TURN_BUDGET_EXCEEDED");
         assertThat(response.getError()).contains("returned tool calls");
         verify(mockChatModel)
-                .chat(any(), eq(List.of()), any(), nativeConversion ? eq(Map.class) : isNull());
-        verify(mockChatModel, never()).chat(any(), any(), any());
+                .chat(
+                        argThat(
+                                r ->
+                                        List.of().equals(r.getTools())
+                                                && r.getOutputSchema()
+                                                        == (nativeConversion ? Map.class : null)));
+        verify(mockChatModel, never()).chat(argThat(r -> r.getTools() == null));
         assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, request.getId())).isNull();
     }
 
@@ -285,7 +296,7 @@ class ChatModelActionRetryTest {
         var request =
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
                         .withBudget(override ? ReActLoopBudget.builder().build() : null);
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant(
@@ -298,7 +309,7 @@ class ChatModelActionRetryTest {
         var end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         if (override) assertThat(end.isSuccess()).isTrue();
         else assertThat(end.getError()).contains("TURN_BUDGET_EXCEEDED");
-        verify(mockChatModel, times(override ? 2 : 1)).chat(any(), any(), any());
+        verify(mockChatModel, times(override ? 2 : 1)).chat(any());
     }
 
     @ParameterizedTest
@@ -316,10 +327,10 @@ class ChatModelActionRetryTest {
                 request.getId(),
                 Map.of("max_time_ms", 60L, "started_at_ms", 0L, "mode", soft ? "SOFT" : "HARD"));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(mockChatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(mockChatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        when(mockChatModel.chat(any(), any(), any(), isNull()))
+        when(mockChatModel.chat(withOutputSchema(null)))
                 .thenAnswer(
                         inv -> {
                             now.set(1000);
@@ -341,8 +352,8 @@ class ChatModelActionRetryTest {
             assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isSuccess()).isTrue();
             assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).getTotalRetryWaitMs())
                     .isEqualTo(100L);
-            verify(mockChatModel, times(2)).chat(any(), any(), any(), isNull());
-            verify(mockChatModel).chat(any(), any(), any(), eq(Map.class));
+            verify(mockChatModel, times(2)).chat(withOutputSchema(null));
+            verify(mockChatModel).chat(withOutputSchema(Map.class));
         }
     }
 
@@ -399,12 +410,12 @@ class ChatModelActionRetryTest {
         configureRetryStrategy(3, 0);
         Map<String, Object> context = Map.of("task", "budgeted");
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(mockChatModel.chat(any(), any(), any(), isNull()))
+        when(mockChatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "the answer is 42",
                                 Map.of("promptTokens", 3, "completionTokens", 2)));
-        when(mockChatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(mockChatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
         ChatRequestEvent request =
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("compute")))
@@ -429,8 +440,13 @@ class ChatModelActionRetryTest {
         assertThat(event.getUserContext()).isEqualTo(context);
         assertThat(event.isSuccess()).isTrue();
         assertThat(event.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
-        verify(mockChatModel).chat(any(), eq(List.of()), any(), eq(Map.class));
-        verify(mockChatModel).chat(any(), any(), any(), isNull());
+        verify(mockChatModel)
+                .chat(
+                        argThat(
+                                r ->
+                                        List.of().equals(r.getTools())
+                                                && r.getOutputSchema() == Map.class));
+        verify(mockChatModel).chat(withOutputSchema(null));
     }
 
     @ParameterizedTest
@@ -450,7 +466,8 @@ class ChatModelActionRetryTest {
         ReActLoopBudgetUtils.saveBudgetState(
                 sensoryMemory, request.getId(), Map.of("turns_left", 0, "mode", "SOFT"));
         ChatResult response = ChatFixtures.response(rowSchema ? "{}" : "null");
-        when(mockChatModel.chat(any(), eq(List.of()), any(), any())).thenReturn(response);
+        when(mockChatModel.chat(argThat(r -> r != null && List.of().equals(r.getTools()))))
+                .thenReturn(response);
 
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
 
@@ -460,13 +477,14 @@ class ChatModelActionRetryTest {
             assertThat(completed.isSuccess()).isFalse();
             assertThat(completed.getError())
                     .contains("missing field 'answer'", "TURN_BUDGET_EXCEEDED");
-            verify(mockChatModel, times(4)).chat(any(), eq(List.of()), any(), any());
+            verify(mockChatModel, times(4))
+                    .chat(argThat(r -> r != null && List.of().equals(r.getTools())));
         } else {
             assertThat(completed.isSuccess()).isTrue();
             assertThat(completed.getStructuredOutput()).isNull();
-            verify(mockChatModel).chat(any(), eq(List.of()), any(), any());
+            verify(mockChatModel).chat(argThat(r -> r != null && List.of().equals(r.getTools())));
         }
-        verify(mockChatModel, never()).chat(any(), any(), any());
+        verify(mockChatModel, never()).chat(argThat(r -> r.getTools() == null));
     }
 
     @Test
@@ -480,12 +498,12 @@ class ChatModelActionRetryTest {
                 request.getId(),
                 Map.of("turns_left", 1, "tokens_left", 1L, "mode", "SOFT"));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(mockChatModel.chat(any(), any(), any(), isNull()))
+        when(mockChatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant(
                                         List.of(new ToolCallBlock("a", "lookup", Map.of())))));
-        when(mockChatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(mockChatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(
                         ChatFixtures.response("invalid"),
                         ChatFixtures.response("{\"answer\":\"42\"}"));
@@ -495,19 +513,39 @@ class ChatModelActionRetryTest {
                 ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         assertThat(end.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
-        verify(mockChatModel).chat(any(), any(), any(), isNull());
-        verify(mockChatModel, times(2)).chat(any(), eq(List.of()), any(), eq(Map.class));
+        ArgumentCaptor<ChatRequest> requests = ArgumentCaptor.captor();
+        verify(mockChatModel, times(3)).chat(requests.capture());
+        List<ChatRequest> rounds = requests.getAllValues();
+        assertThat(rounds.get(0).getOutputSchema()).isNull();
+        assertThat(rounds.subList(1, 3))
+                .allSatisfy(
+                        closing -> {
+                            assertThat(closing.getTools()).isEmpty();
+                            assertThat(closing.getOutputSchema()).isEqualTo(Map.class);
+                            assertThat(closing.getSchemaInstruction())
+                                    .contains("every required field")
+                                    .doesNotContain("JSON format");
+                        });
         assertThat(end.getRetryCount()).isEqualTo(1);
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void schemaInstructionDoesNotAccumulateAcrossToolsOrRetries() throws Exception {
         configureRetryStrategy(1, 0);
         ChatMessage user = ChatMessage.user("hi");
         ChatRequestEvent request =
                 new ChatRequestEvent("test-model", List.of(user)).withOutputSchema(rowTypeSchema());
-        when(mockChatModel.chat(any(), any(), any(), isNull()))
+        BaseChatModelConnection provider = mock(BaseChatModelConnection.class, CALLS_REAL_METHODS);
+        ResourceContext resources = mock(ResourceContext.class);
+        when(resources.getResource("provider", ResourceType.CHAT_MODEL_CONNECTION))
+                .thenReturn(provider);
+        BaseChatModelSetup setup =
+                new TestingChatSetup(
+                        new ResourceDescriptor("test", Map.of("connection", "provider")),
+                        resources);
+        setup.open();
+        when(mockCtx.getResource("test-model", ResourceType.CHAT_MODEL)).thenReturn(setup);
+        when(provider.chat(any(), any(), any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant(
@@ -520,20 +558,26 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(
                 ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
 
-        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
-        verify(mockChatModel, times(3)).chat(messages.capture(), any(), any(), isNull());
+        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.captor();
+        verify(provider, times(3)).chat(messages.capture(), any(), any());
+        List<List<ChatMessage>> rounds = messages.getAllValues();
+        ChatMessage schema = rounds.get(0).get(0);
+        assertThat(schema.getRole()).isEqualTo(MessageRole.SYSTEM);
+        assertThat(schema.getText()).contains("match the schema", "\"answer\"", "\"required\"");
+        assertThat(rounds.get(0)).containsExactly(schema, user);
+        assertThat(rounds.get(1)).startsWith(schema, user);
+        assertThat(rounds.get(1))
+                .extracting(ChatMessage::getRole)
+                .containsExactly(
+                        MessageRole.SYSTEM,
+                        MessageRole.USER,
+                        MessageRole.ASSISTANT,
+                        MessageRole.TOOL);
+        assertThat(rounds.get(2)).isEqualTo(rounds.get(1));
         assertThat(request.getMessages()).containsExactly(user);
-        assertThat(messages.getAllValues())
-                .allSatisfy(
-                        round -> {
-                            assertThat(round)
-                                    .filteredOn(m -> m.getRole() == MessageRole.SYSTEM)
-                                    .hasSize(1);
-                            assertThat(round.get(0).getText())
-                                    .contains("match the schema", "\"answer\"", "\"required\"");
-                            assertThat(round.get(1)).isEqualTo(user);
-                        });
-        assertThat(ChatResponseEvent.fromEvent(sentEvents.get(1)).isFailed()).isFalse();
+        ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
+        assertThat(end.isFailed()).isFalse();
+        assertThat(end.getRetryCount()).isOne();
     }
 
     @Test
@@ -544,7 +588,7 @@ class ChatModelActionRetryTest {
                         List.of(
                                 new ToolCallBlock("b", "lookup", Map.of()),
                                 new ToolCallBlock("a", "lookup", Map.of())));
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenReturn(new ChatResult(assistant), ChatFixtures.response("done"));
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi"))), mockCtx);
@@ -564,10 +608,9 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(
                 Event.fromJson(MAPPER.writeValueAsString(reply)), mockCtx);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
-        verify(mockChatModel, times(2)).chat(messages.capture(), any(), any());
-        assertThat(messages.getValue())
+        ArgumentCaptor<ChatRequest> requests = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(mockChatModel, times(2)).chat(requests.capture());
+        assertThat(requests.getValue().getMessages())
                 .endsWith(
                         assistant,
                         ChatMessage.tool(new ToolResultBlock("b", first.getBlocks(), false)),
@@ -583,7 +626,7 @@ class ChatModelActionRetryTest {
                 sensoryMemory, request.getId(), Map.of("turns_left", 1, "mode", "HARD"));
         ToolCallBlock first = new ToolCallBlock("a", "lookup", Map.of());
         ToolCallBlock second = new ToolCallBlock("b", "lookup", Map.of());
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenReturn(new ChatResult(ChatMessage.assistant(List.of(first, second))));
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
@@ -596,7 +639,7 @@ class ChatModelActionRetryTest {
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         assertThat(end.getRequestId()).isEqualTo(request.getId());
         assertThat(end.getError()).contains("TURN_BUDGET_EXCEEDED");
-        verify(mockChatModel).chat(any(), any(), any());
+        verify(mockChatModel).chat(any());
     }
 
     @Test
@@ -616,7 +659,7 @@ class ChatModelActionRetryTest {
                         null,
                         "tool_calls",
                         Map.of("provider_only", "opaque"));
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(response);
+        when(mockChatModel.chat(any())).thenReturn(response);
         ChatMessage user = ChatMessage.user("hi");
         ChatRequestEvent request = new ChatRequestEvent("test-model", List.of(user));
 
@@ -639,7 +682,7 @@ class ChatModelActionRetryTest {
     @Test
     void chatSucceedsWithoutRetry_retryCountIsZero() throws Exception {
         configureRetryStrategy(3, 1);
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
+        when(mockChatModel.chat(any())).thenReturn(ChatFixtures.response("hello"));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -669,7 +712,7 @@ class ChatModelActionRetryTest {
                                 "model_name", "provider-model",
                                 "promptTokens", 100L,
                                 "completionTokens", 50L));
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(response);
+        when(mockChatModel.chat(any())).thenReturn(response);
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -684,7 +727,7 @@ class ChatModelActionRetryTest {
     void chatReportsLlmExecution() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
+        when(chatModel.chat(any())).thenReturn(ChatFixtures.response("hello"));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -721,7 +764,7 @@ class ChatModelActionRetryTest {
         if (!metricsAvailable) {
             when(reportingCtx.getActionMetricGroup()).thenReturn(null);
         }
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant("hello"),
@@ -829,7 +872,7 @@ class ChatModelActionRetryTest {
     void chatReportsStructuredOutputParserExecution() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
 
         ChatModelAction.processChatRequestOrToolResponse(
@@ -858,7 +901,7 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig(1, 0));
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         ChatFixtures.response("not-json", Map.of("promptTokens", 11L)),
                         ChatFixtures.response(
@@ -869,7 +912,7 @@ class ChatModelActionRetryTest {
                         .withOutputSchema(Map.class),
                 reportingCtx);
 
-        verify(chatModel, times(2)).chat(any(), any(), any(), isNull());
+        verify(chatModel, times(2)).chat(withOutputSchema(null));
 
         ExecutionReporter reporter = (ExecutionReporter) reportingCtx;
         verify(reporter, times(2))
@@ -925,7 +968,7 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig(1, 0, async));
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenThrow(new RuntimeException("transient error"))
                 .thenReturn(ChatFixtures.response("success", Map.of("completionTokens", 0L)));
 
@@ -969,7 +1012,7 @@ class ChatModelActionRetryTest {
         configureRetryStrategy(3, 1);
 
         AtomicInteger callCount = new AtomicInteger(0);
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenAnswer(
                         inv -> {
                             int count = callCount.incrementAndGet();
@@ -1008,7 +1051,7 @@ class ChatModelActionRetryTest {
         when(mockCtx.getConfig()).thenReturn(config);
 
         AtomicInteger callCount = new AtomicInteger(0);
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenAnswer(
                         inv -> {
                             if (callCount.incrementAndGet() == 1) {
@@ -1036,8 +1079,7 @@ class ChatModelActionRetryTest {
     void chatExhaustsRetriesAndReturnsFailure() throws Exception {
         configureRetryStrategy(2, 0);
 
-        when(mockChatModel.chat(any(), any(), any()))
-                .thenThrow(new RuntimeException("persistent error"));
+        when(mockChatModel.chat(any())).thenThrow(new RuntimeException("persistent error"));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -1108,7 +1150,7 @@ class ChatModelActionRetryTest {
                                 "messages",
                                 List.of(ChatMessage.user("hi")))));
 
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("done"));
+        when(mockChatModel.chat(any())).thenReturn(ChatFixtures.response("done"));
 
         ToolResponseEvent toolResponseEvent =
                 new ToolResponseEvent(
@@ -1118,17 +1160,16 @@ class ChatModelActionRetryTest {
 
         ChatModelAction.processChatRequestOrToolResponse(toolResponseEvent, mockCtx);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> promptArgsCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(mockChatModel).chat(any(), promptArgsCaptor.capture(), any());
-        assertThat(promptArgsCaptor.getValue()).isEqualTo(savedPromptArgs);
+        ArgumentCaptor<ChatRequest> requests = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(mockChatModel).chat(requests.capture());
+        assertThat(requests.getValue().getPromptArgs()).isEqualTo(savedPromptArgs);
     }
 
     @Test
     void chatRejectsTruncatedTextResponse() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(
                         ChatFixtures.response("partial answ", Map.of("finish_reason", "length")));
 
@@ -1149,7 +1190,7 @@ class ChatModelActionRetryTest {
     void chatRejectsContentFilteredTextResponse() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(ChatFixtures.response("", Map.of("finish_reason", "content_filter")));
 
         // Both rejection messages interpolate the finish reason, so the literal
@@ -1173,7 +1214,7 @@ class ChatModelActionRetryTest {
     void chatRejectsTruncatedToolCallResponseBeforeDispatchingTools() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(
                         ChatFixtures.response(
                                 "",
@@ -1204,7 +1245,7 @@ class ChatModelActionRetryTest {
     void chatRejectedFinishReasonSkipsStructuredOutput(String finishReason) throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "{\"answer\":\"42\"}",
@@ -1260,7 +1301,7 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig());
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(
                         ChatFixtures.response("partial answ", Map.of("finish_reason", "length")));
 
@@ -1288,8 +1329,7 @@ class ChatModelActionRetryTest {
             throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any()))
-                .thenReturn(ChatFixtures.response("hello", extraArgs));
+        when(chatModel.chat(any())).thenReturn(ChatFixtures.response("hello", extraArgs));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -1320,14 +1360,13 @@ class ChatModelActionRetryTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void nativeSchemaConvertsTheFinalAnswerInASeparateSchemaCarryingCall() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         ChatResult loopAnswer = ChatFixtures.response("the answer is 42");
-        when(chatModel.chat(any(), any(), any(), isNull())).thenReturn(loopAnswer);
+        when(chatModel.chat(withOutputSchema(null))).thenReturn(loopAnswer);
         when(chatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(chatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(chatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
 
         ChatModelAction.processChatRequestOrToolResponse(
@@ -1335,19 +1374,19 @@ class ChatModelActionRetryTest {
                         .withOutputSchema(Map.class),
                 reportingCtx);
 
-        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
-        ArgumentCaptor<List<Tool>> tools = ArgumentCaptor.forClass(List.class);
-        ArgumentCaptor<Map<String, Object>> params = ArgumentCaptor.forClass(Map.class);
-        verify(chatModel)
-                .chat(messages.capture(), tools.capture(), params.capture(), eq(Map.class));
-        // Only the directive and the answer's text: no part of the loop's request is resent.
-        List<ChatMessage> sent = messages.getValue();
+        ArgumentCaptor<ChatRequest> requests = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatModel, times(2)).chat(requests.capture());
+        ChatRequest conversion = requests.getValue();
+        assertThat(conversion.getOutputSchema()).isEqualTo(Map.class);
+        assertThat(conversion.getPromptArgs()).isNull();
+        assertThat(conversion.getSchemaInstruction()).isNull();
+        List<ChatMessage> sent = conversion.getMessages();
         assertThat(sent).hasSize(1);
         assertThat(sent.get(0).getRole()).isEqualTo(MessageRole.USER);
         assertThat(sent.get(0).getText()).isEqualTo(FINALIZE_DIRECTIVE + "the answer is 42");
-        assertThat(tools.getValue()).isEmpty();
-        assertThat(params.getValue()).isEmpty();
-        verify(chatModel, times(1)).chat(any(), any(), any(), isNull());
+        assertThat(conversion.getTools()).isEmpty();
+        assertThat(conversion.getModelParams()).isEmpty();
+        verify(chatModel, times(1)).chat(withOutputSchema(null));
         assertThat(durableCallIds).containsExactly("chat", "chat:final");
 
         // The loop's prose cannot be parsed, so a structured output proves the conversion's
@@ -1377,7 +1416,7 @@ class ChatModelActionRetryTest {
     void schemaKeptInThePromptIssuesNoFinalizationCall() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(false);
         OutputSchema schema = rowTypeSchema();
@@ -1390,7 +1429,7 @@ class ChatModelActionRetryTest {
         // Consulted and answered no: without this the test cannot tell a suppressed
         // finalization from an invoker that never asks.
         verify(chatModel).willApplyNativeStructuredOutput(schema);
-        verify(chatModel, never()).chat(any(), any(), any(), eq(schema));
+        verify(chatModel, never()).chat(withOutputSchema(schema));
         assertThat(durableCallIds).containsExactly("chat");
         ExecutionReporter reporter = (ExecutionReporter) reportingCtx;
         verify(reporter, times(1))
@@ -1413,7 +1452,7 @@ class ChatModelActionRetryTest {
     void requestWithoutSchemaDoesNotConsultTheGate() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
+        when(chatModel.chat(any())).thenReturn(ChatFixtures.response("hello"));
 
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent(
@@ -1421,14 +1460,19 @@ class ChatModelActionRetryTest {
                 reportingCtx);
 
         verify(chatModel, never()).willApplyNativeStructuredOutput(any());
-        verify(chatModel, never()).chat(any(), any(), any(), any());
+        verify(chatModel)
+                .chat(
+                        argThat(
+                                r ->
+                                        r.getOutputSchema() == null
+                                                && r.getSchemaInstruction() == null));
     }
 
     @Test
     void toolCallResponseIssuesNoFinalizationCall() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "",
@@ -1448,7 +1492,7 @@ class ChatModelActionRetryTest {
                 reportingCtx);
 
         verify(chatModel).willApplyNativeStructuredOutput(Map.class);
-        verify(chatModel, never()).chat(any(), any(), any(), eq(Map.class));
+        verify(chatModel, never()).chat(withOutputSchema(Map.class));
         assertThat(durableCallIds).containsExactly("chat");
         assertThat(sentEvents).hasSize(1);
         assertThat(sentEvents.get(0).getType()).isEqualTo(ToolRequestEvent.EVENT_TYPE);
@@ -1459,10 +1503,10 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig(1, 0));
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(ChatFixtures.response("the answer is 42"));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(true);
-        when(chatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(chatModel.chat(withOutputSchema(Map.class)))
                 .thenThrow(new RuntimeException("conversion call exploded"));
 
         ChatModelAction.processChatRequestOrToolResponse(
@@ -1471,8 +1515,8 @@ class ChatModelActionRetryTest {
                 reportingCtx);
 
         // The retry repeats the whole attempt, loop call included.
-        verify(chatModel, times(2)).chat(any(), any(), any(), isNull());
-        verify(chatModel, times(2)).chat(any(), any(), any(), eq(Map.class));
+        verify(chatModel, times(2)).chat(withOutputSchema(null));
+        verify(chatModel, times(2)).chat(withOutputSchema(Map.class));
         ChatResponseEvent event = ChatResponseEvent.fromEvent(sentEvents.get(0));
         assertThat(event.isFailed()).isTrue();
         assertThat(event.getRetryCount()).isEqualTo(1);
@@ -1509,10 +1553,10 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig(1, 0));
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(ChatFixtures.response("the answer is 42"));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(true);
-        when(chatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(chatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(
                         ChatFixtures.response("not-json"),
                         ChatFixtures.response("{\"answer\":\"42\"}"));
@@ -1522,8 +1566,8 @@ class ChatModelActionRetryTest {
                         .withOutputSchema(Map.class),
                 reportingCtx);
 
-        verify(chatModel, times(2)).chat(any(), any(), any(), isNull());
-        verify(chatModel, times(2)).chat(any(), any(), any(), eq(Map.class));
+        verify(chatModel, times(2)).chat(withOutputSchema(null));
+        verify(chatModel, times(2)).chat(withOutputSchema(Map.class));
         assertThat(durableCallIds).containsExactly("chat", "chat:final", "chat", "chat:final");
         ChatResponseEvent event = ChatResponseEvent.fromEvent(sentEvents.get(0));
         assertThat(event.isFailed()).isFalse();
@@ -1545,7 +1589,7 @@ class ChatModelActionRetryTest {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(reportingCtx.getConfig()).thenReturn(readableConfig(2, 0));
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenThrow(new RuntimeException("transient error"))
                 .thenThrow(new RuntimeException("transient error"))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
@@ -1556,7 +1600,7 @@ class ChatModelActionRetryTest {
                         .withOutputSchema(Map.class),
                 reportingCtx);
 
-        verify(chatModel, times(3)).chat(any(), any(), any(), isNull());
+        verify(chatModel, times(3)).chat(withOutputSchema(null));
         verify(chatModel, times(1)).willApplyNativeStructuredOutput(any());
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isFalse();
     }
@@ -1575,8 +1619,7 @@ class ChatModelActionRetryTest {
                         .withOutputSchema(Map.class),
                 reportingCtx);
 
-        verify(chatModel, never()).chat(any(), any(), any());
-        verify(chatModel, never()).chat(any(), any(), any(), any());
+        verify(chatModel, never()).chat(any());
         verify(reportingCtx, never()).durableExecute(any());
         assertThat(sentEvents).hasSize(1);
         ChatResponseEvent event = ChatResponseEvent.fromEvent(sentEvents.get(0));
@@ -1594,7 +1637,7 @@ class ChatModelActionRetryTest {
     void finalizationResponseTokensAreRecorded() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "the answer is 42",
@@ -1603,7 +1646,7 @@ class ChatModelActionRetryTest {
                                         "promptTokens", 10L,
                                         "completionTokens", 5L)));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(true);
-        when(chatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(chatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "{\"answer\":\"42\"}",
@@ -1649,10 +1692,10 @@ class ChatModelActionRetryTest {
     void truncatedConversionIsRejectedBeforeParsing() throws Exception {
         RunnerContext reportingCtx = reportingRunnerContext();
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
-        when(chatModel.chat(any(), any(), any(), isNull()))
+        when(chatModel.chat(withOutputSchema(null)))
                 .thenReturn(ChatFixtures.response("the answer is 42"));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(true);
-        when(chatModel.chat(any(), any(), any(), eq(Map.class)))
+        when(chatModel.chat(withOutputSchema(Map.class)))
                 .thenReturn(
                         ChatFixtures.response(
                                 "{\"answer\":\"4",
@@ -1696,7 +1739,7 @@ class ChatModelActionRetryTest {
     @Test
     void omittedContextStaysOffTheResponse() throws Exception {
         configureRetryStrategy(0, 0);
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
+        when(mockChatModel.chat(any())).thenReturn(ChatFixtures.response("hello"));
 
         ChatRequestEvent request =
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
@@ -1711,7 +1754,6 @@ class ChatModelActionRetryTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void successFailureAndRetryEchoContextWithoutTouchingThePrompt() throws Exception {
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("task", "summary");
@@ -1723,7 +1765,7 @@ class ChatModelActionRetryTest {
         List<ChatMessage> messages = List.of(ChatMessage.user("hi"));
 
         configureRetryStrategy(1, 0);
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenThrow(new IllegalStateException("transient"))
                 .thenReturn(ChatFixtures.response("done"));
         ChatRequestEvent request =
@@ -1740,17 +1782,17 @@ class ChatModelActionRetryTest {
         assertThat(response.getAttachments()).isEmpty();
         assertThat(response.getRequestId()).isEqualTo(request.getId());
 
-        ArgumentCaptor<List<ChatMessage>> messagesCaptor = ArgumentCaptor.forClass(List.class);
-        ArgumentCaptor<Map<String, Object>> promptCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(mockChatModel, times(2))
-                .chat(messagesCaptor.capture(), promptCaptor.capture(), any());
-        assertThat(promptCaptor.getAllValues()).containsOnly(promptArgs);
-        assertThat(messagesCaptor.getAllValues())
-                .allSatisfy(sent -> assertThat(sent).containsExactlyElementsOf(messages));
+        ArgumentCaptor<ChatRequest> requests = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(mockChatModel, times(2)).chat(requests.capture());
+        assertThat(requests.getAllValues())
+                .allSatisfy(
+                        sent -> {
+                            assertThat(sent.getPromptArgs()).isEqualTo(promptArgs);
+                            assertThat(sent.getMessages()).containsExactlyElementsOf(messages);
+                        });
 
         sentEvents.clear();
-        when(mockChatModel.chat(any(), any(), any()))
-                .thenThrow(new IllegalStateException("persistent"));
+        when(mockChatModel.chat(any())).thenThrow(new IllegalStateException("persistent"));
         ChatRequestEvent failing =
                 new ChatRequestEvent("test-model", messages)
                         .withPromptArgs(promptArgs)
@@ -1776,7 +1818,7 @@ class ChatModelActionRetryTest {
                         "function",
                         "function",
                         Map.of("name", "lookup", "arguments", Map.of("x", 1)));
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenReturn(ChatFixtures.response("", List.of(toolCall)))
                 .thenReturn(ChatFixtures.response("", List.of(toolCall)))
                 .thenReturn(ChatFixtures.response("risk done"))
@@ -1832,7 +1874,7 @@ class ChatModelActionRetryTest {
     @Test
     void restoredRequestStillEchoesContext() throws Exception {
         configureRetryStrategy(0, 0);
-        when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("ok"));
+        when(mockChatModel.chat(any())).thenReturn(ChatFixtures.response("ok"));
         Map<String, Object> context = Map.of("task", "summary", "item_id", "42");
         ChatRequestEvent original =
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
@@ -1851,7 +1893,7 @@ class ChatModelActionRetryTest {
     @SuppressWarnings("unchecked")
     void reusedContextMapKeepsEachResponseSnapshot() throws Exception {
         configureRetryStrategy(0, 0);
-        when(mockChatModel.chat(any(), any(), any()))
+        when(mockChatModel.chat(any()))
                 .thenReturn(ChatFixtures.response("summary done"))
                 .thenReturn(ChatFixtures.response("risk done"));
 
@@ -1939,10 +1981,13 @@ class ChatModelActionRetryTest {
         return mock(RunnerContext.class, withSettings().extraInterfaces(ExecutionReporter.class));
     }
 
-    private static void bindPreparedChat(BaseChatModelSetup model) {
+    private static ChatRequest withOutputSchema(Object schema) {
+        return argThat(
+                request -> request != null && Objects.equals(request.getOutputSchema(), schema));
+    }
+
+    private static void stubPromptRendering(BaseChatModelSetup model) {
         when(model.renderPrompt(any(), any())).thenCallRealMethod();
-        when(model.injectFrameworkInstructions(any(), any(), anyBoolean())).thenCallRealMethod();
-        when(model.chatWithBoundTools(any(), any())).thenCallRealMethod();
     }
 
     private BaseChatModelSetup configureReportingChatContext(RunnerContext reportingCtx)
@@ -1951,7 +1996,7 @@ class ChatModelActionRetryTest {
         MemoryObject memory = createStatefulMemoryObject();
 
         when(chatModel.getConnectionName()).thenReturn("test-connection");
-        bindPreparedChat(chatModel);
+        stubPromptRendering(chatModel);
         when(chatModel.getModel()).thenReturn("configured-model");
         when(reportingCtx.getResource(anyString(), eq(ResourceType.CHAT_MODEL)))
                 .thenReturn(chatModel);

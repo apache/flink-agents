@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
@@ -37,7 +38,6 @@ import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
 import org.apache.flink.agenticstreams.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agenticstreams.api.trace.TraceContext;
@@ -490,23 +490,7 @@ class EscalationRecoveryTest {
             }
 
             @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    Map<String, Object> promptArgs,
-                    Map<String, Object> modelParams) {
-                return chat(
-                        prepareRequestMessages(messages, promptArgs),
-                        getTools(),
-                        modelParams,
-                        null);
-            }
-
-            @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    List<Tool> tools,
-                    Map<String, Object> modelParams,
-                    Object schema) {
+            public ChatResult chat(ChatRequest request) {
                 calls.incrementAndGet();
                 return new ChatResult(
                         new ChatMessage(MessageRole.ASSISTANT, text),

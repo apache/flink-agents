@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.annotation.ToolParam;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
@@ -94,8 +95,9 @@ public class ChatCallDeadlockTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             MODEL_CALLS.incrementAndGet();
             String text = messages.get(0).getText();
             if ("tool".equals(text) && messages.size() == 1) {

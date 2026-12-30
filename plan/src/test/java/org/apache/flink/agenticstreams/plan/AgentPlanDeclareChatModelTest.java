@@ -31,6 +31,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
@@ -90,10 +91,9 @@ class AgentPlanDeclareChatModelTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             // Return a deterministic response based on prompt name to assert on.
             return ChatFixtures.response("ok:" + messages.get(0).getText());
         }
@@ -157,9 +157,9 @@ class AgentPlanDeclareChatModelTest {
         Prompt prompt = Prompt.fromText("Hello world");
         ChatResult reply =
                 model.chat(
-                        prompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(prompt.formatMessages(MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertFalse(reply.getMessage().getBlocks().isEmpty());
         assertEquals("ok:Hello world", reply.getText());
@@ -185,9 +185,11 @@ class AgentPlanDeclareChatModelTest {
                                                 }));
         ChatResult reply =
                 model.chat(
-                        Prompt.fromText("Hi").formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        Prompt.fromText("Hi")
+                                                .formatMessages(MessageRole.USER, new HashMap<>()))
+                                .build());
         assertEquals("ok:Hi", reply.getText());
     }
 

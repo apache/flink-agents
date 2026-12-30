@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -214,8 +215,7 @@ class ChatModelInvokerTest {
         when(ctx.getConfig()).thenReturn(config);
         when(config.get(AgentExecutionOptions.CHAT_ASYNC)).thenReturn(false);
         when(ctx.getResource("test-model", ResourceType.CHAT_MODEL)).thenReturn(model);
-        when(model.chat(any(), any(), any()))
-                .thenThrow(new IllegalArgumentException("invalid model"));
+        when(model.chat(any())).thenThrow(new IllegalArgumentException("invalid model"));
         ObjectMapper mapper = new ObjectMapper();
         byte[][] stored = new byte[1][];
         when(ctx.durableExecute(any()))
@@ -247,7 +247,7 @@ class ChatModelInvokerTest {
                     ChatModelInvoker.errorText(failure.error)
                             .contains("IllegalArgumentException: invalid model"));
         }
-        verify(model, times(1)).chat(any(), any(), any());
+        verify(model, times(1)).chat(any());
     }
 
     @ParameterizedTest
@@ -390,7 +390,7 @@ class ChatModelInvokerTest {
         assertEquals("test-model", failure.model);
         assertEquals(0, failure.retryCount);
         verify(ctx, never()).durableExecute(any());
-        verify(model, never()).chat(any(), any(), any());
+        verify(model, never()).chat(any());
     }
 
     @Test
@@ -423,7 +423,7 @@ class ChatModelInvokerTest {
         BaseChatModelSetup model = mock(BaseChatModelSetup.class);
         RunnerContext ctx = syncContext(model);
         when(model.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(model.chatWithBoundTools(any(), any()))
+        when(model.chat(argThat(r -> r != null && r.getOutputSchema() == null)))
                 .thenReturn(ChatFixtures.response("the answer"));
         IllegalStateException failure = new IllegalStateException("state persistence failed");
         when(ctx.durableExecute(any()))
@@ -452,7 +452,7 @@ class ChatModelInvokerTest {
                                         3,
                                         0L)));
         verify(ctx, times(2)).durableExecute(any());
-        verify(model, never()).chat(any(), any(), any(), any());
+        verify(model, never()).chat(argThat(r -> r != null && r.getOutputSchema() != null));
     }
 
     /**
@@ -464,9 +464,9 @@ class ChatModelInvokerTest {
         BaseChatModelSetup model = mock(BaseChatModelSetup.class);
         RunnerContext ctx = syncContext(model);
         when(model.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
-        when(model.chatWithBoundTools(any(), any()))
+        when(model.chat(argThat(r -> r != null && r.getOutputSchema() == null)))
                 .thenReturn(ChatFixtures.response("the answer is 42"));
-        when(model.chat(any(), any(), any(), any()))
+        when(model.chat(argThat(r -> r != null && r.getOutputSchema() != null)))
                 .thenReturn(
                         ChatFixtures.response("not-json"),
                         ChatFixtures.response("{\"answer\":\"42\"}"));
@@ -519,8 +519,8 @@ class ChatModelInvokerTest {
                         0L);
 
         assertEquals(4, next[0]);
-        verify(model, times(2)).chatWithBoundTools(any(), any());
-        verify(model, times(2)).chat(any(), any(), any(), any());
+        verify(model, times(2)).chat(argThat(r -> r != null && r.getOutputSchema() == null));
+        verify(model, times(2)).chat(argThat(r -> r != null && r.getOutputSchema() != null));
         assertEquals(1, replayed.retryCount);
         assertEquals(first.response.getText(), replayed.response.getText());
         assertEquals(Map.of("answer", "42"), replayed.structuredOutput);
@@ -545,7 +545,7 @@ class ChatModelInvokerTest {
             when(config.get(AgentExecutionOptions.CHAT_ASYNC)).thenReturn(false);
             when(ctx.getResource("test-model", ResourceType.CHAT_MODEL)).thenReturn(model);
             when(ctx.getActionMetricGroup()).thenReturn(mock(FlinkAgentsMetricGroup.class));
-            when(model.chat(any(), any(), any())).thenThrow(failure);
+            when(model.chat(any())).thenThrow(failure);
             when(ctx.durableExecute(any()))
                     .thenAnswer(
                             invocation ->
@@ -569,7 +569,7 @@ class ChatModelInvokerTest {
                                                 ctx,
                                                 3,
                                                 0L)));
-                verify(model, times(1)).chat(any(), any(), any());
+                verify(model, times(1)).chat(any());
                 org.junit.jupiter.api.Assertions.assertEquals(index < 2, Thread.interrupted());
             } finally {
                 Thread.interrupted();

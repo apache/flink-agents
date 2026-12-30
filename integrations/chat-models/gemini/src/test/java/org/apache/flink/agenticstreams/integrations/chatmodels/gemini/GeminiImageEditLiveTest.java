@@ -21,6 +21,7 @@ package org.apache.flink.agenticstreams.integrations.chatmodels.gemini;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.BeforeAll;
@@ -28,7 +29,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,14 +85,18 @@ class GeminiImageEditLiveTest {
                     ChatMessage.user(
                             "Describe a red square in one sentence, then generate an image of it.");
 
-            ChatResult first = setup.chat(List.of(draw), Map.of(), Map.of());
+            ChatResult first = setup.chat(ChatRequest.builder().messages(List.of(draw)).build());
             assertThat(images(first.getMessage())).isNotEmpty();
 
             ChatResult second =
                     setup.chat(
-                            List.of(draw, first.getMessage(), ChatMessage.user("Make it blue.")),
-                            Map.of(),
-                            Map.of());
+                            ChatRequest.builder()
+                                    .messages(
+                                            List.of(
+                                                    draw,
+                                                    first.getMessage(),
+                                                    ChatMessage.user("Make it blue.")))
+                                    .build());
 
             assertThat(images(second.getMessage())).isNotEmpty();
         } finally {

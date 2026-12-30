@@ -22,6 +22,7 @@ package org.apache.flink.agenticstreams.resource.test;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.Tool;
@@ -60,6 +61,8 @@ public class ChatModelDefaultsBridgeTest {
                         .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
                         .addPythonPaths(root.resolve("python").toString())
                         .build();
+        // Initialize Mockito before Pemja starts Python to avoid Byte Buddy attachment failures.
+        Tool tool = mock(Tool.class);
         PythonInterpreter interpreter = new PythonInterpreter(config);
         try (PythonInterpreterManager manager =
                 new PythonInterpreterManager(interpreter, () -> new PythonInterpreter(config))) {
@@ -76,7 +79,7 @@ public class ChatModelDefaultsBridgeTest {
                     arguments.put("model", mode.equals("explicit") ? "custom-model" : null);
                 }
                 String expected = mode.equals("explicit") ? "custom-model" : "gpt-6-luna";
-                FixtureSetup javaSetup = new FixtureSetup(arguments);
+                FixtureSetup javaSetup = new FixtureSetup(arguments, tool);
                 assertThat(javaSetup.getModel()).isEqualTo(expected);
                 assertThat(
                                 interpreter.invoke(
@@ -102,17 +105,44 @@ public class ChatModelDefaultsBridgeTest {
                     assertThat(rendered)
                             .extracting(ChatMessage::getText)
                             .containsExactly("review", "example", "hello");
-                    assertThat(pythonSetup.chatWithBoundTools(rendered, "schema").getText())
+                    assertThat(
+                                    pythonSetup
+                                            .chat(
+                                                    ChatRequest.builder()
+                                                            .messages(rendered)
+                                                            .promptArgs(null)
+                                                            .schemaInstruction("schema")
+                                                            .build())
+                                            .getText())
                             .isEqualTo("review|schema|skills|example|hello");
-                    ChatResult result = pythonSetup.chat(messages, Map.of(), Map.of());
+                    assertThat(
+                                    pythonSetup
+                                            .chat(
+                                                    ChatRequest.builder()
+                                                            .messages(messages)
+                                                            .promptArgs(Map.of("task", "review"))
+                                                            .tools(List.of())
+                                                            .schemaInstruction("schema")
+                                                            .build())
+                                            .getText())
+                            .isEqualTo("review|schema|example|hello");
+                    ChatResult result =
+                            pythonSetup.chat(ChatRequest.builder().messages(messages).build());
                     assertThat(result.getText()).isEqualTo(expected);
                     assertThat(result.getModel()).isEqualTo(expected);
                     result =
-                            pythonSetup.chat(messages, Map.of(), Map.of("model", "override-model"));
+                            pythonSetup.chat(
+                                    ChatRequest.builder()
+                                            .messages(messages)
+                                            .modelParams(Map.of("model", "override-model"))
+                                            .build());
                     assertThat(result.getText()).isEqualTo("override-model");
                     assertThat(result.getModel()).isEqualTo("override-model");
                     assertThat(pythonSetup.getModel()).isEqualTo(expected);
-                    assertThat(pythonSetup.chat(messages, Map.of(), Map.of()).getText())
+                    assertThat(
+                                    pythonSetup
+                                            .chat(ChatRequest.builder().messages(messages).build())
+                                            .getText())
                             .isEqualTo(expected);
                 } finally {
                     pythonSetup.close();
@@ -123,14 +153,14 @@ public class ChatModelDefaultsBridgeTest {
 
     /** Uses the production OpenAI setup's default resolution and chat delegation. */
     public static class FixtureSetup extends OpenAICompletionsSetup {
-        public FixtureSetup(Map<String, Object> arguments) {
+        public FixtureSetup(Map<String, Object> arguments, Tool tool) {
             super(new ResourceDescriptor(OpenAICompletionsSetup.class.getName(), arguments), null);
             connection = new ModelNameConnection();
             prompt =
                     Prompt.fromMessages(
                             List.of(ChatMessage.system("{task}"), ChatMessage.user("example")));
             skillDiscoveryPrompt = "skills";
-            tools.add(mock(Tool.class));
+            tools.add(tool);
         }
     }
 
@@ -146,7 +176,11 @@ public class ChatModelDefaultsBridgeTest {
             String model = (String) modelParams.get("model");
             String text = model;
             if (messages.stream().anyMatch(m -> "schema".equals(m.getText()))) {
-                assertThat(tools).hasSize(1);
+                assertThat(tools)
+                        .hasSize(
+                                messages.stream().anyMatch(m -> "skills".equals(m.getText()))
+                                        ? 1
+                                        : 0);
                 text = messages.stream().map(ChatMessage::getText).collect(Collectors.joining("|"));
             }
             return new ChatResult(ChatMessage.assistant(text), model, null, null, null, null);

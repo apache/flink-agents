@@ -948,7 +948,7 @@ def test_chat_with_tools_sends_messages_and_tools_as_given(tool_count: int) -> N
     messages = [ChatMessage.of(MessageRole.USER, "hi")]
     schema = OutputSchema(output_schema=_Answer)
 
-    setup.chat(messages, tools=given, output_schema=schema)
+    setup.chat(messages, prompt_args=None, tools=given, output_schema=schema)
 
     assert connection.captured_messages == messages
     assert connection.captured_tools is not None
@@ -973,23 +973,33 @@ def test_chat_with_tools_merges_kwargs_over_model_kwargs() -> None:
     assert connection.captured_kwargs == _SETUP_PARAMS
 
 
-@pytest.mark.parametrize("prompt_args", [{}, {"k": "v"}], ids=["empty", "filled"])
-def test_chat_rejects_prompt_args_with_tools(prompt_args: Dict[str, Any]) -> None:
-    """Prompt arguments only fill the bound prompt of a prepared request, so a call
-    given tools refuses them instead of silently ignoring them, before looking up
-    the connection.
-    """
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("prompt_args", [None, {}, {"task": "review"}])
+def test_prompt_rendering_and_tool_binding_are_independent(prompt_args, explicit):
     setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
-    unopened = _RecordingChatModelSetup(connection="c", model="m")
+    setup.prompt = Prompt.from_text(text="Task: {task}")
+    setup.skill_discovery_prompt = "skills"
+    bound = _StubTool()
+    setup.tools = [bound]
+    messages = [ChatMessage.user("hi")]
+    setup.chat(
+        messages,
+        prompt_args,
+        tools=[] if explicit else None,
+        schema_instruction="schema",
+    )
+    expected = (
+        [] if prompt_args is None else ["Task: " + prompt_args.get("task", "{task}")]
+    )
+    expected.append("schema")
+    if not explicit:
+        expected.append("skills")
+    assert [m.text for m in connection.captured_messages] == [*expected, "hi"]
+    assert connection.captured_tools == ([] if explicit else [bound])
+    assert messages == [ChatMessage.user("hi")]
 
-    for target in (setup, unopened):
-        with pytest.raises(
-            ValueError, match="prompt_args cannot be combined with tools"
-        ):
-            target.chat([ChatMessage.of(MessageRole.USER, "hi")], prompt_args, tools=[])
-
-    assert connection.captured_messages == []
-    assert connection.captured_tools is None
+    setup.chat(messages, tools=[])
+    assert [m.text for m in connection.captured_messages] == ["Task: {task}", "hi"]
 
 
 @pytest.mark.parametrize("call_kwargs", [{}, {"tools": []}], ids=["prepared", "given"])
@@ -1137,14 +1147,14 @@ def test_prepared_chat_inserts_instructions_before_user_only_prompt() -> None:
     rendered = setup.render_prompt([], {"task": "review"})
     task = ChatMessage.user("Task: review")
 
-    setup.chat_with_bound_tools(rendered, "schema")
+    setup.chat(rendered, prompt_args=None, schema_instruction="schema")
     assert connection.captured_messages == [
         ChatMessage.system("schema"),
         ChatMessage.system("skills"),
         task,
     ]
 
-    setup.chat_with_bound_tools(rendered)
+    setup.chat(rendered, prompt_args=None)
     assert connection.captured_messages == [ChatMessage.system("skills"), task]
     assert rendered == [task]
 

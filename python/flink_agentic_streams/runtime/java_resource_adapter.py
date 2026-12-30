@@ -97,11 +97,20 @@ class JavaResourceAdapterImpl:
             self._bridge.formatPromptMessages(prompt, role_value, variables) or []
         )
 
-    def chatWithExplicitTools(
-        self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
+    def chat(
+        self,
+        model: Any,
+        messages: list[Any],
+        prompt_args: dict | None,
+        model_params: dict,
+        *,
+        bind_tools: bool,
+        schema_instruction: str | None,
     ) -> Any:
-        """Let Java supply the null schema that Pemja cannot match from Python."""
-        return self._bridge.chatWithExplicitTools(model, messages, tools, model_params)
+        """Build the request on the Java side, where the bound tools live."""
+        return self._bridge.chat(
+            model, messages, prompt_args, model_params, bind_tools, schema_instruction
+        )
 
     def fromPythonChatMessage(self, message: dict) -> Any:
         """Convert message fields through the Java bridge."""

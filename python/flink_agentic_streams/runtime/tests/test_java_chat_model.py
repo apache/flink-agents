@@ -262,12 +262,20 @@ def test_empty_tools_forwards_prepared_history_to_java() -> None:
     setup, resource, adapter = _java_chat_model_setup()
     history = ChatMessage.user("finish")
     answer = ChatMessage.assistant("done")
-    adapter.chatWithExplicitTools.return_value.toMap.return_value = {
+    adapter.chat.return_value.toMap.return_value = {
         "message": answer.model_dump(mode="json")
     }
-    assert setup.chat([history], tools=[], temperature=0.2).text == "done"
-    adapter.chatWithExplicitTools.assert_called_once_with(
-        resource, [adapter.fromPythonChatMessage.return_value], [], {"temperature": 0.2}
+    assert (
+        setup.chat([history], prompt_args=None, tools=[], temperature=0.2).text
+        == "done"
+    )
+    adapter.chat.assert_called_once_with(
+        resource,
+        [adapter.fromPythonChatMessage.return_value],
+        None,
+        {"temperature": 0.2},
+        bind_tools=False,
+        schema_instruction=None,
     )
 
 

@@ -48,6 +48,7 @@ from flink_agentic_streams.api.agents.types import (
 from flink_agentic_streams.api.api_versions import V1_0_0
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import (
+    _EMPTY_PROMPT_ARGS,
     BaseChatModelConnection,
     BaseChatModelSetup,
     BaseChatModelSetupConfiguration,
@@ -740,10 +741,11 @@ class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
     def chat(
         self,
         messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
+        prompt_args: Mapping[str, Any] | None = _EMPTY_PROMPT_ARGS,
         *,
         tools: List[Tool] | None = None,
         output_schema: OutputSchema | None = None,
+        schema_instruction: str | None = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Apply overrides before choosing the model's tool-call reasoning default."""
@@ -757,5 +759,10 @@ class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
         ):
             kwargs["reasoning_effort"] = "none"
         return super().chat(
-            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
+            messages,
+            prompt_args,
+            tools=tools,
+            output_schema=output_schema,
+            schema_instruction=schema_instruction,
+            **kwargs,
         )

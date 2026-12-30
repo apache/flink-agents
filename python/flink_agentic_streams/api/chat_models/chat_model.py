@@ -18,6 +18,7 @@
 import re
 from abc import ABC, abstractmethod
 from enum import Enum
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence, Tuple, cast
 
 from pydantic import (
@@ -53,6 +54,8 @@ from flink_agentic_streams.api.stability import (
     stable,
 )
 from flink_agentic_streams.api.tools.tool import Tool
+
+_EMPTY_PROMPT_ARGS: Mapping[str, Any] = MappingProxyType({})
 
 
 @experimental(since=V1_0_0)
@@ -757,7 +760,7 @@ class BaseChatModelSetup(Resource):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
     ) -> Sequence[ChatMessage]:
-        """Render the setup prompt and skill discovery for a chat request."""
+        """Render the bound prompt and include skill discovery for the routing judge."""
         return self.inject_framework_instructions(
             self.render_prompt(messages, prompt_args)
         )
@@ -802,44 +805,33 @@ class BaseChatModelSetup(Resource):
         ]
         return request
 
-    @internal
-    def chat_with_bound_tools(
-        self, messages: Sequence[ChatMessage], schema_instruction: str | None = None
-    ) -> ChatResult:
-        """Bind tools in the setup's language and send the prepared request."""
-        request = self.inject_framework_instructions(messages, schema_instruction)
-        return self.chat(request, tools=self._get_tools())
-
     def chat(
         self,
         messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
+        prompt_args: Mapping[str, Any] | None = _EMPTY_PROMPT_ARGS,
         *,
         tools: Annotated[List[Tool] | None, Internal()] = None,
         output_schema: Annotated[OutputSchema | None, Internal()] = None,
+        schema_instruction: Annotated[str | None, Internal()] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Send a chat request to the connection.
 
-        Without ``tools``, the request is prepared from the setup: the bound prompt
-        is filled from ``prompt_args`` and put before the meaningful ``messages``,
-        the skill-discovery message is inserted, and the bound tools are attached.
-
-        With ``tools``, even an empty list, ``messages`` and ``tools`` are sent
-        exactly as given, without the bound prompt, the skill-discovery message or
-        the bound tools.
+        By default, render the bound prompt with no variables and bind the setup's
+        tools. Prompt rendering and tool selection can be controlled independently.
 
         When the resolved tool list is empty, the connection parameters omit
         ``tool_choice``, ``tool_choice_option`` and ``parallel_tool_calls``.
 
         Args:
             messages: The caller's messages.
-            prompt_args: Variables that fill the bound prompt template. Values are
-                stringified with ``str()``. Only used without ``tools``.
-            tools: The tools to bind, sent as given. ``None`` prepares the request
-                from the setup.
-            output_schema: The schema the provider applies natively, or ``None``
-                for an unconstrained request.
+            prompt_args: Variables for the bound prompt, stringified with ``str()``.
+                Pass ``None`` to skip rendering. An empty mapping still renders it.
+            tools: Use the setup's tools and skill discovery when ``None``. An explicit
+                list skips skill discovery. Use ``[]`` to disable tools.
+            output_schema: The schema the provider applies natively, if any.
+            schema_instruction: Request-only instruction placed after the first system
+                message or at the start, before skill discovery.
             **kwargs: Flat overrides for this call, validated before merging with
                 ``model_kwargs``. An explicit ``None`` overrides a nullable option.
                 Supply ``additional_kwargs`` only at setup initialization.
@@ -848,19 +840,14 @@ class BaseChatModelSetup(Resource):
             The connection's result for this request.
 
         Raises:
-            ValueError: If ``prompt_args`` is given together with ``tools``.
             TypeError: If ``open()`` has not resolved the connection yet.
         """
-        if tools is not None and prompt_args is not None:
-            msg = (
-                "prompt_args cannot be combined with tools: prompt arguments fill "
-                "the bound prompt of a prepared request, while a call given tools "
-                "sends its messages as given."
-            )
-            raise ValueError(msg)
-
+        if prompt_args is not None:
+            messages = self.render_prompt(messages, prompt_args)
+        messages = self.inject_framework_instructions(
+            messages, schema_instruction, include_skills=tools is None
+        )
         if tools is None:
-            messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
         if kwargs:
             kwargs = self._setup_configuration.parse_parameters(kwargs)

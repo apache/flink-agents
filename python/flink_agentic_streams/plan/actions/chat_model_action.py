@@ -184,7 +184,7 @@ def _schema_instruction(schema: OutputSchema, *, native: bool) -> str:
     rendered = render_output_schema_text(schema)
     prefix = (
         "The final response must include the information for every required field of"
-        " the following schema. It does not need to be in JSON format. Schema: "
+        " the following schema. Schema: "
         if native
         else "The final response should be json format, and match the schema "
     )
@@ -195,9 +195,10 @@ def _invoke_chat(
     chat_model: "BaseChatModelSetup",
     messages: List[ChatMessage],
     prompt_args: Dict | None,
+    **options: Any,
 ) -> tuple[ChatResult | None, str | None]:
     try:
-        return chat_model.chat(messages, prompt_args=prompt_args), None
+        return chat_model.chat(messages, prompt_args=prompt_args, **options), None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
@@ -210,14 +211,9 @@ def _invoke_finalization(
     messages: List[ChatMessage],
     output_schema: OutputSchema | None,
 ) -> tuple[ChatResult | None, str | None]:
-    # Both soft finalization and native conversion use prepared messages without tools.
-    try:
-        return chat_model.chat(messages, tools=[], output_schema=output_schema), None
-    except (CancelledError, InterruptedError):
-        raise
-    except Exception as error:
-        _logger.debug("Finalization provider failed", exc_info=True)
-        return None, _error_text(error)
+    return _invoke_chat(
+        chat_model, messages, None, tools=[], output_schema=output_schema
+    )
 
 
 async def _durable_invoke(
@@ -665,10 +661,14 @@ async def _chat_with_retries(
     def invoke(
         messages: List[ChatMessage], prompt_args: Dict | None
     ) -> tuple[Any, ...]:
-        if output_schema is None and not gated and not final_turn:
-            return _invoke_chat(chat_model, messages, prompt_args)
         try:
-            rendered = list(chat_model.render_prompt(messages, prompt_args))
+            # Keep provider-only instructions out of the prompt seen by the gate.
+            pre_render = gated or final_turn
+            rendered = (
+                list(chat_model.render_prompt(messages, prompt_args))
+                if pre_render
+                else messages
+            )
             instruction = None
             if output_schema is not None:
                 try:
@@ -678,23 +678,25 @@ async def _chat_with_retries(
                 except (TypeError, ValueError) as error:
                     return None, _SchemaRenderFailure(_error_text(error))
 
+            options: dict[str, Any] = {}
+            if instruction is not None:
+                options["schema_instruction"] = instruction
+            request = rendered
             if final_turn:
-                request = chat_model.inject_framework_instructions(
-                    rendered, instruction, include_skills=False
-                )
-                request.append(
+                request = [
+                    *rendered,
                     ChatMessage.user(
                         "Give your final answer now using the information already "
                         "available. Do not call tools."
-                    )
+                    ),
+                ]
+                options.update(
+                    tools=[],
+                    output_schema=output_schema if apply_native_schema else None,
                 )
-                result = _invoke_finalization(
-                    chat_model,
-                    request,
-                    output_schema if apply_native_schema else None,
-                )
-            else:
-                result = chat_model.chat_with_bound_tools(rendered, instruction), None
+            result = _invoke_chat(
+                chat_model, request, None if pre_render else prompt_args, **options
+            )
         except (CancelledError, InterruptedError):
             raise
         except Exception as error:

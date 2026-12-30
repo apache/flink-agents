@@ -22,7 +22,6 @@ import pickle
 import time
 from concurrent.futures import CancelledError
 from datetime import timedelta
-from functools import partial
 from typing import Any, Callable, Sequence
 from unittest.mock import ANY, MagicMock, call
 from uuid import uuid4
@@ -168,16 +167,9 @@ class _StructuredResult(BaseModel):
     result: int
 
 
-def _bind_prepared_chat(model: MagicMock) -> None:
-    """Use the real instruction ordering and tool binding with a scripted provider."""
+def _stub_prompt_rendering(model: MagicMock) -> None:
+    """Return the application messages when a gate requests them."""
     model.render_prompt.side_effect = lambda messages, args: messages
-    model.skill_discovery_prompt = None
-    model.inject_framework_instructions.side_effect = partial(
-        BaseChatModelSetup.inject_framework_instructions, model
-    )
-    model.chat_with_bound_tools.side_effect = partial(
-        BaseChatModelSetup.chat_with_bound_tools, model
-    )
 
 
 def _create_mock_runner_context(
@@ -200,7 +192,7 @@ def _create_mock_runner_context(
     # every schema-carrying test down the native finalization path. Tests that want
     # that path override this after the helper returns.
     if isinstance(chat_model, MagicMock):
-        _bind_prepared_chat(chat_model)
+        _stub_prompt_rendering(chat_model)
         chat_model.will_apply_native_structured_output = MagicMock(return_value=False)
 
     config = MagicMock()
@@ -1157,6 +1149,16 @@ def _run_chat(
     )
 
 
+class _SchemaSetup(BaseChatModelSetup):
+    """Use the production message preparation with a scripted connection."""
+
+    _setup_configuration = ChatSetupConfiguration
+
+    @property
+    def model_kwargs(self) -> dict[str, Any]:
+        return {"model": self.model}
+
+
 @pytest.mark.parametrize(
     ("strategy", "support", "native"),
     [
@@ -1167,14 +1169,7 @@ def _run_chat(
     ],
 )
 def test_schema_instruction_follows_configured_strategy(strategy, support, native):
-    class Setup(BaseChatModelSetup):
-        _setup_configuration = ChatSetupConfiguration
-
-        @property
-        def model_kwargs(self) -> dict[str, Any]:
-            return {"model": self.model}
-
-    model = Setup(connection="c", model="m", structured_output_strategy=strategy)
+    model = _SchemaSetup(connection="c", model="m", structured_output_strategy=strategy)
     connection = MagicMock()
     connection.supports_native_structured_output.return_value = support
     connection.chat.return_value = _assistant('{"result": 42}')
@@ -1192,20 +1187,15 @@ def test_schema_instruction_follows_configured_strategy(strategy, support, nativ
     assert [messages[0], messages[2]] == history
     assert messages[1].role == MessageRole.SYSTEM
     assert '"result"' in messages[1].text
-    assert ("does not need to be in JSON" in messages[1].text) is native
+    assert ("every required field" in messages[1].text) is native
     assert ("match the schema" in messages[1].text) is not native
+    if native:
+        assert "JSON format" not in messages[1].text
 
 
 @pytest.mark.parametrize("gated", [False, True])
 @pytest.mark.parametrize("closing", [False, True])
 def test_schema_precedes_examples_and_gate_sees_only_application_prompt(gated, closing):
-    class Setup(BaseChatModelSetup):
-        _setup_configuration = ChatSetupConfiguration
-
-        @property
-        def model_kwargs(self) -> dict[str, Any]:
-            return {"model": self.model}
-
     prompt = Prompt.from_messages(
         [
             ChatMessage.system("task"),
@@ -1213,7 +1203,7 @@ def test_schema_precedes_examples_and_gate_sees_only_application_prompt(gated, c
             ChatMessage.assistant("demo"),
         ]
     )
-    model = Setup(connection="c", model="m", prompt=prompt)
+    model = _SchemaSetup(connection="c", model="m", prompt=prompt)
     model.skill_discovery_prompt = "skills"
     tool = MagicMock(spec=Tool)
     model.tools = [tool]
@@ -1297,8 +1287,7 @@ def test_replay_skips_schema_rendering_and_provider(monkeypatch, chat_async, clo
     render.assert_not_called()
     assert list(journal) == ["chat:final" if closing else "chat"]
     model.chat.assert_called_once()
-    messages = model.chat.call_args.args[0]
-    assert sum("match the schema" in message.text for message in messages) == 1
+    assert "match the schema" in model.chat.call_args.kwargs["schema_instruction"]
 
 
 @pytest.mark.parametrize(
@@ -1317,21 +1306,31 @@ def test_schema_rendering_cancellation_propagates(monkeypatch, failure):
 
 
 def test_schema_instruction_does_not_accumulate_across_tools_or_retries():
-    model = _native_chat_model(
-        loop_responses=[
-            ChatResult(
-                message=ChatMessage.assistant(
-                    [ToolCallBlock(call_id="a", name="lookup", input={})]
-                )
-            ),
-            _assistant("not JSON"),
-            _assistant('{"result": 42}'),
-        ]
+    model = _SchemaSetup(connection="c", model="m")
+    connection = MagicMock()
+    model._resolved_connection = connection
+    connection.supports_native_structured_output.return_value = (
+        NativeStructuredOutputSupport.INFEASIBLE
     )
+    connection.chat.side_effect = [
+        ChatResult(
+            message=ChatMessage.assistant(
+                [ToolCallBlock(call_id="a", name="lookup", input={})]
+            )
+        ),
+        _assistant("not JSON"),
+        _assistant('{"result": 42}'),
+    ]
     ctx, events, _, _ = _create_mock_runner_context(
         model, max_retries=1, retry_wait_interval_sec=0
     )
-    _run_chat(ctx, OutputSchema(output_schema=_StructuredResult))
+    user = ChatMessage.user("hi")
+    request = ChatRequestEvent(
+        "test-model",
+        [user],
+        output_schema=OutputSchema(output_schema=_StructuredResult),
+    )
+    asyncio.run(process_chat_request_or_tool_response(request, ctx))
     batch = events[0]
     reply = ToolResponseEvent(
         request_id=batch.id,
@@ -1343,12 +1342,22 @@ def test_schema_instruction_does_not_accumulate_across_tools_or_retries():
     asyncio.run(process_chat_request_or_tool_response(reply, ctx))
 
     assert events[1].structured_output == _StructuredResult(result=42)
-    assert model.loop_chat.call_count == 3
-    for invocation in model.loop_chat.call_args_list:
-        messages = invocation.args[0]
-        assert sum(m.role == MessageRole.SYSTEM for m in messages) == 1
-        assert "match the schema" in messages[0].text
-        assert messages[1].text == "hi"
+    assert events[1].retry_count == 1
+    initial, follow_up, retry = [c.args[0] for c in connection.chat.call_args_list]
+    schema = initial[0]
+    assert schema.role == MessageRole.SYSTEM
+    assert "match the schema" in schema.text
+    assert '"result"' in schema.text
+    assert initial == [schema, user]
+    assert follow_up[:2] == [schema, user]
+    assert [m.role for m in follow_up] == [
+        MessageRole.SYSTEM,
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+        MessageRole.TOOL,
+    ]
+    assert retry == follow_up
+    assert request.messages == [user]
 
 
 class TestNativeStructuredOutputFinalization:
@@ -1363,9 +1372,10 @@ class TestNativeStructuredOutputFinalization:
         _run_chat(ctx, schema)
 
         loop_call, final_call = chat_model.chat.call_args_list
-        assert loop_call.kwargs["tools"] is chat_model._get_tools.return_value
+        assert loop_call.kwargs.get("tools") is None
         assert "output_schema" not in loop_call.kwargs
-        assert set(final_call.kwargs) == {"tools", "output_schema"}
+        assert set(final_call.kwargs) == {"prompt_args", "tools", "output_schema"}
+        assert final_call.kwargs["prompt_args"] is None
         assert final_call.kwargs["tools"] == []
         assert final_call.kwargs["output_schema"] is schema
         (sent_messages,) = final_call.args
@@ -1825,6 +1835,11 @@ def test_turn_budget_closes_with_structured_conversion_and_retries(valid: bool) 
         assert "TURN_BUDGET_EXCEEDED" in events[1].error
     assert model.inference.call_count == 1
     assert model.final_chat.call_count == (1 if valid else 2)
+    for closing in model.final_chat.call_args_list:
+        assert closing.kwargs["tools"] == []
+        assert closing.kwargs["output_schema"] == schema
+        assert "every required field" in closing.kwargs["schema_instruction"]
+        assert "JSON format" not in closing.kwargs["schema_instruction"]
     (history,) = model.final_chat.call_args.args
     assert history[-2].role == MessageRole.TOOL
 

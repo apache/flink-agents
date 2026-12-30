@@ -33,6 +33,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.CustomRoutingExecutor;
@@ -183,12 +184,11 @@ public class ChatModelActionRoutingTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                List<Tool> tools,
-                Map<String, Object> modelParams,
-                Object outputSchema) {
-            if (outputSchema == null) return chat(messages, Map.of(), modelParams);
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+            Object outputSchema = request.getOutputSchema();
+
+            if (outputSchema == null) return nextAnswer();
             structuredRequests.add(List.copyOf(messages));
             Object next = nativeOutcomes.poll();
             if (next instanceof RuntimeException) {
@@ -205,11 +205,7 @@ public class ChatModelActionRoutingTest {
             return Map.of();
         }
 
-        @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        private ChatResult nextAnswer() {
             callCount++;
             Object next = outcomes.isEmpty() ? null : outcomes.poll();
             if (next instanceof RuntimeException) {
@@ -1259,7 +1255,9 @@ public class ChatModelActionRoutingTest {
                             assertThat(messages.get(1).getText()).contains("\"answer\"");
                             assertThat(messages.get(2)).isEqualTo(history.get(1));
                         });
-        assertThat(calls.get(0).get(1).getText()).contains("does not need to be in JSON");
+        assertThat(calls.get(0).get(1).getText())
+                .contains("every required field")
+                .doesNotContain("JSON format");
         assertThat(calls.get(1).get(1).getText()).contains("match the schema");
         assertThat(request.getMessages()).containsExactlyElementsOf(history);
     }
@@ -1299,6 +1297,29 @@ public class ChatModelActionRoutingTest {
             }
         }
         return new Setup();
+    }
+
+    @Test
+    void directPromptSchemaRequestReachesSetupOverrideWithPromptArgs() throws Exception {
+        FakeChatModel model =
+                new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}")) {
+                    @Override
+                    public ChatResult chat(ChatRequest request) {
+                        assertThat(request.getPromptArgs()).containsEntry("task", "count");
+                        assertThat(request.getSchemaInstruction()).contains("match the schema");
+                        assertThat(request.getOutputSchema()).isNull();
+                        assertThat(request.getTools()).isNull();
+                        return super.chat(request);
+                    }
+                };
+        FakeRunnerContext ctx = new FakeRunnerContext(null).register("plain", model);
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(Map.of("task", "count"))
+                        .withOutputSchema(Map.class),
+                ctx);
+        assertThat(model.callCount).isOne();
+        assertThat(ctx.chatResponse().getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
     }
 
     @Test
@@ -1995,12 +2016,11 @@ public class ChatModelActionRoutingTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             this.lastMessages = messages;
-            return super.chat(messages, promptArgs, modelParams);
+            return super.chat(request);
         }
     }
 
@@ -2048,10 +2068,9 @@ public class ChatModelActionRoutingTest {
         FakeChatModel judge =
                 new FakeChatModel() {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            Map<String, Object> promptArgs,
-                            Map<String, Object> modelParams) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
+
                         UnsupportedContentBlockException.rejectMedia("text-only judge", messages);
                         return ChatFixtures.response("big");
                     }

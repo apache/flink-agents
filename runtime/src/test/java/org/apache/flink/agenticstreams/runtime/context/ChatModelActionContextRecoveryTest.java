@@ -29,6 +29,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
@@ -63,7 +64,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -153,7 +154,11 @@ class ChatModelActionContextRecoveryTest {
         BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
         when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);
         when(chatModel.renderPrompt(any(), any())).thenCallRealMethod();
-        when(chatModel.chatWithBoundTools(eq(request.getMessages()), contains("qty")))
+        when(chatModel.chat(
+                        argThat(
+                                r ->
+                                        r.getMessages().equals(request.getMessages())
+                                                && r.getSchemaInstruction().contains("qty"))))
                 .thenReturn(new ChatResult(ChatMessage.assistant("{\"qty\":7}")));
 
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
@@ -189,7 +194,7 @@ class ChatModelActionContextRecoveryTest {
                         .withContextManagement(requestPolicy);
         BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
         when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);
-        when(chatModel.chat(any(), any(), any()))
+        when(chatModel.chat(any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant(
@@ -200,7 +205,8 @@ class ChatModelActionContextRecoveryTest {
                         invocation -> {
                             // The user message, the assistant message with the tool call, the
                             // tool result.
-                            List<ChatMessage> sent = invocation.getArgument(0);
+                            List<ChatMessage> sent =
+                                    invocation.<ChatRequest>getArgument(0).getMessages();
                             sentResult = result(sent.get(2));
                             storedResult =
                                     result(

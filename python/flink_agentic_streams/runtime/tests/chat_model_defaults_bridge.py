@@ -40,7 +40,7 @@ class ModelNameConnection(BaseChatModelConnection):
         texts = [message.text for message in messages]
         answer = model
         if "schema" in texts:
-            assert len(kwargs["tools"]) == 1
+            assert len(kwargs["tools"]) == (1 if "skills" in texts else 0)
             answer = "|".join(texts)
         return ChatResult(message=ChatMessage.assistant(answer), model=model)
 
@@ -77,8 +77,15 @@ def check_java_setup(resource: Any, adapter: Any, expected: str) -> bool:
         messages = [ChatMessage.user("hello")]
         rendered = wrapper.render_prompt(messages, {"task": "review"})
         assert [msg.text for msg in rendered] == ["review", "example", "hello"]
-        result = wrapper.chat_with_bound_tools(rendered, "schema")
+        result = wrapper.chat(rendered, prompt_args=None, schema_instruction="schema")
         assert result.text == "review|schema|skills|example|hello"
+        result = wrapper.chat(
+            messages,
+            prompt_args={"task": "review"},
+            tools=[],
+            schema_instruction="schema",
+        )
+        assert result.text == "review|schema|example|hello"
         # Exercise both normal setup calls and the explicit-empty-tools bridge.
         for call_options in ({}, {"tools": []}):
             result = wrapper.chat(messages, **call_options)
