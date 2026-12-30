@@ -29,6 +29,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
+import org.apache.flink.agenticstreams.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
@@ -949,6 +950,40 @@ class WatsonxChatModelConnectionTest {
         String plainContent = "| 1  | 2  |\n\n    indented";
         assertThat(WatsonxChatModelConnection.extractReasoning(plainContent))
                 .containsExactly(plainContent, null);
+        assertThat(WatsonxChatModelConnection.extractReasoning("<think> </think>Answer"))
+                .containsExactly("Answer", null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Answer", ""})
+    @DisplayName("An empty reasoning section leaves no tags and no ReasoningBlock")
+    void testChatRemovesEmptyReasoningSection(String answer) throws Exception {
+        HttpServer server = startServer();
+        server.createContext(
+                "/ml/v1/text/chat",
+                exchange ->
+                        sendJson(
+                                exchange,
+                                200,
+                                "{\"choices\": [{\"message\": {\"role\": \"assistant\","
+                                        + " \"content\": \"<think></think>"
+                                        + answer
+                                        + "\"}, \"finish_reason\": \"stop\"}]}"));
+        try {
+            WatsonxChatModelConnection connection =
+                    new WatsonxChatModelConnection(
+                            stubDescriptor(baseUrl(server), false, 0), NOOP, NO_ENVIRONMENT);
+            ChatResult result =
+                    connection.chat(
+                            List.of(ChatMessage.user("hello")),
+                            List.of(),
+                            Map.of("model", MODEL, "extract_reasoning", true));
+            assertThat(result.getText()).isEqualTo(answer);
+            assertThat(result.getMessage().getBlocks())
+                    .noneMatch(block -> block instanceof ReasoningBlock);
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

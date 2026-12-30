@@ -274,9 +274,11 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             ChatResult result = parseResponse(MAPPER.readTree(response.body()), modelName);
             if (extractReasoning) {
                 String[] parts = extractReasoning(result.getText());
-                if (parts[1] != null) {
+                if (!parts[0].equals(result.getText())) {
                     List<ContentBlock> blocks = new java.util.ArrayList<>();
-                    blocks.add(new ReasoningBlock(parts[1]));
+                    if (parts[1] != null) {
+                        blocks.add(new ReasoningBlock(parts[1]));
+                    }
                     if (!parts[0].isEmpty()) {
                         blocks.add(new TextBlock(parts[0]));
                     }
@@ -400,7 +402,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             }
         }
         if (reasoningChunks.isEmpty()) {
-            return new String[] {content, null};
+            return new String[] {cleaned, null};
         }
         final String reasoning = String.join("\n\n", reasoningChunks);
         cleaned = cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " ").trim();
