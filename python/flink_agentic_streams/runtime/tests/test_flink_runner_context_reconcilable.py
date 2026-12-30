@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Sequence
@@ -44,6 +44,7 @@ from flink_agentic_streams.api.events.context_retrieval_event import (
     ContextRetrievalRequestEvent,
 )
 from flink_agentic_streams.api.hooks import ChatHookContext
+from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.runner_context import AsyncFuture, DurableFuture
 from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
@@ -237,15 +238,26 @@ def test_chat_failure_outcome_replays_without_provider_call(
         ChatRuntimeContext,
         NamedChatHook,
     )
+    from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 
     class Runner(ExecutionReporter, ChatRuntimeContext):
         pass
 
     steps = []
+    prepared_on = []
+
+    def resolve_tool(name: str, resource_type: ResourceType) -> Tool:
+        assert resource_type == ResourceType.TOOL
+        prepared_on.append((name, threading.current_thread()))
+        tool = MagicMock(spec=Tool)
+        tool.name = name
+        return tool
 
     def pre(c: ChatHookContext) -> ChatHookContext:
         steps.append("pre")
-        return c.reject_chat_call("denied") if failure == "reject" else c
+        if failure == "reject":
+            return c.reject_chat_call("denied")
+        return c.replace_arguments(replace(c.request.arguments, tool_names=["extra"]))
 
     def post(c: ChatHookContext) -> ChatHookContext:
         steps.append("post")
@@ -253,6 +265,7 @@ def test_chat_failure_outcome_replays_without_provider_call(
         raise ValueError(msg)
 
     model = MagicMock(model="m", skills=None)
+    model.resource_context.get_resource.side_effect = resolve_tool
     model.get_tool_names.return_value = []
     model._get_tools.return_value = []
     model.render_prompt.return_value = []
@@ -284,6 +297,10 @@ def test_chat_failure_outcome_replays_without_provider_call(
         )
         ctx.durable_execute = runner.durable_execute
         ctx.durable_execute_async = runner.durable_execute_async
+        ctx.durable_chat_async = runner.durable_chat_async
+        ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+            model.resource_context, lambda name: name == "extra"
+        )
         try:
             with pytest.raises(_ChatAttemptFailed, match=reason) as exc:
                 _run_async(_chat_with_retries(uuid.uuid4(), "m", [], {}, None, ctx))
@@ -292,8 +309,13 @@ def test_chat_failure_outcome_replays_without_provider_call(
             _close_runner_context(runner)
     assert steps == (["pre", "post"] if failure == "post" else ["pre"])
     assert model.chat.call_count == (0 if failure == "reject" else 1)
-    assert len(store.call_results) == 1
-    assert store.call_results[0].exception_payload is None
+    assert prepared_on == (
+        [] if failure == "reject" else [("extra", threading.current_thread())]
+    )
+    assert [r.function_id for r in store.call_results] == (
+        ["chat:pre"] if failure == "reject" else ["chat:pre", "chat"]
+    )
+    assert all(r.exception_payload is None for r in store.call_results)
 
 
 @pytest.mark.parametrize("rag_async", [False, True])

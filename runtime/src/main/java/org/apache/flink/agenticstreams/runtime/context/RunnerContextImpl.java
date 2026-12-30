@@ -1181,6 +1181,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter, Chat
      * skips preparation; ordinary preparation failures are recorded in the same slot as execution.
      * The prepared callable must use the supplied id and result class.
      */
+    @Override
     public <T> DurableFuture<T> durableExecuteAsync(
             String id, Class<T> resultClass, Callable<DurableCallable<T>> preparation) {
         return new SingleDurableFuture<>(

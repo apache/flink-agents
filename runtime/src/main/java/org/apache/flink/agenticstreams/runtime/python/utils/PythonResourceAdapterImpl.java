@@ -84,6 +84,12 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
     }
 
     @Override
+    public void prepareChatTools(PyObject setup, List<String> names) {
+        interpreterManager.invoke(
+                PYTHON_MODULE_PREFIX + "prepare_chat_tools", setup, names, pythonResourceCache);
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public ChatResult chatWithToolNames(
             PyObject setup,

@@ -19,13 +19,21 @@
 package org.apache.flink.agenticstreams.plan.chat;
 
 import org.apache.flink.agenticstreams.api.annotation.Internal;
+import org.apache.flink.agenticstreams.api.context.DurableCallable;
+import org.apache.flink.agenticstreams.api.context.DurableFuture;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+
+import java.util.concurrent.Callable;
 
 /** Runtime access to chat hooks and tool resolution in the active agent scope. */
 @Internal
 public interface ChatRuntimeContext {
     ChatHookChain getChatHooks(String setupName) throws Exception;
 
-    /** Capture the active scope before a worker resolves tools added by a pre-hook. */
+    /** Prepare on the action thread after reserving a call, skipping completed records. */
+    <T> DurableFuture<T> durableExecuteAsync(
+            String id, Class<T> resultClass, Callable<DurableCallable<T>> preparation);
+
+    /** Resolve tools in the active agent scope. */
     ChatToolResolver getChatToolResolver();
 }

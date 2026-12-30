@@ -66,6 +66,7 @@ import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
+import org.apache.flink.agenticstreams.api.trace.LLMExecutionMetadataKeys;
 import org.apache.flink.agenticstreams.api.trace.ModelRouterExecutionMetadataKeys;
 import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
@@ -94,6 +95,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 
 import static org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter.of;
@@ -373,6 +375,7 @@ public class ChatModelActionRoutingTest {
 
         final List<Event> sentEvents = new ArrayList<>();
         final List<RouterReport> routerReports = new ArrayList<>();
+        final List<String> tracedModels = new ArrayList<>();
         final List<String> resolvedChatModels = new ArrayList<>();
         final List<String> durableCallIds = new ArrayList<>();
         final List<String> durableAsyncCallIds = new ArrayList<>();
@@ -568,21 +571,28 @@ public class ChatModelActionRoutingTest {
 
         @SuppressWarnings("unchecked")
         @Override
-        public <T> AsyncFuture<T> executeAsync(java.util.concurrent.Callable<T> callable) {
+        public <T> AsyncFuture<T> executeAsync(Callable<T> callable) {
             throw new UnsupportedOperationException();
         }
 
         @Override
         public <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable) {
-            durableCallIds.add(callable.getId());
-            durableAsyncCallIds.add(callable.getId());
+            return durableExecuteAsync(callable.getId(), callable.getResultClass(), () -> callable);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> DurableFuture<T> durableExecuteAsync(
+                String id, Class<T> resultClass, Callable<DurableCallable<T>> preparation) {
+            durableCallIds.add(id);
+            durableAsyncCallIds.add(id);
             return new TestDurableFuture<>(
-                    callable.getId(),
+                    id,
                     () -> {
-                        if (durableStore.containsKey(callable.getId())) {
-                            return (T) durableStore.get(callable.getId());
+                        if (durableStore.containsKey(id)) {
+                            return (T) durableStore.get(id);
                         }
-                        return callable.call();
+                        return preparation.call().call();
                     });
         }
 
@@ -612,7 +622,7 @@ public class ChatModelActionRoutingTest {
                 String entityType,
                 String entityName,
                 Map<String, Object> entityMetadata) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -629,7 +639,7 @@ public class ChatModelActionRoutingTest {
                 String entityName,
                 Map<String, Object> entityMetadata,
                 String timestamp) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -645,7 +655,7 @@ public class ChatModelActionRoutingTest {
                 String entityType,
                 String entityName,
                 Map<String, Object> entityMetadata) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -662,7 +672,7 @@ public class ChatModelActionRoutingTest {
                 String entityName,
                 Map<String, Object> entityMetadata,
                 String timestamp) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -680,7 +690,7 @@ public class ChatModelActionRoutingTest {
                 Map<String, Object> entityMetadata,
                 Throwable error,
                 String problemCategory) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -699,7 +709,7 @@ public class ChatModelActionRoutingTest {
                 Throwable error,
                 String problemCategory,
                 String timestamp) {
-            recordRouterReport(
+            recordReport(
                     executionId,
                     entityType,
                     entityName,
@@ -709,7 +719,7 @@ public class ChatModelActionRoutingTest {
                     problemCategory);
         }
 
-        private void recordRouterReport(
+        private void recordReport(
                 String executionId,
                 String entityType,
                 String entityName,
@@ -717,7 +727,9 @@ public class ChatModelActionRoutingTest {
                 Map<String, Object> entityMetadata,
                 String timestamp,
                 String problemCategory) {
-            if (ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(entityType)) {
+            if (ExecutionReporter.EntityTypes.LLM.equals(entityType)) {
+                tracedModels.add((String) entityMetadata.get(LLMExecutionMetadataKeys.MODEL));
+            } else if (ExecutionReporter.EntityTypes.MODEL_ROUTER.equals(entityType)) {
                 routerReports.add(
                         new RouterReport(
                                 executionId,

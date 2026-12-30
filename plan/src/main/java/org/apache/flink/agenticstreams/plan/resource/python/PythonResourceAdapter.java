@@ -174,6 +174,11 @@ public interface PythonResourceAdapter extends AutoCloseable {
     Object invokePythonTool(
             String module, String qualName, Map<String, Object> kwargs, List<String> injectedArgs);
 
+    /** Prepare tools in the Python cache without exporting live Python objects. */
+    default void prepareChatTools(PyObject setup, List<String> names) {
+        throw new UnsupportedOperationException("Python chat tool preparation is unavailable");
+    }
+
     /** Invoke a prepared setup with tool names resolved through this scope's Python cache. */
     default ChatResult chatWithToolNames(
             PyObject setup,

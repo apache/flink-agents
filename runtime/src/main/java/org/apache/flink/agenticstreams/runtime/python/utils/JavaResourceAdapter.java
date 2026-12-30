@@ -206,6 +206,11 @@ public class JavaResourceAdapter {
                         .build());
     }
 
+    /** Open the selected tools in the caller's Java scope before dispatching async chat. */
+    public void prepareChatTools(BaseChatModelSetup model, List<String> names) throws Exception {
+        ChatToolResolver.resolve(model, names, resourceContext);
+    }
+
     /** Apply a Python action's prepared request using Java-owned tools. */
     public ChatResult chatWithToolNames(
             BaseChatModelSetup model,

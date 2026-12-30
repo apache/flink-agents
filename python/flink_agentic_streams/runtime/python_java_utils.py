@@ -188,6 +188,11 @@ def get_tool_names(model_setup: Any) -> list[str]:
     return model_setup.get_tool_names()
 
 
+def prepare_chat_tools(setup: Any, names: list, cache: ResourceCache) -> None:
+    """Initialize tools in the Java caller's peer Python cache before dispatch."""
+    cache.get_chat_tool_resolver().resolve(setup, names)
+
+
 def chat_with_tool_names(
     setup: Any,
     messages: list,
@@ -199,19 +204,14 @@ def chat_with_tool_names(
     """Resolve tools in the Java caller's peer Python cache."""
     from flink_agentic_streams.api.chat_message import ChatMessage
     from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
-    from flink_agentic_streams.plan.chat.chat_tool_resolver import resolve_tools
 
     prepared = setup.inject_framework_instructions(
         [ChatMessage.model_validate(message) for message in messages],
         schema_instruction,
         include_skills=LOAD_SKILL_TOOL in names,
     )
-    result = setup.chat(
-        prepared,
-        prompt_args=None,
-        tools=resolve_tools(setup, names, cache.get_resource_context()),
-        **params,
-    )
+    tools = cache.get_chat_tool_resolver().resolve(setup, names)
+    result = setup.chat(prepared, prompt_args=None, tools=tools, **params)
     return result.model_dump(mode="json")
 
 

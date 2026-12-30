@@ -22,6 +22,7 @@ from copy import copy
 from dataclasses import replace
 from decimal import Decimal
 from functools import partial
+from threading import current_thread
 from unittest.mock import Mock
 
 from flink_agentic_streams.api.agents.agent import Agent
@@ -47,6 +48,10 @@ from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, Named
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook as PlanHook
+from flink_agentic_streams.plan.resource.java.java_chat_model import (
+    JavaChatModelConnection,
+    JavaChatModelSetup,
+)
 
 _JAVA_CHAT_HOOK_CONTEXT = "org.apache.flink.agenticstreams.api.hooks.ChatHookContext"
 
@@ -183,36 +188,63 @@ class PythonSetup(BaseChatModelSetup):
         return ChatResult(message=ChatMessage.assistant(text))
 
 
-def python_setup(runner):
+class ForwardingSetup(BaseChatModelSetup):
+    _setup_configuration = ChatSetupConfiguration
+
+    @property
+    def model_kwargs(self) -> dict:
+        return {}
+
+
+def python_setup(runner, java_connection):
     root = runner.get_resource_cache()
     child = runner.get_resource_cache("child")
     for cache, name, description in [
         (root, "shared", "shared"),
         (child, "lookup", "child"),
-        (child, "extra", "extra"),
     ]:
         cache.put(name, ResourceType.TOOL, _tool(name, description))
-    return PythonSetup(
+    owner = current_thread()
+
+    def provide(name: str, **kwargs: object) -> Tool:
+        assert current_thread() is owner
+        return _tool(name, name)
+
+    providers = child._resource_providers.setdefault(ResourceType.TOOL, {})
+    for name in ("from_python", "from_java"):
+        providers[name] = Mock(provide=partial(provide, name))
+    if java_connection is not None:
+        connection = JavaChatModelConnection(
+            java_connection, root.get_java_resource_adapter()
+        )
+        root.put("c", ResourceType.CHAT_MODEL_CONNECTION, connection)
+    setup_type = PythonSetup if java_connection is None else ForwardingSetup
+    setup = setup_type(
         resource_context=root.get_resource_context(),
         connection="c",
         model="fixture",
         tools=[_tool("lookup", "root"), _tool(LOAD_SKILL_TOOL, "skills")],
         skill_discovery_prompt="Available skills",
     )
+    if java_connection is not None:
+        setup.open()
+    root.put("model", ResourceType.CHAT_MODEL, setup)
+    return setup
 
 
-def call_java_setup(resource, runner, use_worker: bool):
+def call_from_python(resource, runner, use_worker: bool):
     from flink_agentic_streams.plan.actions.chat_model_action import (
-        _InvocationOutcome,
-        _invoke_hooked,
-    )
-    from flink_agentic_streams.plan.resource.java.java_chat_model import (
-        JavaChatModelSetup,
+        _prepare_chat,
+        _run_pre_hooks,
     )
 
     root = runner.get_resource_cache()
     child = runner.get_resource_cache("child")
-    setup = JavaChatModelSetup(resource, root.get_java_resource_adapter())
+    setup = (
+        JavaChatModelSetup(resource, root.get_java_resource_adapter())
+        if resource is not None
+        else root.get_resource("model", ResourceType.CHAT_MODEL)
+    )
 
     def invoke(cache, names: list[str], worker: bool = False) -> str:
         def select(ctx: ChatHookContext) -> ChatHookContext:
@@ -222,27 +254,36 @@ def call_java_setup(resource, runner, use_worker: bool):
                 replace(args, model_name="fast", tool_names=names)
             )
 
-        outcome = _InvocationOutcome()
-        call = partial(
-            _invoke_hooked,
-            outcome,
+        hooks = ChatHookChain((NamedChatHook("select", select),))
+        pre = _run_pre_hooks(
             "model",
             setup,
-            cache.get_chat_tool_resolver(),
-            ChatHookChain((NamedChatHook("select", select),)),
+            hooks,
             [ChatMessage.user("hello")],
             {},
             None,
             gated=False,
             closing=False,
         )
+        assert pre.completed is None
+        call = _prepare_chat(
+            cache,
+            "model",
+            setup,
+            hooks,
+            pre,
+            None,
+            gated=False,
+            closing=False,
+        )
         if worker:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(call).result()
+                outcome = pool.submit(call).result()
         else:
-            call()
+            outcome = call()
+        assert outcome.error is None, outcome.error
         return outcome.response.text
 
-    result = invoke(child, ["lookup", "extra", "shared"], use_worker)
+    result = invoke(child, ["lookup", "from_python", "shared"], use_worker)
     assert invoke(root, ["lookup"]) == "hello-root"
     return result

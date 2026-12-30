@@ -427,6 +427,7 @@ class ChatModelActionEscalationTest {
             assertThat(ctx.durableCallIds)
                     .containsExactly(
                             "route:router",
+                            "chat:router:small:pre",
                             "chat:router:small",
                             "chat:router:small:final",
                             "chat:router:big");

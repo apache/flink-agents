@@ -77,6 +77,10 @@ class JavaResourceAdapter(Protocol):
         """Bind Python tool definitions to the Java model request."""
         ...
 
+    def prepareChatTools(self, model: Any, names: list[str]) -> None:
+        """Initialize selected tools in the caller's scope."""
+        ...
+
     def chatWithToolNames(
         self,
         model: Any,

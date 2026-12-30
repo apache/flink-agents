@@ -2552,12 +2552,24 @@ def test_first_action_restores_durable_start_time(
         assert not events[0].is_failed
 
 
+def _traced_models(ctx: MagicMock) -> list[str]:
+    return [
+        report.args[3][LLMExecutionMetadataKeys.MODEL]
+        for report in ctx.method_calls
+        if report[0].startswith("report_execution_")
+        and report.args[1] == ExecutionEntityTypes.LLM
+    ]
+
+
 def _hooked_candidate(
     *pre: Callable[[ChatHookContext], ChatHookContext],
     post: Callable[[ChatHookContext], ChatHookContext] | None = None,
+    max_retries: int = 3,
 ) -> tuple:
     setup = MagicMock()
-    ctx, _, _, memory = _create_mock_runner_context(setup, retry_wait_interval_sec=0)
+    ctx, _, _, memory = _create_mock_runner_context(
+        setup, max_retries=max_retries, retry_wait_interval_sec=0
+    )
     ctx.get_chat_hooks.return_value = ChatHookChain(
         tuple(NamedChatHook(hook.__name__, hook) for hook in pre),
         (NamedChatHook("post", post),) if post else (),
@@ -2609,7 +2621,7 @@ def test_resume_native_conversion_with_effective_request_and_replay_both_calls(
 
     def durable(fn, *args: Any, durable_id=None, **kwargs: Any) -> Any:
         nonlocal interrupt
-        if journal and interrupt:
+        if durable_id == "chat:final" and interrupt:
             interrupt = False
             msg = "restart before conversion"
             raise OSError(msg)
@@ -2669,6 +2681,7 @@ def test_resume_native_conversion_with_effective_request_and_replay_both_calls(
     for _ in range(2):
         assert invoke().result == 42
         assert remaining() == 90
+    assert set(_traced_models(ctx)) == {"fast"}
     assert steps == ["pre", "draft", "convert"] + (["post"] if has_post else [])
 
 
@@ -2737,7 +2750,10 @@ def test_unknown_tool_added_by_pre_hook_skips_retries():
     with pytest.raises(_ChatAttemptFailed, match="missing") as caught:
         invoke()
     assert isinstance(caught.value.error, HookExecutionError)
-    ctx.durable_execute.assert_called_once()
+    assert [c.kwargs["durable_id"] for c in ctx.durable_execute.call_args_list] == [
+        "chat:pre",
+        "chat",
+    ]
     setup.chat.assert_not_called()
 
 
@@ -2746,8 +2762,11 @@ def test_retries_rerun_pre_hooks_and_only_post_process_success(fail_opening_tool
     steps = []
 
     def pre(c: ChatHookContext) -> ChatHookContext:
+        model = "backup" if steps else "fast"
         steps.append("pre")
-        return c.replace_arguments(replace(c.request.arguments, tool_names=["lookup"]))
+        return c.replace_arguments(
+            replace(c.request.arguments, model_name=model, tool_names=["lookup"])
+        )
 
     def post(c: ChatHookContext) -> ChatHookContext:
         steps.append("post")
@@ -2769,6 +2788,7 @@ def test_retries_rerun_pre_hooks_and_only_post_process_success(fail_opening_tool
         scope.get_resource.side_effect = [KeyError("tool unavailable"), MagicMock()]
     setup.chat.side_effect = provider
     assert invoke().result == 42
+    assert _traced_models(ctx) == ["fast", "fast", "backup", "backup"]
     assert steps == (
         ["pre", "pre", "provider", "post"]
         if fail_opening_tool

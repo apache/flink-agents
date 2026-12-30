@@ -139,6 +139,7 @@ class EscalationRecoveryTest {
     private final AtomicInteger verifierCalls = new AtomicInteger();
     private final AtomicInteger smallCalls = new AtomicInteger();
     private final AtomicInteger bigCalls = new AtomicInteger();
+    private final List<Thread> preparedOn = new ArrayList<>();
     private final AtomicInteger smallRenders = new AtomicInteger();
     private final AtomicBoolean renderFails = new AtomicBoolean();
     private List<TraceRecord> traceRecords = new ArrayList<>();
@@ -308,9 +309,16 @@ class EscalationRecoveryTest {
      * rendering even if the remote prompt is no longer available.
      */
     @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    @CsvSource({
+        "false,false,2",
+        "true,false,2",
+        "false,false,3",
+        "false,true,3",
+        "true,false,3",
+        "true,true,3"
+    })
     void restoreHookedCandidateJudgesTheRecordedPromptWithoutRenderingAgain(
-            boolean async, boolean closing) throws Exception {
+            boolean async, boolean closing, int crashAfter) throws Exception {
         List<String> steps = new CopyOnWriteArrayList<>();
         NamedHook editHook =
                 new NamedHook(
@@ -331,18 +339,19 @@ class EscalationRecoveryTest {
                         });
         smallHooks = new ChatHookChain(List.of(editHook), List.of(replaceHook));
         Escalation.Signal signal = QualitySignals.custom(SeenSignal.class);
-        RunnerContextImpl first = context(new ActionState(request), async, 2, signal);
+        RunnerContextImpl first = context(new ActionState(request), async, crashAfter, signal);
         if (closing) {
             exhaustTurnBudget(first);
         }
         assertThatThrownBy(() -> runAction(request, first)).hasMessageContaining(FAILURE);
-        assertThat(smallCalls).hasValue(1);
+        assertThat(smallCalls).hasValue(crashAfter == 2 ? 0 : 1);
         assertThat(SeenSignal.SEEN).isEmpty();
 
         ActionState restored = ActionStateSerde.deserialize(persisted.get());
+        String callId = closing ? "chat:router:small:final" : "chat:router:small";
         assertThat(recordIds(restored))
-                .containsExactly(
-                        "route:router", closing ? "chat:router:small:final" : "chat:router:small");
+                .containsExactlyElementsOf(
+                        List.of("route:router", callId + ":pre", callId).subList(0, crashAfter));
         assertThat(smallRenders).hasValue(1);
         renderFails.set(true);
         RunnerContextImpl replay = context(restored, async, Integer.MAX_VALUE, signal);
@@ -355,6 +364,7 @@ class EscalationRecoveryTest {
         assertThat(smallCalls).hasValue(1);
         assertThat(bigCalls).hasValue(1);
         assertThat(steps).containsExactly("pre", "post");
+        assertThat(preparedOn).containsExactly(Thread.currentThread());
         assertThat(SeenSignal.SEEN).hasSize(1);
         assertThat(SeenSignal.RESPONSES).containsExactly("post-processed");
         assertThat(SeenSignal.SEEN.get(0))
@@ -603,8 +613,14 @@ class EscalationRecoveryTest {
                         smallRenders);
         BaseChatModelSetup big = chatModel("final", bigCalls, 50L, 20L);
         ResourceCache resources = mock(ResourceCache.class);
-        when(resources.getChatToolResolver())
-                .thenReturn(new ChatToolResolver(null, name -> false, null));
+        ChatToolResolver resolver = mock(ChatToolResolver.class);
+        when(resolver.prepare(any(), any()))
+                .thenAnswer(
+                        ignored -> {
+                            preparedOn.add(Thread.currentThread());
+                            return List.of();
+                        });
+        when(resources.getChatToolResolver()).thenReturn(resolver);
         when(resources.getChatHooks("small")).thenReturn(smallHooks);
         when(resources.getChatHooks("big")).thenReturn(ChatHookChain.EMPTY);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);

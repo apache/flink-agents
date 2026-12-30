@@ -1006,6 +1006,12 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatRuntimeContext):
         )
 
     @override
+    def durable_chat_async(
+        self, durable_id: str, prepare: Callable[[], Callable[[], Any]]
+    ) -> DurableFuture[Any]:
+        return SingleDurableFuture(self, durable_id, lambda: (prepare(), None))
+
+    @override
     def durable_execute_async(
         self,
         func: Callable[[Any], Any],

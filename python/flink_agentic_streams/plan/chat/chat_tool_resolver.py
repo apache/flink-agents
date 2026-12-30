@@ -57,9 +57,38 @@ class ChatToolResolver:
                 msg = f"Unknown tool selected by chat hook: {name}"
                 raise HookExecutionError(msg)
 
+    def prepare(self, setup: BaseChatModelSetup, names: Sequence[str]) -> list[Tool]:
+        """Initialize tools on the action thread, including the peer cache."""
+        from flink_agentic_streams.plan.resource.java.java_chat_model import (
+            JavaChatModelSetup,
+        )
+
+        if not names:
+            return []
+        if isinstance(setup, JavaChatModelSetup):
+            setup.prepare_chat_tools(names, self.java_adapter)
+            return []
+        return self.resolve(setup, names)
+
     def resolve(self, setup: BaseChatModelSetup, names: Sequence[str]) -> list[Tool]:
         """Resolve tools in the captured scope."""
-        return resolve_tools(setup, names, self.context)
+        configured = (
+            {tool.name: tool for tool in setup._get_tools()}
+            if self.context is setup.resource_context
+            else {}
+        )
+        selected = []
+        visible = set()
+        for name in names:
+            tool = configured.get(name)
+            if tool is None:
+                tool = self.context.get_resource(name, ResourceType.TOOL)
+            if tool.name in visible:
+                msg = f"Duplicate callable name: {tool.name}"
+                raise ValueError(msg)
+            visible.add(tool.name)
+            selected.append(tool)
+        return selected
 
 
 def selected_tools(
@@ -73,26 +102,3 @@ def selected_tools(
     if isinstance(setup, JavaChatModelSetup):
         return [ctx.get_resource(name, ResourceType.TOOL) for name in names]
     return ctx.get_chat_tool_resolver().resolve(setup, names)
-
-
-def resolve_tools(
-    setup: BaseChatModelSetup, names: Sequence[str], scope: ResourceContext
-) -> list[Tool]:
-    """Reuse bound tools and resolve additions through the resource context."""
-    configured = (
-        {tool.name: tool for tool in setup._get_tools()}
-        if scope is setup.resource_context
-        else {}
-    )
-    selected = []
-    visible = set()
-    for name in names:
-        tool = configured.get(name)
-        if tool is None:
-            tool = scope.get_resource(name, ResourceType.TOOL)
-        if tool.name in visible:
-            msg = f"Duplicate callable name: {tool.name}"
-            raise ValueError(msg)
-        visible.add(tool.name)
-        selected.append(tool)
-    return selected

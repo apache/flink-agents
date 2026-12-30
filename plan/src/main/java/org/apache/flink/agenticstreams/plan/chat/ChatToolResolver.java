@@ -73,6 +73,18 @@ public final class ChatToolResolver {
         }
     }
 
+    /** Open selected resources on the action thread, including the caller's peer cache. */
+    public List<Tool> prepare(BaseChatModelSetup setup, List<String> names) throws Exception {
+        if (names.isEmpty()) {
+            return List.of();
+        }
+        if (setup instanceof PythonChatModelSetup) {
+            ((PythonChatModelSetup) setup).prepareChatTools(names, getPythonAdapter());
+            return List.of();
+        }
+        return resolve(setup, names);
+    }
+
     public List<Tool> resolve(BaseChatModelSetup setup, List<String> names) throws Exception {
         return resolve(setup, names, context);
     }

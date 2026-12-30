@@ -36,6 +36,7 @@ import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.skills.Skills;
+import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporters;
 import org.apache.flink.agenticstreams.api.trace.LLMExecutionMetadataKeys;
@@ -63,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 
 import static org.apache.flink.agenticstreams.plan.actions.Utils.supportAsync;
 
@@ -146,13 +148,34 @@ public final class ChatModelInvoker {
         }
     }
 
+    /** First durable result. Tool instances and the output schema stay out of the journal. */
+    public static final class PreHookOutcome {
+        @Nullable public List<ChatMessage> renderedMessages;
+        @Nullable public String modelName;
+        public List<String> toolNames;
+        public List<ChatMessage> messages;
+        public Map<String, Object> modelParams;
+        @Nullable public InvocationOutcome completed;
+
+        ChatCallRequest request(String setup, Object schema, boolean closing) {
+            return ChatCallRequest.of(
+                    setup,
+                    ChatCallArguments.builder(messages)
+                            .setModelName(modelName)
+                            .setModelParams(modelParams)
+                            .setToolNames(toolNames)
+                            .build(),
+                    schema,
+                    !closing);
+        }
+    }
+
     /** One durable call, including ordinary failures and any unfinished model attempt. */
     public static final class InvocationOutcome {
         public ChatResult response;
         public String error;
         public FailureKind failureKind;
         @Nullable public List<ChatMessage> renderedMessages;
-        @Nullable public List<String> effectiveToolNames;
         @Nullable public PendingFinalization pendingFinalization;
         @Nullable public ProviderCallStats providerCallStats;
 
@@ -445,12 +468,9 @@ public final class ChatModelInvoker {
             throws Exception {
         BaseChatModelSetup chatModel;
         ChatHookChain hooks;
-        ChatToolResolver toolResolver;
         try {
             chatModel = (BaseChatModelSetup) ctx.getResource(model, ResourceType.CHAT_MODEL);
             hooks = applyHooks ? ChatHookChain.resolve(ctx, model) : ChatHookChain.EMPTY;
-            toolResolver =
-                    hooks.isEmpty() ? null : ((ChatRuntimeContext) ctx).getChatToolResolver();
         } catch (Exception e) {
             if (Thread.currentThread().isInterrupted() || CancellationUtils.isCancellation(e)) {
                 if (CancellationUtils.isInterruption(e)) {
@@ -490,62 +510,77 @@ public final class ChatModelInvoker {
         long totalWaitTimeMs = 0;
         ChatResult response;
 
-        DurableCallable<InvocationOutcome> callable =
-                new DurableCallable<>() {
-                    @Override
-                    public String getId() {
-                        return finalTurn ? durableCallId + ":final" : durableCallId;
-                    }
-
-                    @Override
-                    public Class<InvocationOutcome> getResultClass() {
-                        return InvocationOutcome.class;
-                    }
-
-                    @Override
-                    public InvocationOutcome call() throws Exception {
-                        try {
-                            if (!hooks.isEmpty()) {
-                                return invokeHooked(
-                                        model,
-                                        chatModel,
-                                        hooks,
-                                        toolResolver,
-                                        messages,
-                                        promptArgs,
-                                        outputSchema,
-                                        deferOutputSchema,
-                                        finalTurn);
-                            }
-                            return invokePrepared(
-                                    chatModel,
-                                    messages,
-                                    promptArgs,
-                                    deferOutputSchema,
-                                    finalTurn,
-                                    outputSchema,
-                                    nativeSchema);
-                        } catch (Exception e) {
-                            return new InvocationOutcome().failed(e);
-                        }
-                    }
-                };
-        Map<String, Object> llmMetadata = llmMetadata(chatModel);
-
+        String callId = finalTurn ? durableCallId + ":final" : durableCallId;
         for (int attempt = 0; attempt < numRetries + 1; attempt++) {
+            // A retry gets a new position in the journal. Recovery reuses the effective request.
+            PreHookOutcome pre;
+            if (hooks.isEmpty()) {
+                pre = null;
+            } else {
+                pre =
+                        execute(
+                                ctx,
+                                chatAsync,
+                                callId + ":pre",
+                                PreHookOutcome.class,
+                                () ->
+                                        runPreHooks(
+                                                model,
+                                                chatModel,
+                                                hooks,
+                                                messages,
+                                                promptArgs,
+                                                outputSchema,
+                                                deferOutputSchema,
+                                                finalTurn));
+            }
+            Map<String, Object> llmMetadata =
+                    llmMetadata(
+                            pre != null && pre.modelName != null
+                                    ? pre.modelName
+                                    : chatModel.getModel());
             String executionId =
                     ExecutionReporters.started(
                             ctx, ExecutionReporter.EntityTypes.LLM, model, llmMetadata);
             // Keep persistence and recovery failures outside the request-failure catch.
             InvocationOutcome outcome;
-            try {
+            if (pre == null) {
                 outcome =
-                        chatAsync
-                                ? ctx.durableExecuteAsync(callable).await()
-                                : ctx.durableExecute(callable);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw e;
+                        execute(
+                                ctx,
+                                chatAsync,
+                                callId,
+                                InvocationOutcome.class,
+                                () -> {
+                                    try {
+                                        return invokePrepared(
+                                                chatModel,
+                                                messages,
+                                                promptArgs,
+                                                deferOutputSchema,
+                                                finalTurn,
+                                                outputSchema,
+                                                nativeSchema);
+                                    } catch (Exception e) {
+                                        return new InvocationOutcome().failed(e);
+                                    }
+                                });
+            } else if (pre.completed != null) {
+                outcome = pre.completed;
+            } else {
+                Callable<DurableCallable<InvocationOutcome>> prepare =
+                        () ->
+                                prepareChat(
+                                        (ChatRuntimeContext) ctx,
+                                        callId,
+                                        model,
+                                        chatModel,
+                                        hooks,
+                                        pre,
+                                        outputSchema,
+                                        deferOutputSchema,
+                                        finalTurn);
+                outcome = executePrepared(ctx, chatAsync, callId, prepare);
             }
             if (outcome.failureKind == FailureKind.SCHEMA_RENDER) {
                 IllegalArgumentException error = new IllegalArgumentException(outcome.error);
@@ -576,19 +611,19 @@ public final class ChatModelInvoker {
                 ChatAttemptResult result =
                         new ChatAttemptResult(
                                 model, chatModel, response, actualRetryCount, totalWaitTimeMs);
-                result.renderedMessages = outcome.renderedMessages;
+                result.renderedMessages =
+                        pre == null ? outcome.renderedMessages : pre.renderedMessages;
                 result.pendingFinalization =
                         nativeSchema && !finalTurn && isFinalAnswer(response, deferOutputSchema)
                                 ? new PendingFinalization()
                                 : outcome.pendingFinalization;
-                result.effectiveToolNames = outcome.effectiveToolNames;
+                result.effectiveToolNames = pre == null ? null : pre.toolNames;
                 if (outputSchema != null && !deferOutputSchema) {
                     result =
                             withOutputSchema(
                                     result,
                                     outputSchema,
                                     durableCallId,
-                                    llmMetadata,
                                     ctx,
                                     chatAsync,
                                     requestMetricGroup,
@@ -666,37 +701,153 @@ public final class ChatModelInvoker {
         return params;
     }
 
-    private static InvocationOutcome invokeHooked(
+    private static <T> DurableCallable<T> durable(String id, Class<T> type, Callable<T> call) {
+        return new DurableCallable<>() {
+            @Override
+            public String getId() {
+                return id;
+            }
+
+            @Override
+            public Class<T> getResultClass() {
+                return type;
+            }
+
+            @Override
+            public T call() throws Exception {
+                return call.call();
+            }
+        };
+    }
+
+    private static <T> T execute(
+            RunnerContext ctx, boolean async, String id, Class<T> type, Callable<T> invocation)
+            throws Exception {
+        DurableCallable<T> call = durable(id, type, invocation);
+        try {
+            return async ? ctx.durableExecuteAsync(call).await() : ctx.durableExecute(call);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+    }
+
+    private static PreHookOutcome runPreHooks(
             String name,
             BaseChatModelSetup setup,
             ChatHookChain hooks,
-            ChatToolResolver toolResolver,
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,
             Object schema,
             boolean gated,
             boolean closing)
             throws Exception {
-        List<ChatMessage> rendered = setup.renderPrompt(messages, promptArgs);
-        List<String> names = closing ? List.of() : setup.getToolNames();
-        ChatCallArguments initial =
-                ChatCallArguments.builder(rendered)
-                        .setModelName(setup.getModel())
-                        .setToolNames(names)
-                        .build();
-        ChatHookContext pre = hooks.runPre(ChatCallRequest.of(name, initial, schema, !closing));
-        ChatCallRequest request = pre.getRequest();
-        ChatCallArguments args = request.getArguments();
-        InvocationOutcome outcome = new InvocationOutcome();
-        outcome.renderedMessages = gated ? rendered : null;
-        outcome.effectiveToolNames = args.getToolNames();
-        Map<String, Object> params = modelParams(args.getModelName(), args.getModelParams());
-        ChatResult cached = pre.getResult();
-        if (cached != null) {
-            outcome.response = hooks.runPost(request, cached);
-            return outcome;
+        PreHookOutcome pre = new PreHookOutcome();
+        try {
+            List<ChatMessage> rendered = setup.renderPrompt(messages, promptArgs);
+            pre.renderedMessages = gated ? rendered : null;
+            ChatCallArguments initial =
+                    ChatCallArguments.builder(rendered)
+                            .setModelName(setup.getModel())
+                            .setToolNames(closing ? List.of() : setup.getToolNames())
+                            .build();
+            ChatHookContext context =
+                    hooks.runPre(ChatCallRequest.of(name, initial, schema, !closing));
+            ChatCallRequest request = context.getRequest();
+            ChatCallArguments args = request.getArguments();
+            pre.modelName = args.getModelName();
+            pre.toolNames = args.getToolNames();
+            Map<String, Object> params = ChatHookChain.copyParams(args.getModelParams());
+            ChatResult cached = context.getResult();
+            if (cached != null) {
+                pre.completed = new InvocationOutcome();
+                pre.completed.response = hooks.runPost(request, cached);
+            } else {
+                pre.messages = args.getMessages();
+                pre.modelParams = params;
+            }
+        } catch (Exception e) {
+            pre.completed = new InvocationOutcome().failed(e);
         }
-        toolResolver.validateAdditions(names, args.getToolNames());
+        return pre;
+    }
+
+    private static InvocationOutcome executePrepared(
+            RunnerContext ctx,
+            boolean async,
+            String id,
+            Callable<DurableCallable<InvocationOutcome>> prepare)
+            throws Exception {
+        if (!async) {
+            return execute(ctx, false, id, InvocationOutcome.class, () -> prepare.call().call());
+        }
+        try {
+            return ((ChatRuntimeContext) ctx)
+                    .durableExecuteAsync(id, InvocationOutcome.class, prepare)
+                    .await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+    }
+
+    private static DurableCallable<InvocationOutcome> prepareChat(
+            ChatRuntimeContext runtime,
+            String id,
+            String name,
+            BaseChatModelSetup setup,
+            ChatHookChain hooks,
+            PreHookOutcome pre,
+            Object schema,
+            boolean gated,
+            boolean closing)
+            throws Exception {
+        ChatToolResolver resolver;
+        List<Tool> tools;
+        try {
+            resolver = runtime.getChatToolResolver();
+            resolver.validateAdditions(closing ? List.of() : setup.getToolNames(), pre.toolNames);
+            tools = resolver.prepare(setup, pre.toolNames);
+        } catch (Exception e) {
+            // Tool initialization failures follow the ordinary candidate retry policy.
+            InvocationOutcome failure = new InvocationOutcome().failed(e);
+            return durable(id, InvocationOutcome.class, () -> failure);
+        }
+        return durable(
+                id,
+                InvocationOutcome.class,
+                () -> {
+                    InvocationOutcome outcome = new InvocationOutcome();
+                    try {
+                        return callProvider(
+                                outcome,
+                                setup,
+                                hooks,
+                                resolver,
+                                tools,
+                                pre.request(name, schema, closing),
+                                gated,
+                                closing);
+                    } catch (Exception e) {
+                        return outcome.failed(e);
+                    }
+                });
+    }
+
+    private static InvocationOutcome callProvider(
+            InvocationOutcome outcome,
+            BaseChatModelSetup setup,
+            ChatHookChain hooks,
+            ChatToolResolver resolver,
+            List<Tool> tools,
+            ChatCallRequest request,
+            boolean gated,
+            boolean closing)
+            throws Exception {
+        ChatCallArguments args = request.getArguments();
+        Object schema = request.getOutputSchema();
+        List<String> selected = args.getToolNames();
+        Map<String, Object> params = modelParams(args.getModelName(), args.getModelParams());
         boolean nativeSchema =
                 schema != null && setup.willApplyNativeStructuredOutput(schema, params);
         String instruction = null;
@@ -716,9 +867,7 @@ public final class ChatModelInvoker {
         if (!foreign) {
             prepared =
                     setup.injectSystemInstructions(
-                            prepared,
-                            instruction,
-                            outcome.effectiveToolNames.contains(Skills.LOAD_SKILL_TOOL));
+                            prepared, instruction, selected.contains(Skills.LOAD_SKILL_TOOL));
         }
         if (closing) {
             prepared.add(closingInstruction());
@@ -728,17 +877,15 @@ public final class ChatModelInvoker {
                         ? ((PythonChatModelSetup) setup)
                                 .chatWithToolNames(
                                         prepared,
-                                        outcome.effectiveToolNames,
+                                        selected,
                                         params,
                                         instruction,
-                                        toolResolver.getPythonAdapter())
+                                        resolver.getPythonAdapter())
                         : setup.chat(
                                 ChatRequest.builder()
                                         .messages(prepared)
                                         .promptArgs(null)
-                                        .tools(
-                                                toolResolver.resolve(
-                                                        setup, outcome.effectiveToolNames))
+                                        .tools(tools)
                                         .modelParams(params)
                                         .outputSchema(closing && nativeSchema ? schema : null)
                                         .build());
@@ -854,7 +1001,6 @@ public final class ChatModelInvoker {
                 attempt,
                 outputSchema,
                 durableCallId,
-                llmMetadata(chatModel),
                 ctx,
                 chatAsync(ctx, chatModel),
                 ctx.getActionMetricGroup(),
@@ -866,7 +1012,6 @@ public final class ChatModelInvoker {
             ChatAttemptResult attempt,
             Object outputSchema,
             String durableCallId,
-            Map<String, Object> llmMetadata,
             RunnerContext ctx,
             boolean chatAsync,
             @Nullable FlinkAgentsMetricGroup requestMetricGroup,
@@ -886,7 +1031,6 @@ public final class ChatModelInvoker {
                                 durableCallId,
                                 List.of(ChatMessage.user(FINALIZE_DIRECTIVE + response.getText())),
                                 outputSchema,
-                                llmMetadata,
                                 ctx,
                                 chatAsync,
                                 requestMetricGroup,
@@ -937,10 +1081,8 @@ public final class ChatModelInvoker {
         return chatAsync;
     }
 
-    private static Map<String, Object> llmMetadata(BaseChatModelSetup chatModel) {
-        return chatModel.getModel() == null
-                ? Map.of()
-                : Map.of(LLMExecutionMetadataKeys.MODEL, chatModel.getModel());
+    private static Map<String, Object> llmMetadata(@Nullable String modelName) {
+        return modelName == null ? Map.of() : Map.of(LLMExecutionMetadataKeys.MODEL, modelName);
     }
 
     /** Converts an answer without tools under its own durable ID and LLM span. */
@@ -949,7 +1091,6 @@ public final class ChatModelInvoker {
             String durableCallId,
             List<ChatMessage> finalizeMessages,
             @Nullable Object outputSchema,
-            Map<String, Object> llmMetadata,
             RunnerContext ctx,
             boolean chatAsync,
             @Nullable FlinkAgentsMetricGroup requestMetricGroup,
@@ -958,52 +1099,44 @@ public final class ChatModelInvoker {
         BaseChatModelSetup chatModel = attempt.chatModel;
         String model = attempt.model;
         PendingFinalization pending = Objects.requireNonNull(attempt.pendingFinalization);
+        Map<String, Object> llmMetadata =
+                llmMetadata(pending.modelName != null ? pending.modelName : chatModel.getModel());
         ChatHookChain hooks =
                 pending.messages == null ? ChatHookChain.EMPTY : ChatHookChain.resolve(ctx, model);
         DurableCallable<InvocationOutcome> callable =
-                new DurableCallable<>() {
-                    @Override
-                    public String getId() {
-                        return durableCallId + ":final";
-                    }
-
-                    @Override
-                    public Class<InvocationOutcome> getResultClass() {
-                        return InvocationOutcome.class;
-                    }
-
-                    @Override
-                    public InvocationOutcome call() throws Exception {
-                        try {
-                            ChatCallRequest request =
-                                    pending.messages == null
-                                            ? null
-                                            : pending.restore(
-                                                    model,
-                                                    attempt.effectiveToolNames,
-                                                    outputSchema);
-                            ChatResult result =
-                                    chatModel.chat(
-                                            ChatRequest.builder()
-                                                    .messages(finalizeMessages)
-                                                    .promptArgs(null)
-                                                    .tools(List.of())
-                                                    .modelParams(
-                                                            modelParams(
-                                                                    pending.modelName,
-                                                                    pending.modelParams))
-                                                    .outputSchema(outputSchema)
-                                                    .build());
-                            InvocationOutcome outcome = new InvocationOutcome(result, null);
-                            if (request != null && result != null) {
-                                return postProcess(outcome, hooks, request, result);
+                durable(
+                        durableCallId + ":final",
+                        InvocationOutcome.class,
+                        () -> {
+                            try {
+                                ChatCallRequest request =
+                                        pending.messages == null
+                                                ? null
+                                                : pending.restore(
+                                                        model,
+                                                        attempt.effectiveToolNames,
+                                                        outputSchema);
+                                ChatResult result =
+                                        chatModel.chat(
+                                                ChatRequest.builder()
+                                                        .messages(finalizeMessages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(
+                                                                modelParams(
+                                                                        pending.modelName,
+                                                                        pending.modelParams))
+                                                        .outputSchema(outputSchema)
+                                                        .build());
+                                InvocationOutcome outcome = new InvocationOutcome(result, null);
+                                if (request != null && result != null) {
+                                    return postProcess(outcome, hooks, request, result);
+                                }
+                                return outcome;
+                            } catch (Exception e) {
+                                return new InvocationOutcome().failed(e);
                             }
-                            return outcome;
-                        } catch (Exception e) {
-                            return new InvocationOutcome().failed(e);
-                        }
-                    }
-                };
+                        });
 
         String executionId =
                 ExecutionReporters.started(

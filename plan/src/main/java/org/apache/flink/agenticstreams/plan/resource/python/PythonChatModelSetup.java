@@ -176,6 +176,11 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
         return false;
     }
 
+    /** Open tools in the caller's Python scope before scheduling the provider. */
+    public void prepareChatTools(List<String> names, PythonResourceAdapter caller) {
+        caller.prepareChatTools(chatModelSetup, names);
+    }
+
     /** Keep the setup in its declaring scope but resolve tools in the caller's Python cache. */
     public ChatResult chatWithToolNames(
             List<ChatMessage> messages,

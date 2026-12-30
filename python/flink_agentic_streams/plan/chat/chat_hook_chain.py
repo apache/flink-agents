@@ -22,7 +22,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from flink_agentic_streams.api.hooks import (
     CallRejectedError,
@@ -41,7 +41,7 @@ from flink_agentic_streams.plan.hooks import (
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_result import ChatResult
     from flink_agentic_streams.api.hooks import ChatHookContext
-    from flink_agentic_streams.api.runner_context import RunnerContext
+    from flink_agentic_streams.api.runner_context import DurableFuture, RunnerContext
     from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 
 
@@ -72,7 +72,13 @@ class ChatRuntimeContext(ABC):
 
     @abstractmethod
     def get_chat_tool_resolver(self) -> ChatToolResolver:
-        """Capture the active scope before the worker resolves a hook's tools."""
+        """Resolve tools in the active agent scope."""
+
+    @abstractmethod
+    def durable_chat_async(
+        self, durable_id: str, prepare: Callable[[], Callable[[], Any]]
+    ) -> DurableFuture[Any]:
+        """Prepare tools on the action thread only if the call needs to run."""
 
 
 def _snapshot(request: ChatCallRequest) -> ChatCallRequest:

@@ -81,7 +81,7 @@ class ChatHookInvocationTest {
 
             @Override
             public <T> T durableExecute(DurableCallable<T> call) throws Exception {
-                if (interrupt && !durableStore.isEmpty()) {
+                if (interrupt && call.getId().endsWith(":final")) {
                     interrupt = false;
                     throw new IOException("restart before conversion");
                 }
@@ -175,6 +175,7 @@ class ChatHookInvocationTest {
             assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), id))
                     .containsEntry("tokens_left", 90L);
         }
+        assertThat(ctx.tracedModels).containsOnly("fast");
         assertThat(steps)
                 .containsExactlyElementsOf(
                         hasPost
@@ -337,9 +338,11 @@ class ChatHookInvocationTest {
                 new ChatHookChain(
                         namedHooks(
                                 c -> {
+                                    String model = steps.isEmpty() ? "fast" : "backup";
                                     steps.add("pre");
                                     return c.replaceArguments(
                                             c.getRequest().getArguments().toBuilder()
+                                                    .setModelName(model)
                                                     .setToolNames(List.of("lookup"))
                                                     .build());
                                 }),
@@ -349,6 +352,7 @@ class ChatHookInvocationTest {
                                     return c;
                                 })));
         assertThat(invoke(ctx)).isEqualTo(Map.of("answer", 42));
+        assertThat(ctx.tracedModels).containsExactly("fast", "fast", "backup", "backup");
         assertThat(steps)
                 .containsExactlyElementsOf(
                         failOpeningTool

@@ -366,5 +366,8 @@ escalate but do not fall back.
 
 Every provider response with reported token usage counts toward the budget,
 even if a post-hook fails. A pre-hook supplying a cached answer consumes no
-provider tokens. Recovery reuses completed calls and their hook results.
-Hooks in a call that was not recorded may run again.
+provider tokens.
+
+The runtime records the pre-hook result before preparing the selected tools.
+If recovery resumes at the provider call, the pre-hooks do not run again.
+Hooks whose results were not recorded may run again.

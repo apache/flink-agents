@@ -1040,6 +1040,7 @@ def test_replay_of_post_failure_during_conversion_preserves_fallback_and_token_u
         )
         assert durable_ids(ctx) == [
             "route:router",
+            "chat:router:small:pre",
             "chat:router:small",
             "chat:router:small:final",
             "chat:router:big",
