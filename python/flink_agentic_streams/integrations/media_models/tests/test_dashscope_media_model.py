@@ -192,7 +192,7 @@ def test_explicit_base_url_replaces_the_derived_address(
 def test_invalid_region_is_rejected(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
 ) -> None:
-    connection = connection_factory(region="mars-1")
+    connection = connection_factory(region="invalid_region")
 
     with pytest.raises(ValueError, match="invalid region"):
         connection.open()
@@ -293,26 +293,10 @@ def test_fetch_raises_the_query_error(
     assert exc_info.value.status_code == 401
 
 
-def test_cancel_uses_the_task_api(
-    model_factory: Callable[..., BaseTranscriptionModelSetup],
-    http_calls,
-) -> None:
-    model = model_factory()
-    calls, responses = http_calls
-    responses.append(httpx.Response(200, json={"output": {"task_status": "CANCELED"}}))
-
-    model.cancel(_JOB)
-
-    [request] = calls
-    assert request.method == "POST"
-    assert request.url.path == "/api/v1/tasks/job-1/cancel"
-
-
-def test_task_paths_url_quote_job_id(
+def test_fetch_and_cancel_use_the_task_api(
     async_model: AsyncJobModel,
     http_calls,
 ) -> None:
-    special_job = _JOB.model_copy(update={"job_id": "job/1?a=b"})
     calls, responses = http_calls
     responses.extend(
         [
@@ -321,13 +305,39 @@ def test_task_paths_url_quote_job_id(
         ]
     )
 
-    assert async_model.fetch(special_job).status is MediaJobStatus.RUNNING
-    async_model.cancel(special_job)
+    assert async_model.fetch(_JOB).status is MediaJobStatus.RUNNING
+    async_model.cancel(_JOB)
 
     assert [(call.method, call.url.raw_path.decode()) for call in calls] == [
-        ("GET", "/api/v1/tasks/job%2F1%3Fa%3Db"),
-        ("POST", "/api/v1/tasks/job%2F1%3Fa%3Db/cancel"),
+        ("GET", "/api/v1/tasks/job-1"),
+        ("POST", "/api/v1/tasks/job-1/cancel"),
     ]
+
+
+def test_fetch_and_cancel_quote_job_id_before_calling_the_sdk(
+    async_model: AsyncJobModel,
+) -> None:
+    # DashScope 2.2 rejects percent escapes before sending an HTTP request.
+    client = async_model._client()
+    jobs = Mock()
+    jobs.fetch.return_value = SimpleNamespace(
+        status="RUNNING",
+        output={},
+        code=None,
+        message=None,
+        request_id=None,
+        usage=None,
+    )
+    client.audio.asr.jobs = jobs
+    client.images.jobs = jobs
+    client.videos.jobs = jobs
+
+    job = _JOB.model_copy(update={"job_id": "job/1?a=b"})
+    async_model.fetch(job)
+    async_model.cancel(job)
+
+    jobs.fetch.assert_called_once_with("job%2F1%3Fa%3Db")
+    jobs.cancel.assert_called_once_with("job%2F1%3Fa%3Db")
 
 
 @pytest.mark.parametrize(
