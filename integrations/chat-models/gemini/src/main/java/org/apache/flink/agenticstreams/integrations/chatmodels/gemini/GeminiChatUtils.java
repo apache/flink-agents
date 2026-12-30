@@ -246,6 +246,41 @@ final class GeminiChatUtils {
     }
 
     /**
+     * Converts a conversation to Gemini {@link Content} turns, omitting system messages (which
+     * belong in {@code systemInstruction}) and merging consecutive {@link MessageRole#TOOL}
+     * messages into a single {@code user} turn whose {@code parts} hold all {@code
+     * functionResponse} entries in order, as required by Gemini's parallel function calling API.
+     */
+    // Package-visible for unit testing of the conversation conversion.
+    static List<Content> convertToContents(
+            List<ChatMessage> messages, Map<String, String> toolCallIdToName) {
+        List<Content> contents = new ArrayList<>();
+        List<Part> pendingToolParts = new ArrayList<>();
+        for (ChatMessage message : messages) {
+            if (message.getRole() == MessageRole.SYSTEM) {
+                continue;
+            }
+            if (message.getRole() == MessageRole.TOOL) {
+                pendingToolParts.add(convertToolResultToPart(message, toolCallIdToName));
+                continue;
+            }
+            if (!pendingToolParts.isEmpty()) {
+                contents.add(
+                        Content.builder()
+                                .role("user")
+                                .parts(new ArrayList<>(pendingToolParts))
+                                .build());
+                pendingToolParts.clear();
+            }
+            contents.add(convertToContent(message, toolCallIdToName));
+        }
+        if (!pendingToolParts.isEmpty()) {
+            contents.add(Content.builder().role("user").parts(pendingToolParts).build());
+        }
+        return contents;
+    }
+
+    /**
      * Converts a message to a Gemini turn. Media becomes inline data (Base64) or file data (URL)
      * with the block's media type. A user message, and an assistant message such as an earlier
      * response with generated media, can carry image, audio, video and document blocks. Text and
@@ -257,29 +292,9 @@ final class GeminiChatUtils {
     // Package-visible for unit testing of the message conversion.
     static Content convertToContent(ChatMessage message, Map<String, String> toolCallIdToName) {
         if (message.getRole() == MessageRole.TOOL) {
-            ToolResultBlock result = (ToolResultBlock) message.getBlocks().get(0);
-            List<FunctionResponsePart> media = new ArrayList<>();
-            for (DataContentBlock block : result.getBlocks()) {
-                if (block instanceof MediaBlock) {
-                    requireToolResultMedia((MediaBlock) block);
-                    media.add(
-                            convertMedia(
-                                    (MediaBlock) block,
-                                    FunctionResponsePart::fromUri,
-                                    FunctionResponsePart::fromBytes));
-                } else if (!(block instanceof TextBlock)) {
-                    throw new IllegalArgumentException(
-                            "Gemini cannot send tool result block " + block.getType());
-                }
-            }
             return Content.builder()
                     .role("user")
-                    .parts(
-                            List.of(
-                                    Part.fromFunctionResponse(
-                                            resolveToolFunctionName(message, toolCallIdToName),
-                                            Map.of("result", result.getText()),
-                                            media.toArray(new FunctionResponsePart[0]))))
+                    .parts(List.of(convertToolResultToPart(message, toolCallIdToName)))
                     .build();
         }
         List<Part> parts = new ArrayList<>();
@@ -317,6 +332,29 @@ final class GeminiChatUtils {
                 .role(message.getRole() == MessageRole.ASSISTANT ? "model" : "user")
                 .parts(parts)
                 .build();
+    }
+
+    private static Part convertToolResultToPart(
+            ChatMessage message, Map<String, String> toolCallIdToName) {
+        ToolResultBlock result = (ToolResultBlock) message.getBlocks().get(0);
+        List<FunctionResponsePart> media = new ArrayList<>();
+        for (DataContentBlock block : result.getBlocks()) {
+            if (block instanceof MediaBlock) {
+                requireToolResultMedia((MediaBlock) block);
+                media.add(
+                        convertMedia(
+                                (MediaBlock) block,
+                                FunctionResponsePart::fromUri,
+                                FunctionResponsePart::fromBytes));
+            } else if (!(block instanceof TextBlock)) {
+                throw new IllegalArgumentException(
+                        "Gemini cannot send tool result block " + block.getType());
+            }
+        }
+        return Part.fromFunctionResponse(
+                resolveToolFunctionName(message, toolCallIdToName),
+                Map.of("result", result.getText()),
+                media.toArray(new FunctionResponsePart[0]));
     }
 
     /**
