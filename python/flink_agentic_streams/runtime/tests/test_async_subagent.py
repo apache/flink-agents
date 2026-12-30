@@ -21,6 +21,7 @@ from concurrent.futures import CancelledError
 from datetime import timedelta
 from threading import Event, Thread
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pydantic import PrivateAttr
@@ -36,6 +37,11 @@ from flink_agentic_streams.runtime.subagent_executor import SubagentExecutor
 from flink_agentic_streams.runtime.tests.future_test_utils import (  # noqa: F401
     RuntimeContext,
     close_runtime_contexts,
+)
+from flink_agentic_streams.runtime.tests.test_flink_runner_context_reconcilable import (
+    _create_runner_context,
+    _drain,
+    _FakeJavaRunnerContext,
 )
 from flink_agentic_streams.runtime.tests.test_subagent_executor import _FakeTask, _run
 
@@ -335,7 +341,7 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
     original = _MockAsyncSetup(queries_until_complete=2)
     original.seed_run("sid-1", "call-1", "done:ping", None, 2)
     before = SubagentExecutor.create(original, "reviewer")._await_until_terminal(
-        "sid-1", "call-1", Event()
+        "sid-1", "call-1", Event(), Event()
     )
     assert original.status_query_count() == 3
 
@@ -344,7 +350,7 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
     replay = _MockAsyncSetup(queries_until_complete=2)
     replay.seed_run("sid-1", "call-1", "done:ping", None, 0)
     after = SubagentExecutor.create(replay, "reviewer")._await_until_terminal(
-        "sid-1", "call-1", Event()
+        "sid-1", "call-1", Event(), Event()
     )
 
     assert after.success is True
@@ -604,3 +610,73 @@ def test_shutdown_during_a_terminal_probe_leaves_the_await_pending(
         next(waiter)
     assert setup.fetch_count() == 0
     assert ctx._j_runner_context.call_results[-1].status == "PENDING"
+
+
+@pytest.mark.parametrize("timeout", [False, True], ids=["cancel", "timeout"])
+def test_stopping_a_running_wait_releases_the_worker(timeout: bool) -> None:
+    journal = _FakeJavaRunnerContext()
+    config = AgentConfiguration({"async.batch.timeout": "1 s"})
+    ctx = _create_runner_context(journal, config, executor_workers=1)
+
+    class _UnresponsiveRun(_SlowPollingSetup):
+        def call_cancel_request(self, session_id: str, call_id: str) -> None:
+            super().call_cancel_request(session_id, call_id)
+            # The remote run stays RUNNING. Make the poller exit before gather
+            # collects outcomes to exercise the cancellation/timeout race.
+            ctx.executor.submit(lambda: None).result(timeout=5)
+
+    setup = _UnresponsiveRun()
+    executor = SubagentExecutor.create(setup, "reviewer")
+    try:
+        handle = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
+        waiter = (ctx.gather(handle) if timeout else handle).__await__()
+        with patch("flink_agentic_streams.runtime.async_future.time") as clock:
+            clock.monotonic.return_value = 0
+            next(waiter)
+            assert setup._probed.wait(timeout=5)
+            if timeout:
+                clock.monotonic.return_value = 2
+                outcomes = _drain(waiter)
+                assert isinstance(outcomes[0].error, TimeoutError)
+                assert journal.call_results[-1].status == "FAILED"
+            else:
+                handle.cancel()
+                with pytest.raises(CancelledError):
+                    next(waiter)
+                assert journal.call_results[-1].status == "PENDING"
+        assert setup.status_query_count() == 1
+        assert setup.fetch_count() == 0
+        assert setup.cancel_count() == 1
+    finally:
+        close_async_thread_pool(ctx.executor)
+
+
+def test_cancelling_one_probe_does_not_interrupt_another_run() -> None:
+    ctx = _RecordingContext()
+    probing = {"a": Event(), "b": Event()}
+    release = Event()
+
+    class _InFlightProbe(_MockAsyncSetup):
+        def call_query_status(self, session_id: str, call_id: str) -> RunStatus:
+            probing[call_id].set()
+            assert release.wait(timeout=5)
+            return RunStatus.completed()
+
+    setup = _InFlightProbe()
+    executor = SubagentExecutor.create(setup, "reviewer")
+    first = _run(executor.submit(ctx, "one", "sid", "a"))
+    second = _run(executor.submit(ctx, "two", "sid", "b"))
+    waiter = first.__await__()
+    other = second.__await__()
+    try:
+        next(waiter)
+        next(other)
+        assert all(event.wait(timeout=5) for event in probing.values())
+        first.cancel()
+    finally:
+        release.set()
+    with pytest.raises(CancelledError):
+        _drain(waiter)
+    assert _drain(other).result == "done:two"
+    assert setup.fetch_count() == 1
+    assert setup.cancel_count() == 1

@@ -106,6 +106,10 @@ class SchedulableFuture(AsyncFuture[Any]):
         """Release registrations after completion, cancellation or a runtime fault."""
 
 
+class WorkerCancelled(CancelledError):
+    """A running framework worker acknowledged its local cancellation."""
+
+
 class SingleAsyncFuture(SchedulableFuture):
     """One callable submitted to the shared async pool."""
 
@@ -140,12 +144,16 @@ class SingleAsyncFuture(SchedulableFuture):
 
     @override
     def ready(self) -> bool:
-        return self._is_done() or (
-            self._submission is not None
-            and self._submission.done()
-            # A scheduler-fenced call must retain the gather timeout, rather
-            # than surface the cancellation used to remove it from the queue.
-            and not (self._prevented and not self._started)
+        if self._is_done():
+            return True
+        if self._submission is None or not self._submission.done():
+            return False
+        if not self._prevented:
+            return True
+        # A timeout can remove queued work or wake a running poller. Neither
+        # cancellation signal is a completed result that wins the timeout race.
+        return self._started and not isinstance(
+            self._submission.exception(), WorkerCancelled
         )
 
     def _outcome(self, timeout: TimeoutError | None) -> Outcome:
