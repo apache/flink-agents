@@ -445,6 +445,28 @@ def test_collection_management() -> None:
         vector_store.get(collection_name="collection_management")
 
 
+def test_writes_respect_client_batch_size() -> None:
+    with patch.object(chromadb, "EphemeralClient") as factory:
+        store = ChromaVectorStore()
+        client = factory.return_value
+        client.get_max_batch_size.return_value = 2
+        collection = client.get_or_create_collection.return_value
+        client.get_collection.return_value = collection
+        docs = [
+            Document(id=str(i), content=str(i), metadata={"i": i}, embedding=[1.0])
+            for i in range(3)
+        ]
+
+        assert store.add(docs) == ["0", "1", "2"]
+        store.update(docs)
+
+        for write in (collection.add, collection.update):
+            assert [c.kwargs["ids"] for c in write.call_args_list] == [
+                ["0", "1"],
+                ["2"],
+            ]
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("filters", [None, {"category": "b"}])
 def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> None:

@@ -51,10 +51,6 @@ if TYPE_CHECKING:
 
 DEFAULT_COLLECTION = "flink_agents_chroma_collection"
 
-# ChromaDB's collection.add() has a hard per-call record-count ceiling;
-# anything larger must be split.
-_MAX_CHUNK_SIZE = 41665
-
 # Chroma's embedded clients share a process-wide System cache whose initial
 # startup is not synchronized. Serialize client construction so concurrent
 # first access cannot observe a RustBindingsAPI before its bindings are ready.
@@ -356,7 +352,7 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     ) -> List[str]:
         collection = self._resolve_collection(collection_name, kwargs)
         all_ids: List[str] = []
-        for chunk in _chunk_documents(documents, _MAX_CHUNK_SIZE):
+        for chunk in _chunk_documents(documents, self.client.get_max_batch_size()):
             ids = [doc.id or str(uuid.uuid4()) for doc in chunk]
             collection.add(
                 ids=ids,
@@ -376,12 +372,13 @@ class ChromaVectorStore(CollectionManageableVectorStore):
         **kwargs: Any,
     ) -> None:
         collection = self.client.get_collection(collection_name or self.collection)
-        collection.update(
-            ids=[doc.id for doc in documents],
-            documents=[doc.content for doc in documents],
-            embeddings=[doc.embedding for doc in documents],
-            metadatas=[doc.metadata for doc in documents],
-        )
+        for chunk in _chunk_documents(documents, self.client.get_max_batch_size()):
+            collection.update(
+                ids=[doc.id for doc in chunk],
+                documents=[doc.content for doc in chunk],
+                embeddings=[doc.embedding for doc in chunk],
+                metadatas=[doc.metadata for doc in chunk],
+            )
 
     @override
     def _query_embedding(
