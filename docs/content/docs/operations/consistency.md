@@ -215,10 +215,14 @@ a checkpoint or savepoint needs:
 
 `action-state-store.reuse-mode` decides what happens then:
 
-- `STRICT` (default): the restore fails with an error that names the setting, so
-  completed work never runs again for lack of its records. Restoring the same
-  checkpoint or savepoint again fails the same way until you take one of the
-  steps below.
+- `STRICT` (default): the restore fails with an error that names the setting,
+  rather than running completed work again because its records are missing.
+  Restoring the same checkpoint or savepoint again fails the same way until you
+  take one of the steps below. Some work still runs again under `STRICT`: a
+  durable call that was in flight without a reconciler (see
+  [Recovery flow](#recovery-flow)), and, with per-key tombstones, completed
+  Actions when you restore an earlier checkpoint or savepoint (see
+  [Kafka retention and cleanup](#kafka-retention-and-cleanup)).
 - `BEST_EFFORT`: each subtask that hits the problem logs a warning, ignores its
   stored records, and continues. Actions that had not finished when the
   checkpoint or savepoint was taken run again, along with the work they had
@@ -229,17 +233,17 @@ a checkpoint or savepoint needs:
 
 After a `STRICT` failure, check the cause in the error first. If the records
 still exist, for example the job points at the wrong topic or table, or a new
-version cannot read them, fix that or roll back and restore again; no completed
-work runs again. Otherwise restore the same checkpoint or savepoint once with
+version cannot read them, fix that or roll back and restore again, and the saved
+records are reused. Otherwise restore the same checkpoint or savepoint once with
 `action-state-store.reuse-mode: BEST_EFFORT`. Once a checkpoint has completed
 after that restore, return to `STRICT` the next time you redeploy.
 
 With [checkpoint-aligned Kafka cleanup](#checkpoint-aligned-kafka-cleanup), a
 recreated topic or a changed partition count also leaves the cleanup control
-topic describing the old topic, so restores from checkpoints taken afterwards
-fail in both modes. Remove
-`action-state-store.kafka.cleanup-control-topic` before restoring, and set cleanup
-up again with a new control topic.
+topic describing the old topic, and restores fail in both modes while it stays
+configured. Remove `action-state-store.kafka.cleanup-control-topic` and restore
+again; if that restore fails under `STRICT`, follow the steps above. Then set up
+cleanup again with a new control topic.
 
 Other store failures, such as a timeout or a missing permission, fail the restore
 in both modes, because they do not show whether the records are usable. The
@@ -249,8 +253,8 @@ is not covered.
 
 ### Upgrading a job
 
-To deploy a new version of the job or of Flink Agentic Streams, stop the job with a
-savepoint and start the new version from it:
+To deploy a new version of your job on the same Flink Agentic Streams release,
+stop the job with a savepoint and start the new version from it:
 
 ```bash
 flink stop --savepointPath <savepoint-dir> <job-id>
@@ -266,6 +270,18 @@ records. Saved Memory updates, `OutputEvent.output` values and
 by the code and Flink version that wrote them. If the new version cannot read
 one, the restore fails under `STRICT`; roll back to the previous version, or
 restore once with `BEST_EFFORT` as described above.
+
+A changed Java class can also be read back with wrong values and no error. Kryo,
+which stores these values, writes a class's fields in a fixed order without their
+names, so after a field is renamed or removed, a saved value can land in another
+field. `STRICT` does not detect this, so when you upgrade, avoid renaming or
+removing fields in the classes of these values.
+
+Savepoint compatibility across Flink Agentic Streams releases is not guaranteed
+yet. `action-state-store.reuse-mode` covers only the records in the Action State
+Store. In-flight Actions, queued input Events, and Sensory and Short-Term Memory
+are kept in Flink keyed state, and if a new release cannot read them, the job
+fails in both modes.
 
 ### Known limitations
 
