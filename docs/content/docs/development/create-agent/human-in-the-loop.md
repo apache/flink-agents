@@ -28,6 +28,10 @@ Human-in-the-loop (HITL) lets people guide an Agent at key decision points. For 
 an Agent can ask for permission before calling a tool, request a review when a model is
 unsure of an answer, or revise a plan based on user feedback.
 
+Flink Agentic Streams supports HITL through a combination of existing capabilities,
+including Actions, Short-Term Memory, and timers. This guide shows how to combine
+these capabilities to implement HITL in your application.
+
 An Agent can receive human responses in two ways.
 
 - **Receive responses through an input stream.** An external system writes each response
@@ -45,17 +49,20 @@ If both approaches are available, weigh response latency against the cost of pol
 | Query load | No additional queries | Increases with the number of pending requests and the polling frequency |
 | Timer use | Handle timeouts | Schedule status checks and handle timeouts |
 
-The two examples below illustrate these approaches using the same job scaling scenario.
+## Example Scenario – Scaling a Flink Job with Human Approval {#example-scenario}
 
-## Scaling a Flink Job with Human Approval {#example-scenario}
+To illustrate both approaches, this guide walks through a single example of a job
+operations Agent that recommends scaling a Flink job and requests human approval
+before applying any changes.
 
-`JobOperationsAgent` asks a chat model to analyze a Flink job's metrics, recommend a
+The `JobOperationsAgent` asks a chat model to analyze the job's metrics, recommend a
 target parallelism, and explain its recommendation. For example, given a backpressure
 ratio of 0.9, the model might suggest increasing parallelism from 4 to 8.
 
 **Every increase requires human approval.** If the target exceeds the current parallelism,
-the Agent saves the proposed change and the reason, then requests approval. The downstream
-operator applies the saved change only on `APPROVED`.
+the Agent saves the proposed change and the reason, then requests approval. The
+application implements a downstream operator that applies the saved change only on
+`APPROVED`.
 
 In these examples, the Agent allows one pending request per deployment and ignores new
 metrics for that deployment while it waits for a decision. Your application can choose
