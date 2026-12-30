@@ -134,12 +134,10 @@ public class ContinuationActionExecutor {
     }
 
     public <T> CompletableFuture<T> submitAsync(ContinuationContext context, Callable<T> callable) {
-        CompletableFuture<T> result =
-                AsyncBatchExecutor.submit(
-                        context == null ? asyncExecutor : prioritizedExecutor(context), callable);
-        submissions.add(result);
-        result.whenComplete((value, error) -> submissions.remove(result));
-        return result;
+        return AsyncBatchExecutor.submit(
+                context == null ? asyncExecutor : prioritizedExecutor(context),
+                callable,
+                submissions);
     }
 
     /**

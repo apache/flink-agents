@@ -20,11 +20,14 @@ package org.apache.flink.agenticstreams.runtime.async;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -125,6 +128,58 @@ class AsyncBatchExecutorTest {
             drivers.shutdownNow();
             executor.close();
         }
+    }
+
+    @Test
+    void shutdownDuringDispatchCancelsTheQueuedSubmission() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        Set<CompletableFuture<?>> submissions = ConcurrentHashMap.newKeySet();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger queuedCalls = new AtomicInteger();
+        try {
+            pool.submit(
+                    () -> {
+                        started.countDown();
+                        release.await();
+                        return null;
+                    });
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+            CompletableFuture<Integer> result =
+                    AsyncBatchExecutor.submit(
+                            command -> {
+                                pool.execute(command);
+                                // Stop the pool after enqueueing, but before dispatch returns.
+                                // The occupied worker makes this interleaving deterministic.
+                                assertThat(pool.shutdownNow()).containsExactly(command);
+                                submissions.forEach(future -> future.cancel(true));
+                            },
+                            queuedCalls::incrementAndGet,
+                            submissions);
+            assertThat(result.isCancelled()).isTrue();
+            assertThat(submissions).isEmpty();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(queuedCalls).hasValue(0);
+    }
+
+    @Test
+    void rejectedDispatchDoesNotLeakRegisteredSubmission() {
+        Set<CompletableFuture<?>> submissions = ConcurrentHashMap.newKeySet();
+        RejectedExecutionException rejection = new RejectedExecutionException("pool stopped");
+        CompletableFuture<Integer> result =
+                AsyncBatchExecutor.submit(
+                        command -> {
+                            throw rejection;
+                        },
+                        () -> 1,
+                        submissions);
+        assertThatThrownBy(result::join).hasCause(rejection);
+        assertThat(submissions).isEmpty();
     }
 
     @Test

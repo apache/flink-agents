@@ -40,13 +40,11 @@ final class AsyncBatchExecutor {
     }
 
     <T> CompletableFuture<T> submit(Callable<T> callable) {
-        CompletableFuture<T> result = submit(executor, callable);
-        submissions.add(result);
-        result.whenComplete((value, error) -> submissions.remove(result));
-        return result;
+        return submit(executor, callable, submissions);
     }
 
-    static <T> CompletableFuture<T> submit(Executor executor, Callable<T> callable) {
+    static <T> CompletableFuture<T> submit(
+            Executor executor, Callable<T> callable, Set<CompletableFuture<?>> submissions) {
         CompletableFuture<T> result = new CompletableFuture<>();
         FutureTask<Void> task =
                 new FutureTask<>(
@@ -58,8 +56,12 @@ final class AsyncBatchExecutor {
                             }
                             return null;
                         });
+        // Publish the future before dispatch: shutdownNow can drain the queued task
+        // before execute returns to the submitting thread.
+        submissions.add(result);
         result.whenComplete(
                 (value, error) -> {
+                    submissions.remove(result);
                     if (result.isCancelled()) {
                         task.cancel(true);
                     }
