@@ -111,6 +111,13 @@ public class OpenSearchVectorStore extends BaseVectorStore
                     .constraint(NumericRange.atLeast(1))
                     .description("Number of nearest neighbors. Defaults to the query limit.")
                     .build();
+    private static final ResourceOption<Float> MIN_SCORE =
+            ResourceOption.builder("min_score", Float.class)
+                    .constraint(NumericRange.greaterThan(0.0f))
+                    .description(
+                            "Minimum similarity score for radial search. Cannot be combined with"
+                                    + " k.")
+                    .build();
     private static final ResourceOption<Integer> EF_SEARCH =
             ResourceOption.builder("ef_search", Integer.class)
                     .description("HNSW candidate list size for one query.")
@@ -329,20 +336,28 @@ public class OpenSearchVectorStore extends BaseVectorStore
             throw new IllegalArgumentException("limit must be positive.");
         }
         Integer requestedK = ResourceConfiguration.parse(K, args.get(K.getKey()));
-        int k = requestedK == null ? limit : requestedK;
+        Float minScore = ResourceConfiguration.parse(MIN_SCORE, args.get(MIN_SCORE.getKey()));
+        if (requestedK != null && minScore != null) {
+            throw new IllegalArgumentException(
+                    "k and min_score cannot both be set in an OpenSearch KNN query.");
+        }
         Integer efSearch = ResourceConfiguration.parse(EF_SEARCH, args.get(EF_SEARCH.getKey()));
         try {
             ObjectNode body = MAPPER.createObjectNode();
-            body.put("size", Math.min(limit, k));
+            body.put(
+                    "size",
+                    minScore != null || requestedK == null ? limit : Math.min(limit, requestedK));
             ObjectNode knnQuery = body.putObject("query").putObject("knn");
             ObjectNode fieldQuery = knnQuery.putObject(vectorField);
             ArrayNode vectorArray = fieldQuery.putArray("vector");
             for (float v : embedding) {
                 vectorArray.add(v);
             }
-            fieldQuery.put("k", k);
-            if (args.containsKey("min_score")) {
-                fieldQuery.put("min_score", ((Number) args.get("min_score")).floatValue());
+            // OpenSearch KNN queries require exactly one of k, min_score, or max_distance.
+            if (minScore != null) {
+                fieldQuery.put("min_score", minScore);
+            } else {
+                fieldQuery.put("k", requestedK == null ? limit : requestedK);
             }
             if (efSearch != null) {
                 fieldQuery.putObject("method_parameters").put("ef_search", efSearch);
