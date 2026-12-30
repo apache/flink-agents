@@ -96,19 +96,21 @@ class ActionStateSerializerRestoreTest {
             }
 
             Map<String, ActionState> cache = new HashMap<>();
-            MockConsumer<String, ActionState> consumer = new MockConsumer<>("earliest");
+            MockConsumer<String, byte[]> consumer = new MockConsumer<>("earliest");
             TopicPartition partition = new TopicPartition(TOPIC, 0);
             consumer.updatePartitions(
                     TOPIC, List.of(new PartitionInfo(TOPIC, 0, null, null, null)));
             consumer.updateEndOffsets(Map.of(partition, 1L));
             consumer.assign(List.of(partition));
             consumer.updateBeginningOffsets(Map.of(partition, 0L));
-            consumer.addRecord(new ConsumerRecord<>(TOPIC, 0, 0, stateKey, completed));
+            consumer.addRecord(
+                    new ConsumerRecord<>(
+                            TOPIC, 0, 0, stateKey, ActionStateSerde.serialize(completed)));
             try (KafkaActionStateStore store =
                     new KafkaActionStateStore(
                             cache, new AgentConfiguration(), null, consumer, TOPIC, restored)) {
                 store.rebuildState(List.of(Map.of(0, 0L)));
-                assertThat(store.get(key, 1, action, event)).isSameAs(completed);
+                assertThat(store.get(key, 1, action, event)).isEqualTo(completed);
                 store.pruneState(key, 1);
                 assertThat(cache).isEmpty();
             }

@@ -41,9 +41,9 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
@@ -105,8 +105,9 @@ public class KafkaActionStateStore implements ActionStateStore {
 
     // Kafka producer
     private final Producer<String, ActionState> producer;
-    // Kafka consumer
-    private final Consumer<String, ActionState> consumer;
+    // Kafka consumer. Values stay raw until replay knows this subtask owns the record, so one
+    // record that can't be read doesn't make every subtask discard its stored records.
+    private final Consumer<String, byte[]> consumer;
 
     // Kafka topic that stores action states
     private final String topic;
@@ -132,7 +133,7 @@ public class KafkaActionStateStore implements ActionStateStore {
             Map<String, ActionState> actionStates,
             AgentConfiguration agentConfiguration,
             Producer<String, ActionState> producer,
-            Consumer<String, ActionState> consumer,
+            Consumer<String, byte[]> consumer,
             String topic,
             ActionStateKeyEncoder keyEncoder) {
         this(actionStates, agentConfiguration, producer, consumer, topic, keyEncoder, null);
@@ -143,7 +144,7 @@ public class KafkaActionStateStore implements ActionStateStore {
             Map<String, ActionState> actionStates,
             AgentConfiguration agentConfiguration,
             Producer<String, ActionState> producer,
-            Consumer<String, ActionState> consumer,
+            Consumer<String, byte[]> consumer,
             String topic,
             ActionStateKeyEncoder keyEncoder,
             KafkaActionStateCleanupCoordinator cleanupCoordinator) {
@@ -198,7 +199,7 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
         KafkaActionStateCleanupCoordinator createdCoordinator = null;
         Producer<String, ActionState> createdProducer = null;
-        Consumer<String, ActionState> createdConsumer = null;
+        Consumer<String, byte[]> createdConsumer = null;
         try {
             createdCoordinator =
                     cleanupControlTopic == null
@@ -306,9 +307,9 @@ public class KafkaActionStateStore implements ActionStateStore {
             Map<TopicPartition, Long> lastPositions = consumerPositions(replayEndOffsets);
             long lastProgressNanos = System.nanoTime();
             while (!hasReachedReplayEnd(lastPositions, replayEndOffsets)) {
-                ConsumerRecords<String, ActionState> records = pollReplayRecords();
+                ConsumerRecords<String, byte[]> records = consumer.poll(CONSUMER_POLL_TIMEOUT);
 
-                for (ConsumerRecord<String, ActionState> record : records) {
+                for (ConsumerRecord<String, byte[]> record : records) {
                     TopicPartition recordPartition =
                             new TopicPartition(record.topic(), record.partition());
                     Long replayEndOffset = replayEndOffsets.get(recordPartition);
@@ -324,7 +325,7 @@ public class KafkaActionStateStore implements ActionStateStore {
                         latestStateOffsets.remove(record.key());
                     } else {
                         actionStates.replay(
-                                record.key(), record.value(), latestStateOffsets::remove);
+                                record.key(), readRecordValue(record), latestStateOffsets::remove);
                         latestStateOffsets.put(
                                 record.key(),
                                 new StateRecordOffset(record.partition(), record.offset()));
@@ -355,29 +356,25 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
     }
 
-    /**
-     * Polls the next replay batch. The deserializer runs inside {@code poll()}, so a record this
-     * build can't read surfaces here rather than in the replay loop.
-     */
-    private ConsumerRecords<String, ActionState> pollReplayRecords() {
-        try {
-            return consumer.poll(CONSUMER_POLL_TIMEOUT);
-        } catch (RecordDeserializationException e) {
-            throw new ActionStateReuseException(
-                    String.format(
-                            "Cannot read the Kafka action-state record at %s offset %d",
-                            e.topicPartition(), e.offset()),
-                    e);
-        }
-    }
-
-    private boolean isRecordKeyRetained(ConsumerRecord<String, ActionState> record) {
+    private boolean isRecordKeyRetained(ConsumerRecord<String, byte[]> record) {
         try {
             return keyEncoder.isKeyRetained(ownershipFilter, record.key());
         } catch (RuntimeException e) {
             throw new ActionStateReuseException(
                     String.format(
                             "Cannot read the key of the Kafka action-state record at %s-%d offset %d",
+                            record.topic(), record.partition(), record.offset()),
+                    e);
+        }
+    }
+
+    private ActionState readRecordValue(ConsumerRecord<String, byte[]> record) {
+        try {
+            return ActionStateSerde.deserialize(record.value());
+        } catch (RuntimeException e) {
+            throw new ActionStateReuseException(
+                    String.format(
+                            "Cannot read the Kafka action-state record at %s-%d offset %d",
                             record.topic(), record.partition(), record.offset()),
                     e);
         }
@@ -724,7 +721,7 @@ public class KafkaActionStateStore implements ActionStateStore {
     }
 
     private static KafkaTopicMetadata testTopicMetadata(
-            Consumer<String, ActionState> consumer, String topic) {
+            Consumer<String, byte[]> consumer, String topic) {
         Set<Integer> partitions = new HashSet<>();
         List<PartitionInfo> partitionInfos = consumer.partitionsFor(topic);
         if (partitionInfos != null) {
@@ -825,7 +822,7 @@ public class KafkaActionStateStore implements ActionStateStore {
         consumerProps.putAll(createCommonKafkaConfig());
         consumerProps.put(CLIENT_ID_CONFIG, "action-state-rebuild-consumer");
         consumerProps.put(KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
-        consumerProps.put(VALUE_DESERIALIZER_CLASS_CONFIG, ActionStateKafkaSeder.class.getName());
+        consumerProps.put(VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
         consumerProps.put(
                 ConsumerConfig.GROUP_ID_CONFIG, "action-state-rebuild-" + UUID.randomUUID());
         consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none");

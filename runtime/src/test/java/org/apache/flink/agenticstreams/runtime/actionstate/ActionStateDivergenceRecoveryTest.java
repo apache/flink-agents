@@ -588,7 +588,7 @@ public class ActionStateDivergenceRecoveryTest {
         ActionStateStore newStore() {
             Map<String, ActionState> cache = new ActionStateCache();
             if (backend.startsWith("kafka")) {
-                MockConsumer<String, ActionState> consumer = new MockConsumer<>("earliest");
+                MockConsumer<String, byte[]> consumer = new MockConsumer<>("earliest");
                 consumer.updatePartitions(
                         "state", List.of(new PartitionInfo("state", 0, null, null, null)));
                 TopicPartition partition = new TopicPartition("state", 0);
@@ -601,11 +601,7 @@ public class ActionStateDivergenceRecoveryTest {
                                 var entry = log.get(i);
                                 consumer.addRecord(
                                         new ConsumerRecord<>(
-                                                "state",
-                                                0,
-                                                i,
-                                                entry.getKey(),
-                                                ActionStateSerde.deserialize(entry.getValue())));
+                                                "state", 0, i, entry.getKey(), entry.getValue()));
                             }
                         });
                 MockProducer<String, ActionState> producer =

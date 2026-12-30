@@ -40,6 +40,11 @@ final class ActionStateTestUtils {
         return new ActionStateKeyEncoder(maxParallelism, KEY_SERIALIZER);
     }
 
+    /** Encodes a record value as the store's producer writes it; {@code null} stays a tombstone. */
+    static byte[] valueBytes(ActionState state) {
+        return state == null ? null : ActionStateSerde.serialize(state);
+    }
+
     static String generateKey(
             Object key, long seqNum, Action action, Event event, int maxParallelism)
             throws IOException {

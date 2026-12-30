@@ -65,6 +65,7 @@ import static org.apache.flink.agenticstreams.api.configuration.ActionStateStore
 import static org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions.REUSE_MODE;
 import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
+import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.valueBytes;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -201,7 +202,7 @@ public class KafkaActionStateStoreRecoveryTest {
             assertThat(EXTERNAL_CALLS.get()).isEqualTo(2);
         }
 
-        MockConsumer<String, ActionState> recoveryConsumer = recoveryConsumer(producer.history());
+        MockConsumer<String, byte[]> recoveryConsumer = recoveryConsumer(producer.history());
         try (KafkaActionStateStore recoveredStore =
                         new KafkaActionStateStore(
                                 new HashMap<>(),
@@ -402,7 +403,7 @@ public class KafkaActionStateStoreRecoveryTest {
      * Emulates a real Kafka broker: the store's consumer reads end offsets from the same topic the
      * producer writes, so a marker taken mid-run reflects exactly the records already flushed.
      */
-    private static MockConsumer<String, ActionState> consumerWithLiveEndOffsets(
+    private static MockConsumer<String, byte[]> consumerWithLiveEndOffsets(
             MockProducer<String, ActionState> producer) {
         return new MockConsumer<>(EARLIEST.name()) {
             {
@@ -422,25 +423,26 @@ public class KafkaActionStateStoreRecoveryTest {
     }
 
     /** A consumer whose retained range starts at its end offset, as after retention deletes all. */
-    private static MockConsumer<String, ActionState> deletedRecordsConsumer(long endOffset) {
+    private static MockConsumer<String, byte[]> deletedRecordsConsumer(long endOffset) {
         TopicPartition partition = new TopicPartition(TOPIC, 0);
-        MockConsumer<String, ActionState> consumer = new MockConsumer<>(EARLIEST.name());
+        MockConsumer<String, byte[]> consumer = new MockConsumer<>(EARLIEST.name());
         consumer.updatePartitions(TOPIC, List.of(new PartitionInfo(TOPIC, 0, null, null, null)));
         consumer.updateBeginningOffsets(Map.of(partition, endOffset));
         consumer.updateEndOffsets(Map.of(partition, endOffset));
         return consumer;
     }
 
-    private static MockConsumer<String, ActionState> recoveryConsumer(
+    private static MockConsumer<String, byte[]> recoveryConsumer(
             List<ProducerRecord<String, ActionState>> history) {
-        MockConsumer<String, ActionState> consumer = new MockConsumer<>(EARLIEST.name());
+        MockConsumer<String, byte[]> consumer = new MockConsumer<>(EARLIEST.name());
         consumer.updatePartitions(TOPIC, List.of(new PartitionInfo(TOPIC, 0, null, null, null)));
         consumer.assign(List.of(new TopicPartition(TOPIC, 0)));
         consumer.updateBeginningOffsets(Map.of(new TopicPartition(TOPIC, 0), 0L));
         consumer.updateEndOffsets(Map.of(new TopicPartition(TOPIC, 0), (long) history.size()));
         for (int i = 0; i < history.size(); i++) {
             ProducerRecord<String, ActionState> record = history.get(i);
-            consumer.addRecord(new ConsumerRecord<>(TOPIC, 0, i, record.key(), record.value()));
+            consumer.addRecord(
+                    new ConsumerRecord<>(TOPIC, 0, i, record.key(), valueBytes(record.value())));
         }
         return consumer;
     }

@@ -37,11 +37,11 @@ import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.internals.KafkaFutureImpl;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -57,6 +57,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,6 +75,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.KEY_SERIALIZER;
 import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.generateKey;
+import static org.apache.flink.agenticstreams.runtime.actionstate.ActionStateTestUtils.valueBytes;
 import static org.apache.flink.agenticstreams.runtime.utils.TestEvents.occurrence;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -97,7 +99,7 @@ public class KafkaActionStateStoreTest {
     private static final int MAX_PARALLELISM = 128;
 
     private MockProducer<String, ActionState> mockProducer;
-    private MockConsumer<String, ActionState> mockConsumer;
+    private MockConsumer<String, byte[]> mockConsumer;
     private KafkaActionStateStore actionStateStore;
     private Action testAction;
     private Event testEvent;
@@ -244,33 +246,7 @@ public class KafkaActionStateStoreTest {
                         new ActionStateKeyPartitioner(),
                         new StringSerializer(),
                         new ActionStateKafkaSeder());
-        mockConsumer =
-                new MockConsumer<String, ActionState>(EARLIEST.name()) {
-                    @Override
-                    public synchronized void commitSync() {
-                        throw new AssertionError(
-                                "Action-state replay must not commit consumer-group offsets");
-                    }
-                };
-        mockConsumer.updatePartitions(
-                TEST_TOPIC,
-                List.of(
-                        new PartitionInfo(TEST_TOPIC, 0, null, null, null),
-                        new PartitionInfo(TEST_TOPIC, 1, null, null, null)));
-        mockConsumer.updateBeginningOffsets(
-                Map.of(
-                        new TopicPartition(TEST_TOPIC, 0),
-                        0L,
-                        new TopicPartition(TEST_TOPIC, 1),
-                        0L));
-        mockConsumer.updateEndOffsets(
-                Map.of(
-                        new TopicPartition(TEST_TOPIC, 0),
-                        0L,
-                        new TopicPartition(TEST_TOPIC, 1),
-                        0L));
-        mockConsumer.assign(
-                List.of(new TopicPartition(TEST_TOPIC, 0), new TopicPartition(TEST_TOPIC, 1)));
+        mockConsumer = twoPartitionConsumer();
         actionStates = new ActionStateCache();
         actionStateStore = createStore(MAX_PARALLELISM);
 
@@ -278,6 +254,37 @@ public class KafkaActionStateStoreTest {
         testAction = new NoOpAction("test-action");
         testEvent = occurrence(new InputEvent("test data"));
         testActionState = new ActionState(testEvent);
+    }
+
+    private static MockConsumer<String, byte[]> twoPartitionConsumer() {
+        MockConsumer<String, byte[]> consumer =
+                new MockConsumer<String, byte[]>(EARLIEST.name()) {
+                    @Override
+                    public synchronized void commitSync() {
+                        throw new AssertionError(
+                                "Action-state replay must not commit consumer-group offsets");
+                    }
+                };
+        consumer.updatePartitions(
+                TEST_TOPIC,
+                List.of(
+                        new PartitionInfo(TEST_TOPIC, 0, null, null, null),
+                        new PartitionInfo(TEST_TOPIC, 1, null, null, null)));
+        consumer.updateBeginningOffsets(
+                Map.of(
+                        new TopicPartition(TEST_TOPIC, 0),
+                        0L,
+                        new TopicPartition(TEST_TOPIC, 1),
+                        0L));
+        consumer.updateEndOffsets(
+                Map.of(
+                        new TopicPartition(TEST_TOPIC, 0),
+                        0L,
+                        new TopicPartition(TEST_TOPIC, 1),
+                        0L));
+        consumer.assign(
+                List.of(new TopicPartition(TEST_TOPIC, 0), new TopicPartition(TEST_TOPIC, 1)));
+        return consumer;
     }
 
     private KafkaActionStateStore createStore(int maxParallelism) {
@@ -603,7 +610,7 @@ public class KafkaActionStateStoreTest {
                         .orElse(0);
         TopicPartition topicPartition = new TopicPartition(TEST_TOPIC, recoveryPartition);
 
-        MockConsumer<String, ActionState> recoveryConsumer = new MockConsumer<>(EARLIEST.name());
+        MockConsumer<String, byte[]> recoveryConsumer = new MockConsumer<>(EARLIEST.name());
         recoveryConsumer.updatePartitions(
                 TEST_TOPIC,
                 List.of(
@@ -620,7 +627,11 @@ public class KafkaActionStateStoreTest {
                         new TopicPartition(TEST_TOPIC, 1), 1L));
         recoveryConsumer.addRecord(
                 new ConsumerRecord<>(
-                        TEST_TOPIC, recoveryPartition, 0L, persisted.key(), persisted.value()));
+                        TEST_TOPIC,
+                        recoveryPartition,
+                        0L,
+                        persisted.key(),
+                        valueBytes(persisted.value())));
 
         Map<String, ActionState> recoveredStates = new ActionStateCache();
         try (KafkaActionStateStore recoveredStore =
@@ -685,7 +696,7 @@ public class KafkaActionStateStoreTest {
         assertThat(((KafkaActionStateRecoveryMarker) marker).getOffsets())
                 .containsExactly(entry(0, 0L));
 
-        MockConsumer<String, ActionState> recoveryConsumer = new MockConsumer<>(EARLIEST.name());
+        MockConsumer<String, byte[]> recoveryConsumer = new MockConsumer<>(EARLIEST.name());
         recoveryConsumer.updatePartitions(
                 TEST_TOPIC, List.of(new PartitionInfo(TEST_TOPIC, 0, null, null, null)));
         recoveryConsumer.assign(List.of(partition));
@@ -695,7 +706,8 @@ public class KafkaActionStateStoreTest {
         for (int offset = 0; offset < history.size(); offset++) {
             ProducerRecord<String, ActionState> record = history.get(offset);
             recoveryConsumer.addRecord(
-                    new ConsumerRecord<>(TEST_TOPIC, 0, offset, record.key(), record.value()));
+                    new ConsumerRecord<>(
+                            TEST_TOPIC, 0, offset, record.key(), valueBytes(record.value())));
         }
         Map<String, ActionState> recoveredStates = new ActionStateCache();
         try (KafkaActionStateStore recoveredStore =
@@ -938,7 +950,8 @@ public class KafkaActionStateStoreTest {
         long i = 0L;
         for (ProducerRecord<String, ActionState> record : mockProducer.history()) {
             mockConsumer.addRecord(
-                    new ConsumerRecord<>(record.topic(), 0, i++, record.key(), record.value()));
+                    new ConsumerRecord<>(
+                            record.topic(), 0, i++, record.key(), valueBytes(record.value())));
         }
         mockConsumer.updateEndOffsets(
                 Map.of(
@@ -968,7 +981,8 @@ public class KafkaActionStateStoreTest {
     @Test
     void testRebuildStateFromVersionedMarker() throws Exception {
         String stateKey = generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM);
-        mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 0L, stateKey, testActionState));
+        mockConsumer.addRecord(
+                new ConsumerRecord<>(TEST_TOPIC, 0, 0L, stateKey, valueBytes(testActionState)));
         mockConsumer.updateEndOffsets(
                 Map.of(
                         new TopicPartition(TEST_TOPIC, 0),
@@ -998,9 +1012,11 @@ public class KafkaActionStateStoreTest {
         mockConsumer.schedulePollTask(
                 () -> {
                     mockConsumer.addRecord(
-                            new ConsumerRecord<>(TEST_TOPIC, 0, 0L, includedKey, testActionState));
+                            new ConsumerRecord<>(
+                                    TEST_TOPIC, 0, 0L, includedKey, valueBytes(testActionState)));
                     mockConsumer.addRecord(
-                            new ConsumerRecord<>(TEST_TOPIC, 0, 1L, laterKey, testActionState));
+                            new ConsumerRecord<>(
+                                    TEST_TOPIC, 0, 1L, laterKey, valueBytes(testActionState)));
                 });
 
         actionStateStore.rebuildState(List.of(Map.of(0, 0L, 1, 0L)));
@@ -1192,8 +1208,8 @@ public class KafkaActionStateStoreTest {
     @Test
     void testRebuildStateRechecksTopicMetadataImmediatelyBeforeReadingOffsets() {
         AtomicInteger metadataLoads = new AtomicInteger();
-        MockConsumer<String, ActionState> changingConsumer =
-                new MockConsumer<String, ActionState>(EARLIEST.name()) {
+        MockConsumer<String, byte[]> changingConsumer =
+                new MockConsumer<String, byte[]>(EARLIEST.name()) {
                     @Override
                     public synchronized List<PartitionInfo> partitionsFor(String topic) {
                         if (metadataLoads.incrementAndGet() == 3) {
@@ -1417,8 +1433,10 @@ public class KafkaActionStateStoreTest {
         List<Object> recoveryMarkers = List.of(Map.of(0, 0L, 1, 0L));
         String key1 = generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM);
         String key2 = generateKey(TEST_KEY, 2L, testAction, testEvent, MAX_PARALLELISM);
-        mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 0L, key1, testActionState));
-        mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 1L, key2, testActionState));
+        mockConsumer.addRecord(
+                new ConsumerRecord<>(TEST_TOPIC, 0, 0L, key1, valueBytes(testActionState)));
+        mockConsumer.addRecord(
+                new ConsumerRecord<>(TEST_TOPIC, 0, 1L, key2, valueBytes(testActionState)));
         mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 2L, key1, null));
         mockConsumer.updateEndOffsets(
                 Map.of(
@@ -1435,7 +1453,8 @@ public class KafkaActionStateStoreTest {
     @Test
     void testCleanupMigrationMarkerAfterExistingTombstonesIsUsable() throws Exception {
         String stateKey = generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM);
-        mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 0L, stateKey, testActionState));
+        mockConsumer.addRecord(
+                new ConsumerRecord<>(TEST_TOPIC, 0, 0L, stateKey, valueBytes(testActionState)));
         mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 1L, stateKey, null));
         mockConsumer.updateEndOffsets(
                 Map.of(
@@ -1486,9 +1505,11 @@ public class KafkaActionStateStoreTest {
 
         long offset = 0L;
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, offset++, stateKeyA, testActionState));
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, offset++, stateKeyA, valueBytes(testActionState)));
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, offset++, stateKeyB, testActionState));
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, offset++, stateKeyB, valueBytes(testActionState)));
         mockConsumer.updateEndOffsets(
                 Map.of(
                         new TopicPartition(TEST_TOPIC, 0),
@@ -1520,9 +1541,11 @@ public class KafkaActionStateStoreTest {
 
         long offset = 0L;
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, offset++, stateKeyA, testActionState));
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, offset++, stateKeyA, valueBytes(testActionState)));
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, offset++, stateKeyB, testActionState));
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, offset++, stateKeyB, valueBytes(testActionState)));
         mockConsumer.updateEndOffsets(
                 Map.of(
                         new TopicPartition(TEST_TOPIC, 0),
@@ -1625,7 +1648,11 @@ public class KafkaActionStateStoreTest {
         String legacyKey = "12_1_event-uuid_action-uuid_business-key";
         mockConsumer.addRecord(
                 new ConsumerRecord<>(
-                        TEST_TOPIC, 0, 0L, legacyKey, tombstone ? null : testActionState));
+                        TEST_TOPIC,
+                        0,
+                        0L,
+                        legacyKey,
+                        tombstone ? null : valueBytes(testActionState)));
 
         mockConsumer.updateEndOffsets(
                 Map.of(
@@ -1656,7 +1683,8 @@ public class KafkaActionStateStoreTest {
         String valid = generateKey("A", 1L, testAction, testEvent, MAX_PARALLELISM);
         String unparseableGroupKey = "not-a-number" + valid.substring(valid.indexOf('_'));
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, 0L, unparseableGroupKey, testActionState));
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, 0L, unparseableGroupKey, valueBytes(testActionState)));
 
         mockConsumer.updateEndOffsets(
                 Map.of(
@@ -1689,9 +1717,11 @@ public class KafkaActionStateStoreTest {
     void testRebuildStateDiscardsRebuiltStateWhenARecordCannotBeRead() throws Exception {
         String valid = generateKey("A", 1L, testAction, testEvent, MAX_PARALLELISM);
         String unparseableGroupKey = "not-a-number" + valid.substring(valid.indexOf('_'));
-        mockConsumer.addRecord(new ConsumerRecord<>(TEST_TOPIC, 0, 0L, valid, testActionState));
         mockConsumer.addRecord(
-                new ConsumerRecord<>(TEST_TOPIC, 0, 1L, unparseableGroupKey, testActionState));
+                new ConsumerRecord<>(TEST_TOPIC, 0, 0L, valid, valueBytes(testActionState)));
+        mockConsumer.addRecord(
+                new ConsumerRecord<>(
+                        TEST_TOPIC, 0, 1L, unparseableGroupKey, valueBytes(testActionState)));
         mockConsumer.updateEndOffsets(
                 Map.of(
                         new TopicPartition(TEST_TOPIC, 0),
@@ -1717,34 +1747,71 @@ public class KafkaActionStateStoreTest {
                 .isEqualTo(Map.of(0, 2L, 1, 0L));
     }
 
+    /**
+     * Every subtask replays every partition, so a record that can't be read must fail only the
+     * subtask that owns it; the others keep their stored records.
+     */
     @Test
-    void testRebuildStateReportsUndeserializableRecordAsReuseFailure() {
-        mockConsumer.updateEndOffsets(
-                Map.of(
-                        new TopicPartition(TEST_TOPIC, 0),
-                        1L,
-                        new TopicPartition(TEST_TOPIC, 1),
-                        0L));
-        RuntimeException deserializerFailure =
-                new RuntimeException("Failed to deserialize ActionState");
-        mockConsumer.setPollException(
-                new RecordDeserializationException(
-                        new TopicPartition(TEST_TOPIC, 0),
-                        0L,
-                        "Error deserializing VALUE",
-                        deserializerFailure));
+    void testUnreadableRecordFailsOnlyTheSubtaskThatOwnsIt() throws Exception {
+        String readableKey = generateKey("A", 1L, testAction, testEvent, MAX_PARALLELISM);
+        String unreadableKey = generateKey("B", 1L, testAction, testEvent, MAX_PARALLELISM);
+        int readableKeyGroup = ActionStateUtil.parseKeyGroup(readableKey);
+        Map<String, ActionState> ownerStates = new ActionStateCache();
+        MockConsumer<String, byte[]> ownerConsumer = twoPartitionConsumer();
+        for (MockConsumer<String, byte[]> consumer : List.of(mockConsumer, ownerConsumer)) {
+            consumer.addRecord(
+                    new ConsumerRecord<>(
+                            TEST_TOPIC, 0, 0L, readableKey, valueBytes(testActionState)));
+            consumer.addRecord(
+                    new ConsumerRecord<>(
+                            TEST_TOPIC,
+                            0,
+                            1L,
+                            unreadableKey,
+                            "not an action state".getBytes(StandardCharsets.UTF_8)));
+            consumer.updateEndOffsets(
+                    Map.of(
+                            new TopicPartition(TEST_TOPIC, 0),
+                            2L,
+                            new TopicPartition(TEST_TOPIC, 1),
+                            0L));
+        }
+        actionStateStore.setOwnershipFilter(keyGroup -> keyGroup == readableKeyGroup);
+        actionStateStore.rebuildState(List.of(Map.of(0, 0L, 1, 0L)));
 
-        RuntimeException failure =
-                assertThrows(
-                        RuntimeException.class,
-                        () -> actionStateStore.rebuildState(List.of(Map.of(0, 0L, 1, 0L))));
+        try (KafkaActionStateStore ownerStore =
+                new KafkaActionStateStore(
+                        ownerStates,
+                        new AgentConfiguration(),
+                        new MockProducer<>(
+                                true,
+                                new ActionStateKeyPartitioner(),
+                                new StringSerializer(),
+                                new ActionStateKafkaSeder()),
+                        ownerConsumer,
+                        TEST_TOPIC,
+                        createKeyEncoder(MAX_PARALLELISM))) {
+            ownerStore.setOwnershipFilter(keyGroup -> keyGroup != readableKeyGroup);
+            RuntimeException failure =
+                    assertThrows(
+                            RuntimeException.class,
+                            () -> ownerStore.rebuildState(List.of(Map.of(0, 0L, 1, 0L))));
 
-        assertThat(failure)
-                .isInstanceOf(ActionStateReuseException.class)
-                .hasRootCause(deserializerFailure);
-        assertThat(failure.getCause())
-                .hasMessage(
-                        "Cannot read the Kafka action-state record at test-action-state-0 offset 0");
+            assertThat(failure).isInstanceOf(ActionStateReuseException.class);
+            assertThat(failure.getCause())
+                    .hasMessage(
+                            "Cannot read the Kafka action-state record at test-action-state-0 offset 1");
+        }
+        assertThat(actionStates).containsOnlyKeys(readableKey);
+        assertThat(ownerStates).isEmpty();
+    }
+
+    @Test
+    void testRebuildConsumerLeavesValuesForReplayToRead() {
+        assertThat(actionStateStore.createConsumerProp())
+                .containsEntry(
+                        ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+                        ByteArrayDeserializer.class.getName());
     }
 
     /** A fetch failure doesn't show whether the records are usable, so it isn't a reuse failure. */
@@ -1823,7 +1890,7 @@ public class KafkaActionStateStoreTest {
     @SuppressWarnings("unchecked")
     void testCloseClosesConsumerWhenProducerCloseFails() {
         Producer<String, ActionState> failingProducer = mock(Producer.class);
-        Consumer<String, ActionState> consumer = mock(Consumer.class);
+        Consumer<String, byte[]> consumer = mock(Consumer.class);
         doThrow(new RuntimeException("producer close failed")).when(failingProducer).close();
 
         KafkaActionStateStore store =
@@ -1848,7 +1915,7 @@ public class KafkaActionStateStoreTest {
     @SuppressWarnings("unchecked")
     void testCloseKeepsProducerFailureWhenBothCloseFail() {
         Producer<String, ActionState> failingProducer = mock(Producer.class);
-        Consumer<String, ActionState> failingConsumer = mock(Consumer.class);
+        Consumer<String, byte[]> failingConsumer = mock(Consumer.class);
         RuntimeException producerFailure = new RuntimeException("producer close failed");
         RuntimeException consumerFailure = new RuntimeException("consumer close failed");
         doThrow(producerFailure).when(failingProducer).close();
@@ -1877,7 +1944,7 @@ public class KafkaActionStateStoreTest {
     @SuppressWarnings("unchecked")
     void testCloseThrowsConsumerFailureWhenOnlyConsumerCloseFails() {
         Producer<String, ActionState> producer = mock(Producer.class);
-        Consumer<String, ActionState> failingConsumer = mock(Consumer.class);
+        Consumer<String, byte[]> failingConsumer = mock(Consumer.class);
         RuntimeException consumerFailure = new RuntimeException("consumer close failed");
         doThrow(consumerFailure).when(failingConsumer).close();
 
@@ -1904,7 +1971,7 @@ public class KafkaActionStateStoreTest {
     @SuppressWarnings("unchecked")
     void testCloseClosesConsumerWhenProducerCloseThrowsError() {
         Producer<String, ActionState> failingProducer = mock(Producer.class);
-        Consumer<String, ActionState> consumer = mock(Consumer.class);
+        Consumer<String, byte[]> consumer = mock(Consumer.class);
         NoClassDefFoundError producerFailure =
                 new NoClassDefFoundError("simulated teardown failure");
         doThrow(producerFailure).when(failingProducer).close();
@@ -1932,7 +1999,7 @@ public class KafkaActionStateStoreTest {
     @SuppressWarnings("unchecked")
     void testCloseKeepsProducerFailureWhenConsumerCloseThrowsError() {
         Producer<String, ActionState> failingProducer = mock(Producer.class);
-        Consumer<String, ActionState> failingConsumer = mock(Consumer.class);
+        Consumer<String, byte[]> failingConsumer = mock(Consumer.class);
         RuntimeException producerFailure = new RuntimeException("producer close failed");
         NoClassDefFoundError consumerFailure =
                 new NoClassDefFoundError("simulated teardown failure");
