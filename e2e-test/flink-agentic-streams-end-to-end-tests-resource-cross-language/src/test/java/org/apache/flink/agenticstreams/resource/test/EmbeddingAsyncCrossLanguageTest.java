@@ -31,13 +31,15 @@ import org.apache.flink.agenticstreams.api.annotation.EmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.configuration.NonBlank;
+import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
 import org.apache.flink.agenticstreams.api.context.Outcome;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingTokenUsage;
-import org.apache.flink.agenticstreams.api.embedding.model.TestingEmbeddingSetup;
 import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -237,9 +239,27 @@ public class EmbeddingAsyncCrossLanguageTest {
         }
     }
 
-    public static class BarrierSetup extends TestingEmbeddingSetup {
+    // PyFlink ships this module's test JAR without the API module's test fixtures.
+    private static final class BarrierConfiguration extends BaseEmbeddingModelSetupConfiguration {
+        public static final ResourceOption<String> MODEL =
+                ResourceOption.builder("model", String.class)
+                        .required()
+                        .constraint(new NonBlank())
+                        .build();
+
+        private BarrierConfiguration(Map<String, Object> arguments) {
+            super(arguments, List.of(MODEL));
+        }
+    }
+
+    public static class BarrierSetup extends BaseEmbeddingModelSetup {
         public BarrierSetup(ResourceDescriptor descriptor, ResourceContext context) {
-            super(descriptor, context);
+            this(new BarrierConfiguration(descriptor.getInitialArguments()), context);
+        }
+
+        private BarrierSetup(BarrierConfiguration configuration, ResourceContext context) {
+            super(configuration, context);
+            model = configuration.get(BarrierConfiguration.MODEL);
         }
 
         @Override
