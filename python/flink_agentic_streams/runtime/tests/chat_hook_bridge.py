@@ -63,14 +63,16 @@ def before(ctx: ChatHookContext) -> ChatHookContext:
     args = ctx.request.arguments
     assert args.model_name == "fixture"
     assert args.tool_names == ("first",)
-    return ctx.replace_arguments(
+    ctx.replace_arguments(
         replace(
             args,
             model_name="fast",
-            tool_names=["second"],
             messages=[ChatMessage.user(args.messages[0].text + "-python")],
         )
     )
+    accepted = ctx.try_replace_tool_names(["second"])
+    assert accepted
+    return ctx
 
 
 def after(ctx: ChatHookContext) -> ChatHookContext:

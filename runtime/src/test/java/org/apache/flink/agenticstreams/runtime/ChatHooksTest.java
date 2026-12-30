@@ -210,10 +210,8 @@ public class ChatHooksTest {
     }
 
     public static ChatHookContext selectLookup(ChatHookContext ctx) {
-        return ctx.replaceArguments(
-                ctx.getRequest().getArguments().toBuilder()
-                        .setToolNames(List.of("lookup"))
-                        .build());
+        ctx.tryReplaceToolNames(List.of("lookup"));
+        return ctx;
     }
 
     @Test
@@ -234,15 +232,13 @@ public class ChatHooksTest {
             Tool supplied = mock(Tool.class);
             when(supplied.getName()).thenReturn("lookup");
             when(supplied.getDescription()).thenReturn("supplied");
-            assertThat(
-                            view.chat(
-                                            ChatRequest.builder()
-                                                    .messages(List.of())
-                                                    .promptArgs(null)
-                                                    .tools(List.of(supplied))
-                                                    .build())
-                                    .getText())
+            ChatRequest.Builder request =
+                    ChatRequest.builder()
+                            .messages(List.of(ChatMessage.user("hello")))
+                            .promptArgs(null);
+            assertThat(view.chat(request.tools(List.of(supplied)).build()).getText())
                     .isEqualTo("supplied");
+            assertThat(view.chat(request.tools(List.of()).build()).getText()).isEqualTo("hello");
 
             JavaResourceAdapter bridge =
                     new JavaResourceAdapter(
@@ -524,20 +520,24 @@ public class ChatHooksTest {
     }
 
     @Test
-    void rejectsToolsWhenDisabled() {
+    void disabledToolsDoNotBlockOtherArgumentChanges() {
         ChatCallRequest request = ChatCallRequest.of("m", request("m").getArguments(), null, false);
-        NamedHook updateHook =
+        NamedHook update =
                 new NamedHook(
                         "update",
-                        ctx ->
-                                ctx.replaceArguments(
-                                        ctx.getRequest().getArguments().toBuilder()
-                                                .setToolNames(List.of("search"))
-                                                .build()));
-        ChatHookChain disabled = new ChatHookChain(List.of(updateHook), List.of());
-        assertThatThrownBy(() -> disabled.runPre(request))
-                .isInstanceOf(HookExecutionException.class)
-                .hasRootCauseMessage("Tools are disabled for this model attempt");
+                        ctx -> {
+                            assertThat(ctx.tryReplaceToolNames(List.of("search"))).isFalse();
+                            assertThat(ctx.tryReplaceToolNames(List.of())).isTrue();
+                            return ctx.replaceArguments(
+                                    ctx.getRequest().getArguments().toBuilder()
+                                            .setModelName("fast")
+                                            .setToolNames(List.of("search"))
+                                            .build());
+                        });
+        ChatHookChain chain = new ChatHookChain(List.of(update), List.of());
+        ChatCallArguments effective = chain.runPre(request).getRequest().getArguments();
+        assertThat(effective.getToolNames()).isEmpty();
+        assertThat(effective.getModelName()).isEqualTo("fast");
     }
 
     @Test
@@ -547,8 +547,10 @@ public class ChatHooksTest {
         for (UnaryOperator<ChatHookContext> invalid :
                 List.<UnaryOperator<ChatHookContext>>of(
                         ctx -> ctx.rejectChatCall("late"),
-                                ctx -> ctx.replaceArguments(request.getArguments()),
-                        ctx -> ctx.setResultMessage(ChatMessage.user("invalid")), ctx -> null)) {
+                        ctx -> ctx.replaceArguments(request.getArguments()),
+                        ChatHooksTest::selectLookup,
+                        ctx -> ctx.setResultMessage(ChatMessage.user("invalid")),
+                        ctx -> null)) {
             ChatHookChain chain =
                     new ChatHookChain(List.of(), List.of(new NamedHook("invalid", invalid)));
             assertThatThrownBy(() -> chain.runPost(request, result))

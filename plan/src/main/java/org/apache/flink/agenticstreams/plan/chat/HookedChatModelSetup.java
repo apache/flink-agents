@@ -108,7 +108,9 @@ public final class HookedChatModelSetup extends BaseChatModelSetup {
                 explicit == null
                         ? getToolNames()
                         : explicit.stream().map(Tool::getName).collect(Collectors.toList());
-        ChatHookContext context = runPre(messages, names, input.getModelParams(), schema, true);
+        boolean toolsAllowed = explicit == null || !explicit.isEmpty();
+        ChatHookContext context =
+                runPre(messages, names, input.getModelParams(), schema, toolsAllowed);
         ChatCallRequest request = context.getRequest();
         ChatCallArguments args = request.getArguments();
         Map<String, Object> effective = modelParams(args.getModelName(), args.getModelParams());

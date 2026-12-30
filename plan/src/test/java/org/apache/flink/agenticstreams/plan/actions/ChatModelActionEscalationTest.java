@@ -2044,6 +2044,7 @@ class ChatModelActionEscalationTest {
                                             .containsExactly("Translate this into French: Hello");
                                     return c.replaceArguments(
                                             c.getRequest().getArguments().toBuilder()
+                                                    .setToolNames(List.of(Skills.LOAD_SKILL_TOOL))
                                                     .setMessages(
                                                             List.of(ChatMessage.system("edited")))
                                                     .build());

@@ -17,8 +17,10 @@
 #################################################################################
 """Internal hook contexts and result validation."""
 
+import logging
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 
 from pydantic import ConfigDict, JsonValue, TypeAdapter
@@ -35,6 +37,8 @@ from flink_agentic_streams.api.hooks import (
     ToolHookContext,
 )
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
+
+_logger = logging.getLogger(__name__)
 
 _JSON_ARGUMENTS = TypeAdapter(
     dict[str, JsonValue],
@@ -145,6 +149,16 @@ class _ChatHookContext(ChatHookContext):
         if self._result is not None:
             msg = "Can only replace arguments before calling the model"
             raise ValueError(msg)
+        if (
+            not self.request.tools_allowed
+            and isinstance(arguments, ChatCallArguments)
+            and arguments.tool_names
+        ):
+            _logger.warning(
+                "Ignoring tool selection for setup '%s' because tools are disabled.",
+                self.request.setup_name,
+            )
+            arguments = replace(arguments, tool_names=())
         self._request = ChatCallRequest(
             self.request.setup_name,
             arguments,

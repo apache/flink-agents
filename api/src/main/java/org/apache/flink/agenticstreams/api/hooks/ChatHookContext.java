@@ -24,6 +24,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 
 import javax.annotation.Nullable;
 
+import java.util.List;
+
 /** Mutable context for one model attempt. Return the supplied context from the hook. */
 @Experimental(inProgress = true)
 public interface ChatHookContext extends HookContext {
@@ -35,8 +37,22 @@ public interface ChatHookContext extends HookContext {
     @Nullable
     ChatResult getResult();
 
-    /** Replace the arguments before execution, keeping the setup and request constraints. */
+    /**
+     * Replace the arguments before execution. When tools are disabled, a non-empty tool list is
+     * ignored and the other changes still apply.
+     */
     ChatHookContext replaceArguments(ChatCallArguments arguments);
+
+    /**
+     * Replace only the tool names before execution. Returns false if tools are disabled and the
+     * list is non-empty. Registration is checked after the pre-hook chain completes.
+     */
+    default boolean tryReplaceToolNames(List<String> toolNames) {
+        ChatCallArguments arguments =
+                getRequest().getArguments().toBuilder().setToolNames(toolNames).build();
+        replaceArguments(arguments);
+        return getRequest().getArguments().getToolNames().equals(arguments.getToolNames());
+    }
 
     /**
      * Supply or replace the assistant message. A pre-hook skips the provider calls. A post-hook

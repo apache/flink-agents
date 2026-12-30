@@ -166,7 +166,8 @@ def test_direct_calls_use_the_requested_model_and_per_call_overrides():
 
 
 def select_lookup(ctx: ChatHookContext) -> ChatHookContext:
-    return ctx.replace_arguments(replace(ctx.request.arguments, tool_names=["lookup"]))
+    ctx.try_replace_tool_names(["lookup"])
+    return ctx
 
 
 def test_inherited_hooks_use_child_tools_and_preserve_explicit_tools():
@@ -190,6 +191,8 @@ def test_inherited_hooks_use_child_tools_and_preserve_explicit_tools():
         assert model.chat.call_args.kwargs["tools"] == [local]
         view.chat([ChatMessage.user("hello")], prompt_args=None, tools=[supplied])
         assert model.chat.call_args.kwargs["tools"] == [supplied]
+        view.chat([ChatMessage.user("hello")], prompt_args=None, tools=[])
+        assert model.chat.call_args.kwargs["tools"] == []
         model.render_prompt.assert_called_once()
         assert get_resource(child, "m", ResourceType.CHAT_MODEL.value) is model
     finally:
@@ -426,17 +429,19 @@ def test_request_changes_are_scoped_to_one_attempt_and_post_reads_are_isolated()
     chain.run_post(effective, ChatResult(message=ChatMessage.assistant("ok")))
 
 
-def test_rejects_tools_when_disabled():
+def test_disabled_tools_do_not_block_other_argument_changes(caplog):
     def update(ctx: ChatHookContext) -> ChatHookContext:
+        assert not ctx.try_replace_tool_names(["search"])
+        assert ctx.try_replace_tool_names([])
         return ctx.replace_arguments(
-            replace(ctx.request.arguments, tool_names=["search"])
+            replace(ctx.request.arguments, model_name="fast", tool_names=["search"])
         )
 
-    with pytest.raises(HookExecutionError) as error:
-        ChatHookChain((NamedChatHook("update", update),)).run_pre(
-            request(tools_allowed=False)
-        )
-    assert isinstance(error.value.__cause__, ValueError)
+    chain = ChatHookChain((NamedChatHook("update", update),))
+    effective = chain.run_pre(request(tools_allowed=False)).request.arguments
+    assert effective.tool_names == ()
+    assert effective.model_name == "fast"
+    assert caplog.text.count("Ignoring tool selection") == 2
 
 
 @pytest.mark.parametrize(
@@ -444,6 +449,7 @@ def test_rejects_tools_when_disabled():
     [
         lambda ctx: ctx.reject_chat_call("late"),
         lambda ctx: ctx.replace_arguments(ctx.request.arguments),
+        select_lookup,
         lambda ctx: ctx.set_result_message(ChatMessage.user("invalid")),
         lambda ctx: None,
     ],

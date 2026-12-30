@@ -277,7 +277,7 @@ class HookedChatModelSetup(BaseChatModelSetup):
             names,
             kwargs,
             output_schema,
-            tools_allowed=True,
+            tools_allowed=tools is None or bool(tools),
         )
         request = context.request
         args = request.arguments

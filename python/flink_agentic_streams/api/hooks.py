@@ -20,7 +20,7 @@
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Callable, TypeVar
@@ -437,7 +437,21 @@ class ChatHookContext(HookContext, ABC):
 
     @abstractmethod
     def replace_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
-        """Replace arguments before execution, keeping the setup and constraints."""
+        """Replace arguments before execution.
+
+        When tools are disabled, a non-empty tool list is ignored and the other
+        changes still apply.
+        """
+
+    def try_replace_tool_names(self, tool_names: Sequence[str]) -> bool:
+        """Replace only the tool names before execution.
+
+        Returns False if tools are disabled and the list is non-empty.
+        Registration is checked after the pre-hook chain completes.
+        """
+        arguments = replace(self.request.arguments, tool_names=tool_names)
+        self.replace_arguments(arguments)
+        return self.request.arguments.tool_names == arguments.tool_names
 
     @abstractmethod
     def set_result_message(self, message: ChatMessage) -> "ChatHookContext":

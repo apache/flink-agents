@@ -284,12 +284,12 @@ named `main_model`.
 {{< tabs "Register chat model hooks" >}}
 {{< tab "Python" >}}
 ```python
-from dataclasses import replace
 from flink_agentic_streams.api.hooks import ChatHookContext, ChatHookPoint, Hook, HookTarget
 
 
 def answer_only(ctx: ChatHookContext) -> ChatHookContext:
-    return ctx.replace_arguments(replace(ctx.request.arguments, tool_names=[]))
+    ctx.try_replace_tool_names([])
+    return ctx
 
 
 agent.add_resource("answer_only", ResourceType.HOOK, Hook.from_callable(answer_only))
@@ -309,8 +309,8 @@ import org.apache.flink.agenticstreams.api.hooks.HookTarget;
 
 public class ChatHooks {
     public static ChatHookContext answerOnly(ChatHookContext ctx) {
-        var args = ctx.getRequest().getArguments().toBuilder().setToolNames(List.of());
-        return ctx.replaceArguments(args.build());
+        ctx.tryReplaceToolNames(List.of());
+        return ctx;
     }
 }
 
@@ -353,9 +353,13 @@ twice runs twice.
 After pre-hooks run, the framework checks that all added tools are registered,
 even for cached answers. Adding a tool authorizes its use for that round.
 Removing `load_skill` also skips the skill discovery prompt for that round.
-During forced termination,
-`areToolsAllowed()` (Java) or `tools_allowed` (Python) is false and pre-hooks
-cannot add tools.
+
+During forced termination or when a direct `chat()` call explicitly passes
+an empty tool list, `areToolsAllowed()` (Java) or `tools_allowed` (Python)
+is false. The framework ignores non-empty tool lists, logs a warning
+and keeps other argument changes. In a pre-hook, `tryReplaceToolNames()`
+(Java) and `try_replace_tool_names()` (Python) return false for an ignored
+list and true for an accepted one, including an empty list.
 
 A direct `chat()` call runs hooks on the calling thread. It does not add
 durable execution or retries. The following policies apply to the built-in

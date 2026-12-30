@@ -903,6 +903,7 @@ def test_signal_sees_original_prompt_and_final_answer(closing):
             replace(
                 c.request.arguments,
                 messages=[ChatMessage.system("edited"), ChatMessage.user("question")],
+                tool_names=[LOAD_SKILL_TOOL],
             )
         )
 

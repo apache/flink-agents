@@ -30,6 +30,8 @@ import org.apache.flink.agenticstreams.api.utils.JsonValueCopy;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.util.ExceptionUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 
@@ -42,6 +44,8 @@ import java.util.function.UnaryOperator;
 /** Ordered hooks for a setup. Each attempt has its own context, independent of the cached chain. */
 @Internal
 public final class ChatHookChain {
+    private static final Logger LOG = LoggerFactory.getLogger(ChatHookChain.class);
+
     public static final ChatHookChain EMPTY = new ChatHookChain(List.of(), List.of());
 
     private final List<NamedHook> pre;
@@ -204,6 +208,12 @@ public final class ChatHookChain {
             if (result != null) {
                 throw new IllegalArgumentException(
                         "Can only replace arguments before calling the model");
+            }
+            if (!request.areToolsAllowed() && !arguments.getToolNames().isEmpty()) {
+                LOG.warn(
+                        "Ignoring tool selection for setup '{}' because tools are disabled.",
+                        request.getSetupName());
+                arguments = arguments.toBuilder().setToolNames(List.of()).build();
             }
             request = withArguments(request, arguments);
             return this;

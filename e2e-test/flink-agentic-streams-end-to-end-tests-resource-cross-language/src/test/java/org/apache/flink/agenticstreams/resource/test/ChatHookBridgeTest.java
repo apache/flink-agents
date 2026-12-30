@@ -107,15 +107,16 @@ public class ChatHookBridgeTest {
         ChatCallArguments args = request.getArguments();
         assertThat(args.getModelName()).isEqualTo("fixture");
         assertThat(args.getToolNames()).containsExactly("first");
-        return context.replaceArguments(
+        context.replaceArguments(
                 args.toBuilder()
                         .setMessages(
                                 List.of(
                                         ChatMessage.user(
                                                 args.getMessages().get(0).getText() + "-java")))
                         .setModelName("fast")
-                        .setToolNames(List.of("second"))
                         .build());
+        assertThat(context.tryReplaceToolNames(List.of("second"))).isTrue();
+        return context;
     }
 
     public static ChatHookContext unchanged(ChatHookContext context) {
