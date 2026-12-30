@@ -1282,6 +1282,112 @@ public class KafkaActionStateStoreTest {
         assertThat(error).isNotInstanceOf(ActionStateReuseException.class);
     }
 
+    /**
+     * A legacy marker can't be restored with cleanup configured, so that must fail before its
+     * partitions are compared, or BEST_EFFORT would treat it as unusable records.
+     */
+    @Test
+    void testLegacyMarkerWithCleanupFailsBeforeItsPartitionsAreCompared() {
+        KafkaActionStateCleanupPlan plan =
+                KafkaActionStateCleanupPlan.fromRecoveryMarkers(
+                        "checkpoint-42",
+                        List.of(
+                                new KafkaActionStateRecoveryMarker(
+                                        TEST_TOPIC,
+                                        "test-topic-id:" + TEST_TOPIC,
+                                        Map.of(0, 0L, 1, 0L))));
+        KafkaActionStateStore cleanupAwareStore = cleanupAwareStore(committedCoordinator(plan));
+
+        RuntimeException error =
+                assertThrows(
+                        RuntimeException.class,
+                        () -> cleanupAwareStore.rebuildState(List.of(Map.of(0, 0L))));
+
+        assertThat(error)
+                .isNotInstanceOf(ActionStateReuseException.class)
+                .hasRootCauseMessage(
+                        "Checkpoint-aligned cleanup requires versioned Kafka recovery markers");
+    }
+
+    @Test
+    void testMixedMarkersFailBeforeTheirPartitionsAreCompared() {
+        KafkaActionStateRecoveryMarker fullMarker =
+                new KafkaActionStateRecoveryMarker(
+                        TEST_TOPIC, "test-topic-id:" + TEST_TOPIC, Map.of(0, 0L, 1, 0L));
+        KafkaActionStateRecoveryMarker partialMarker =
+                new KafkaActionStateRecoveryMarker(
+                        TEST_TOPIC, "test-topic-id:" + TEST_TOPIC, Map.of(0, 0L));
+
+        for (List<Object> markers :
+                List.<List<Object>>of(
+                        List.of(fullMarker, Map.of(0, 0L)),
+                        List.of(Map.of(0, 0L), fullMarker),
+                        List.of(partialMarker, Map.of(0, 0L, 1, 0L)))) {
+            RuntimeException error =
+                    assertThrows(
+                            RuntimeException.class,
+                            () -> createStore(MAX_PARALLELISM).rebuildState(markers));
+
+            assertThat(error)
+                    .as("markers %s", markers)
+                    .isNotInstanceOf(ActionStateReuseException.class)
+                    .hasRootCauseMessage(
+                            "Cannot restore from a mixture of versioned and legacy Kafka recovery markers");
+        }
+    }
+
+    /**
+     * A control topic that still describes a recreated data topic makes every later restore fail,
+     * so the restore must fail now in every reuse mode rather than report unusable records.
+     */
+    @Test
+    void testCleanupControlTopicForARecreatedTopicFailsBeforeTheMarkerIsChecked() {
+        KafkaActionStateRecoveryMarker oldTopicMarker =
+                new KafkaActionStateRecoveryMarker(
+                        TEST_TOPIC, "old-topic-id", Map.of(0, 0L, 1, 0L));
+        KafkaActionStateStore cleanupAwareStore =
+                cleanupAwareStore(
+                        committedCoordinator(
+                                KafkaActionStateCleanupPlan.fromRecoveryMarkers(
+                                        "checkpoint-42", List.of(oldTopicMarker))));
+
+        RuntimeException error =
+                assertThrows(
+                        RuntimeException.class,
+                        () -> cleanupAwareStore.rebuildState(List.of(oldTopicMarker)));
+
+        assertThat(error).isNotInstanceOf(ActionStateReuseException.class);
+        assertThat(error.getCause())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ID old-topic-id")
+                .hasMessageContaining("has ID test-topic-id:" + TEST_TOPIC)
+                .hasMessageContaining(ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC.getKey());
+    }
+
+    @Test
+    void testCleanupControlTopicForAnotherPartitionCountFailsBeforeTheMarkerIsChecked() {
+        KafkaActionStateRecoveryMarker onePartitionMarker =
+                new KafkaActionStateRecoveryMarker(
+                        TEST_TOPIC, "test-topic-id:" + TEST_TOPIC, Map.of(0, 0L));
+        KafkaActionStateStore cleanupAwareStore =
+                cleanupAwareStore(
+                        committedCoordinator(
+                                KafkaActionStateCleanupPlan.fromRecoveryMarkers(
+                                        "checkpoint-42", List.of(onePartitionMarker))));
+
+        RuntimeException error =
+                assertThrows(
+                        RuntimeException.class,
+                        () -> cleanupAwareStore.rebuildState(List.of(onePartitionMarker)));
+
+        assertThat(error).isNotInstanceOf(ActionStateReuseException.class);
+        assertThat(error.getCause())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("partitions [0]")
+                .hasMessageContaining("now has partitions [0, 1]")
+                .hasMessageContaining(ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC.getKey());
+    }
+
     @Test
     void testRebuildStateRejectsMissingMarkerAfterCleanupWasCommitted() {
         KafkaActionStateCleanupPlan plan =

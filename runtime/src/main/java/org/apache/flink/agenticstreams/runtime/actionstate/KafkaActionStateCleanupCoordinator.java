@@ -59,6 +59,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +83,11 @@ import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CON
 public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
 
     private static final Duration OPERATION_TIMEOUT = Duration.ofSeconds(30);
+
+    private static final String STALE_CONTROL_TOPIC_HINT =
+            "If the topic was recreated or its partition count changed, restore without "
+                    + KAFKA_CLEANUP_CONTROL_TOPIC.getKey()
+                    + ", then set up checkpoint-aligned cleanup again with a new control topic.";
 
     /** Durable lifecycle of one immutable cleanup plan. */
     public enum Status {
@@ -224,10 +230,19 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
             KafkaActionStateCleanupPlan plan = operation.getPlan();
             Preconditions.checkState(
                     topic.equals(plan.getTopic()) && topicId.equals(plan.getTopicId()),
-                    "Cleanup control topic contains a boundary for a different Kafka topic");
+                    "Cleanup control topic contains a boundary for Kafka topic %s with ID %s, but the configured topic %s has ID %s. %s",
+                    plan.getTopic(),
+                    plan.getTopicId(),
+                    topic,
+                    topicId,
+                    STALE_CONTROL_TOPIC_HINT);
             Preconditions.checkState(
                     partitions.equals(plan.getOffsets().keySet()),
-                    "Cleanup control topic contains a different Kafka partition set");
+                    "Cleanup control topic contains a boundary for partitions %s of Kafka topic %s, but the topic now has partitions %s. %s",
+                    new TreeSet<>(plan.getOffsets().keySet()),
+                    topic,
+                    new TreeSet<>(partitions),
+                    STALE_CONTROL_TOPIC_HINT);
         }
         validateComparable(operations);
         return effectiveBoundary(operations);
@@ -236,8 +251,15 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
     /** Rejects a restore point older than the durable logical cleanup boundary. */
     public synchronized void validateRecoveryOffsets(
             String topic, String topicId, Map<Integer, Long> recoveryOffsets) throws Exception {
-        Map<Integer, Long> boundary =
-                getCommittedBoundary(topic, topicId, recoveryOffsets.keySet());
+        validateRecoveryOffsets(
+                topic,
+                getCommittedBoundary(topic, topicId, recoveryOffsets.keySet()),
+                recoveryOffsets);
+    }
+
+    /** Rejects a restore point older than a boundary already read with getCommittedBoundary. */
+    static void validateRecoveryOffsets(
+            String topic, Map<Integer, Long> boundary, Map<Integer, Long> recoveryOffsets) {
         boundary.forEach(
                 (partition, committedOffset) -> {
                     long requestedOffset = recoveryOffsets.get(partition);

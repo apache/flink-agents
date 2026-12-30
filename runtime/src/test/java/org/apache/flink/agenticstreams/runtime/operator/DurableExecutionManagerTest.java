@@ -469,16 +469,19 @@ class DurableExecutionManagerTest {
     @EnumSource(ActionStateReuseMode.class)
     void otherRebuildFailuresFailRestoreInEveryReuseMode(ActionStateReuseMode mode)
             throws Exception {
-        RuntimeException accessFailure = new RuntimeException("Failed to rebuild state from Kafka");
+        // The parent type of ActionStateReuseException, so only the dedicated type is tolerated.
+        IllegalStateException otherFailure =
+                new IllegalStateException(
+                        "Cleanup control topic contains a boundary for another Kafka topic");
         InMemoryActionStateStore store = spy(new InMemoryActionStateStore(true));
-        doThrow(accessFailure).when(store).rebuildState(any());
+        doThrow(otherFailure).when(store).rebuildState(any());
         AgentConfiguration config = new AgentConfiguration();
         config.set(REUSE_MODE, mode);
         DurableExecutionManager dem = new DurableExecutionManager(store);
         dem.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
 
         assertThatThrownBy(() -> dem.handleRecovery(recoveryBackend("marker"), null))
-                .isSameAs(accessFailure);
+                .isSameAs(otherFailure);
 
         dem.close();
     }
