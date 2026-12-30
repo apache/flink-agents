@@ -206,7 +206,7 @@ class LiteLLMRouterSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NonBlank(),
         description="Logical model group.",
     )
-    OPTIONS = ("model",)
+    OPTIONS = (MODEL,)
 
 
 @experimental(since=V1_0_0)

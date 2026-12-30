@@ -483,8 +483,8 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         # additional JSON fields that the SDK does not recognize.
         request = {
             key: kwargs.pop(key)
-            for key in OpenAISetupConfiguration.OPTIONS
-            if key in kwargs
+            for option in OpenAISetupConfiguration.OPTIONS
+            if (key := option.get_key()) in kwargs
         }
         # Omit cleared HTTP options to inherit the connection defaults.
         for key in ("extra_headers", "extra_query", "timeout"):
@@ -585,16 +585,14 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
     OPTIONS = (
-        "model",
-        "temperature",
-        "max_completion_tokens",
-        "top_p",
-        "parallel_tool_calls",
-        "strict",
-        "reasoning_effort",
-        EXTRA_HEADERS.get_key(),
-        EXTRA_QUERY.get_key(),
-        TIMEOUT.get_key(),
+        TEMPERATURE,
+        MAX_COMPLETION_TOKENS,
+        PARALLEL_TOOL_CALLS,
+        STRICT,
+        REASONING_EFFORT,
+        EXTRA_HEADERS,
+        EXTRA_QUERY,
+        TIMEOUT,
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -639,7 +637,7 @@ class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
         "store", bool, False, description="Store the completion for later retrieval."
     )
 
-    OPTIONS = (*OpenAICompatibleSetupConfiguration.OPTIONS, "store")
+    OPTIONS = (MODEL, TOP_P, *OpenAICompatibleSetupConfiguration.OPTIONS, STORE)
 
 
 class OpenAICompatibleChatModelSetup(BaseChatModelSetup):

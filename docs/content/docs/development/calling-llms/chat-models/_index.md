@@ -205,7 +205,8 @@ The following setup requires a model name and defaults the temperature to 0.7.
 
 {{< tabs "Custom BaseChatModelSetup" >}}
 {{< tab "Python" >}}
-Set `_setup_configuration` on the setup. List the request option keys in `OPTIONS`.
+Set `_setup_configuration` on the setup. List the declared `ResourceOption`
+instances in `OPTIONS`. The setup passes their values to the connection by key.
 
 ```python
 from flink_agentic_streams.api.chat_models.chat_model import (
@@ -220,7 +221,7 @@ class MyChatConfiguration(BaseChatModelSetupConfiguration):
     RESOURCE_NAME = f"{__name__}.MyChatModelSetup"
     MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
     TEMPERATURE = ResourceOption("temperature", float, 0.7)
-    OPTIONS = ("model", "temperature")
+    OPTIONS = (MODEL, TEMPERATURE)
 
 
 class MyChatModelSetup(BaseChatModelSetup):

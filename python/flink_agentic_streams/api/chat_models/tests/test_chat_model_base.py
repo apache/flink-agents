@@ -87,12 +87,28 @@ def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
 class _ProviderConfiguration(BaseChatModelSetupConfiguration):
     MODEL = ResourceOption("model", str, "default")
     TEMPERATURE = ResourceOption("temperature", float, 0.5)
-    OPTIONS = ("model", "temperature")
+    OPTIONS = (MODEL, TEMPERATURE)
 
 
 class _ProviderSetup(BaseChatModelSetup):
     _setup_configuration = _ProviderConfiguration
     temperature: float
+
+
+def test_request_options_reject_string_keys():
+    class InvalidConfiguration(_ProviderConfiguration):
+        OPTIONS = ("temperature",)
+
+    with pytest.raises(TypeError, match="OPTIONS must contain ResourceOption"):
+        InvalidConfiguration.from_arguments({"connection": "server"})
+
+
+def test_request_options_must_reference_declared_instances():
+    class InvalidConfiguration(_ProviderConfiguration):
+        OPTIONS = (ResourceOption("temperature", float),)
+
+    with pytest.raises(ValueError, match="Undeclared resource option: temperature"):
+        InvalidConfiguration.from_arguments({"connection": "server"})
 
 
 def test_provider_configuration_parses_only_supplied_overrides():

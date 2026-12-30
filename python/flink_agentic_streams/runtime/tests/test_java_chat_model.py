@@ -61,10 +61,10 @@ def test_callable_names_come_from_initialized_java_setup() -> None:
         tools=["stale"],
         model="declared-model",
         temperature=0.7,
-        additional_kwargs={"model": "resolved-model"},
+        additional_kwargs={"model": "override-model", "seed": 42},
     )
     assert wrapper.model == "resolved-model"
-    assert wrapper.model_kwargs == {}
+    assert wrapper.additional_kwargs == {}
     assert wrapper.connection == "server"
     assert wrapper.get_tool_names() == ["search", "load_skill", "_subagent_review"]
 

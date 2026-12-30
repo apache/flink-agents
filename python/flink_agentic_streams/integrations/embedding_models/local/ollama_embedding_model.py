@@ -123,7 +123,7 @@ class OllamaEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             " null uses the server default."
         ),
     )
-    OPTIONS = (MODEL.get_key(), TRUNCATE.get_key(), KEEP_ALIVE.get_key())
+    OPTIONS = (MODEL, TRUNCATE, KEEP_ALIVE)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate the effective parameters after applying Ollama overrides.

@@ -499,11 +499,14 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         description="Additional model parameters supplied at setup initialization.",
     )
 
-    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
+    OPTIONS: Annotated[
+        ClassVar[tuple[ResourceOption[Any], ...]], Experimental(since=V1_0_0)
+    ] = ()
     """Overridable model options. The shared configuration has no provider options."""
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        keys = cls._option_keys(cls.OPTIONS)
         merged = dict(arguments)
         extras_key = cls.ADDITIONAL_KWARGS.get_key()
         if extras_key in merged:
@@ -516,13 +519,13 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                 raise ValueError(msg)
             _check_reserved_parameters(raw)
             extras = dict(raw)
-            for key in cls.OPTIONS:
+            for key in keys:
                 if key in extras:
                     merged[key] = extras.pop(key)
             merged[extras_key] = extras
 
         # Only the effective setup model can select its default with an explicit None.
-        if "model" in cls.OPTIONS and merged.get("model") is None:
+        if "model" in keys and merged.get("model") is None:
             model = getattr(cls, "MODEL", None)
             if model is not None and model.get_default_value() is not None:
                 merged.pop("model", None)
@@ -537,7 +540,8 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
             msg = f"{extras_key} is only allowed during setup initialization."
             raise ValueError(msg)
         _check_reserved_parameters(arguments)
-        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        keys = cls._option_keys(cls.OPTIONS)
+        named = {key: arguments[key] for key in keys if key in arguments}
         if not named:
             return dict(arguments)
         return {**arguments, **cls._parse_partial_arguments(named)}
@@ -655,7 +659,7 @@ class BaseChatModelSetup(Resource):
         """Return a fresh, flat map of effective setup parameters for the connection."""
         config = self._setup_configuration
         parameters = self.additional_kwargs.copy()
-        for key in config.OPTIONS:
+        for key in config._option_keys(config.OPTIONS):
             value = getattr(self, key)
             if value is not None:
                 parameters[key] = value

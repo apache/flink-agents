@@ -149,6 +149,8 @@ class VLLMSetupConfiguration(OpenAICompatibleSetupConfiguration):
         )
     )
 
+    OPTIONS = (MODEL, TOP_P, *OpenAICompatibleSetupConfiguration.OPTIONS)
+
 
 class VLLMChatModelSetup(OpenAICompatibleChatModelSetup):
     """Settings for a vLLM server. The model must match a served model name."""

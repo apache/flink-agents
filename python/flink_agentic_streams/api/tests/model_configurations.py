@@ -29,9 +29,9 @@ from flink_agentic_streams.api.resource_option import ResourceOption
 
 class ChatSetupConfiguration(BaseChatModelSetupConfiguration):
     MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
-    OPTIONS = ("model",)
+    OPTIONS = (MODEL,)
 
 
 class EmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
-    OPTIONS = ("model",)
+    OPTIONS = (MODEL,)
