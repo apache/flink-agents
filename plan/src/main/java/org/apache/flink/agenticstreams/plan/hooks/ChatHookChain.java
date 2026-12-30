@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agenticstreams.plan.chat;
+package org.apache.flink.agenticstreams.plan.hooks;
 
 import org.apache.flink.agenticstreams.api.annotation.Internal;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
@@ -28,6 +28,7 @@ import org.apache.flink.agenticstreams.api.hooks.ChatCallRequest;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.utils.JsonValueCopy;
+import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.util.ExceptionUtils;
@@ -45,26 +46,25 @@ import java.util.function.UnaryOperator;
 public final class ChatHookChain {
     public static final ChatHookChain EMPTY = new ChatHookChain(List.of(), List.of());
 
-    private final List<UnaryOperator<ChatHookContext>> pre;
-    private final List<UnaryOperator<ChatHookContext>> post;
+    private final List<NamedHook> pre;
+    private final List<NamedHook> post;
 
-    public ChatHookChain(
-            List<UnaryOperator<ChatHookContext>> pre, List<UnaryOperator<ChatHookContext>> post) {
+    public ChatHookChain(List<NamedHook> pre, List<NamedHook> post) {
         this.pre = List.copyOf(pre);
         this.post = List.copyOf(post);
     }
 
     public static ChatHookChain resolve(RunnerContext context, String setupName) throws Exception {
-        return context instanceof ChatHookProvider
-                ? ((ChatHookProvider) context).getChatHooks(setupName)
+        return context instanceof ChatRuntimeContext
+                ? ((ChatRuntimeContext) context).getChatHooks(setupName)
                 : EMPTY;
     }
 
-    public List<UnaryOperator<ChatHookContext>> getPreHooks() {
+    public List<NamedHook> getPreHooks() {
         return pre;
     }
 
-    public List<UnaryOperator<ChatHookContext>> getPostHooks() {
+    public List<NamedHook> getPostHooks() {
         return post;
     }
 
@@ -75,8 +75,8 @@ public final class ChatHookChain {
     /** A supplied result skips the provider. It still goes through the post-hooks. */
     public ChatHookContext runPre(ChatCallRequest request) {
         Context context = new Context(pre.isEmpty() ? request : snapshot(request), null);
-        for (UnaryOperator<ChatHookContext> hook : pre) {
-            apply(hook, context);
+        for (NamedHook hook : pre) {
+            hook.apply(context);
             if (context.rejection != null) {
                 throw new CallRejectedException(context.rejection);
             }
@@ -89,9 +89,9 @@ public final class ChatHookChain {
 
     /** Only the response flows between post-hooks. Each sees the same effective request. */
     public ChatResult runPost(ChatCallRequest request, ChatResult result) {
-        for (UnaryOperator<ChatHookContext> hook : post) {
+        for (NamedHook hook : post) {
             Context context = new Context(snapshot(request), Objects.requireNonNull(result));
-            apply(hook, context);
+            hook.apply(context);
             result = context.result;
         }
         return result;
@@ -109,29 +109,24 @@ public final class ChatHookChain {
 
         @Override
         public ChatHookContext apply(ChatHookContext context) {
-            return delegate.apply(context);
-        }
-    }
-
-    private static void apply(UnaryOperator<ChatHookContext> hook, ChatHookContext context) {
-        try {
-            if (hook.apply(context) != context) {
-                throw new IllegalArgumentException("A chat hook must return the supplied context");
-            }
-        } catch (Exception error) {
-            UncapturableException.rethrowIfPresent(error);
-            if (CancellationUtils.isCancellation(error)) {
-                ExceptionUtils.rethrow(error);
-            }
-            String setup = context.getRequest().getSetupName();
-            if (hook instanceof NamedHook) {
+            try {
+                if (delegate.apply(context) != context) {
+                    throw new IllegalArgumentException(
+                            "A chat hook must return the supplied context");
+                }
+                return context;
+            } catch (Exception error) {
+                UncapturableException.rethrowIfPresent(error);
+                if (CancellationUtils.isCancellation(error)) {
+                    ExceptionUtils.rethrow(error);
+                }
                 throw new HookExecutionException(
-                        "Hook '" + ((NamedHook) hook).name + "' failed for model " + setup, error);
+                        "Hook '"
+                                + name
+                                + "' failed for model "
+                                + context.getRequest().getSetupName(),
+                        error);
             }
-            if (error instanceof HookExecutionException) {
-                throw (HookExecutionException) error;
-            }
-            throw new HookExecutionException("Hook failed for model " + setup, error);
         }
     }
 

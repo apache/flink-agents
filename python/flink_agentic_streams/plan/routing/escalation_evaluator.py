@@ -66,7 +66,7 @@ from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.plan.actions import chat_retry_stats
 from flink_agentic_streams.plan.actions.decision_model_action import decide_with_retries
-from flink_agentic_streams.plan.chat.chat_tools import selected_tools
+from flink_agentic_streams.plan.chat.chat_tool_resolver import selected_tools
 from flink_agentic_streams.plan.exceptions import (
     raise_if_framework_fault_or_cancellation,
 )

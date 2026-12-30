@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Callable
 from flink_agentic_streams.api.hooks import (
     CallRejectedError,
     ChatCallRequest,
-    ChatHookContext,
     HookExecutionError,
 )
 from flink_agentic_streams.plan.exceptions import (
@@ -41,10 +40,9 @@ from flink_agentic_streams.plan.hooks import (
 
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_result import ChatResult
+    from flink_agentic_streams.api.hooks import ChatHookContext
     from flink_agentic_streams.api.runner_context import RunnerContext
-    from flink_agentic_streams.plan.chat.chat_tools import ChatTools
-
-_ChatHook = Callable[[ChatHookContext], ChatHookContext]
+    from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 
 
 @dataclass(frozen=True)
@@ -52,22 +50,28 @@ class NamedChatHook:
     """Keep the registration name with the binding for error reporting."""
 
     name: str
-    delegate: _ChatHook
+    delegate: Callable[[ChatHookContext], ChatHookContext]
 
     def __call__(self, context: ChatHookContext) -> ChatHookContext:
         """Invoke the hook with the current call context."""
-        return self.delegate(context)
+        try:
+            _validate_hook_output(context, self.delegate(context))
+        except Exception as error:
+            raise_if_framework_fault_or_cancellation(error)
+            msg = f"Hook '{self.name}' failed for model {context.request.setup_name}"
+            raise HookExecutionError(msg) from error
+        return context
 
 
-class ChatHookProvider(ABC):
-    """Runtime access to chat hooks in the active agent scope."""
+class ChatRuntimeContext(ABC):
+    """Runtime access to chat hooks and tool resolution in the active agent scope."""
 
     @abstractmethod
     def get_chat_hooks(self, setup_name: str) -> ChatHookChain:
         """Resolve a setup's chain on the mailbox thread."""
 
     @abstractmethod
-    def get_chat_tools(self) -> ChatTools:
+    def get_chat_tool_resolver(self) -> ChatToolResolver:
         """Capture the active scope before the worker resolves a hook's tools."""
 
 
@@ -90,31 +94,17 @@ def _snapshot(request: ChatCallRequest) -> ChatCallRequest:
         raise HookExecutionError(msg) from error
 
 
-def _apply(hook: _ChatHook, context: _ChatHookContext) -> None:
-    try:
-        _validate_hook_output(context, hook(context))
-    except Exception as error:
-        raise_if_framework_fault_or_cancellation(error)
-        if isinstance(hook, NamedChatHook):
-            msg = f"Hook '{hook.name}' failed for model {context.request.setup_name}"
-        elif isinstance(error, HookExecutionError):
-            raise
-        else:
-            msg = f"Hook failed for model {context.request.setup_name}"
-        raise HookExecutionError(msg) from error
-
-
 @dataclass(frozen=True)
 class ChatHookChain:
     """Resolved hooks shared by attempts, with no mutable invocation state."""
 
-    pre: tuple[_ChatHook, ...] = ()
-    post: tuple[_ChatHook, ...] = ()
+    pre: tuple[NamedChatHook, ...] = ()
+    post: tuple[NamedChatHook, ...] = ()
 
     @staticmethod
     def resolve(ctx: RunnerContext, setup_name: str) -> ChatHookChain:
         """Look up the chain when the context supports scoped hooks."""
-        if isinstance(ctx, ChatHookProvider):
+        if isinstance(ctx, ChatRuntimeContext):
             return ctx.get_chat_hooks(setup_name)
         return EMPTY_CHAT_HOOKS
 
@@ -122,7 +112,7 @@ class ChatHookChain:
         """A supplied message skips provider calls and continues to post-hooks."""
         context = _ChatHookContext(_snapshot(request) if self.pre else request)
         for hook in self.pre:
-            _apply(hook, context)
+            hook(context)
             if context._rejection is not None:
                 raise CallRejectedError(context._rejection)
             if context._result is not None:
@@ -133,7 +123,7 @@ class ChatHookChain:
         """Only the response flows between post-hooks."""
         for hook in self.post:
             context = _ChatHookContext(_snapshot(request), result)
-            _apply(hook, context)
+            hook(context)
             result = context._result
         return result
 

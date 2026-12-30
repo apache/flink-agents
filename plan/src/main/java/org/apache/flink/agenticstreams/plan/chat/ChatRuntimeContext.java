@@ -19,12 +19,13 @@
 package org.apache.flink.agenticstreams.plan.chat;
 
 import org.apache.flink.agenticstreams.api.annotation.Internal;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 
-/** Runtime access to the hooks bound to a setup in the active agent scope. */
+/** Runtime access to chat hooks and tool resolution in the active agent scope. */
 @Internal
-public interface ChatHookProvider {
+public interface ChatRuntimeContext {
     ChatHookChain getChatHooks(String setupName) throws Exception;
 
     /** Capture the active scope before a worker resolves tools added by a pre-hook. */
-    ChatTools getChatTools();
+    ChatToolResolver getChatToolResolver();
 }

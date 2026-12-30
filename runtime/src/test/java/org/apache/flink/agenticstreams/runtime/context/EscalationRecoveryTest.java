@@ -44,8 +44,9 @@ import org.apache.flink.agenticstreams.api.trace.TraceContext;
 import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.RoutingMetadata;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
@@ -311,23 +312,24 @@ class EscalationRecoveryTest {
     void restoreHookedCandidateJudgesTheRecordedPromptWithoutRenderingAgain(
             boolean async, boolean closing) throws Exception {
         List<String> steps = new CopyOnWriteArrayList<>();
-        smallHooks =
-                new ChatHookChain(
-                        List.of(
-                                c -> {
-                                    steps.add("pre");
-                                    return c.replaceArguments(
-                                            c.getRequest().getArguments().toBuilder()
-                                                    .setMessages(
-                                                            List.of(ChatMessage.user("edited")))
-                                                    .build());
-                                }),
-                        List.of(
-                                c -> {
-                                    steps.add("post");
-                                    return c.setResultMessage(
-                                            ChatMessage.assistant("post-processed"));
-                                }));
+        NamedHook editHook =
+                new NamedHook(
+                        "edit",
+                        c -> {
+                            steps.add("pre");
+                            return c.replaceArguments(
+                                    c.getRequest().getArguments().toBuilder()
+                                            .setMessages(List.of(ChatMessage.user("edited")))
+                                            .build());
+                        });
+        NamedHook replaceHook =
+                new NamedHook(
+                        "replace",
+                        c -> {
+                            steps.add("post");
+                            return c.setResultMessage(ChatMessage.assistant("post-processed"));
+                        });
+        smallHooks = new ChatHookChain(List.of(editHook), List.of(replaceHook));
         Escalation.Signal signal = QualitySignals.custom(SeenSignal.class);
         RunnerContextImpl first = context(new ActionState(request), async, 2, signal);
         if (closing) {
@@ -601,7 +603,8 @@ class EscalationRecoveryTest {
                         smallRenders);
         BaseChatModelSetup big = chatModel("final", bigCalls, 50L, 20L);
         ResourceCache resources = mock(ResourceCache.class);
-        when(resources.getChatTools()).thenReturn(new ChatTools(null, name -> false, null));
+        when(resources.getChatToolResolver())
+                .thenReturn(new ChatToolResolver(null, name -> false, null));
         when(resources.getChatHooks("small")).thenReturn(smallHooks);
         when(resources.getChatHooks("big")).thenReturn(ChatHookChain.EMPTY);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);

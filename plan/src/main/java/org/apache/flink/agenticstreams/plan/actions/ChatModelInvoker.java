@@ -39,10 +39,10 @@ import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporters;
 import org.apache.flink.agenticstreams.api.trace.LLMExecutionMetadataKeys;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookProvider;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.routing.EscalationEvaluator;
 import org.apache.flink.agenticstreams.plan.routing.ModelRoutingExecutionException;
@@ -122,8 +122,8 @@ public final class ChatModelInvoker {
     public static final class PendingFinalization {
         // Only post-hooks need the application messages after conversion.
         @Nullable public List<ChatMessage> messages;
-        public String modelName;
-        public Map<String, Object> modelParams;
+        @Nullable public String modelName;
+        public Map<String, Object> modelParams = Map.of();
 
         public PendingFinalization() {}
 
@@ -287,8 +287,6 @@ public final class ChatModelInvoker {
         @Nullable public List<String> effectiveToolNames;
 
         @Nullable private PendingFinalization pendingFinalization;
-        /** Whether a final answer uses a separate native structured output call. */
-        public final boolean useNativeConversion;
 
         /**
          * A gated attempt's messages with its prompt rendered, recorded with its outcome for the
@@ -302,22 +300,15 @@ public final class ChatModelInvoker {
                 ChatResult response,
                 int retryCount,
                 long totalRetryWaitMs) {
-            this(model, chatModel, response, retryCount, totalRetryWaitMs, false);
-        }
-
-        ChatAttemptResult(
-                String model,
-                BaseChatModelSetup chatModel,
-                ChatResult response,
-                int retryCount,
-                long totalRetryWaitMs,
-                boolean useNativeConversion) {
             this.model = model;
             this.chatModel = chatModel;
             this.response = response;
             this.retryCount = retryCount;
             this.totalRetryWaitMs = totalRetryWaitMs;
-            this.useNativeConversion = useNativeConversion;
+        }
+
+        public boolean hasPendingFinalization() {
+            return pendingFinalization != null;
         }
     }
 
@@ -454,11 +445,12 @@ public final class ChatModelInvoker {
             throws Exception {
         BaseChatModelSetup chatModel;
         ChatHookChain hooks;
-        ChatTools scope;
+        ChatToolResolver toolResolver;
         try {
             chatModel = (BaseChatModelSetup) ctx.getResource(model, ResourceType.CHAT_MODEL);
             hooks = applyHooks ? ChatHookChain.resolve(ctx, model) : ChatHookChain.EMPTY;
-            scope = hooks.isEmpty() ? null : ((ChatHookProvider) ctx).getChatTools();
+            toolResolver =
+                    hooks.isEmpty() ? null : ((ChatRuntimeContext) ctx).getChatToolResolver();
         } catch (Exception e) {
             if (Thread.currentThread().isInterrupted() || CancellationUtils.isCancellation(e)) {
                 if (CancellationUtils.isInterruption(e)) {
@@ -518,7 +510,7 @@ public final class ChatModelInvoker {
                                         model,
                                         chatModel,
                                         hooks,
-                                        scope,
+                                        toolResolver,
                                         messages,
                                         promptArgs,
                                         outputSchema,
@@ -583,15 +575,12 @@ public final class ChatModelInvoker {
                 ChatModelAction.rejectIncompleteResponse(response);
                 ChatAttemptResult result =
                         new ChatAttemptResult(
-                                model,
-                                chatModel,
-                                response,
-                                actualRetryCount,
-                                totalWaitTimeMs,
-                                outcome.pendingFinalization != null
-                                        || (nativeSchema && !finalTurn));
+                                model, chatModel, response, actualRetryCount, totalWaitTimeMs);
                 result.renderedMessages = outcome.renderedMessages;
-                result.pendingFinalization = outcome.pendingFinalization;
+                result.pendingFinalization =
+                        nativeSchema && !finalTurn && isFinalAnswer(response, deferOutputSchema)
+                                ? new PendingFinalization()
+                                : outcome.pendingFinalization;
                 result.effectiveToolNames = outcome.effectiveToolNames;
                 if (outputSchema != null && !deferOutputSchema) {
                     result =
@@ -681,7 +670,7 @@ public final class ChatModelInvoker {
             String name,
             BaseChatModelSetup setup,
             ChatHookChain hooks,
-            ChatTools scope,
+            ChatToolResolver toolResolver,
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,
             Object schema,
@@ -707,7 +696,7 @@ public final class ChatModelInvoker {
             outcome.response = hooks.runPost(request, cached);
             return outcome;
         }
-        scope.validateAdditions(names, args.getToolNames());
+        toolResolver.validateAdditions(names, args.getToolNames());
         boolean nativeSchema =
                 schema != null && setup.willApplyNativeStructuredOutput(schema, params);
         String instruction = null;
@@ -742,12 +731,14 @@ public final class ChatModelInvoker {
                                         outcome.effectiveToolNames,
                                         params,
                                         instruction,
-                                        scope.getPythonAdapter())
+                                        toolResolver.getPythonAdapter())
                         : setup.chat(
                                 ChatRequest.builder()
                                         .messages(prepared)
                                         .promptArgs(null)
-                                        .tools(scope.resolve(setup, outcome.effectiveToolNames))
+                                        .tools(
+                                                toolResolver.resolve(
+                                                        setup, outcome.effectiveToolNames))
                                         .modelParams(params)
                                         .outputSchema(closing && nativeSchema ? schema : null)
                                         .build());
@@ -755,16 +746,18 @@ public final class ChatModelInvoker {
             return outcome;
         }
         outcome.providerCallStats = new ProviderCallStats(result);
-        if (nativeSchema
-                && !closing
-                && result.getToolCalls().isEmpty()
-                && (!gated || EscalationEvaluator.hasContent(result))) {
+        if (nativeSchema && !closing && isFinalAnswer(result, gated)) {
             outcome.pendingFinalization =
                     new PendingFinalization(request.getArguments(), hasPostHooks);
             outcome.response = result;
             return outcome;
         }
         return postProcess(outcome, hooks, request, result);
+    }
+
+    private static boolean isFinalAnswer(ChatResult response, boolean gated) {
+        return response.getToolCalls().isEmpty()
+                && (!gated || EscalationEvaluator.hasContent(response));
     }
 
     private static ChatMessage closingInstruction() {
@@ -884,7 +877,7 @@ public final class ChatModelInvoker {
             return attempt;
         }
         ChatResult finalized = null;
-        if (attempt.useNativeConversion) {
+        if (attempt.hasPendingFinalization()) {
             try {
                 // Use only the answer text to avoid provider-specific response fields.
                 finalized =
@@ -915,8 +908,7 @@ public final class ChatModelInvoker {
                         attempt.chatModel,
                         response,
                         attempt.retryCount,
-                        attempt.totalRetryWaitMs,
-                        attempt.useNativeConversion);
+                        attempt.totalRetryWaitMs);
         result.effectiveToolNames = attempt.effectiveToolNames;
         result.renderedMessages = attempt.renderedMessages;
         if (!response.getToolCalls().isEmpty()) {
@@ -965,11 +957,9 @@ public final class ChatModelInvoker {
             throws Exception {
         BaseChatModelSetup chatModel = attempt.chatModel;
         String model = attempt.model;
-        PendingFinalization pending = attempt.pendingFinalization;
+        PendingFinalization pending = Objects.requireNonNull(attempt.pendingFinalization);
         ChatHookChain hooks =
-                pending == null || pending.messages == null
-                        ? ChatHookChain.EMPTY
-                        : ChatHookChain.resolve(ctx, model);
+                pending.messages == null ? ChatHookChain.EMPTY : ChatHookChain.resolve(ctx, model);
         DurableCallable<InvocationOutcome> callable =
                 new DurableCallable<>() {
                     @Override
@@ -986,7 +976,7 @@ public final class ChatModelInvoker {
                     public InvocationOutcome call() throws Exception {
                         try {
                             ChatCallRequest request =
-                                    pending == null || pending.messages == null
+                                    pending.messages == null
                                             ? null
                                             : pending.restore(
                                                     model,
@@ -999,11 +989,9 @@ public final class ChatModelInvoker {
                                                     .promptArgs(null)
                                                     .tools(List.of())
                                                     .modelParams(
-                                                            pending == null
-                                                                    ? Map.of()
-                                                                    : modelParams(
-                                                                            pending.modelName,
-                                                                            pending.modelParams))
+                                                            modelParams(
+                                                                    pending.modelName,
+                                                                    pending.modelParams))
                                                     .outputSchema(outputSchema)
                                                     .build());
                             InvocationOutcome outcome = new InvocationOutcome(result, null);

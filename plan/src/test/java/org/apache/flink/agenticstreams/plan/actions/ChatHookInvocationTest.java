@@ -33,8 +33,8 @@ import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.ChatFixtures;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeChatModel;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.apache.flink.agenticstreams.plan.ChatFixtures.namedHooks;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -136,7 +137,7 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     steps.add("pre");
                                     return c.replaceArguments(
@@ -150,7 +151,7 @@ class ChatHookInvocationTest {
                                 }),
                         !hasPost
                                 ? List.of()
-                                : List.of(
+                                : namedHooks(
                                         c -> {
                                             steps.add("post");
                                             assertThat(
@@ -220,7 +221,7 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     assertThat(c.getRequest().getArguments().getToolNames())
                                             .containsExactly(Skills.LOAD_SKILL_TOOL);
@@ -237,7 +238,7 @@ class ChatHookInvocationTest {
                                                     .setToolNames(selected)
                                                     .build());
                                 }),
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     assertThat(c.getRequest().getArguments().getToolNames())
                                             .isEqualTo(selected);
@@ -259,7 +260,7 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     c.replaceArguments(
                                             c.getRequest().getArguments().toBuilder()
@@ -286,7 +287,7 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     steps.add("pre");
                                     return c.replaceArguments(
@@ -317,7 +318,7 @@ class ChatHookInvocationTest {
             when(resources.getResource("lookup", ResourceType.TOOL)).thenReturn(tool);
         }
         FakeRunnerContext ctx = new FakeRunnerContext(null);
-        ctx.chatTools = new ChatTools(resources, "lookup"::equals, null);
+        ctx.chatToolResolver = new ChatToolResolver(resources, "lookup"::equals, null);
         ctx.register(
                 "m",
                 new FakeChatModel() {
@@ -334,7 +335,7 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     steps.add("pre");
                                     return c.replaceArguments(
@@ -342,7 +343,7 @@ class ChatHookInvocationTest {
                                                     .setToolNames(List.of("lookup"))
                                                     .build());
                                 }),
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     steps.add("post");
                                     return c;
@@ -364,8 +365,8 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(c -> c.setResultMessage(ChatMessage.assistant("cached"))),
-                        List.of(
+                        namedHooks(c -> c.setResultMessage(ChatMessage.assistant("cached"))),
+                        namedHooks(
                                 c ->
                                         c.setResultMessage(
                                                 ChatMessage.assistant("{\"answer\":42}")))));
@@ -386,12 +387,12 @@ class ChatHookInvocationTest {
         ctx.hooks.put(
                 "m",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     steps.add("pre");
                                     return reject ? c.rejectChatCall("denied") : c;
                                 }),
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     throw new IllegalStateException("redaction failed");
                                 })));

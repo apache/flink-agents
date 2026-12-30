@@ -54,8 +54,8 @@ import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.F
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeDecisionModel;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.RouterReport;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.routing.EscalationEvaluator;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
@@ -82,6 +82,7 @@ import java.util.concurrent.CancellationException;
 import java.util.stream.Collectors;
 
 import static org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter.of;
+import static org.apache.flink.agenticstreams.plan.ChatFixtures.namedHooks;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -282,11 +283,11 @@ class ChatModelActionEscalationTest {
                         return super.getResource(name, type);
                     }
                 }.register("small", candidate);
-        ctx.chatTools = new ChatTools(scope, "lookup"::equals, null);
+        ctx.chatToolResolver = new ChatToolResolver(scope, "lookup"::equals, null);
         ctx.hooks.put(
                 "small",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c ->
                                         c.replaceArguments(
                                                 c.getRequest().getArguments().toBuilder()
@@ -315,12 +316,12 @@ class ChatModelActionEscalationTest {
                 new FakeRunnerContext(gated ? tiered(Escalation.tiers("small", "big"), true) : null)
                         .register("small", model)
                         .register("big", fallback);
-        ctx.chatTools = new ChatTools(scope, name -> false, null);
+        ctx.chatToolResolver = new ChatToolResolver(scope, name -> false, null);
         ChatMessage cached = ChatFixtures.response("", LOOKUP_CALL).getMessage();
         ctx.hooks.put(
                 "small",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c ->
                                         c.replaceArguments(
                                                         c.getRequest().getArguments().toBuilder()
@@ -362,7 +363,7 @@ class ChatModelActionEscalationTest {
         ctx.hooks.put(
                 "small",
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c ->
                                         c.replaceArguments(
                                                 c.getRequest().getArguments().toBuilder()
@@ -406,7 +407,7 @@ class ChatModelActionEscalationTest {
                 "small",
                 new ChatHookChain(
                         List.of(),
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     postCalls.add(c.getRequest().getSetupName());
                                     throw new IllegalArgumentException("post failed");
@@ -1982,7 +1983,7 @@ class ChatModelActionEscalationTest {
                 new ChatRequestEvent("router", List.of()).withPromptArgs(Map.of("input", "Hello"));
         ChatHookChain hooks =
                 new ChatHookChain(
-                        List.of(
+                        namedHooks(
                                 c -> {
                                     assertThat(c.getRequest().areToolsAllowed())
                                             .isEqualTo(!closing);
@@ -1995,7 +1996,7 @@ class ChatModelActionEscalationTest {
                                                             List.of(ChatMessage.system("edited")))
                                                     .build());
                                 }),
-                        List.of(c -> c.setResultMessage(ChatMessage.assistant("Salut"))));
+                        namedHooks(c -> c.setResultMessage(ChatMessage.assistant("Salut"))));
         assertThat(verifierInput(new Candidate(), request, closing, hooks))
                 .contains("REQUEST:\nSYSTEM: Translate this into French: Hello")
                 .contains("ANSWER:\nSalut")

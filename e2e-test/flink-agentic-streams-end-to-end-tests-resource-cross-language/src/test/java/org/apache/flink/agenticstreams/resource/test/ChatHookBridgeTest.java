@@ -49,8 +49,9 @@ import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
@@ -281,7 +282,7 @@ public class ChatHookBridgeTest {
         when(ctx.getSensoryMemory()).thenReturn(mock(MemoryObject.class));
         when(ctx.getResource("model", ResourceType.CHAT_MODEL))
                 .thenReturn(cache.getResource("model", ResourceType.CHAT_MODEL));
-        when(ctx.getChatTools()).thenReturn(cache.getChatTools());
+        when(ctx.getChatToolResolver()).thenReturn(cache.getChatToolResolver());
         when(ctx.durableExecute(any()))
                 .thenAnswer(
                         call -> {
@@ -298,7 +299,8 @@ public class ChatHookBridgeTest {
                     return c.replaceArguments(
                             args.toBuilder().setToolNames(names).setModelName("fast").build());
                 };
-        when(ctx.getChatHooks("model")).thenReturn(new ChatHookChain(List.of(select), List.of()));
+        when(ctx.getChatHooks("model"))
+                .thenReturn(new ChatHookChain(List.of(new NamedHook("select", select)), List.of()));
         return ChatModelInvoker.chatWithRetries(
                         UUID.randomUUID(),
                         "model",
@@ -426,12 +428,11 @@ public class ChatHookBridgeTest {
         assertThat(copied.getRequest().getArguments()).usingRecursiveComparison().isEqualTo(args);
     }
 
-    private static UnaryOperator<ChatHookContext> pythonHook(
-            String name, PythonResourceAdapterImpl adapter) {
+    private static NamedHook pythonHook(String name, PythonResourceAdapterImpl adapter) {
         Hook hook = new Hook(new PythonFunction(MODULE, name));
         hook.setPythonResourceAdapter(adapter);
         hook.validateForChat();
-        return hook.forChat();
+        return new NamedHook(name, hook.forChat());
     }
 
     private void checkFailures(PythonResourceAdapterImpl pythonAdapter) {
@@ -452,7 +453,7 @@ public class ChatHookBridgeTest {
                     .isInstanceOf(failure.getValue());
         }
 
-        UnaryOperator<ChatHookContext> post = pythonHook("copy_context", pythonAdapter);
+        NamedHook post = pythonHook("copy_context", pythonAdapter);
         ChatHookChain invalidPost = new ChatHookChain(List.of(), List.of(post));
         assertThatThrownBy(
                         () ->

@@ -49,10 +49,10 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecords;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookProvider;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.agenticstreams.plan.utils.JsonUtils;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
@@ -113,7 +113,7 @@ import java.util.concurrent.TimeoutException;
  * The implementation class of {@link RunnerContext}, which serves as the execution context for
  * actions.
  */
-public class RunnerContextImpl implements RunnerContext, ExecutionReporter, ChatHookProvider {
+public class RunnerContextImpl implements RunnerContext, ExecutionReporter, ChatRuntimeContext {
 
     protected static final ObjectMapper OBJECT_MAPPER = JacksonMapperFactory.builder().build();
 
@@ -1076,9 +1076,9 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter, Chat
     }
 
     @Override
-    public ChatTools getChatTools() {
+    public ChatToolResolver getChatToolResolver() {
         mailboxThreadChecker.run();
-        return currentResourceCache().getChatTools();
+        return currentResourceCache().getChatToolResolver();
     }
 
     @Override

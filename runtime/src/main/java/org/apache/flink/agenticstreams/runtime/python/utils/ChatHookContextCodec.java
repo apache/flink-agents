@@ -23,7 +23,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallArguments;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallRequest;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 
 import java.util.ArrayList;
 import java.util.HashMap;

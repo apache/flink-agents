@@ -41,7 +41,8 @@ import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.junit.jupiter.api.Test;
@@ -202,23 +203,29 @@ public class ChatHooksTest {
 
     @Test
     void cachedMessageContinuesToPostAndRejectionStopsTheChain() {
-        UnaryOperator<ChatHookContext> unexpected =
-                ctx -> {
-                    throw new AssertionError("unexpected hook");
-                };
+        NamedHook unexpected =
+                new NamedHook(
+                        "unexpected",
+                        ctx -> {
+                            throw new AssertionError("unexpected hook");
+                        });
         ChatHookChain cached =
                 new ChatHookChain(
                         List.of(
-                                ctx -> ctx.setResultMessage(ChatMessage.assistant("hit")),
+                                new NamedHook(
+                                        "cache",
+                                        ctx -> ctx.setResultMessage(ChatMessage.assistant("hit"))),
                                 unexpected),
-                        List.of(ChatHooksTest::post));
+                        List.of(new NamedHook("post", ChatHooksTest::post)));
         ChatHookContext pre = cached.runPre(request("m"));
         ChatResult result = cached.runPost(pre.getRequest(), pre.getResult());
         assertThat(result.getText()).isEqualTo("hit-post");
         assertThat(result.getUsage()).isNull();
         ChatHookChain rejected =
                 new ChatHookChain(
-                        List.of(ctx -> ctx.rejectChatCall("denied"), unexpected),
+                        List.of(
+                                new NamedHook("reject", ctx -> ctx.rejectChatCall("denied")),
+                                unexpected),
                         List.of(unexpected));
         assertThatThrownBy(() -> rejected.runPre(request("m")))
                 .isInstanceOf(CallRejectedException.class)
@@ -238,27 +245,29 @@ public class ChatHooksTest {
                         usage,
                         "length",
                         Map.of("nested", Map.of("value", "safe")));
-        ChatHookChain chain =
-                new ChatHookChain(
-                        List.of(),
-                        List.of(
-                                ctx -> {
-                                    ChatResult observed = ctx.getResult();
-                                    ((Map<?, ?>) observed.getMetadata().get("nested")).clear();
-                                    observed.getUsage().getPromptTokenDetails().clear();
-                                    return ctx.setResultMessage(
-                                            ChatMessage.assistant(List.of(original)));
-                                },
-                                ctx -> {
-                                    ChatResult observed = ctx.getResult();
-                                    assertThat(observed.getToolCalls()).containsExactly(original);
-                                    assertThat(observed.getUsage().getPromptTokenDetails())
-                                            .containsEntry("cached", 1L);
-                                    assertThat(observed.getMetadata())
-                                            .containsEntry("nested", Map.of("value", "safe"));
-                                    return ctx.setResultMessage(
-                                            ChatMessage.assistant(List.of(replacement)));
-                                }));
+        NamedHook updateHook =
+                new NamedHook(
+                        "update",
+                        ctx -> {
+                            ChatResult observed = ctx.getResult();
+                            ((Map<?, ?>) observed.getMetadata().get("nested")).clear();
+                            observed.getUsage().getPromptTokenDetails().clear();
+                            return ctx.setResultMessage(ChatMessage.assistant(List.of(original)));
+                        });
+        NamedHook checkHook =
+                new NamedHook(
+                        "check",
+                        ctx -> {
+                            ChatResult observed = ctx.getResult();
+                            assertThat(observed.getToolCalls()).containsExactly(original);
+                            assertThat(observed.getUsage().getPromptTokenDetails())
+                                    .containsEntry("cached", 1L);
+                            assertThat(observed.getMetadata())
+                                    .containsEntry("nested", Map.of("value", "safe"));
+                            return ctx.setResultMessage(
+                                    ChatMessage.assistant(List.of(replacement)));
+                        });
+        ChatHookChain chain = new ChatHookChain(List.of(), List.of(updateHook, checkHook));
         ChatResult updated = chain.runPost(request("m"), result);
         assertThat(updated.getToolCalls()).containsExactly(replacement);
         assertThat(updated.getModel()).isEqualTo("fast");
@@ -278,38 +287,45 @@ public class ChatHooksTest {
                                 .build(),
                         String.class,
                         true);
+        NamedHook changeHook =
+                new NamedHook(
+                        "change",
+                        ctx -> {
+                            ChatCallArguments args = ctx.getRequest().getArguments();
+                            ((Map<?, ?>) args.getModelParams().get("options")).clear();
+                            return ctx.replaceArguments(
+                                    args.toBuilder()
+                                            .setModelName("fast")
+                                            .setToolNames(List.of("search"))
+                                            .build());
+                        });
+        NamedHook mutateHook =
+                new NamedHook(
+                        "mutate",
+                        ctx -> {
+                            ctx.getRequest()
+                                    .getArguments()
+                                    .getMessages()
+                                    .get(0)
+                                    .getMetadata()
+                                    .put("mutated", true);
+                            return ctx;
+                        });
+        NamedHook checkHook =
+                new NamedHook(
+                        "check",
+                        ctx -> {
+                            assertThat(
+                                            ctx.getRequest()
+                                                    .getArguments()
+                                                    .getMessages()
+                                                    .get(0)
+                                                    .getMetadata())
+                                    .doesNotContainKey("mutated");
+                            return ctx;
+                        });
         ChatHookChain chain =
-                new ChatHookChain(
-                        List.of(
-                                ctx -> {
-                                    ChatCallArguments args = ctx.getRequest().getArguments();
-                                    ((Map<?, ?>) args.getModelParams().get("options")).clear();
-                                    return ctx.replaceArguments(
-                                            args.toBuilder()
-                                                    .setModelName("fast")
-                                                    .setToolNames(List.of("search"))
-                                                    .build());
-                                }),
-                        List.of(
-                                ctx -> {
-                                    ctx.getRequest()
-                                            .getArguments()
-                                            .getMessages()
-                                            .get(0)
-                                            .getMetadata()
-                                            .put("mutated", true);
-                                    return ctx;
-                                },
-                                ctx -> {
-                                    assertThat(
-                                                    ctx.getRequest()
-                                                            .getArguments()
-                                                            .getMessages()
-                                                            .get(0)
-                                                            .getMetadata())
-                                            .doesNotContainKey("mutated");
-                                    return ctx;
-                                }));
+                new ChatHookChain(List.of(changeHook), List.of(mutateHook, checkHook));
         ChatCallRequest effective = chain.runPre(original).getRequest();
         assertThat(effective.getSetupName()).isEqualTo("m");
         assertThat(effective.getOutputSchema()).isSameAs(String.class);
@@ -324,15 +340,15 @@ public class ChatHooksTest {
     @Test
     void rejectsToolsWhenDisabled() {
         ChatCallRequest request = ChatCallRequest.of("m", request("m").getArguments(), null, false);
-        ChatHookChain disabled =
-                new ChatHookChain(
-                        List.of(
-                                ctx ->
-                                        ctx.replaceArguments(
-                                                ctx.getRequest().getArguments().toBuilder()
-                                                        .setToolNames(List.of("search"))
-                                                        .build())),
-                        List.of());
+        NamedHook updateHook =
+                new NamedHook(
+                        "update",
+                        ctx ->
+                                ctx.replaceArguments(
+                                        ctx.getRequest().getArguments().toBuilder()
+                                                .setToolNames(List.of("search"))
+                                                .build()));
+        ChatHookChain disabled = new ChatHookChain(List.of(updateHook), List.of());
         assertThatThrownBy(() -> disabled.runPre(request))
                 .isInstanceOf(HookExecutionException.class)
                 .hasRootCauseMessage("Tools are disabled for this model attempt");
@@ -347,17 +363,21 @@ public class ChatHooksTest {
                         ctx -> ctx.rejectChatCall("late"),
                                 ctx -> ctx.replaceArguments(request.getArguments()),
                         ctx -> ctx.setResultMessage(ChatMessage.user("invalid")), ctx -> null)) {
-            ChatHookChain chain = new ChatHookChain(List.of(), List.of(invalid));
+            ChatHookChain chain =
+                    new ChatHookChain(List.of(), List.of(new NamedHook("invalid", invalid)));
             assertThatThrownBy(() -> chain.runPost(request, result))
                     .isInstanceOf(HookExecutionException.class)
+                    .hasMessage("Hook 'invalid' failed for model m")
                     .hasCauseInstanceOf(RuntimeException.class);
         }
         ChatHookChain cancelled =
                 new ChatHookChain(
                         List.of(
-                                ctx -> {
-                                    throw new CancellationException();
-                                }),
+                                new NamedHook(
+                                        "cancel",
+                                        ctx -> {
+                                            throw new CancellationException();
+                                        })),
                         List.of());
         assertThatThrownBy(() -> cancelled.runPre(request))
                 .isInstanceOf(CancellationException.class);

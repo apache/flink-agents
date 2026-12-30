@@ -38,7 +38,7 @@ import org.apache.flink.agenticstreams.api.trace.TraceContext;
 import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;

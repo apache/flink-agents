@@ -45,7 +45,7 @@ from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
 from flink_agentic_streams.plan.agent_plan import AgentPlan
-from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
+from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, NamedChatHook
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction, PythonFunction
 from flink_agentic_streams.plan.hook import Hook
@@ -204,16 +204,24 @@ def test_cached_message_continues_to_post_and_rejection_stops_the_chain():
     def unexpected(ctx: ChatHookContext) -> NoReturn:
         pytest.fail("Unexpected hook")
 
+    unused = NamedChatHook("unexpected", unexpected)
     cached = ChatHookChain(
-        (lambda ctx: ctx.set_result_message(ChatMessage.assistant("hit")), unexpected),
-        (post,),
+        (
+            NamedChatHook(
+                "cache",
+                lambda ctx: ctx.set_result_message(ChatMessage.assistant("hit")),
+            ),
+            unused,
+        ),
+        (NamedChatHook("post", post),),
     )
     pre = cached.run_pre(request())
     result = cached.run_post(pre.request, pre.result)
     assert result.text == "hit-post"
     assert result.usage is None
     rejected = ChatHookChain(
-        (lambda ctx: ctx.reject_chat_call("denied"), unexpected), (unexpected,)
+        (NamedChatHook("reject", lambda ctx: ctx.reject_chat_call("denied")), unused),
+        (unused,),
     )
     with pytest.raises(CallRejectedError, match="denied"):
         rejected.run_pre(request())
@@ -247,7 +255,9 @@ def test_post_hooks_can_replace_only_the_message():
         assert observed.metadata == {"nested": {"value": "safe"}}
         return ctx.set_result_message(ChatMessage.assistant([replacement]))
 
-    updated = ChatHookChain(post=(update, check)).run_post(request(), result)
+    updated = ChatHookChain(
+        post=(NamedChatHook("update", update), NamedChatHook("check", check))
+    ).run_post(request(), result)
     assert updated.tool_calls == (replacement,)
     assert updated.model == "fast"
     assert updated.response_id == "id"
@@ -278,7 +288,10 @@ def test_request_changes_are_scoped_to_one_attempt_and_post_reads_are_isolated()
         assert "mutated" not in ctx.request.arguments.messages[0].metadata
         return ctx
 
-    chain = ChatHookChain((change,), (mutate, check))
+    chain = ChatHookChain(
+        (NamedChatHook("change", change),),
+        (NamedChatHook("mutate", mutate), NamedChatHook("check", check)),
+    )
     effective = chain.run_pre(original).request
     assert effective.setup_name == "model"
     assert effective.output_schema == schema
@@ -296,7 +309,9 @@ def test_rejects_tools_when_disabled():
         )
 
     with pytest.raises(HookExecutionError) as error:
-        ChatHookChain((update,)).run_pre(request(tools_allowed=False))
+        ChatHookChain((NamedChatHook("update", update),)).run_pre(
+            request(tools_allowed=False)
+        )
     assert isinstance(error.value.__cause__, ValueError)
 
 
@@ -310,10 +325,9 @@ def test_rejects_tools_when_disabled():
     ],
 )
 def test_invalid_post_operations_fail(operation):
-    with pytest.raises(HookExecutionError):
-        ChatHookChain(post=(operation,)).run_post(
-            request(), ChatResult(message=ChatMessage.assistant("ok"))
-        )
+    chain = ChatHookChain(post=(NamedChatHook("invalid", operation),))
+    with pytest.raises(HookExecutionError, match="Hook 'invalid' failed for model m"):
+        chain.run_post(request("m"), ChatResult(message=ChatMessage.assistant("ok")))
 
 
 def fail(ctx: ChatHookContext) -> ChatHookContext:
@@ -344,7 +358,7 @@ def test_cancellation_propagates():
         raise asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
-        ChatHookChain((cancel,)).run_pre(request())
+        ChatHookChain((NamedChatHook("cancel", cancel),)).run_pre(request())
 
 
 def test_unsupported_chat_hook_point_fails_at_initialization():
@@ -370,7 +384,7 @@ def test_foreign_hook_rejects_schema_before_crossing_the_bridge():
     hook = _java_chat_hook()
     adapter = MagicMock()
     hook.set_java_resource_adapter(adapter)
-    chain = ChatHookChain((hook.for_chat(),))
+    chain = ChatHookChain((NamedChatHook("audit", hook.for_chat()),))
     with pytest.raises(HookExecutionError) as error:
         chain.run_pre(request(output_schema=OutputSchema(output_schema=ChatMessage)))
     assert "output schemas" in str(error.value.__cause__)

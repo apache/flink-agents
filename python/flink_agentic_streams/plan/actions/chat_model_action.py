@@ -21,7 +21,7 @@ import re
 import time
 from collections.abc import Mapping
 from concurrent.futures import CancelledError
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Sequence, cast
@@ -91,7 +91,7 @@ from flink_agentic_streams.plan.routing.resolver import RoutingFailure, resolve
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
     from flink_agentic_streams.api.metric_group import MetricGroup
-    from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+    from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 
 _TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT"
 _EFFECTIVE_TOOL_NAMES = "effective_tool_names"
@@ -141,9 +141,9 @@ class _PendingFinalization:
     """Only the data needed across the two durable calls, never a live setup."""
 
     # Only post-hooks need the application messages after conversion.
-    messages: Sequence[ChatMessage] | None
-    model_name: str | None
-    model_params: dict[str, Any]
+    messages: Sequence[ChatMessage] | None = None
+    model_name: str | None = None
+    model_params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -286,7 +286,7 @@ def _invoke_hooked(
     outcome: _InvocationOutcome,
     model: str,
     setup: "BaseChatModelSetup",
-    scope: "ChatTools",
+    tool_resolver: "ChatToolResolver",
     hooks: ChatHookChain,
     messages: Sequence[ChatMessage],
     prompt_args: Dict | None,
@@ -313,7 +313,7 @@ def _invoke_hooked(
         outcome.response = hooks.run_post(request, cached)
         return
 
-    scope.validate_additions(initial.tool_names, args.tool_names)
+    tool_resolver.validate_additions(initial.tool_names, args.tool_names)
     native = (
         schema is not None
         and setup.will_apply_native_structured_output_with_params(schema, params)
@@ -338,25 +338,20 @@ def _invoke_hooked(
         prepared = _closing_messages(prepared)
     if foreign:
         response = setup.chat_with_tool_names(
-            prepared, selected, params, instruction, scope.java_adapter
+            prepared, selected, params, instruction, tool_resolver.java_adapter
         )
     else:
         response = setup.chat(
             prepared,
             prompt_args=None,
-            tools=scope.resolve(setup, selected),
+            tools=tool_resolver.resolve(setup, selected),
             output_schema=schema if closing and native else None,
             **params,
         )
     outcome.record(response)
     if not isinstance(response, ChatResult):
         return
-    if (
-        native
-        and not closing
-        and not response.tool_calls
-        and (not gated or escalation_evaluator.has_content(response))
-    ):
+    if native and not closing and _is_final_answer(response, gated=gated):
         effective = request.arguments
         outcome.pending_finalization = _PendingFinalization(
             effective.messages if hooks.post else None,
@@ -367,29 +362,33 @@ def _invoke_hooked(
         outcome.response = hooks.run_post(request, response)
 
 
+def _is_final_answer(response: ChatResult, *, gated: bool) -> bool:
+    return not response.tool_calls and (
+        not gated or escalation_evaluator.has_content(response)
+    )
+
+
 def _invoke_finalization(
     setup: "BaseChatModelSetup",
     messages: List[ChatMessage],
     output_schema: OutputSchema,
     model: str,
     hooks: ChatHookChain,
-    previous: "_ChatAttemptResult",
+    pending: _PendingFinalization,
+    tool_names: list[str] | None,
 ) -> _InvocationOutcome:
     outcome = _InvocationOutcome()
     try:
-        pending = previous.pending_finalization
         request = None
-        if pending is not None and pending.messages is not None:
+        if pending.messages is not None:
             args = ChatCallArguments(
                 pending.messages,
                 model_name=pending.model_name,
                 model_params=pending.model_params,
-                tool_names=previous.effective_tool_names or (),
+                tool_names=tool_names or (),
             )
             request = ChatCallRequest(model, args, output_schema)
-        params = (
-            _model_params(pending.model_name, pending.model_params) if pending else {}
-        )
+        params = _model_params(pending.model_name, pending.model_params)
         response = setup.chat(
             messages, prompt_args=None, tools=[], output_schema=output_schema, **params
         )
@@ -774,8 +773,6 @@ class _ChatAttemptResult:
     response: ChatResult
     chat_model: "BaseChatModelSetup"
     structured_output: Any
-    # Whether a final answer uses a separate native structured output call.
-    use_native_conversion: bool = False
     # Application messages before skill discovery and closing instructions.
     rendered_messages: Sequence[ChatMessage] | None = None
     pending_finalization: _PendingFinalization | None = None
@@ -811,7 +808,7 @@ async def _chat_with_retries(
         )
         hooks = ChatHookChain.resolve(ctx, model)
         hooked = bool(hooks.pre or hooks.post)
-        scope = ctx.get_chat_tools() if hooked else None
+        tool_resolver = ctx.get_chat_tool_resolver() if hooked else None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
@@ -852,7 +849,7 @@ async def _chat_with_retries(
                     outcome,
                     model,
                     chat_model,
-                    scope,
+                    tool_resolver,
                     hooks,
                     messages,
                     prompt_args,
@@ -979,12 +976,14 @@ async def _chat_with_retries(
                 response,
                 chat_model,
                 None,
-                use_native_conversion=(
-                    outcome.pending_finalization is not None
-                    or (apply_native_schema and not final_turn)
-                ),
                 rendered_messages=outcome.rendered_messages,
-                pending_finalization=outcome.pending_finalization,
+                pending_finalization=(
+                    _PendingFinalization()
+                    if apply_native_schema
+                    and not final_turn
+                    and _is_final_answer(response, gated=gated)
+                    else outcome.pending_finalization
+                ),
                 effective_tool_names=outcome.effective_tool_names,
             )
             if output_schema is not None and not response.tool_calls and not gated:
@@ -996,7 +995,6 @@ async def _chat_with_retries(
                         output_schema,
                         durable_id,
                         ctx,
-                        final_turn=final_turn,
                     )
                 except _OutputSchemaRejected as rejected:
                     if retry_after(attempt, rejected.cause):
@@ -1047,8 +1045,6 @@ async def _apply_output_schema(
     output_schema: OutputSchema,
     durable_id: str,
     ctx: RunnerContext,
-    *,
-    final_turn: bool,
 ) -> _ChatAttemptResult:
     """Apply the output schema before judging a gated answer.
 
@@ -1058,7 +1054,8 @@ async def _apply_output_schema(
     """
     response = result.response
     finalized = None
-    if result.use_native_conversion and not final_turn:
+    pending = result.pending_finalization
+    if pending is not None:
         chat_model = result.chat_model
         execution_id = ExecutionReporters.started(
             ctx,
@@ -1068,8 +1065,7 @@ async def _apply_output_schema(
         )
         hooks = (
             ChatHookChain.resolve(ctx, model)
-            if result.pending_finalization
-            and result.pending_finalization.messages is not None
+            if pending.messages is not None
             else ChatHookChain()
         )
         outcome = await _durable_invoke(
@@ -1080,7 +1076,8 @@ async def _apply_output_schema(
             output_schema,
             model,
             hooks,
-            result,
+            pending,
+            result.effective_tool_names,
             chat_async=_chat_async(ctx, chat_model),
             durable_id=f"{durable_id}:final",
         )
@@ -1215,17 +1212,17 @@ async def _chat_resolved(
             and escalation_evaluator.has_content(result.response)
         ):
             try:
-                result = await _apply_output_schema(
+                shaped = await _apply_output_schema(
                     initial_request_id,
                     candidate,
                     result,
                     output_schema,
                     selection.durable_chat_call_id(candidate),
                     ctx,
-                    final_turn=final_turn,
                 )
-                if result.use_native_conversion and not final_turn:
-                    conversion = result.response
+                if result.pending_finalization is not None:
+                    conversion = shaped.response
+                result = shaped
             except HookExecutionError as error:
                 raise _ChatAttemptFailed(error) from error
             except _OutputSchemaRejected as rejected:

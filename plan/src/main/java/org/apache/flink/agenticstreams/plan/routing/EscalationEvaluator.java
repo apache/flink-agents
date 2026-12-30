@@ -48,7 +48,7 @@ import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
 import org.apache.flink.agenticstreams.plan.actions.ChatRetryStats;
 import org.apache.flink.agenticstreams.plan.actions.DecisionModelInvoker;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
@@ -136,7 +136,7 @@ public final class EscalationEvaluator {
         List<Tool> tools;
         if (result.effectiveToolNames != null) {
             try {
-                tools = ChatTools.selected(result.chatModel, result.effectiveToolNames, ctx);
+                tools = ChatToolResolver.selected(result.chatModel, result.effectiveToolNames, ctx);
             } catch (Exception e) {
                 UncapturableException.rethrowIfPresent(e);
                 CancellationUtils.rethrowIfCancellation(e);

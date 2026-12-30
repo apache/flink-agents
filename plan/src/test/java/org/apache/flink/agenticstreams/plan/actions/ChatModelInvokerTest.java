@@ -42,6 +42,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -520,6 +521,7 @@ class ChatModelInvokerTest {
         verify(model, times(2)).chat(argThat(r -> r != null && r.getOutputSchema() == null));
         verify(model, times(2)).chat(argThat(r -> r != null && r.getOutputSchema() != null));
         assertEquals(1, replayed.retryCount);
+        assertFalse(replayed.hasPendingFinalization());
         assertEquals(first.response.getText(), replayed.response.getText());
         assertEquals(Map.of("answer", "42"), replayed.structuredOutput);
         assertEquals(first.structuredOutput, replayed.structuredOutput);

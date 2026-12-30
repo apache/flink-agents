@@ -71,9 +71,9 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.ChatFixtures;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookProvider;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.ModelRoutingResolver;
 import org.apache.flink.metrics.Counter;
@@ -97,6 +97,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
 import static org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter.of;
+import static org.apache.flink.agenticstreams.plan.ChatFixtures.namedHooks;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -356,9 +357,9 @@ public class ChatModelActionRoutingTest {
         }
     }
 
-    static class FakeRunnerContext implements RunnerContext, ExecutionReporter, ChatHookProvider {
+    static class FakeRunnerContext implements RunnerContext, ExecutionReporter, ChatRuntimeContext {
         final Map<String, ChatHookChain> hooks = new HashMap<>();
-        ChatTools chatTools = new ChatTools(null, name -> false, null);
+        ChatToolResolver chatToolResolver = new ChatToolResolver(null, name -> false, null);
 
         @Override
         public ChatHookChain getChatHooks(String setupName) {
@@ -366,8 +367,8 @@ public class ChatModelActionRoutingTest {
         }
 
         @Override
-        public ChatTools getChatTools() {
-            return chatTools;
+        public ChatToolResolver getChatToolResolver() {
+            return chatToolResolver;
         }
 
         final List<Event> sentEvents = new ArrayList<>();
@@ -2243,7 +2244,7 @@ public class ChatModelActionRoutingTest {
         ctx.hooks.put(
                 "judge",
                 new ChatHookChain(
-                        List.of(c -> c.rejectChatCall("unexpected judge hook")), List.of()));
+                        namedHooks(c -> c.rejectChatCall("unexpected judge hook")), List.of()));
         ChatRequestEvent request = budgetRequest();
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
         assertThat(ctx.toolRequestEvent()).isNotNull();

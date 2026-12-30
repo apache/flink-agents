@@ -41,8 +41,8 @@ import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
@@ -222,7 +222,7 @@ public class JavaResourceAdapter {
                                         schemaInstruction,
                                         names.contains(Skills.LOAD_SKILL_TOOL)))
                         .promptArgs(null)
-                        .tools(ChatTools.resolve(model, names, resourceContext))
+                        .tools(ChatToolResolver.resolve(model, names, resourceContext))
                         .modelParams(params)
                         .build());
     }

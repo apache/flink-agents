@@ -234,10 +234,11 @@ def test_chat_failure_outcome_replays_without_provider_call(
     )
     from flink_agentic_streams.plan.chat.chat_hook_chain import (
         ChatHookChain,
-        ChatHookProvider,
+        ChatRuntimeContext,
+        NamedChatHook,
     )
 
-    class Runner(ExecutionReporter, ChatHookProvider):
+    class Runner(ExecutionReporter, ChatRuntimeContext):
         pass
 
     steps = []
@@ -270,7 +271,9 @@ def test_chat_failure_outcome_replays_without_provider_call(
         runner = _create_runner_context(store)
         ctx = MagicMock(spec=Runner)
         ctx.get_resource = MagicMock(return_value=model)
-        ctx.get_chat_hooks.return_value = ChatHookChain((pre,), (post,))
+        ctx.get_chat_hooks.return_value = ChatHookChain(
+            (NamedChatHook("pre", pre),), (NamedChatHook("post", post),)
+        )
         ctx.action_metric_group = None
         ctx.sensory_memory = MagicMock()
         ctx.config = AgentConfiguration(

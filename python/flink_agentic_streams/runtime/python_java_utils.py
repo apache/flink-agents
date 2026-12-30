@@ -199,7 +199,7 @@ def chat_with_tool_names(
     """Resolve tools in the Java caller's peer Python cache."""
     from flink_agentic_streams.api.chat_message import ChatMessage
     from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
-    from flink_agentic_streams.plan.chat.chat_tools import resolve_tools
+    from flink_agentic_streams.plan.chat.chat_tool_resolver import resolve_tools
 
     prepared = setup.inject_framework_instructions(
         [ChatMessage.model_validate(message) for message in messages],

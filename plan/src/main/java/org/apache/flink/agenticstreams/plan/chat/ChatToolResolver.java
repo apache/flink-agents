@@ -40,12 +40,12 @@ import static org.apache.flink.util.Preconditions.checkState;
 
 /** Resolve the ordered resource names of one attempt without modifying the setup. */
 @Internal
-public final class ChatTools {
+public final class ChatToolResolver {
     private final ResourceContext context;
     private final Predicate<String> hasTool;
     @Nullable private final PythonResourceAdapter pythonAdapter;
 
-    public ChatTools(
+    public ChatToolResolver(
             ResourceContext context,
             Predicate<String> hasTool,
             @Nullable PythonResourceAdapter pythonAdapter) {
@@ -81,7 +81,7 @@ public final class ChatTools {
     public static List<Tool> selected(
             BaseChatModelSetup setup, List<String> names, RunnerContext ctx) throws Exception {
         if (!(setup instanceof PythonChatModelSetup)) {
-            return ((ChatHookProvider) ctx).getChatTools().resolve(setup, names);
+            return ((ChatRuntimeContext) ctx).getChatToolResolver().resolve(setup, names);
         }
         List<Tool> selected = new ArrayList<>();
         for (String name : names) {

@@ -22,7 +22,6 @@ from copy import copy
 from dataclasses import replace
 from decimal import Decimal
 from functools import partial
-from typing import Callable
 from unittest.mock import Mock
 
 from flink_agentic_streams.api.agents.agent import Agent
@@ -44,7 +43,7 @@ from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
 from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata
 from flink_agentic_streams.plan.agent_plan import AgentPlan
-from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
+from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, NamedChatHook
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook as PlanHook
@@ -133,7 +132,7 @@ def invalid_java_hook_plan(class_name: str) -> str:
 
 
 def run_java_hooks(adapter):
-    def bind(name: str) -> Callable[[ChatHookContext], ChatHookContext]:
+    def bind(name: str) -> NamedChatHook:
         function = JavaFunction(
             qualname="org.apache.flink.agenticstreams.resource.test.ChatHookBridgeTest",
             method_name=name,
@@ -142,7 +141,7 @@ def run_java_hooks(adapter):
 
         hook = PlanHook(function=function)
         hook.set_java_resource_adapter(adapter)
-        return hook.for_chat()
+        return NamedChatHook(name, hook.for_chat())
 
     chain = ChatHookChain((bind("before"),), (bind("after"),))
     args = ChatCallArguments(
@@ -229,8 +228,8 @@ def call_java_setup(resource, runner, use_worker: bool):
             outcome,
             "model",
             setup,
-            cache.get_chat_tools(),
-            ChatHookChain((select,)),
+            cache.get_chat_tool_resolver(),
+            ChatHookChain((NamedChatHook("select", select),)),
             [ChatMessage.user("hello")],
             {},
             None,

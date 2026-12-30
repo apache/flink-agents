@@ -26,8 +26,8 @@ import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.api.tools.MCPServerNameProvider;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
-import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
@@ -295,8 +295,8 @@ public class ResourceCache implements AutoCloseable {
     }
 
     /** Capture the calling scope even when the model setup is inherited. */
-    public ChatTools getChatTools() {
-        return new ChatTools(
+    public ChatToolResolver getChatToolResolver() {
+        return new ChatToolResolver(
                 resourceContext,
                 name -> hasResource(name, ResourceType.TOOL),
                 pythonResourceAdapter);

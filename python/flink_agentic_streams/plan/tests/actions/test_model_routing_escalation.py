@@ -65,8 +65,8 @@ from flink_agentic_streams.plan.actions.chat_model_action import (
     process_chat_request_or_tool_response,
 )
 from flink_agentic_streams.plan.actions.tool_call_action import process_tool_request
-from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
-from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, NamedChatHook
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
@@ -843,9 +843,17 @@ def test_signal_sees_original_prompt_and_final_answer(closing):
 
     small.get_tool_names.return_value = [LOAD_SKILL_TOOL]
     small._get_tools.return_value[0].name = LOAD_SKILL_TOOL
-    ctx.get_chat_tools.return_value = ChatTools(small.resource_context, lambda _: False)
+    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+        small.resource_context, lambda _: False
+    )
     ctx.get_chat_hooks.return_value = ChatHookChain(
-        (pre,), (lambda c: c.set_result_message(ChatMessage.assistant("post")),)
+        (NamedChatHook("pre", pre),),
+        (
+            NamedChatHook(
+                "post",
+                lambda c: c.set_result_message(ChatMessage.assistant("post")),
+            ),
+        ),
     )
     renders = iter(["A", "B"])
     small.render_prompt.side_effect = lambda messages, args: [
@@ -883,12 +891,17 @@ def test_added_tool_passes_gate_and_runs():
     small.chat.return_value = result([call(q="x")])
     scope = MagicMock()
     scope.get_resource.return_value = lookup
-    ctx.get_chat_tools.return_value = ChatTools(scope, lambda name: name == "lookup")
+    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+        scope, lambda name: name == "lookup"
+    )
     models["lookup"] = lookup
     ctx.get_chat_hooks.return_value = ChatHookChain(
         (
-            lambda c: c.replace_arguments(
-                replace(c.request.arguments, tool_names=["lookup"])
+            NamedChatHook(
+                "select",
+                lambda c: c.replace_arguments(
+                    replace(c.request.arguments, tool_names=["lookup"])
+                ),
             ),
         )
     )
@@ -909,7 +922,7 @@ def test_missing_tool_in_cached_call_fails_at_gate_or_dispatch(gated):
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"), fallback=True)
     scope = MagicMock()
     scope.get_resource.side_effect = ValueError("Unknown tool lookup")
-    ctx.get_chat_tools.return_value = ChatTools(scope, lambda _: False)
+    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(scope, lambda _: False)
     small = models["small"]
     small.skills = None
     small.get_tool_names.return_value = []
@@ -920,7 +933,7 @@ def test_missing_tool_in_cached_call_fails_at_gate_or_dispatch(gated):
             replace(c.request.arguments, tool_names=["lookup"])
         ).set_result_message(ChatMessage.assistant([call(q="x")]))
 
-    ctx.get_chat_hooks.return_value = ChatHookChain((pre,))
+    ctx.get_chat_hooks.return_value = ChatHookChain((NamedChatHook("pre", pre),))
     if gated:
         run(ctx)
         assert events[-1].status == ChatResponseEvent.FAILED
@@ -948,7 +961,14 @@ def test_removed_tool_cannot_pass_validation_or_run(gated):
     small.chat.return_value = result([call(q="x")])
     models["big"].chat.return_value = result("safe")
     hooks = ChatHookChain(
-        (lambda c: c.replace_arguments(replace(c.request.arguments, tool_names=[])),)
+        (
+            NamedChatHook(
+                "remove",
+                lambda c: c.replace_arguments(
+                    replace(c.request.arguments, tool_names=[])
+                ),
+            ),
+        )
     )
     ctx.get_chat_hooks.side_effect = (
         lambda name: hooks if name == "small" else ChatHookChain()
@@ -982,8 +1002,9 @@ def test_replay_of_post_failure_during_conversion_preserves_fallback_and_token_u
         msg = "post failed"
         raise ValueError(msg)
 
+    hooks = ChatHookChain(post=(NamedChatHook("post", post),))
     ctx.get_chat_hooks.side_effect = (
-        lambda name: ChatHookChain(post=(post,)) if name == "small" else ChatHookChain()
+        lambda name: hooks if name == "small" else ChatHookChain()
     )
     journal = {}
 

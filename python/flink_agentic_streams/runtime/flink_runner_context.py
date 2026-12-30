@@ -54,9 +54,9 @@ from flink_agentic_streams.api.subagent import SubagentFuture, SubagentSetup
 from flink_agentic_streams.api.trace import ExecutionReporter
 from flink_agentic_streams.plan.chat.chat_hook_chain import (
     ChatHookChain,
-    ChatHookProvider,
+    ChatRuntimeContext,
 )
-from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.exceptions import (
     UncapturableException,
     raise_if_framework_fault_or_cancellation,
@@ -120,7 +120,7 @@ class _PersistedCallResult:
     exception_payload: bytes | None
 
 
-class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatHookProvider):
+class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatRuntimeContext):
     """Providing context for agent execution in Flink Environment.
 
     This context allows access to event handling and provides fine-grained
@@ -338,9 +338,9 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatHookProvider):
         return self.__active_resource_cache().has_resource(name, type)
 
     @override
-    def get_chat_tools(self) -> ChatTools:
+    def get_chat_tool_resolver(self) -> ChatToolResolver:
         self._j_runner_context.checkMailboxThread()
-        return self.__active_resource_cache().get_chat_tools()
+        return self.__active_resource_cache().get_chat_tool_resolver()
 
     @override
     def get_chat_hooks(self, setup_name: str) -> ChatHookChain:

@@ -18,11 +18,11 @@
 
 package org.apache.flink.agenticstreams.runtime;
 
-import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
 import org.apache.flink.agenticstreams.api.hooks.HookBinding;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
-import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 
 import java.util.ArrayList;
@@ -30,7 +30,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.UnaryOperator;
 
 /** Resolves and caches chat hook chains for one resource scope. */
 final class ChatHookResolver extends HookResolver {
@@ -71,13 +70,13 @@ final class ChatHookResolver extends HookResolver {
         if (matches.isEmpty()) {
             return inherited;
         }
-        List<UnaryOperator<ChatHookContext>> pre = new ArrayList<>(inherited.getPreHooks());
-        List<UnaryOperator<ChatHookContext>> post = new ArrayList<>(inherited.getPostHooks());
+        List<NamedHook> pre = new ArrayList<>(inherited.getPreHooks());
+        List<NamedHook> post = new ArrayList<>(inherited.getPostHooks());
         forEachHook(
                 matches,
                 (point, hookName, hook) ->
                         (ChatHookPoint.PRE_CHAT.equals(point) ? pre : post)
-                                .add(new ChatHookChain.NamedHook(hookName, hook.forChat())));
+                                .add(new NamedHook(hookName, hook.forChat())));
         ChatHookChain chain = new ChatHookChain(pre, post);
         chains.put(name, chain);
         return chain;

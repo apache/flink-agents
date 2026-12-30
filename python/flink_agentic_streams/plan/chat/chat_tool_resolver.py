@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class ChatTools:
+class ChatToolResolver:
     """Tool lookup bound to the agent scope of one model attempt."""
 
     context: ResourceContext
@@ -72,7 +72,7 @@ def selected_tools(
 
     if isinstance(setup, JavaChatModelSetup):
         return [ctx.get_resource(name, ResourceType.TOOL) for name in names]
-    return ctx.get_chat_tools().resolve(setup, names)
+    return ctx.get_chat_tool_resolver().resolve(setup, names)
 
 
 def resolve_tools(

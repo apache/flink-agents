@@ -85,9 +85,10 @@ from flink_agentic_streams.plan.actions.chat_model_action import (
 )
 from flink_agentic_streams.plan.chat.chat_hook_chain import (
     ChatHookChain,
-    ChatHookProvider,
+    ChatRuntimeContext,
+    NamedChatHook,
 )
-from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 
 _LLM_METADATA = {LLMExecutionMetadataKeys.MODEL: "configured-model"}
@@ -186,7 +187,7 @@ def _stub_prompt_rendering(model: MagicMock) -> None:
     model.render_prompt.side_effect = lambda messages, args: messages
 
 
-class _ReportingRunner(ExecutionReporter, ChatHookProvider):
+class _ReportingRunner(ExecutionReporter, ChatRuntimeContext):
     """The built-in action receives both internal runner capabilities."""
 
 
@@ -1763,6 +1764,7 @@ def test_candidate_native_finalization_uses_attempt_identity():
         )
     )
     assert result.structured_output is not None
+    assert result.pending_finalization is None
     assert events == []
     assert [c.kwargs["durable_id"] for c in ctx.durable_execute.call_args_list] == [
         "chat:router:candidate",
@@ -2556,8 +2558,13 @@ def _hooked_candidate(
 ) -> tuple:
     setup = MagicMock()
     ctx, _, _, memory = _create_mock_runner_context(setup, retry_wait_interval_sec=0)
-    ctx.get_chat_hooks.return_value = ChatHookChain(pre, (post,) if post else ())
-    ctx.get_chat_tools.return_value = ChatTools(setup.resource_context, lambda _: False)
+    ctx.get_chat_hooks.return_value = ChatHookChain(
+        tuple(NamedChatHook(hook.__name__, hook) for hook in pre),
+        (NamedChatHook("post", post),) if post else (),
+    )
+    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+        setup.resource_context, lambda _: False
+    )
     setup.will_apply_native_structured_output_with_params.return_value = False
     setup.skills = None
     setup.get_tool_names.return_value = []
@@ -2755,7 +2762,9 @@ def test_retries_rerun_pre_hooks_and_only_post_process_success(fail_opening_tool
 
     ctx, setup, invoke, _ = _hooked_candidate(pre, post=post)
     scope = setup.resource_context
-    ctx.get_chat_tools.return_value = ChatTools(scope, lambda name: name == "lookup")
+    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+        scope, lambda name: name == "lookup"
+    )
     if fail_opening_tool:
         scope.get_resource.side_effect = [KeyError("tool unavailable"), MagicMock()]
     setup.chat.side_effect = provider

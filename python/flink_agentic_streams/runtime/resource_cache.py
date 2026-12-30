@@ -24,7 +24,7 @@ from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.subagent import SubagentSetup
 from flink_agentic_streams.api.tools.tool import MCPServerNameProvider, Tool
 from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
-from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook
@@ -209,9 +209,9 @@ class ResourceCache:
         self._tool_hook_resolver.validate_bindings()
         self._chat_hook_resolver.validate_bindings()
 
-    def get_chat_tools(self) -> ChatTools:
+    def get_chat_tool_resolver(self) -> ChatToolResolver:
         """Capture the calling scope even when the model setup is inherited."""
-        return ChatTools(
+        return ChatToolResolver(
             self._resource_context,
             lambda name: self.has_resource(name, ResourceType.TOOL),
             self._j_resource_adapter,

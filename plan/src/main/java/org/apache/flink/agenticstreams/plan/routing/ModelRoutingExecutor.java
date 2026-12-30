@@ -203,16 +203,17 @@ public final class ModelRoutingExecutor {
                         && original.getToolCalls().isEmpty()
                         && EscalationEvaluator.hasContent(original)) {
                     try {
-                        result =
+                        ChatModelInvoker.ChatAttemptResult shaped =
                                 ChatModelInvoker.applyOutputSchema(
                                         result,
                                         outputSchema,
                                         route.durableChatCallId(candidate),
                                         ctx,
                                         requestId);
-                        if (result.useNativeConversion) {
-                            conversion = result.response;
+                        if (result.hasPendingFinalization()) {
+                            conversion = shaped.response;
                         }
+                        result = shaped;
                     } catch (ChatModelInvoker.DurableExecutionFailure e) {
                         // A persistence or recovery failure is not a request failure.
                         throw e.failure;
