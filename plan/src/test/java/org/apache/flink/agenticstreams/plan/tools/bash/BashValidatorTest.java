@@ -232,10 +232,10 @@ class BashValidatorTest {
     @Test
     void expansionOperatorIsRejected() {
         for (String command : List.of("echo \"${_@P}\"", "echo ${_@P}", "echo \"${x@A}\"")) {
-            Optional<String> error = BashValidator.validate(command, List.of("echo"), List.of(), null);
+            Optional<String> error =
+                    BashValidator.validate(command, List.of("echo"), List.of(), null);
             assertTrue(error.isPresent(), command);
             assertTrue(error.get().contains("parameter expansion operator '@'"), command);
         }
     }
-
 }

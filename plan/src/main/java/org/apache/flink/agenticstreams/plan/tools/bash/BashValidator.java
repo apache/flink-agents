@@ -162,8 +162,7 @@ public final class BashValidator {
             if (snippet.length() > 80) {
                 snippet = snippet.substring(0, 80);
             }
-            return Optional.of(
-                    "Disallowed parameter expansion operator '@' in: '" + snippet + "'");
+            return Optional.of("Disallowed parameter expansion operator '@' in: '" + snippet + "'");
         }
         TSNode parent = node.getParent();
         if ("variable_assignment".equals(node.getType())
@@ -247,9 +246,9 @@ public final class BashValidator {
     /**
      * Return whether a {@code ${...}} expansion applies an {@code @} operator.
      *
-     * <p>The operator is a direct unnamed {@code @} child of the {@code expansion} node
-     * ({@code ${var@P}}). An array subscript ({@code ${arr[@]}}) nests its {@code @} under
-     * {@code subscript} and is not matched.
+     * <p>The operator is a direct unnamed {@code @} child of the {@code expansion} node ({@code
+     * ${var@P}}). An array subscript ({@code ${arr[@]}}) nests its {@code @} under {@code
+     * subscript} and is not matched.
      */
     private static boolean usesExpansionOperator(TSNode node) {
         for (int i = 0; i < node.getChildCount(); i++) {
