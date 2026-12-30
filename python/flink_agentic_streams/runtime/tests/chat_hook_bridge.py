@@ -25,13 +25,14 @@ from functools import partial
 from threading import current_thread
 from unittest.mock import Mock
 
+from pydantic import BaseModel
 from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agentic_streams.api.agents.agent import Agent
 from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
-from flink_agentic_streams.api.chat_result import ChatResult
+from flink_agentic_streams.api.chat_result import ChatResult, TokenUsage
 from flink_agentic_streams.api.function import JavaFunction as ApiJavaFunction
 from flink_agentic_streams.api.hooks import (
     ChatCallArguments,
@@ -203,6 +204,111 @@ def _tool(name: str, description: str) -> Tool:
     tool = Mock(spec=Tool, metadata=metadata)
     tool.name = metadata.name
     return tool
+
+
+class _Answer(BaseModel):
+    answer: int
+
+
+def retry_with_native_conversion(journal, request_json: str, recovering: bool) -> int:
+    """Run the Python retry loop against the Java runner's durable call journal."""
+    import asyncio
+
+    from flink_agentic_streams.api.events.chat_event import ChatRequestEvent
+    from flink_agentic_streams.plan.actions import react_loop_budget_utils as budget
+    from flink_agentic_streams.plan.actions.chat_model_action import _chat_with_retries
+    from flink_agentic_streams.runtime.flink_runner_context import FlinkRunnerContext
+    from flink_agentic_streams.runtime.python_java_utils import (
+        convert_json_to_python_event,
+    )
+
+    steps = []
+
+    def pre(ctx: ChatHookContext) -> ChatHookContext:
+        first = not steps
+        steps.append("pre")
+        return ctx.replace_arguments(
+            replace(
+                ctx.request.arguments,
+                model_name="first" if first else "retry",
+                model_params={"temperature": 1 if first else 0},
+            )
+        )
+
+    def post(ctx: ChatHookContext) -> ChatHookContext:
+        steps.append("post")
+        return ctx
+
+    class Setup(BaseChatModelSetup):
+        _setup_configuration = ChatSetupConfiguration
+
+        def will_apply_native_structured_output_with_params(
+            self, schema, overrides
+        ) -> bool:
+            return True
+
+        def chat(
+            self, messages, *, output_schema, model, temperature, **kwargs: object
+        ) -> ChatResult:
+            conversion = output_schema is not None
+            if conversion:
+                assert (model, temperature) == ("retry", 0)
+            step = "convert" if conversion else model
+            steps.append(step)
+            return ChatResult(
+                message=ChatMessage.assistant(
+                    '{"answer":42}' if conversion else "draft"
+                ),
+                usage=TokenUsage(
+                    prompt_tokens=1,
+                    completion_tokens={"first": 1, "retry": 2, "convert": 3}[step],
+                ),
+                finish_reason="length" if model == "first" else "stop",
+            )
+
+    config = AgentConfiguration(
+        {
+            "chat.async": False,
+            "model.max-retries": 1,
+            "model.retry-wait-interval": "0 ms",
+        }
+    )
+    plan = AgentPlan.from_agent(Agent(), config)
+    runner = FlinkRunnerContext(journal, plan.model_dump_json(), Mock(), None)
+    try:
+        setup = Setup(connection="c", model="default")
+        hooks = ChatHookChain(
+            (NamedChatHook("select", pre),), (NamedChatHook("audit", post),)
+        )
+        view = HookedChatModelSetup(
+            "model", setup, hooks, runner.get_resource_cache().get_chat_tool_resolver()
+        )
+        # Replay starts from action-entry memory. The journal restores call outcomes.
+        memory = {}
+        ctx = Mock(spec=FlinkRunnerContext, config=config, action_metric_group=None)
+        ctx.sensory_memory = Mock(get=memory.get, set=memory.__setitem__)
+        ctx.durable_execute = runner.durable_execute
+        ctx.get_resource.return_value = view
+        request = ChatRequestEvent.from_event(
+            convert_json_to_python_event(request_json)
+        )
+        budget.initialize(ctx, request)
+        result = asyncio.run(
+            _chat_with_retries(
+                request.id,
+                request.model,
+                request.messages,
+                request.prompt_args,
+                OutputSchema(output_schema=_Answer),
+                ctx,
+            )
+        )
+        assert result.structured_output.answer == 42
+        expected = [] if recovering else ["pre", "first", "pre", "retry"]
+        assert steps == [*expected, "convert", "post"]
+        return budget.get_budget_state(ctx.sensory_memory, request.id)["tokens_left"]
+    finally:
+        runner.close()
 
 
 class PythonSetup(BaseChatModelSetup):

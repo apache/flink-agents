@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.InputEvent;
 import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.agents.OutputSchema;
+import org.apache.flink.agenticstreams.api.agents.ReActLoopBudget;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
@@ -37,6 +38,7 @@ import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.DurableFuture;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.hooks.CallRejectedException;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallArguments;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallRequest;
@@ -53,6 +55,7 @@ import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
+import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
 import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
@@ -62,11 +65,15 @@ import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
+import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
+import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateSerde;
+import org.apache.flink.agenticstreams.runtime.actionstate.CallResult;
 import org.apache.flink.agenticstreams.runtime.async.AsyncExecutorThreadFactory;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonResourceAdapterImpl;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -91,6 +98,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
@@ -201,6 +209,63 @@ public class ChatHookBridgeTest {
                 assertThat(cache.materializedResources(ResourceType.CHAT_MODEL)).isEmpty();
             }
         }
+    }
+
+    @Test
+    void pythonRetryRecoversBeforeNativeConversion() throws Exception {
+        try (PythonInterpreter interpreter = new PythonInterpreter(interpreterConfig())) {
+            interpreter.exec("from flink_agentic_streams.runtime.tests import chat_hook_bridge");
+            ChatRequestEvent event =
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("hello")))
+                            .withBudget(ReActLoopBudget.builder().maxTokens(20L).build());
+            long uninterrupted = runPythonRetry(interpreter, new ActionState(event), null);
+            assertThat(uninterrupted).isEqualTo(11L);
+
+            AtomicReference<byte[]> persisted = new AtomicReference<>();
+            assertThatThrownBy(() -> runPythonRetry(interpreter, new ActionState(event), persisted))
+                    .hasMessageContaining("interrupt before native conversion");
+            ActionState restored = ActionStateSerde.deserialize(persisted.get());
+            assertThat(restored.getCallResults())
+                    .extracting(CallResult::getFunctionId)
+                    .containsExactly("chat:pre", "chat", "chat:pre", "chat");
+            assertThat(runPythonRetry(interpreter, restored, null)).isEqualTo(uninterrupted);
+        }
+    }
+
+    private static long runPythonRetry(
+            PythonInterpreter interpreter, ActionState journal, AtomicReference<byte[]> interrupt)
+            throws Exception {
+        RunnerContextImpl runner =
+                new RunnerContextImpl(
+                        null,
+                        () -> {},
+                        new AgentPlan(new Agent()),
+                        null,
+                        "test",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
+        runner.setDurableExecutionContext(
+                new RunnerContextImpl.DurableExecutionContext(
+                        "key",
+                        1L,
+                        ChatModelAction.getChatModelAction(),
+                        journal.getTaskEvent(),
+                        journal,
+                        (key, seq, action, event, saved) -> {
+                            // Both attempts record a pre-hook call and a model call.
+                            if (interrupt != null && saved.getCallResultCount() == 4) {
+                                interrupt.set(ActionStateSerde.serialize(saved));
+                                throw new IllegalStateException(
+                                        "interrupt before native conversion");
+                            }
+                        }));
+        return (long)
+                interpreter.invoke(
+                        "chat_hook_bridge.retry_with_native_conversion",
+                        runner,
+                        new ObjectMapper().writeValueAsString(journal.getTaskEvent()),
+                        journal.getCallResultCount() > 0);
     }
 
     private static PythonInterpreterConfig interpreterConfig() {
