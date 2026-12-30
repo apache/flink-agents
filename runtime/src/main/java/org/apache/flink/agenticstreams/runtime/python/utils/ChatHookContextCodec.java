@@ -18,12 +18,16 @@
 
 package org.apache.flink.agenticstreams.runtime.python.utils;
 
+import org.apache.flink.agenticstreams.api.agents.OutputSchema;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallArguments;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallRequest;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
+import org.apache.flink.agenticstreams.api.hooks.PythonOutputSchema;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -36,16 +40,27 @@ final class ChatHookContextCodec {
 
     static Map<String, Object> encode(ChatHookContext context) {
         ChatCallRequest request = context.getRequest();
-        if (request.getOutputSchema() != null) {
-            throw new IllegalArgumentException(
-                    "Cross-language chat hooks do not support output schemas");
-        }
         Map<String, Object> data = encodeArguments(request.getArguments());
         data.put("setup_name", request.getSetupName());
         data.put("tools_allowed", request.areToolsAllowed());
+        data.put("output_schema_description", describeSchema(request.getOutputSchema()));
         ChatResult result = context.getResult();
         data.put("result", result == null ? null : result.toMap());
         return data;
+    }
+
+    @Nullable
+    private static String describeSchema(@Nullable Object schema) {
+        if (schema == null) {
+            return null;
+        }
+        if (schema instanceof Class<?>) {
+            return ((Class<?>) schema).getName();
+        }
+        if (schema instanceof PythonOutputSchema) {
+            return ((PythonOutputSchema) schema).getDescription();
+        }
+        return ((OutputSchema) schema).getSchema().toString();
     }
 
     private static Map<String, Object> encodeArguments(ChatCallArguments args) {
@@ -76,11 +91,12 @@ final class ChatHookContextCodec {
 
     @SuppressWarnings("unchecked")
     static ChatHookChain.Context decode(Map<String, Object> data) {
+        String description = (String) data.get("output_schema_description");
         ChatCallRequest request =
                 ChatCallRequest.of(
                         (String) data.get("setup_name"),
                         decodeArguments(data),
-                        null,
+                        description == null ? null : new PythonOutputSchema(description),
                         (boolean) data.get("tools_allowed"));
         Map<String, Object> result = (Map<String, Object>) data.get("result");
         return new ChatHookChain.Context(

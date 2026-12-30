@@ -25,7 +25,10 @@ from functools import partial
 from threading import current_thread
 from unittest.mock import Mock
 
+from pyflink.common.typeinfo import RowTypeInfo, Types
+
 from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agentic_streams.api.chat_result import ChatResult
@@ -37,6 +40,7 @@ from flink_agentic_streams.api.hooks import (
     ChatHookPoint,
     Hook,
     HookTarget,
+    JavaOutputSchema,
     ToolHookContext,
 )
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
@@ -60,6 +64,7 @@ _JAVA_CHAT_HOOK_CONTEXT = "org.apache.flink.agenticstreams.api.hooks.ChatHookCon
 def before(ctx: ChatHookContext) -> ChatHookContext:
     assert ctx.request.setup_name == "setup"
     assert ctx.request.tools_allowed
+    assert isinstance(ctx.request.output_schema, JavaOutputSchema)
     args = ctx.request.arguments
     assert args.model_name == "fixture"
     assert args.tool_names == ("first",)
@@ -77,6 +82,7 @@ def before(ctx: ChatHookContext) -> ChatHookContext:
 
 def after(ctx: ChatHookContext) -> ChatHookContext:
     assert ctx.request.arguments.model_name == "fast"
+    assert isinstance(ctx.request.output_schema, JavaOutputSchema)
     temperature = ctx.request.arguments.model_params["temperature"]
     assert isinstance(temperature, Decimal)
     assert temperature == Decimal("0.25")
@@ -98,6 +104,13 @@ def reject(ctx: ChatHookContext) -> ChatHookContext:
 def broken(ctx: ChatHookContext) -> ChatHookContext:
     msg = "python hook failed"
     raise ValueError(msg)
+
+
+def describe_schema(ctx: ChatHookContext) -> ChatHookContext:
+    schema = ctx.request.output_schema
+    return ctx.set_result_message(
+        ChatMessage.assistant("absent" if schema is None else schema.description)
+    )
 
 
 def unchanged(ctx: ChatHookContext) -> ChatHookContext:
@@ -155,7 +168,9 @@ def run_java_hooks(adapter):
     args = ChatCallArguments(
         [ChatMessage.user("hello")], model_name="fixture", tool_names=["first"]
     )
-    updated = chain.run_pre(ChatCallRequest("setup", args)).request
+    request = ChatCallRequest("setup", args, OutputSchema(output_schema=ChatMessage))
+    updated = chain.run_pre(request).request
+    assert updated.output_schema.output_schema is ChatMessage
     assert updated.arguments.model_name == "fast"
     assert updated.arguments.tool_names == ("second",)
     result = chain.run_post(
@@ -172,6 +187,14 @@ def run_java_hooks(adapter):
     assert result.finish_reason == "stop"
     read_only = ChatHookChain(post=(bind("unchanged"),))
     assert read_only.run_post(updated, result) is result
+
+    describe = ChatHookChain((bind("describeSchema"),))
+    expected = f"{ChatMessage.__module__}.{ChatMessage.__qualname__}"
+    assert describe.run_pre(request).result.text == expected
+    row = RowTypeInfo([Types.STRING()], ["value"])
+    with_row = ChatCallRequest("setup", args, OutputSchema(output_schema=row))
+    assert describe.run_pre(with_row).result.text == str(row)
+    assert describe.run_pre(ChatCallRequest("setup", args)).result.text == "absent"
     return {"text": result.text, "response_id": result.response_id}
 
 

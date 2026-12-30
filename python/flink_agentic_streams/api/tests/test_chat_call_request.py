@@ -17,7 +17,7 @@
 #################################################################################
 """Request constraints and argument replacement for chat hooks."""
 
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 from pydantic import BaseModel
@@ -25,7 +25,11 @@ from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import ChatMessage
-from flink_agentic_streams.api.hooks import ChatCallArguments, ChatCallRequest
+from flink_agentic_streams.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    JavaOutputSchema,
+)
 
 
 def test_replacing_arguments_preserves_original_collections() -> None:
@@ -101,3 +105,26 @@ def test_isolates_output_schema_from_caller_and_hook_changes() -> None:
 
     schema = OutputSchema(output_schema=Answer)
     assert ChatCallRequest("setup", args, schema).output_schema.output_schema is Answer
+
+
+def test_isolates_nested_row_fields_from_hook_changes() -> None:
+    nested = RowTypeInfo([Types.STRING()], ["value"])
+    schema = OutputSchema(output_schema=RowTypeInfo([nested], ["nested"]))
+    request = ChatCallRequest("setup", ChatCallArguments([]), schema)
+
+    nested.get_field_names()[0] = "caller"
+    field = request.output_schema.output_schema.get_field_types()[0]
+    field.get_field_names()[0] = "hook"
+    field.get_field_types()[0] = Types.INT()
+
+    assert nested.get_field_names() == ["caller"]
+    assert nested.get_field_types() == [Types.STRING()]
+    snapshot = request.output_schema.output_schema.get_field_types()[0]
+    assert snapshot.get_field_names() == ["value"]
+    assert snapshot.get_field_types() == [Types.STRING()]
+
+
+def test_java_output_schema_is_read_only() -> None:
+    schema = JavaOutputSchema("example.Answer")
+    with pytest.raises(FrozenInstanceError):
+        schema.description = "changed"

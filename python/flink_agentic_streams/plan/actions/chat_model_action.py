@@ -126,6 +126,7 @@ class _InvocationFailure(Exception):
 
 class _FailureKind(Enum):
     PROVIDER = "provider"
+    SCHEMA_CAPABILITY = "schema_capability"
     SCHEMA_RENDER = "schema_render"
     REJECTED = "rejected"
     HOOK = "hook"
@@ -366,14 +367,21 @@ def _call_provider(
     closing: bool,
 ) -> None:
     args = request.arguments
-    schema = request.output_schema
+    # Only the foreign hook receives a description. The caller keeps its native schema.
+    schema = cast("OutputSchema | None", request.output_schema)
     params = _model_params(args.model_name, args.model_params)
-    native = (
-        schema is not None
-        and setup.will_apply_native_structured_output_with_params(schema, params)
-    )
+    native = False
     instruction = None
     if schema is not None:
+        try:
+            native = setup.will_apply_native_structured_output_with_params(
+                schema, params
+            )
+        except Exception as error:
+            # As for an unhooked setup, a failed capability check fails this candidate.
+            outcome.failed(error)
+            outcome.failure_kind = _FailureKind.SCHEMA_CAPABILITY
+            return
         try:
             instruction = _schema_instruction(schema, native=native)
         except (TypeError, ValueError) as error:
@@ -1036,6 +1044,9 @@ async def _chat_with_retries(
                     request_metric_group,
                 )
             except Exception as error:
+                if outcome.failure_kind == _FailureKind.SCHEMA_CAPABILITY:
+                    final_error = error
+                    break
                 if retry_after(attempt, error):
                     continue
                 break

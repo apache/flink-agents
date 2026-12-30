@@ -17,14 +17,33 @@
 #################################################################################
 """Flat cross-language chat hook contexts."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.hooks import (
     ChatCallArguments,
     ChatCallRequest,
-    ChatHookContext,
+    JavaOutputSchema,
 )
 from flink_agentic_streams.plan.hooks import _ChatHookContext
+
+if TYPE_CHECKING:
+    from flink_agentic_streams.api.agents.types import OutputSchema
+    from flink_agentic_streams.api.hooks import ChatHookContext
+
+
+def _describe_schema(schema: OutputSchema | JavaOutputSchema | None) -> str | None:
+    if schema is None:
+        return None
+    if isinstance(schema, JavaOutputSchema):
+        return schema.description
+    value = schema.output_schema
+    if isinstance(value, type):
+        return f"{value.__module__}.{value.__qualname__}"
+    return str(value)
 
 
 def _encode_arguments(args: ChatCallArguments) -> dict:
@@ -48,22 +67,24 @@ def _decode_arguments(data: dict) -> ChatCallArguments:
 def encode_context(context: ChatHookContext) -> dict:
     """Send the current request and result as bridge-safe values."""
     request = context.request
-    if request.output_schema is not None:
-        msg = "Cross-language chat hooks do not support output schemas"
-        raise ValueError(msg)
     result = context.result
     return {
         **_encode_arguments(request.arguments),
         "setup_name": request.setup_name,
         "tools_allowed": request.tools_allowed,
+        "output_schema_description": _describe_schema(request.output_schema),
         "result": None if result is None else result.model_dump(mode="json"),
     }
 
 
 def decode_context(data: dict) -> _ChatHookContext:
     """Restore the caller's request constraints and invocation result."""
+    description = data.get("output_schema_description")
     request = ChatCallRequest(
-        data["setup_name"], _decode_arguments(data), tools_allowed=data["tools_allowed"]
+        data["setup_name"],
+        _decode_arguments(data),
+        JavaOutputSchema(description) if description is not None else None,
+        tools_allowed=data["tools_allowed"],
     )
     result = data["result"]
     return _ChatHookContext(

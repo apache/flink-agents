@@ -18,6 +18,7 @@
 
 package org.apache.flink.agenticstreams.api.hooks;
 
+import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Experimental;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 
@@ -34,7 +35,7 @@ import static org.apache.flink.agenticstreams.api.utils.StringValidationUtils.op
 import static org.apache.flink.agenticstreams.api.utils.StringValidationUtils.requireNonBlankStrings;
 
 /** Chat arguments that a pre-hook can replace. */
-@Experimental(inProgress = true)
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ChatCallArguments {
     // These fields belong to the request or the setup, not per-call provider parameters.
     private static final List<String> RESERVED_MODEL_PARAMS =

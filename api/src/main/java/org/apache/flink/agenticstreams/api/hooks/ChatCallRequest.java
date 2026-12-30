@@ -19,6 +19,7 @@
 package org.apache.flink.agenticstreams.api.hooks;
 
 import org.apache.flink.agenticstreams.api.agents.OutputSchema;
+import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Experimental;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 
@@ -29,12 +30,15 @@ import java.util.Objects;
 import static org.apache.flink.agenticstreams.api.utils.StringValidationUtils.requireNonBlank;
 
 /** The bound setup, request constraints and effective arguments for one model attempt. */
-@Experimental(inProgress = true)
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ChatCallRequest {
     /** The registered name of the chat model setup. */
     String getSetupName();
 
-    /** The requested POJO class or row schema, if any. */
+    /**
+     * The requested POJO class or {@link OutputSchema}, or a read-only {@link PythonOutputSchema}
+     * for a Python request. Returns null when no schema was requested.
+     */
     @Nullable
     Object getOutputSchema();
 
@@ -80,11 +84,12 @@ public interface ChatCallRequest {
 
     @Nullable
     private static Object copySchema(@Nullable Object schema) {
-        if (schema == null || schema instanceof Class<?>) {
+        if (schema == null || schema instanceof Class<?> || schema instanceof PythonOutputSchema) {
             return schema;
         }
         if (!(schema instanceof OutputSchema)) {
-            throw new IllegalArgumentException("Expected a POJO class or OutputSchema");
+            throw new IllegalArgumentException(
+                    "Expected a POJO class, OutputSchema or PythonOutputSchema");
         }
         RowTypeInfo row = ((OutputSchema) schema).getSchema();
         return new OutputSchema(

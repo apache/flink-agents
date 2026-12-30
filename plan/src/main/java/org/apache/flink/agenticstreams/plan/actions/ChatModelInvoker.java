@@ -97,6 +97,7 @@ public final class ChatModelInvoker {
     }
 
     public enum FailureKind {
+        SCHEMA_CAPABILITY,
         SCHEMA_RENDER,
         PROVIDER,
         REJECTED,
@@ -658,7 +659,9 @@ public final class ChatModelInvoker {
                     throw new ModelRoutingExecutionException(caught);
                 }
                 UncapturableException.rethrowIfPresent(e);
-                if (e instanceof HookExecutionException || e instanceof CallRejectedException) {
+                if (outcome.failureKind == FailureKind.SCHEMA_CAPABILITY
+                        || e instanceof HookExecutionException
+                        || e instanceof CallRejectedException) {
                     throw new ChatAttemptFailed(
                             model, chatModel, e, actualRetryCount, totalWaitTimeMs);
                 }
@@ -825,10 +828,17 @@ public final class ChatModelInvoker {
         Object schema = request.getOutputSchema();
         Map<String, Object> params =
                 HookedChatModelSetup.modelParams(args.getModelName(), args.getModelParams());
-        boolean nativeSchema =
-                schema != null && setup.willApplyNativeStructuredOutput(schema, params);
+        boolean nativeSchema = false;
         String instruction = null;
         if (schema != null) {
+            try {
+                nativeSchema = setup.willApplyNativeStructuredOutput(schema, params);
+            } catch (Exception e) {
+                // As for an unhooked setup, a failed capability check fails this candidate.
+                outcome.failed(e);
+                outcome.failureKind = FailureKind.SCHEMA_CAPABILITY;
+                return outcome;
+            }
             try {
                 instruction = schemaInstruction(schema, nativeSchema);
             } catch (IllegalArgumentException e) {

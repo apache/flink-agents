@@ -18,10 +18,11 @@
 
 package org.apache.flink.agenticstreams.api.hooks;
 
+import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Experimental;
 
 /** Hook points for one model attempt, including any structured output conversion. */
-@Experimental(inProgress = true)
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ChatHookPoint {
     public static final String PRE_CHAT = "pre_chat";
     public static final String POST_CHAT = "post_chat";

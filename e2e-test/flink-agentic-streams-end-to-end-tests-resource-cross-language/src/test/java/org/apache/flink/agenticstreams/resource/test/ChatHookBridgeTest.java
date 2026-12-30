@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.InputEvent;
 import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
+import org.apache.flink.agenticstreams.api.agents.OutputSchema;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
@@ -43,6 +44,7 @@ import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
 import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.hooks.HookTarget;
+import org.apache.flink.agenticstreams.api.hooks.PythonOutputSchema;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -65,6 +67,9 @@ import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonResourceAdapterImpl;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -104,6 +109,7 @@ public class ChatHookBridgeTest {
         ChatCallRequest request = context.getRequest();
         assertThat(request.getSetupName()).isEqualTo("setup");
         assertThat(request.areToolsAllowed()).isTrue();
+        assertThat(request.getOutputSchema()).isInstanceOf(PythonOutputSchema.class);
         ChatCallArguments args = request.getArguments();
         assertThat(args.getModelName()).isEqualTo("fixture");
         assertThat(args.getToolNames()).containsExactly("first");
@@ -119,6 +125,12 @@ public class ChatHookBridgeTest {
         return context;
     }
 
+    public static ChatHookContext describeSchema(ChatHookContext context) {
+        PythonOutputSchema schema = (PythonOutputSchema) context.getRequest().getOutputSchema();
+        return context.setResultMessage(
+                ChatMessage.assistant(schema == null ? "absent" : schema.getDescription()));
+    }
+
     public static ChatHookContext unchanged(ChatHookContext context) {
         return context;
     }
@@ -126,6 +138,7 @@ public class ChatHookBridgeTest {
     public static ChatHookContext after(ChatHookContext context) {
         ChatResult result = context.getResult();
         assertThat(context.getRequest().getArguments().getModelName()).isEqualTo("fast");
+        assertThat(context.getRequest().getOutputSchema()).isInstanceOf(PythonOutputSchema.class);
         assertThat(result.getResponseId()).isEqualTo("id");
         result.getMetadata().clear();
         return context.setResultMessage(ChatMessage.assistant(result.getText() + "-java-post"));
@@ -451,8 +464,10 @@ public class ChatHookBridgeTest {
                                         .setModelParam("temperature", new BigDecimal("0.25"))
                                         .setToolNames(List.of("first"))
                                         .build();
-                        ChatCallRequest request = ChatCallRequest.of("setup", args, null, true);
+                        ChatCallRequest request =
+                                ChatCallRequest.of("setup", args, ChatMessage.class, true);
                         ChatCallRequest updated = chain.runPre(request).getRequest();
+                        assertThat(updated.getOutputSchema()).isSameAs(ChatMessage.class);
                         assertThat(updated.getArguments().getModelName()).isEqualTo("fast");
                         assertThat(updated.getArguments().getModelParams())
                                 .containsEntry("temperature", new BigDecimal("0.25"));
@@ -480,13 +495,7 @@ public class ChatHookBridgeTest {
                                         List.of(), List.of(pythonHook("unchanged", pythonAdapter)));
                         ChatHookContext pre = readOnly.runPre(request);
                         assertThat(readOnly.runPost(pre.getRequest(), result)).isSameAs(result);
-                        assertThatThrownBy(
-                                        () ->
-                                                chain.runPre(
-                                                        ChatCallRequest.of(
-                                                                "setup", args, String.class, true)))
-                                .isInstanceOf(HookExecutionException.class)
-                                .hasStackTraceContaining("output schemas");
+                        checkSchemaDescriptions(pythonAdapter, request);
                         Map<String, Object> pythonResult =
                                 (Map<String, Object>)
                                         manager.invoke(
@@ -512,6 +521,21 @@ public class ChatHookBridgeTest {
                 check.call();
             }
         }
+    }
+
+    private void checkSchemaDescriptions(
+            PythonResourceAdapterImpl adapter, ChatCallRequest request) {
+        ChatHookChain chain =
+                new ChatHookChain(List.of(pythonHook("describe_schema", adapter)), List.of());
+        assertThat(chain.runPre(request).getResult().getText())
+                .isEqualTo(ChatMessage.class.getName());
+        RowTypeInfo row =
+                new RowTypeInfo(new TypeInformation<?>[] {Types.STRING}, new String[] {"value"});
+        ChatCallArguments args = request.getArguments();
+        ChatCallRequest withRow = ChatCallRequest.of("setup", args, new OutputSchema(row), true);
+        assertThat(chain.runPre(withRow).getResult().getText()).isEqualTo(row.toString());
+        ChatCallRequest withoutSchema = ChatCallRequest.of("setup", args, null, true);
+        assertThat(chain.runPre(withoutSchema).getResult().getText()).isEqualTo("absent");
     }
 
     private void checkContextRoundtrip(PythonResourceAdapterImpl pythonAdapter) {

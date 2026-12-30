@@ -334,8 +334,7 @@ twice runs twice.
    JSON-compatible model parameters and tool resource names. Hooks see the
    requested model or, if omitted, the setup's configured model. Model
    parameters contain only per-call overrides. The setup name and output
-   schema are read-only. A hook implemented in the other language cannot
-   receive a non-null output schema.
+   schema are read-only.
 2. The action chooses the schema instruction using the effective model and
    parameters. The setup applies provider defaults. If native structured output
    needs a second call, the action reuses the effective model and applicable
@@ -349,6 +348,12 @@ twice runs twice.
 4. The action validates the output schema before quality signals evaluate the
    final response against the original rendered messages. Tool calls are
    checked against the effective selection before execution.
+
+Hooks in the caller's language see the native output schema. For cross-language
+calls, Java hooks read `PythonOutputSchema.getDescription()` and Python hooks
+read `JavaOutputSchema.description`. The description is the fully qualified
+class name or the caller's string representation of the Flink row type.
+Without an output schema, hooks see `null` (Java) or `None` (Python).
 
 After pre-hooks run, the framework checks that all added tools are registered,
 even for cached answers. Adding a tool authorizes its use for that round.
@@ -369,6 +374,7 @@ chat action.
 | --- | --- | --- |
 | Pre-hook rejects the request | No | Fallback if enabled |
 | A hook throws or selects an unknown tool | No | Fallback if enabled |
+| The candidate cannot apply a required native schema | No | Fallback if enabled |
 | Initial provider call fails | Configured retries | Fallback after retries |
 | Native conversion or schema validation fails | Only when no further escalation is possible | Escalate if possible, otherwise use the retry and fallback policy |
 

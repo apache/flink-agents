@@ -103,20 +103,20 @@ public final class HookTarget implements Serializable {
     }
 
     /** Select all visible chat model setups. */
-    @Experimental(inProgress = true)
+    @Experimental(since = ApiVersions.V1_0_0)
     public static HookTarget allChatModels() {
         return new HookTarget(ResourceType.CHAT_MODEL, null, null, null);
     }
 
     /** Select a nonempty list of exact chat model setup names. */
-    @Experimental(inProgress = true)
+    @Experimental(since = ApiVersions.V1_0_0)
     public static HookTarget chatModels(List<String> names) {
         return new HookTarget(
                 ResourceType.CHAT_MODEL, requireNonBlankStrings(names, FIELD_NAMES), null, null);
     }
 
     /** Select chat model setups whose full name matches the regular expression. */
-    @Experimental(inProgress = true)
+    @Experimental(since = ApiVersions.V1_0_0)
     public static HookTarget chatModelsMatching(String pattern) {
         return matching(ResourceType.CHAT_MODEL, pattern, null);
     }

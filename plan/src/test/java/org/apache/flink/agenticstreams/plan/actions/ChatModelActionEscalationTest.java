@@ -1030,11 +1030,14 @@ class ChatModelActionEscalationTest {
                                         report.getDecisionSource()));
     }
 
-    @Test
-    void anInfeasibleNativeSchemaIsTheCandidateFailingNotARejection() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"none", "pre", "post"})
+    void infeasibleNativeSchemaFallsBackWithoutRetry(String hook) throws Exception {
         FakeChatModel small =
-                new FakeChatModel(ChatFixtures.response("unused"))
-                        .withGateFailure(new IllegalArgumentException("NATIVE infeasible"));
+                spy(
+                        new FakeChatModel(ChatFixtures.response("unused"))
+                                .withGateFailure(
+                                        new IllegalArgumentException("NATIVE infeasible")));
         FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(
@@ -1044,7 +1047,16 @@ class ChatModelActionEscalationTest {
                                         true))
                         .registerDecision("dm", new FakeDecisionModel(verdict(0.99)))
                         .register("small", small)
-                        .register("big", big);
+                        .register("big", big)
+                        .withRetryBudget(2, 0);
+        if (!hook.equals("none")) {
+            boolean pre = hook.equals("pre");
+            ctx.hooks.put(
+                    "small",
+                    new ChatHookChain(
+                            pre ? namedHooks(c -> c) : List.of(),
+                            pre ? List.of() : namedHooks(c -> c)));
+        }
         sendWithSchema(ctx, "hello");
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -1052,6 +1064,8 @@ class ChatModelActionEscalationTest {
         assertThat(response.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
         // The feasibility check ran before any loop call, as it does for a direct request, and
         // fallback took over; no quality rejection was recorded.
+        verify(small).willApplyNativeStructuredOutput(Map.class);
+        assertThat(response.getRetryCount()).isZero();
         assertThat(small.callCount).isZero();
         assertThat(routing(response))
                 .containsEntry("final_model", "big")

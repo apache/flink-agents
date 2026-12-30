@@ -452,7 +452,7 @@
           },
           "title": "Post Hooks",
           "type": "array",
-          "x-in-progress": true,
+          "x-since": "1.0.0",
           "x-stability": "experimental"
         },
         "pre_hooks": {
@@ -462,7 +462,7 @@
           },
           "title": "Pre Hooks",
           "type": "array",
-          "x-in-progress": true,
+          "x-since": "1.0.0",
           "x-stability": "experimental"
         },
         "type": {
@@ -1582,7 +1582,7 @@
             }
           ],
           "title": "Chat Models",
-          "x-in-progress": true,
+          "x-since": "1.0.0",
           "x-stability": "experimental"
         }
       },
@@ -1591,7 +1591,7 @@
       ],
       "title": "_ChatModels",
       "type": "object",
-      "x-in-progress": true,
+      "x-since": "1.0.0",
       "x-stability": "experimental"
     },
     "_MatchingChatModels": {
@@ -1601,7 +1601,7 @@
           "pattern": "\\S",
           "title": "Chat Models Matching",
           "type": "string",
-          "x-in-progress": true,
+          "x-since": "1.0.0",
           "x-stability": "experimental"
         }
       },
@@ -1610,7 +1610,7 @@
       ],
       "title": "_MatchingChatModels",
       "type": "object",
-      "x-in-progress": true,
+      "x-since": "1.0.0",
       "x-stability": "experimental"
     },
     "_MatchingTools": {

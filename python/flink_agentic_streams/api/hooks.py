@@ -160,13 +160,13 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     mcp_server: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
-    @experimental(in_progress=True)
+    @experimental(since=V1_0_0)
     def all_chat_models(cls) -> "HookTarget":
         """Select all visible chat model setups."""
         return cls(resource_type=ResourceType.CHAT_MODEL)
 
     @classmethod
-    @experimental(in_progress=True)
+    @experimental(since=V1_0_0)
     def chat_models(cls, names: list[str]) -> "HookTarget":
         """Select a nonempty list of exact chat model setup names."""
         if names is None:
@@ -175,7 +175,7 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
         return cls(resource_type=ResourceType.CHAT_MODEL, names=names)
 
     @classmethod
-    @experimental(in_progress=True)
+    @experimental(since=V1_0_0)
     def chat_models_matching(cls, pattern: str) -> "HookTarget":
         """Select chat model setups whose full name matches the regular expression."""
         return cls._matching(ResourceType.CHAT_MODEL, pattern)
@@ -289,7 +289,7 @@ class HookBinding(BaseModel, frozen=True, extra="forbid"):
     _validate_hooks = field_validator("hooks", mode="before")(_hook_names)
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class ChatHookPoint:
     """Hook points for one model attempt, including structured output conversion."""
 
@@ -297,7 +297,7 @@ class ChatHookPoint:
     POST_CHAT = "post_chat"
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class ChatCallArguments:
     """Arguments a pre-hook can replace within the same setup.
@@ -359,9 +359,29 @@ class ChatCallArguments:
         )
 
 
-def _copy_schema(schema: "OutputSchema | None") -> "OutputSchema | None":
-    if schema is None:
-        return None
+@experimental(since=V1_0_0)
+@dataclass(frozen=True)
+class JavaOutputSchema:
+    """Read-only description of a Java output schema exposed to a Python chat hook.
+
+    The description is the fully qualified Java class name or the Java row
+    type's string representation.
+    """
+
+    description: str
+
+    def __post_init__(self) -> None:
+        """Require a non-blank description."""
+        if not isinstance(self.description, str) or not self.description.strip():
+            msg = "Schema description must be a non-blank string"
+            raise ValueError(msg)
+
+
+def _copy_schema(
+    schema: "OutputSchema | JavaOutputSchema | None",
+) -> "OutputSchema | JavaOutputSchema | None":
+    if schema is None or isinstance(schema, JavaOutputSchema):
+        return schema
 
     # YAML schema export also imports this module without PyFlink installed.
     from pyflink.common.typeinfo import RowTypeInfo
@@ -369,17 +389,29 @@ def _copy_schema(schema: "OutputSchema | None") -> "OutputSchema | None":
     from flink_agentic_streams.api.agents.types import OutputSchema
 
     if not isinstance(schema, OutputSchema):
-        msg = "Expected an OutputSchema"
+        msg = "Expected an OutputSchema or JavaOutputSchema"
         raise TypeError(msg)
+
+    def copy_row(row: RowTypeInfo) -> RowTypeInfo:
+        # get_field_names() starts the JVM for unnamed rows.
+        names = row._field_names
+        return RowTypeInfo(
+            [
+                copy_row(field_type)
+                if isinstance(field_type, RowTypeInfo)
+                else field_type
+                for field_type in row.get_field_types()
+            ],
+            None if names is None else list(names),
+        )
+
     value = schema.output_schema
     if isinstance(value, RowTypeInfo):
-        value = RowTypeInfo(
-            list(value.get_field_types()), list(value.get_field_names())
-        )
+        value = copy_row(value)
     return OutputSchema(output_schema=value)
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 @dataclass(frozen=True, init=False)
 class ChatCallRequest:
     """The bound setup, request constraints and arguments for one model attempt."""
@@ -387,13 +419,13 @@ class ChatCallRequest:
     setup_name: str
     arguments: ChatCallArguments
     tools_allowed: bool
-    _output_schema: "OutputSchema | None"
+    _output_schema: "OutputSchema | JavaOutputSchema | None"
 
     def __init__(
         self,
         setup_name: str,
         arguments: ChatCallArguments,
-        output_schema: "OutputSchema | None" = None,
+        output_schema: "OutputSchema | JavaOutputSchema | None" = None,
         *,
         tools_allowed: bool = True,
     ) -> None:
@@ -416,12 +448,12 @@ class ChatCallRequest:
         object.__setattr__(self, "_output_schema", _copy_schema(output_schema))
 
     @property
-    def output_schema(self) -> "OutputSchema | None":
-        """The requested output schema, if any, isolated from hook changes."""
+    def output_schema(self) -> "OutputSchema | JavaOutputSchema | None":
+        """The native schema, a read-only JavaOutputSchema, or None."""
         return _copy_schema(self._output_schema)
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class ChatHookContext(HookContext, ABC):
     """Mutable context for one model attempt. Return this context from the hook."""
 

@@ -170,8 +170,8 @@ def chat_model_connection(func: Callable) -> Callable:
 def chat_model_setup(
     func: Callable | None = None,
     *,
-    pre_hooks: Annotated[list[str] | None, Experimental(in_progress=True)] = None,
-    post_hooks: Annotated[list[str] | None, Experimental(in_progress=True)] = None,
+    pre_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
+    post_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
 ) -> Callable:
     """Declare a chat model setup with optional ordered hooks.
 

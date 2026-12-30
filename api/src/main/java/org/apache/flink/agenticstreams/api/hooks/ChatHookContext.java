@@ -18,6 +18,7 @@
 
 package org.apache.flink.agenticstreams.api.hooks;
 
+import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Experimental;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
@@ -27,7 +28,7 @@ import javax.annotation.Nullable;
 import java.util.List;
 
 /** Mutable context for one model attempt. Return the supplied context from the hook. */
-@Experimental(inProgress = true)
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ChatHookContext extends HookContext {
     ChatCallRequest getRequest();
 

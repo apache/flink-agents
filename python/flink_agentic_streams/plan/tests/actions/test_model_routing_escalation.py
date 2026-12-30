@@ -429,6 +429,32 @@ class _Answer(BaseModel):
     value: int
 
 
+@pytest.mark.parametrize("hook", ["none", "pre", "post"])
+def test_infeasible_native_schema_falls_back_without_retry(hook):
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big"), fallback=True, max_retries=2
+    )
+    small = models["small"]
+    small.get_tool_names.return_value = []
+    check = small.will_apply_native_structured_output
+    if hook != "none":
+        check = small.will_apply_native_structured_output_with_params
+        chain = ChatHookChain(**{hook: (NamedChatHook("noop", lambda c: c),)})
+        models["small"] = hooked_small(small, chain)
+    check.side_effect = ValueError("NATIVE infeasible")
+    models["big"].chat.return_value = result('{"value": 42}')
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+
+    check.assert_called_once()
+    small.chat.assert_not_called()
+    response = events[-1]
+    assert response.structured_output == _Answer(value=42)
+    assert response.retry_count == 0
+    assert response.routing_metadata["final_model"] == "big"
+    assert response.routing_metadata["fallback_attempted"]
+    assert not response.routing_metadata["escalation_attempted"]
+
+
 def test_unrenderable_schema_fails_before_any_model_call():
     class InvalidAnswer(BaseModel):
         callback: Callable[[int], int]

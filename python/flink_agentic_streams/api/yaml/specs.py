@@ -172,11 +172,11 @@ class ChatModelSetupSpec(DescriptorSpec):
 
     pre_hooks: List[_Name] = Field(
         default_factory=list,
-        json_schema_extra=_lifecycle_metadata(Experimental(in_progress=True)),
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
     post_hooks: List[_Name] = Field(
         default_factory=list,
-        json_schema_extra=_lifecycle_metadata(Experimental(in_progress=True)),
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
 
 
@@ -406,14 +406,14 @@ class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
 
 class _ChatModels(BaseModel, frozen=True, extra="forbid"):
     model_config = ConfigDict(
-        json_schema_extra=_lifecycle_metadata(Experimental(in_progress=True))
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
     )
     chat_models: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
 
 
 class _MatchingChatModels(BaseModel, frozen=True, extra="forbid"):
     model_config = ConfigDict(
-        json_schema_extra=_lifecycle_metadata(Experimental(in_progress=True))
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
     )
     chat_models_matching: _Name
 

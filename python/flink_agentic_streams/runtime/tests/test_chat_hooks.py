@@ -511,17 +511,6 @@ def _java_chat_hook() -> Hook:
     )
 
 
-def test_foreign_hook_rejects_schema_before_crossing_the_bridge():
-    hook = _java_chat_hook()
-    adapter = MagicMock()
-    hook.set_java_resource_adapter(adapter)
-    chain = ChatHookChain((NamedChatHook("audit", hook.for_chat()),))
-    with pytest.raises(HookExecutionError) as error:
-        chain.run_pre(request(output_schema=OutputSchema(output_schema=ChatMessage)))
-    assert "output schemas" in str(error.value.__cause__)
-    adapter.invokeJavaChatHook.assert_not_called()
-
-
 def test_child_scope_uses_its_java_context_for_foreign_hooks():
     from flink_agentic_streams.runtime.flink_runner_context import FlinkRunnerContext
 
