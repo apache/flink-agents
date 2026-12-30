@@ -121,7 +121,7 @@ class ParallelExecutionPythonResourceTest {
         try (PythonInterpreterManager interpreterManager =
                 new PythonInterpreterManager(ownerInterpreter, () -> actionInterpreter, 1)) {
             PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(null, interpreterManager, null);
+                    new PythonResourceAdapterImpl(null, interpreterManager);
             PythonVectorStore vectorStore =
                     new PythonVectorStore(
                             adapter,
@@ -220,7 +220,7 @@ class ParallelExecutionPythonResourceTest {
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(resourceCache.getResourceContext(), null);
             resourceCache.bindPythonResourceAdapter(
-                    new PythonResourceAdapterImpl(cacheHandle, interpreterManager, javaAdapter));
+                    new PythonResourceAdapterImpl(cacheHandle, interpreterManager));
             doAnswer(
                             invocation -> {
                                 assertThat(Thread.holdsLock(resourceCache)).isTrue();

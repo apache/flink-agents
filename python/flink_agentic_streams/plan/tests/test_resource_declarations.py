@@ -147,8 +147,7 @@ def test_provider_creates_plan_wrapper_and_passes_metric_binding():
     adapter = Mock()
     adapter.getResource.return_value.getModel.return_value = "demo"
     adapter.getResource.return_value.getConnectionName.return_value = "server"
-    provider.set_java_resource_adapter(adapter)
-    resource = provider.provide(None, None)
+    resource = provider.provide(None, None, adapter)
     assert isinstance(resource, JavaChatModelSetup)
     adapter.getResource.assert_called_once_with("chat", "chat_model")
     metrics = Mock()

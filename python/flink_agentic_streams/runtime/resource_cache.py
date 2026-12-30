@@ -26,15 +26,18 @@ from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook
 from flink_agentic_streams.plan.resource_provider import (
     JavaResourceProvider,
-    JavaSerializableResourceProvider,
     ResourceProvider,
 )
 from flink_agentic_streams.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
 from flink_agentic_streams.runtime.close_utils import failure_of, first_or_logged
+from flink_agentic_streams.runtime.java_resource_adapter import JavaResourceAdapterImpl
 from flink_agentic_streams.runtime.resource_context import ResourceContextImpl
 from flink_agentic_streams.runtime.subagent_executor import SubagentExecutor
 from flink_agentic_streams.runtime.tool_hook_resolver import ToolHookResolver
+
+# Internal sub-agents can be constructed locally even without a JVM bridge.
+_STANDALONE_ADAPTER = JavaResourceAdapterImpl(None)
 
 
 class ResourceCache:
@@ -102,10 +105,6 @@ class ResourceCache:
 
     def set_java_resource_adapter(self, j_resource_adapter: Any) -> None:
         """Set Java resource adapter for Java resource providers."""
-        from flink_agentic_streams.runtime.java_resource_adapter import (
-            JavaResourceAdapterImpl,
-        )
-
         self._j_resource_adapter = (
             JavaResourceAdapterImpl(j_resource_adapter)
             if j_resource_adapter is not None
@@ -214,19 +213,10 @@ class ResourceCache:
                 return self._parent.get_resource(name, type)
             msg = f"Resource not found: '{name}' of type {type}"
             raise KeyError(msg)
-        resource_provider = providers[name]
-        if isinstance(resource_provider, JavaSerializableResourceProvider):
-            resource_provider.set_java_resource_adapter(self._j_resource_adapter)
-        elif isinstance(resource_provider, JavaResourceProvider):
-            from flink_agentic_streams.runtime.java_resource_adapter import (
-                JavaResourceAdapterImpl,
-            )
-
-            resource_provider.set_java_resource_adapter(
-                self._j_resource_adapter or JavaResourceAdapterImpl(None)
-            )
-        resource = resource_provider.provide(
-            resource_context=self._resource_context, config=self._config
+        resource = providers[name].provide(
+            resource_context=self._resource_context,
+            config=self._config,
+            java_resource_adapter=self._j_resource_adapter or _STANDALONE_ADAPTER,
         )
         if isinstance(resource, FunctionTool) and isinstance(
             resource.func, JavaFunction

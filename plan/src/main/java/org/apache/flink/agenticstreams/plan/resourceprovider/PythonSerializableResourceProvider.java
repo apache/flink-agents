@@ -20,12 +20,17 @@ package org.apache.flink.agenticstreams.plan.resourceprovider;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.resource.SerializableResource;
 import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
+import org.apache.flink.agenticstreams.plan.resource.python.CallablePythonTool;
+import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
+
+import javax.annotation.Nullable;
 
 import java.util.Map;
 import java.util.Objects;
@@ -53,6 +58,18 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
 
     public Map<String, Object> getSerialized() {
         return serialized;
+    }
+
+    /** Custom tools need the live Python instance. Other resources can be restored locally. */
+    @Override
+    public SerializableResource provide(
+            ResourceContext context, @Nullable PythonResourceAdapter adapter) throws Exception {
+        if (adapter == null
+                || getType() != ResourceType.TOOL
+                || PYTHON_FUNCTION_TOOL_CLASS.equals(getModule() + "." + getClazz())) {
+            return provide(context);
+        }
+        return CallablePythonTool.fromCache(getName(), adapter, context);
     }
 
     @Override

@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
@@ -44,11 +45,13 @@ import org.apache.flink.agenticstreams.plan.resource.python.PythonToolResultConv
 import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
 import org.apache.flink.agenticstreams.plan.tools.HookedTool;
+import org.apache.flink.agenticstreams.runtime.resource.MCPDiscoveryResult;
 import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agenticstreams.runtime.skill.SkillManager;
 
 import javax.annotation.Nullable;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -110,6 +113,11 @@ public class JavaResourceAdapter {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
     }
 
+    /** Share the Java discovery result with the Python cache during scope initialization. */
+    public MCPDiscoveryResult getMcpResources(String serverName) {
+        return ((ResourceContextImpl) resourceContext).getMcpResources(serverName);
+    }
+
     /** The Python cache applies the calling scope's hooks to the proxy itself. */
     public Tool getToolForPythonCache(String name) throws Exception {
         Tool tool = (Tool) resourceContext.getResource(name, ResourceType.TOOL);
@@ -129,7 +137,7 @@ public class JavaResourceAdapter {
                 : model;
     }
 
-    /** Async tools require a RunnerContext. Custom Python tools carry metadata only. */
+    /** Async tools require a RunnerContext. PythonTool carries metadata only. */
     public static boolean canInvokeTool(Tool tool) {
         return !(tool instanceof AsyncTool || tool instanceof PythonTool);
     }
@@ -153,6 +161,20 @@ public class JavaResourceAdapter {
      */
     public ChatMessage fromPythonChatMessage(Map<String, Object> message) {
         return ChatMessage.fromMap(message);
+    }
+
+    /** Bind model-facing definitions without resolving or invoking Python resources. */
+    public ChatResult chatWithPythonTools(
+            BaseChatModelConnection connection,
+            List<ChatMessage> messages,
+            List<Map<String, Object>> metadata,
+            Map<String, Object> modelParams)
+            throws IOException {
+        List<Tool> tools = new ArrayList<>(metadata.size());
+        for (Map<String, Object> item : metadata) {
+            tools.add(new PythonTool(DATA_BLOCK_MAPPER.valueToTree(item)));
+        }
+        return connection.chat(messages, tools, modelParams);
     }
 
     /** Restore a data block from its canonical Python map. */
@@ -234,10 +256,7 @@ public class JavaResourceAdapter {
         ToolMetadata metadata = functionTool(method, injectedArgs).getMetadata();
         Map<String, ToolParameterInjection> annotatedInjectedArgs =
                 FunctionTool.getInjectedArgs(method);
-        Map<String, String> result = new HashMap<>();
-        result.put("name", metadata.getName());
-        result.put("description", metadata.getDescription());
-        result.put("inputSchema", metadata.getInputSchema());
+        Map<String, String> result = PythonTool.toPythonMetadata(metadata);
         result.put("injectedArgs", new ObjectMapper().writeValueAsString(annotatedInjectedArgs));
         return result;
     }
@@ -307,12 +326,7 @@ public class JavaResourceAdapter {
      * @return the tool name, description, and input schema
      */
     public Map<String, String> getToolMetadata(Tool tool) {
-        ToolMetadata metadata = tool.getMetadata();
-        Map<String, String> result = new HashMap<>();
-        result.put("name", metadata.getName());
-        result.put("description", metadata.getDescription());
-        result.put("inputSchema", metadata.getInputSchema());
-        return result;
+        return PythonTool.toPythonMetadata(tool.getMetadata());
     }
 
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */

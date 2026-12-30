@@ -20,12 +20,9 @@ package org.apache.flink.agenticstreams.runtime.python.utils;
 import org.apache.flink.agenticstreams.api.hooks.ToolCallRequest;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
-import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
-import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.plan.tools.HookedTool;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,8 +60,7 @@ public class PythonResourceAdapterImplTest {
                             throw new AssertionError("unexpected worker interpreter");
                         },
                         ignored -> {});
-        pythonResourceAdapter =
-                new PythonResourceAdapterImpl(pythonCache, interpreterManager, null);
+        pythonResourceAdapter = new PythonResourceAdapterImpl(pythonCache, interpreterManager);
     }
 
     @AfterEach
@@ -102,18 +98,6 @@ public class PythonResourceAdapterImplTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("ToolResponse");
             assertThat(ctx.getResult()).isSameAs(original);
-        }
-    }
-
-    @Test
-    void toolsWithoutSynchronousJavaExecutionExposeOnlyMetadata() {
-        Tool asyncTool = mock(Tool.class, withSettings().extraInterfaces(AsyncTool.class));
-        PythonResourceAdapterImpl adapter =
-                new PythonResourceAdapterImpl(
-                        pythonCache, interpreterManager, new JavaResourceAdapter(null, null));
-        for (Tool tool : List.of(asyncTool, mock(PythonTool.class))) {
-            adapter.convertToPythonTool(tool);
-            verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_TOOL, tool, null);
         }
     }
 

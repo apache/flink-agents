@@ -354,7 +354,9 @@ class BaseChatModelConnection(Resource, ABC):
         messages : Sequence[ChatMessage]
             Input message sequence
         tools : Optional[List]
-            List of tools that can be called by the model
+            Tool definitions to send to the model. When the setup runs in Java,
+            these carry only metadata. Return tool calls in the response for the
+            framework to execute.
         output_schema : OutputSchema | None
             The schema the response should conform to, or ``None`` for an
             unconstrained response. This is framework-level execution metadata, and

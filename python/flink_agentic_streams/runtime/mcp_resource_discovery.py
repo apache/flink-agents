@@ -18,6 +18,7 @@
 from typing import TYPE_CHECKING
 
 from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.plan.resource.java.java_mcp import JavaMCPServer
 from flink_agentic_streams.plan.subagent_constants import TOOL_NAME_PREFIX
 
 if TYPE_CHECKING:
@@ -84,6 +85,13 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
             )
             tool.mcp_server_name = server_name
             cache.put(tool.name, ResourceType.TOOL, tool)
+
+        if cache.get_java_resource_adapter() is not None and not isinstance(
+            server, JavaMCPServer
+        ):
+            cache.get_resource_context().register_mcp_resources(
+                server_name, tools, prompts
+            )
 
 
 def _check_name_free(

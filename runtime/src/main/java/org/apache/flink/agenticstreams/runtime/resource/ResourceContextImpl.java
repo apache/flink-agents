@@ -33,7 +33,9 @@ import org.apache.flink.agenticstreams.runtime.skill.repository.SkillMaterialize
 import javax.annotation.Nullable;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -50,6 +52,7 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
 
     private final BiFunction<String, ResourceType, Resource> getResource;
     private final ClassLoader classLoader;
+    private final Map<String, MCPDiscoveryResult> mcpResources = new HashMap<>();
 
     @Nullable private SkillManager skillManager;
     private boolean skillManagerInitialized;
@@ -83,6 +86,21 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
             }
             throw e;
         }
+    }
+
+    /** Retain the exact instances registered at startup, before applying any scope's hooks. */
+    public void registerMcpResources(
+            String serverName, List<Resource> tools, List<Resource> prompts) {
+        mcpResources.put(serverName, new MCPDiscoveryResult(tools, prompts));
+    }
+
+    public MCPDiscoveryResult getMcpResources(String serverName) {
+        MCPDiscoveryResult result = mcpResources.get(serverName);
+        if (result == null) {
+            throw new IllegalStateException(
+                    "MCP server '" + serverName + "' has not been discovered");
+        }
+        return result;
     }
 
     @Override
@@ -160,6 +178,7 @@ public class ResourceContextImpl implements ResourceContext, AutoCloseable {
      */
     @Override
     public synchronized void close() throws Exception {
+        mcpResources.clear();
         if (skillManager != null) {
             try {
                 if (!inheritedSkills) {
