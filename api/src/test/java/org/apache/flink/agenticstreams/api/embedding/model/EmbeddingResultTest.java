@@ -109,4 +109,14 @@ class EmbeddingResultTest {
         assertThatThrownBy(() -> MAPPER.readValue("{}", EmbeddingResult.class))
                 .hasMessageContaining("requires an embeddings array");
     }
+
+    @Test
+    void copiesBatchListDefensively() {
+        java.util.List<float[]> source = new java.util.ArrayList<>();
+        source.add(new float[] {1.0f});
+        EmbeddingResult<List<float[]>> result = new EmbeddingResult<>(source, null);
+        source.add(new float[] {2.0f});
+        assertThat(result.getEmbeddings()).hasSize(1);
+        assertThat(result.getEmbeddings().get(0)).containsExactly(1.0f);
+    }
 }

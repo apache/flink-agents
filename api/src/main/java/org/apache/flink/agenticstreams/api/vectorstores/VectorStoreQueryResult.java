@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Stable;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -43,7 +44,9 @@ public class VectorStoreQueryResult {
      */
     @JsonCreator
     public VectorStoreQueryResult(@JsonProperty("documents") List<Document> documents) {
-        this.documents = documents;
+        // Kryo restores lists by adding entries; keep a mutable copy so unmodifiable or
+        // immutable lists survive Flink keyed-state reads and checkpoint recovery.
+        this.documents = documents == null ? null : new ArrayList<>(documents);
     }
 
     /** Returns the matched documents. */

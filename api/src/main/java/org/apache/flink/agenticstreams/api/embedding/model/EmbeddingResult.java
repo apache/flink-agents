@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -41,13 +42,18 @@ public class EmbeddingResult<T> {
 
     @Nullable private final EmbeddingTokenUsage tokenUsage;
 
+    @SuppressWarnings("unchecked")
     public EmbeddingResult(T embeddings, @Nullable EmbeddingTokenUsage tokenUsage) {
         if (embeddings instanceof List) {
-            ((List<?>) embeddings).forEach(EmbeddingResult::validateVector);
+            List<?> list = (List<?>) embeddings;
+            list.forEach(EmbeddingResult::validateVector);
+            // Kryo restores lists by adding entries; keep a mutable copy so unmodifiable or
+            // immutable lists survive Flink keyed-state reads and checkpoint recovery.
+            this.embeddings = (T) new ArrayList<>(list);
         } else {
             validateVector(embeddings);
+            this.embeddings = embeddings;
         }
-        this.embeddings = embeddings;
         this.tokenUsage = tokenUsage;
     }
 
