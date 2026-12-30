@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.AsyncFuture;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
@@ -94,8 +95,9 @@ public class SubgraphTimeoutTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             String prompt = messages.get(0).getText();
             awaitCaller(prompt);
             finished.incrementAndGet();

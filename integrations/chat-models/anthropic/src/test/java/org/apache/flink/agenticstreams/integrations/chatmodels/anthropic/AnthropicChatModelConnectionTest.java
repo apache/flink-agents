@@ -49,6 +49,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.ReasoningBlock;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -425,18 +426,21 @@ class AnthropicChatModelConnectionTest {
         try {
             setup.open();
             setup.chat(
-                    userMessage(),
-                    List.of(),
-                    Map.of(
-                            "extra_headers",
-                            Map.of("x-route", "call"),
-                            "extra_query",
-                            Map.of("route", "call"),
-                            "timeout",
-                            0,
-                            "custom",
-                            Map.of("nested", List.of(2))),
-                    null);
+                    ChatRequest.builder()
+                            .messages(userMessage())
+                            .promptArgs(null)
+                            .tools(List.of())
+                            .modelParams(
+                                    Map.of(
+                                            "extra_headers",
+                                            Map.of("x-route", "call"),
+                                            "extra_query",
+                                            Map.of("route", "call"),
+                                            "timeout",
+                                            0,
+                                            "custom",
+                                            Map.of("nested", List.of(2))))
+                            .build());
             assertThat(headers.get().get("X-Route")).containsExactly("call");
             assertThat(headers.get().getFirst("X-Keep")).isEqualTo("yes");
             assertThat(headers.get().getFirst("X-Local")).isNull();
@@ -451,12 +455,23 @@ class AnthropicChatModelConnectionTest {
             cleared.put("extra_headers", null);
             cleared.put("extra_query", null);
             cleared.put("timeout", null);
-            setup.chat(userMessage(), List.of(), cleared, null);
+            setup.chat(
+                    ChatRequest.builder()
+                            .messages(userMessage())
+                            .promptArgs(null)
+                            .tools(List.of())
+                            .modelParams(cleared)
+                            .build());
             assertThat(headers.get().get("X-Route")).containsExactly("default");
             assertThat(query.get().split("&"))
                     .containsExactlyInAnyOrder("route=default", "keep=yes");
 
-            setup.chat(userMessage(), List.of(), Map.of(), null);
+            setup.chat(
+                    ChatRequest.builder()
+                            .messages(userMessage())
+                            .promptArgs(null)
+                            .tools(List.of())
+                            .build());
             assertThat(headers.get().get("X-Route")).containsExactly("setup");
             assertThat(headers.get().getFirst("X-Local")).isEqualTo("yes");
             assertThat(query.get().split("&"))

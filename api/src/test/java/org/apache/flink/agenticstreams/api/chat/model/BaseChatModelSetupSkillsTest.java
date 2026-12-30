@@ -189,7 +189,7 @@ class BaseChatModelSetupSkillsTest {
                 Arrays.asList(
                         new ChatMessage(MessageRole.SYSTEM, "you are an agent"),
                         new ChatMessage(MessageRole.USER, "hi"));
-        setup.chat(input, Map.of(), Map.of());
+        setup.chat(ChatRequest.builder().messages(input).build());
 
         // Expected: SYSTEM, SYSTEM(skill_prompt), USER
         assertEquals(3, connection.capturedMessages.size());

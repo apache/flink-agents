@@ -23,6 +23,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.decision.BaseDecisionModelSetup;
@@ -224,10 +225,8 @@ class DecisionRoutingRecoveryTest {
             }
 
             @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    Map<String, Object> promptArgs,
-                    Map<String, Object> modelParams) {
+            public ChatResult chat(ChatRequest request) {
+
                 chatCalls.incrementAndGet();
                 return new ChatResult(new ChatMessage(MessageRole.ASSISTANT, "answer"));
             }

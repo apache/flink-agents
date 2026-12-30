@@ -23,6 +23,7 @@ from typing_extensions import override
 from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import (
+    _EMPTY_PROMPT_ARGS,
     BaseChatModelConnection,
     BaseChatModelSetup,
     BaseChatModelSetupConfiguration,
@@ -188,58 +189,31 @@ class JavaChatModelSetup(BaseChatModelSetup):
     def chat(
         self,
         messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
+        prompt_args: Mapping[str, Any] | None = _EMPTY_PROMPT_ARGS,
         *,
         tools: List[Tool] | None = None,
         output_schema: OutputSchema | None = None,
+        schema_instruction: str | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        """Execute chat conversation by delegating to Java implementation.
-
-        1. Convert Python messages to Java format
-        2. Call Java chat method with prompt-template arguments
-        3. Convert Java response back to Python format
-
-        Args:
-            messages: Input message sequence.
-            prompt_args: Prompt-template variables forwarded to the Java setup.
-            tools: ``None`` uses the setup tools; an empty list disables tools.
-                Non-empty explicit lists are not supported.
-            output_schema: Not supported. Must be ``None``.
-            **kwargs: Additional parameters passed to the model service.
-
-        Returns:
-            Model response result.
-
-        Raises:
-            NotImplementedError: If explicit tools are non-empty or a schema is given.
-        """
+        """Send a request with Java-owned tools or an explicit empty tool list."""
         if output_schema is not None or tools:
             msg = "Explicit non-empty tools or an output schema cannot cross the Java setup bridge."
             raise NotImplementedError(msg)
-        if tools is not None:
-            if prompt_args is not None:
-                msg = "prompt_args cannot be combined with tools"
-                raise ValueError(msg)
-            java_messages = [
-                _to_java_chat_message(self._j_resource_adapter, message)
-                for message in messages
-            ]
-            return from_java_chat_result(
-                self._j_resource_adapter.chatWithExplicitTools(
-                    self._j_resource, java_messages, [], kwargs
-                )
-            )
-        # Convert Python messages to Java format
         java_messages = [
             _to_java_chat_message(self._j_resource_adapter, message)
             for message in messages
         ]
-        j_response_message = self._j_resource.chat(
-            java_messages, prompt_args or {}, kwargs
+        return from_java_chat_result(
+            self._j_resource_adapter.chat(
+                self._j_resource,
+                java_messages,
+                dict(prompt_args) if prompt_args is not None else None,
+                kwargs,
+                bind_tools=tools is None,
+                schema_instruction=schema_instruction,
+            )
         )
-
-        return from_java_chat_result(j_response_message)
 
     @override
     def prepare_request_messages(
@@ -247,15 +221,31 @@ class JavaChatModelSetup(BaseChatModelSetup):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
     ) -> List[ChatMessage]:
+        return self._prepare(
+            self._j_resource.prepareRequestMessages, messages, prompt_args
+        )
+
+    @override
+    def render_prompt(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+    ) -> List[ChatMessage]:
+        return self._prepare(self._j_resource.renderPrompt, messages, prompt_args)
+
+    def _prepare(
+        self,
+        method: Any,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None,
+    ) -> List[ChatMessage]:
         java_messages = [
             _to_java_chat_message(self._j_resource_adapter, message)
             for message in messages
         ]
         return [
             from_java_chat_message(message)
-            for message in self._j_resource.prepareRequestMessages(
-                java_messages, prompt_args or {}
-            )
+            for message in method(java_messages, prompt_args or {})
         ]
 
     @override
@@ -265,9 +255,8 @@ class JavaChatModelSetup(BaseChatModelSetup):
         """Never applies a schema natively, so a caller keeps describing the schema
         in the prompt, which works here.
 
-        No connection is resolved on this side, and ``chat`` carries only messages,
-        prompt arguments and keyword arguments across the bridge, so a schema has no
-        way to travel natively.
+        The bridge forwards a schema instruction as text and leaves tool binding
+        to Java. It cannot pass a Python output schema to a Java provider.
 
         Raises:
             ValueError: If ``output_schema`` is not ``None`` and the strategy is
@@ -280,9 +269,8 @@ class JavaChatModelSetup(BaseChatModelSetup):
             msg = (
                 "Structured output strategy NATIVE was requested, but a Java chat "
                 "model setup reached from Python through JavaChatModelSetup cannot "
-                "be given an output schema: the bridge carries only messages, prompt "
-                "arguments and keyword arguments to the Java setup's chat. Use AUTO "
-                "or PROMPT, or apply the schema on the Java side."
+                "be given a Python output schema. Use AUTO or PROMPT, or apply the "
+                "schema on the Java side."
             )
             raise ValueError(msg)
         return False

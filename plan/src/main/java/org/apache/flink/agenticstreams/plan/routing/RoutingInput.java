@@ -47,11 +47,9 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * The request view a model-backed routing strategy works from, shared by the LLM judge and the
- * decision-model strategy so neither depends on the other's internals: the effective message list
- * (the anchor candidate's bound prompt rendered, as the selected model will receive it), the opt-in
- * context budget, and the projection of a message into text-and-media content with tool
- * interactions framed as data.
+ * Shared request view for the LLM judge and the decision-model routing strategy. It includes the
+ * anchor candidate's prompt and skills, applies the optional context budget, and presents tool
+ * interactions as data.
  */
 final class RoutingInput {
 
@@ -94,13 +92,10 @@ final class RoutingInput {
     }
 
     /**
-     * A routing strategy judges what the selected model will actually receive. When the target
-     * setup binds a {@code Prompt}, this mirrors {@code BaseChatModelSetup#chat}: the template is
-     * rendered with the request's prompt args and prepended to the non-empty conversation messages.
-     * The rendering anchor is the router's default candidate (or the first candidate) — where
-     * abstains resolve, and in practice the workload-level prompt shared by the candidates. If the
-     * anchor can't be resolved or binds no prompt, the raw message list is used unchanged.
-     * Cancellation and interruption are not failures of the anchor: they propagate.
+     * Approximate the model input using the router's default candidate, or the first candidate when
+     * there is no default. The selected model renders its own prompt and adds any schema
+     * instruction when it answers. If the anchor cannot be resolved, use the original messages.
+     * Cancellation and interruption propagate.
      */
     private static List<ChatMessage> effectiveMessages(
             RoutingContext context, RunnerContext ctx, List<ChatMessage> messages)
@@ -110,10 +105,6 @@ final class RoutingInput {
         try {
             BaseChatModelSetup setup =
                     (BaseChatModelSetup) ctx.getResource(anchor, ResourceType.CHAT_MODEL);
-            // One shared implementation with the chat path (prepareRequestMessages), so the
-            // strategy's view cannot drift from what the selected model receives. Candidates that
-            // bind DIFFERENT prompts see their own rendering only at answer time; the anchor (the
-            // default candidate, where abstains resolve) is a documented approximation.
             return setup.prepareRequestMessages(messages, context.getPromptArgs());
         } catch (Exception unresolvable) {
             CancellationUtils.rethrowIfCancellation(unresolvable);

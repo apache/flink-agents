@@ -77,7 +77,11 @@ class QualityVerdict:
 @experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class QualityContext:
-    """What a quality signal sees: the request, one candidate's answer and the tiers."""
+    """The request, one candidate's answer and the tiers available to a quality signal.
+
+    Messages include the rendered application prompt and conversation. They exclude
+    instructions for the output schema, skill discovery and forced final answers.
+    """
 
     request_id: UUID
     router: str

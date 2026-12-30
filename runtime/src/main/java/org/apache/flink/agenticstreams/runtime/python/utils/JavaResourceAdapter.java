@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
@@ -182,16 +183,22 @@ public class JavaResourceAdapter {
         return DATA_BLOCK_MAPPER.convertValue(block, DataContentBlock.class);
     }
 
-    /**
-     * Forwards a prepared request without a native schema. Pemja cannot match the model's
-     * four-argument overload when Python passes None for its Object schema parameter.
-     */
-    public ChatResult chatWithExplicitTools(
+    /** Rebuild a setup request from Python without transferring tool or schema objects. */
+    public ChatResult chat(
             BaseChatModelSetup model,
             List<ChatMessage> messages,
-            List<Tool> tools,
-            Map<String, Object> modelParams) {
-        return model.chat(messages, tools, modelParams, null);
+            @Nullable Map<String, Object> promptArgs,
+            Map<String, Object> modelParams,
+            boolean bindTools,
+            @Nullable String schemaInstruction) {
+        return model.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(promptArgs)
+                        .modelParams(modelParams)
+                        .tools(bindTools ? null : List.of())
+                        .schemaInstruction(schemaInstruction)
+                        .build());
     }
 
     /** Restore a batch of data blocks in one call from Python, preserving input order. */

@@ -77,10 +77,17 @@ class JavaResourceAdapter(Protocol):
         """Bind Python tool definitions to the Java model request."""
         ...
 
-    def chatWithExplicitTools(
-        self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
+    def chat(
+        self,
+        model: Any,
+        messages: list[Any],
+        prompt_args: dict | None,
+        model_params: dict,
+        *,
+        bind_tools: bool,
+        schema_instruction: str | None,
     ) -> Any:
-        """Forward prepared messages and tools without a native output schema."""
+        """Build the request on the Java side, where the bound tools live."""
         ...
 
     def fromPythonChatMessage(self, message: dict) -> Any:

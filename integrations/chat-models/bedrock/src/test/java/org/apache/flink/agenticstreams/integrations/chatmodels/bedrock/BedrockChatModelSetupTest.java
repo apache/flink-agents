@@ -19,6 +19,7 @@
 package org.apache.flink.agenticstreams.integrations.chatmodels.bedrock;
 
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceName;
@@ -224,7 +225,12 @@ class BedrockChatModelSetupTest {
         overrides.put("top_k", 40);
         overrides.put("temperature", null);
         assertThatThrownBy(
-                        () -> setup.chat(List.of(ChatMessage.user("hello")), Map.of(), overrides))
+                        () ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(List.of(ChatMessage.user("hello")))
+                                                .modelParams(overrides)
+                                                .build()))
                 .isSameAs(throttled);
         ArgumentCaptor<ConverseRequest> request = ArgumentCaptor.forClass(ConverseRequest.class);
         verify(client).converse(request.capture());
@@ -269,10 +275,26 @@ class BedrockChatModelSetupTest {
                         TestResourceContexts.fromGetResource((name, type) -> connection));
         assertThat(setup.getModel()).isEqualTo("amazon.nova-lite-v1:0");
         setup.open();
-        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of("temperature", -1), null))
+        assertThatThrownBy(
+                        () ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(List.of())
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .modelParams(Map.of("temperature", -1))
+                                                .build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("temperature");
-        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of("max_tokens", 0), null))
+        assertThatThrownBy(
+                        () ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(List.of())
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .modelParams(Map.of("max_tokens", 0))
+                                                .build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("max_tokens");
         verifyNoInteractions(connection);

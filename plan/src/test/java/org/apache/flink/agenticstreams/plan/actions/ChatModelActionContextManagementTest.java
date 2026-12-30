@@ -28,6 +28,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.CustomRoutingExecutor;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
@@ -43,7 +44,6 @@ import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.ChatFixtures;
@@ -87,10 +87,9 @@ class ChatModelActionContextManagementTest {
     private final BaseChatModelSetup model =
             new FakeChatModel() {
                 @Override
-                public ChatResult chat(
-                        List<ChatMessage> messages,
-                        Map<String, Object> promptArgs,
-                        Map<String, Object> modelParams) {
+                public ChatResult chat(ChatRequest request) {
+                    List<ChatMessage> messages = request.getMessages();
+
                     modelInputs.add(messages);
                     return ChatFixtures.response(
                             "",
@@ -316,10 +315,9 @@ class ChatModelActionContextManagementTest {
     private static BaseChatModelSetup recording(List<List<ChatMessage>> inputs, Object outcome) {
         return new FakeChatModel() {
             @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    Map<String, Object> promptArgs,
-                    Map<String, Object> modelParams) {
+            public ChatResult chat(ChatRequest request) {
+                List<ChatMessage> messages = request.getMessages();
+
                 inputs.add(messages);
                 if (outcome instanceof RuntimeException) {
                     throw (RuntimeException) outcome;
@@ -424,12 +422,11 @@ class ChatModelActionContextManagementTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                List<Tool> tools,
-                Map<String, Object> modelParams,
-                Object outputSchema) {
-            sent = messages;
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+            Map<String, Object> promptArgs = request.getPromptArgs();
+
+            sent = prepareRequestMessages(messages, promptArgs);
             return ChatFixtures.response("done");
         }
     }

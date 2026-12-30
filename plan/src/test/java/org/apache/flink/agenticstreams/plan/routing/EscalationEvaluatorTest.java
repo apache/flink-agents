@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
@@ -135,10 +136,8 @@ class EscalationEvaluatorTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+
             throw new UnsupportedOperationException("the gate judges a finished round");
         }
 

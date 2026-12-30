@@ -18,9 +18,6 @@
 
 package org.apache.flink.agenticstreams.api.agents;
 
-import org.apache.flink.agenticstreams.api.prompt.Prompt;
-import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
-import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -28,15 +25,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Tests for the row schema prompts produced by {@link ReActAgent}. */
-class ReActAgentRowTypeJsonSchemaTest {
-
-    private static final String SCHEMA_INSTRUCTION =
-            "The final response should be json format, and match the schema ";
+/** Tests for the row schemas produced by {@link OutputSchemaRenderer}. */
+class OutputSchemaRendererTest {
 
     /** The same row's schema is asserted in the Python test_render_row_type_json_schema.py. */
     static final String MIXED_ROW_SCHEMA =
@@ -75,7 +68,7 @@ class ReActAgentRowTypeJsonSchemaTest {
                         },
                         new String[] {"name", "count", "score", "ok"});
 
-        assertThat(schemaPromptOf(row)).isEqualTo(SCHEMA_INSTRUCTION + MIXED_ROW_SCHEMA);
+        assertThat(render(row)).isEqualTo(MIXED_ROW_SCHEMA);
     }
 
     @Test
@@ -93,10 +86,9 @@ class ReActAgentRowTypeJsonSchemaTest {
                         },
                         new String[] {"b", "s", "l", "bi", "f", "bd"});
 
-        assertThat(schemaPromptOf(row))
+        assertThat(render(row))
                 .isEqualTo(
-                        SCHEMA_INSTRUCTION
-                                + "{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"integer\"},"
+                        "{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"integer\"},"
                                 + "\"s\":{\"type\":\"integer\"},\"l\":{\"type\":\"integer\"},"
                                 + "\"bi\":{\"type\":\"integer\"},\"f\":{\"type\":\"number\"},"
                                 + "\"bd\":{\"type\":\"number\"}},\"required\":[\"b\",\"s\",\"l\","
@@ -118,7 +110,7 @@ class ReActAgentRowTypeJsonSchemaTest {
                             new TypeInformation[] {BasicTypeInfo.STRING_TYPE_INFO, type},
                             new String[] {"name", "other"});
 
-            assertThat(schemaPromptOf(row)).as(type.toString()).isEqualTo(SCHEMA_INSTRUCTION + row);
+            assertThat(render(row)).as(type.toString()).isEqualTo(row.toString());
         }
     }
 
@@ -139,8 +131,7 @@ class ReActAgentRowTypeJsonSchemaTest {
         TypeInformation<?>[] types = new TypeInformation<?>[names.length];
         Arrays.fill(types, BasicTypeInfo.STRING_TYPE_INFO);
 
-        assertThat(schemaPromptOf(new RowTypeInfo(types, names)))
-                .isEqualTo(SCHEMA_INSTRUCTION + ESCAPED_ROW_SCHEMA);
+        assertThat(render(new RowTypeInfo(types, names))).isEqualTo(ESCAPED_ROW_SCHEMA);
     }
 
     @Test
@@ -149,19 +140,10 @@ class ReActAgentRowTypeJsonSchemaTest {
         RowTypeInfo row =
                 new RowTypeInfo(BasicTypeInfo.STRING_TYPE_INFO, BasicTypeInfo.INT_TYPE_INFO);
 
-        assertThat(schemaPromptOf(row)).isEqualTo(SCHEMA_INSTRUCTION + UNNAMED_ROW_SCHEMA);
+        assertThat(render(row)).isEqualTo(UNNAMED_ROW_SCHEMA);
     }
 
-    private static String schemaPromptOf(RowTypeInfo row) {
-        ReActAgent agent =
-                ReActAgent.builder(
-                                ResourceDescriptor.Builder.newBuilder("com.example.ChatModel")
-                                        .build())
-                        .outputSchema(row)
-                        .build();
-        Prompt prompt =
-                (Prompt)
-                        agent.getResources().get(ResourceType.PROMPT).get("_default_schema_prompt");
-        return prompt.formatString(Map.of());
+    private static String render(RowTypeInfo row) {
+        return OutputSchemaRenderer.render(new OutputSchema(row));
     }
 }

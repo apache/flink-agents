@@ -153,8 +153,8 @@ async def evaluate(
 ) -> EscalationDecision | None:
     """Decide whether the round produced by ``candidate`` should escalate.
 
-    ``messages`` are the messages the candidate was sent, its bound prompt already
-    rendered, so the checks see the same request the candidate answered.
+    ``messages`` contain the candidate's rendered application prompt and conversation,
+    excluding request-only framework instructions.
 
     Returns None to accept the round. Raises ``SignalFailure`` when a signal cannot
     judge it (resource lookup, provider error after retries, a custom signal

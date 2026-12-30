@@ -21,11 +21,11 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.StructuredOutputStrategy;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
-import org.apache.flink.agenticstreams.api.tools.Tool;
 import pemja.core.object.PyObject;
 
 import javax.annotation.Nullable;
@@ -45,6 +45,10 @@ import static org.apache.flink.util.Preconditions.checkState;
  */
 public class PythonChatModelSetup extends BaseChatModelSetup implements PythonResourceWrapper {
     static final String FROM_JAVA_CHAT_MESSAGE = "python_java_utils.from_java_chat_message";
+
+    // Python binds these names to chat arguments before it validates provider overrides.
+    private static final List<String> RESERVED_CHAT_ARGUMENTS =
+            List.of("messages", "prompt_args", "tools", "output_schema", "schema_instruction");
 
     private final PyObject chatModelSetup;
     private final PythonResourceAdapter adapter;
@@ -78,34 +82,53 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
     }
 
     @Override
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            Map<String, Object> promptArgs,
-            Map<String, Object> modelParams) {
+    public ChatResult chat(ChatRequest request) {
         checkState(
                 chatModelSetup != null,
                 "ChatModelSetup is not initialized. Cannot perform chat operation.");
-
-        Map<String, Object> kwargs = new HashMap<>(modelParams);
-
+        if ((request.getTools() != null && !request.getTools().isEmpty())
+                || request.getOutputSchema() != null) {
+            throw new UnsupportedOperationException(
+                    "Explicit non-empty tools or an output schema cannot cross the Python setup bridge.");
+        }
+        for (String key : RESERVED_CHAT_ARGUMENTS) {
+            if (request.getModelParams().containsKey(key)) {
+                throw new IllegalArgumentException("Model parameters cannot contain " + key);
+            }
+        }
+        Map<String, Object> kwargs = new HashMap<>(request.getModelParams());
+        kwargs.put("prompt_args", request.getPromptArgs());
+        if (request.getTools() != null) {
+            kwargs.put("tools", List.of());
+        }
+        if (request.getSchemaInstruction() != null) {
+            kwargs.put("schema_instruction", request.getSchemaInstruction());
+        }
         try (PythonObjectScope scope = new PythonObjectScope()) {
             List<Object> pythonMessages = new ArrayList<>();
-            for (ChatMessage message : messages) {
+            for (ChatMessage message : request.getMessages()) {
                 pythonMessages.add(scope.own(adapter.toPythonChatMessage(message)));
             }
-
             kwargs.put("messages", pythonMessages);
-            kwargs.put("prompt_args", promptArgs != null ? promptArgs : Collections.emptyMap());
-
-            Object pythonMessageResponse =
-                    scope.own(adapter.callMethod(chatModelSetup, "chat", kwargs));
-            return adapter.fromPythonChatResult(pythonMessageResponse);
+            return adapter.fromPythonChatResult(
+                    scope.own(adapter.callMethod(chatModelSetup, "chat", kwargs)));
         }
     }
 
     @Override
     public List<ChatMessage> prepareRequestMessages(
             List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return prepare("prepare_request_messages", messages, promptArgs);
+    }
+
+    @Override
+    public List<ChatMessage> renderPrompt(
+            List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return prepare("render_prompt", messages, promptArgs);
+    }
+
+    private List<ChatMessage> prepare(
+            String method, List<ChatMessage> messages, Map<String, Object> promptArgs) {
         try (PythonObjectScope scope = new PythonObjectScope()) {
             List<Object> pythonMessages = new ArrayList<>();
             for (ChatMessage message : messages) {
@@ -115,7 +138,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
                     scope.own(
                             adapter.callMethod(
                                     chatModelSetup,
-                                    "prepare_request_messages",
+                                    method,
                                     Map.of(
                                             "messages",
                                             pythonMessages,
@@ -131,8 +154,8 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
 
     /**
      * Validate that the Python setup accepts a schema-bearing request before the first model call.
-     * For supported requests, Java callers can describe the schema in the prompt. The bridge
-     * carries only messages, prompt arguments and model parameters to the Python setup.
+     * For supported requests, Java callers can describe the schema in the prompt. The bridge passes
+     * the instruction as text and leaves tool resolution to the Python setup.
      *
      * @throws IllegalArgumentException if the strategy is {@link StructuredOutputStrategy#NATIVE}
      *     and the request carries an output schema
@@ -151,31 +174,6 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
                             + " Python side.");
         }
         return false;
-    }
-
-    /** Send a prepared, tool-free request across the bridge. Native schemas remain unsupported. */
-    @Override
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            List<Tool> tools,
-            @Nullable Map<String, Object> modelParams,
-            @Nullable Object outputSchema) {
-        if (!tools.isEmpty() || outputSchema != null) {
-            throw new UnsupportedOperationException(
-                    "Explicit non-empty tools or an output schema cannot cross the Python setup bridge.");
-        }
-        try (PythonObjectScope scope = new PythonObjectScope()) {
-            List<Object> pythonMessages = new ArrayList<>();
-            for (ChatMessage message : messages) {
-                pythonMessages.add(scope.own(adapter.toPythonChatMessage(message)));
-            }
-            Map<String, Object> kwargs =
-                    new HashMap<>(modelParams == null ? Map.of() : modelParams);
-            kwargs.put("messages", pythonMessages);
-            kwargs.put("tools", List.of());
-            return adapter.fromPythonChatResult(
-                    scope.own(adapter.callMethod(chatModelSetup, "chat", kwargs)));
-        }
     }
 
     @Override

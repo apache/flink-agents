@@ -21,6 +21,9 @@ import org.apache.flink.agenticstreams.api.agents.OutputSchema;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualitySignal;
@@ -32,6 +35,7 @@ import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
@@ -55,6 +59,7 @@ import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -96,10 +101,8 @@ class ChatModelActionEscalationTest {
                         ChatFixtures.response(
                                 "strong", Map.of("promptTokens", 1L, "completionTokens", 1L))) {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            Map<String, Object> args,
-                            Map<String, Object> params) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
                         try {
                             Map<String, Object> state =
                                     ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), id);
@@ -111,7 +114,7 @@ class ChatModelActionEscalationTest {
                         if (closing)
                             assertThat(messages.get(messages.size() - 1).getText())
                                     .contains("Do not call tools");
-                        return super.chat(messages, args, params);
+                        return super.chat(request);
                     }
                 };
         FakeDecisionModel verifier = new FakeDecisionModel(verdict(0.1));
@@ -397,6 +400,37 @@ class ChatModelActionEscalationTest {
         return (List<Map<String, Object>>) routing(response).get("escalations");
     }
 
+    public static final class CheckTaskMessages implements QualitySignal {
+        @Override
+        public QualityVerdict evaluate(QualityContext context) {
+            assertThat(context.getMessages())
+                    .extracting(ChatMessage::getText)
+                    .containsExactly("hello");
+            return QualityVerdict.accept();
+        }
+    }
+
+    @Test
+    void schemaInstructionOnlyReachesTheProvider() throws Exception {
+        ModelRouter router =
+                tiered(
+                        Escalation.tiers("small", "big")
+                                .when(QualitySignals.custom(CheckTaskMessages.class)),
+                        false);
+        FakeChatModel small =
+                new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}")) {
+                    @Override
+                    public ChatResult chat(ChatRequest request) {
+                        assertThat(request.getSchemaInstruction()).contains("match the schema");
+                        return super.chat(request);
+                    }
+                };
+        FakeRunnerContext ctx = new FakeRunnerContext(router).register("small", small);
+        sendWithSchema(ctx, "hello");
+        assertThat(ctx.chatResponse().getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
+        assertThat(ctx.durableCallIds).contains("escalate:router:small:0");
+    }
+
     @Test
     void anEmptyAnswerUnderAnOutputSchemaEscalatesInsteadOfFailingToParse() throws Exception {
         FakeChatModel small = new FakeChatModel(ChatFixtures.response(""));
@@ -587,11 +621,13 @@ class ChatModelActionEscalationTest {
                         ChatFixtures.response(
                                 "draft", Map.of("promptTokens", 20L, "completionTokens", 10L))) {
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            List<Tool> tools,
-                            Map<String, Object> modelParams,
-                            Object schema) {
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
+                        Object schema = request.getOutputSchema();
+
+                        if (schema == null) {
+                            return super.chat(request);
+                        }
                         structuredRequests.add(List.copyOf(messages));
                         return nullResponse
                                 ? null
@@ -726,9 +762,12 @@ class ChatModelActionEscalationTest {
                         .withOutputSchema("not a schema"),
                 ctx);
 
-        // The failure would recur on every tier: the request fails, no tier is tried for it.
-        assertThat(ctx.chatResponse().isFailed()).isTrue();
-        assertThat(small.callCount).isEqualTo(1);
+        // The schema cannot be rendered for any candidate. Journal the failure exactly once.
+        assertThat(ctx.durableCallIds)
+                .filteredOn(id -> id.startsWith("chat:"))
+                .containsExactly("chat:router:small");
+        assertThat(ctx.chatResponse().getError()).contains("Unsupported output schema");
+        assertThat(small.callCount).isZero();
         assertThat(big.callCount).isZero();
         assertThat(routingReports(ctx))
                 .noneMatch(
@@ -880,10 +919,8 @@ class ChatModelActionEscalationTest {
                                         report.getDecisionSource()));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void invalidSchemaAfterFallbackStopsBeforeAnotherCandidate(boolean unsupported)
-            throws Exception {
+    @Test
+    void invalidSchemaAfterFallbackStopsBeforeAnotherCandidate() throws Exception {
         ModelRouter router =
                 new ModelRouter(
                         of("small", "big", "spare")
@@ -908,20 +945,23 @@ class ChatModelActionEscalationTest {
         ChatModelAction.processChatRequestOrToolResponse(
                 new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
                         .withPromptArgs(Map.of())
-                        .withOutputSchema(unsupported ? "not a schema" : Runnable.class),
+                        .withOutputSchema(Runnable.class),
                 ctx);
 
         assertThat(small.callCount).isOne();
         assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
         assertThat(ctx.toolRequestEvent()).isNull();
         assertThat(ctx.chatResponse().isFailed()).isTrue();
-        assertThat(ctx.chatResponse().getError())
-                .contains(unsupported ? "Unsupported output schema" : "InvalidDefinitionException");
+        assertThat(ctx.chatResponse().getError()).contains("InvalidDefinitionException");
         assertThat(ctx.chatResponse().getRetryCount()).isOne();
     }
 
     /** A schema whose setter raises a cancellation while the answer is parsed. */
     public static final class CancellingTarget {
+        public String getValue() {
+            return "";
+        }
+
         public void setValue(String value) {
             throw new CancellationException("cancelled while parsing");
         }
@@ -1568,6 +1608,85 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.hasChatResponse()).isFalse();
     }
 
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void schemaPrecedesExamplesAndTheGateSeesOnlyTheApplicationPrompt(
+            boolean gated, boolean closing) throws Exception {
+        List<List<ChatMessage>> requests = new ArrayList<>();
+        class Setup extends TestingChatSetup {
+            int renders;
+
+            Setup() {
+                super(
+                        new ResourceDescriptor("test", Map.of("connection", "fake", "model", "m")),
+                        null);
+                connection =
+                        new BaseChatModelConnection(
+                                new ResourceDescriptor("provider", Map.of()), null) {
+                            @Override
+                            public ChatResult chat(
+                                    List<ChatMessage> messages,
+                                    List<Tool> selected,
+                                    Map<String, Object> params) {
+                                assertThat(selected).hasSize(closing ? 0 : 1);
+                                requests.add(messages);
+                                return ChatFixtures.response("{\"answer\":\"42\"}");
+                            }
+                        };
+                skillDiscoveryPrompt = "skills";
+                tools.add(new LookupTool());
+            }
+
+            @Override
+            public Object getPrompt() {
+                return Prompt.fromMessages(
+                        List.of(
+                                ChatMessage.system("task " + ++renders),
+                                ChatMessage.user("example {n}"),
+                                ChatMessage.assistant("demo")));
+            }
+        }
+        Setup setup = new Setup();
+        FakeRunnerContext ctx = new FakeRunnerContext(null).register("model", setup);
+        List<ChatMessage> history = List.of(ChatMessage.user("question"));
+        ChatModelInvoker.ChatAttemptResult result =
+                ChatModelInvoker.chatWithRetries(
+                        UUID.randomUUID(),
+                        "model",
+                        "chat",
+                        history,
+                        Map.of("n", 1),
+                        Map.class,
+                        gated,
+                        ctx,
+                        0,
+                        0L,
+                        closing);
+
+        assertThat(setup.renders).isOne();
+        assertThat(requests).hasSize(1);
+        assertThat(history).hasSize(1);
+        List<ChatMessage> sent = requests.get(0);
+        assertThat(sent.get(0).getText()).isEqualTo("task 1");
+        assertThat(sent.get(1).getText()).contains("match the schema");
+        if (closing) {
+            assertThat(sent.subList(2, 5))
+                    .extracting(ChatMessage::getText)
+                    .containsExactly("example 1", "demo", "question");
+            assertThat(sent.get(5).getText()).startsWith("Give your final answer now");
+        } else {
+            assertThat(sent.subList(2, 6))
+                    .extracting(ChatMessage::getText)
+                    .containsExactly("skills", "example 1", "demo", "question");
+        }
+        assertThat(sent).hasSize(6);
+        if (gated) {
+            assertThat(result.renderedMessages)
+                    .extracting(ChatMessage::getText)
+                    .containsExactly("task 1", "example 1", "demo", "question");
+        }
+    }
+
     @Test
     void theVerifierSeesTheRenderedPromptTheCandidateReceived() throws Exception {
         FakeDecisionModel dm = new FakeDecisionModel(verdict(0.99));
@@ -1580,11 +1699,10 @@ class ChatModelActionEscalationTest {
                     }
 
                     @Override
-                    public ChatResult chat(
-                            List<ChatMessage> messages,
-                            Map<String, Object> promptArgs,
-                            Map<String, Object> modelParams) {
-                        received.add(prepareRequestMessages(messages, promptArgs));
+                    public ChatResult chat(ChatRequest request) {
+                        List<ChatMessage> messages = request.getMessages();
+
+                        received.add(messages);
                         return ChatFixtures.response("Bonjour");
                     }
                 };

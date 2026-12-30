@@ -15,15 +15,20 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+import json
+from concurrent.futures import CancelledError
 from typing import Annotated, Any, Callable, Mapping
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel, ConfigDict, RootModel, StringConstraints
 from pydantic.errors import PydanticInvalidForJsonSchema
 
 from flink_agentic_streams.api.agents.types import (
+    OutputSchema,
     contains_open_object,
     render_output_schema,
+    render_output_schema_text,
 )
 
 
@@ -80,6 +85,21 @@ class MutualA(BaseModel):
 
 class MutualB(BaseModel):
     a: "MutualA | None" = None
+
+
+def test_schema_text_preserves_unicode_and_renders_the_model_once() -> None:
+    class Review(BaseModel):
+        model_config = ConfigDict(title="商品评价")
+        score: int
+
+    with patch.object(
+        Review, "model_json_schema", wraps=Review.model_json_schema
+    ) as render:
+        text = render_output_schema_text(OutputSchema(output_schema=Review))
+
+    render.assert_called_once_with()
+    assert "商品评价" in text
+    assert json.loads(text) == Review.model_json_schema()
 
 
 def test_unrenderable_member_raises_naming_the_model() -> None:
@@ -278,6 +298,18 @@ def test_schema_declaring_every_key_is_not_open(model: type[BaseModel]) -> None:
     are names rather than keywords.
     """
     assert not contains_open_object(model)
+
+
+@pytest.mark.parametrize("failure", [CancelledError, InterruptedError])
+def test_open_object_check_propagates_cancellation(failure: type[Exception]) -> None:
+    """Capability checks must stop before the provider runs on cancellation."""
+    error = failure("cancelled")
+    with (
+        patch.object(Renderable, "model_json_schema", side_effect=error),
+        pytest.raises(failure) as caught,
+    ):
+        contains_open_object(Renderable)
+    assert caught.value is error
 
 
 def test_model_without_a_json_schema_is_not_reported_open() -> None:

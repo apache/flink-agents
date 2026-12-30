@@ -100,7 +100,8 @@ def test_gated_attempt_replays_without_rendering_again(
             raise ConnectionError(msg)
         return [ChatMessage.system("B" if recovering else "A"), *messages]
 
-    small.prepare_request_messages.side_effect = render
+    SeesMessages.seen.clear()
+    small.render_prompt.side_effect = render
     journal = _FakeJavaRunnerContext()
     for run in range(2):
         recovering = run == 1
@@ -115,6 +116,7 @@ def test_gated_attempt_replays_without_rendering_again(
         finally:
             _close_runner_context(runner)
     assert renders == [False]
+    assert SeesMessages.seen == [["A", "q"]]
     small.chat.assert_called_once()
     models["big"].chat.assert_not_called()
     assert events[-1].status == ChatResponseEvent.SUCCESS, events[-1]

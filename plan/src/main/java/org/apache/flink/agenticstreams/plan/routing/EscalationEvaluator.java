@@ -138,9 +138,8 @@ public final class EscalationEvaluator {
                         candidate,
                         tierIndex,
                         policy.getTiers(),
-                        result.renderedMessages != null
-                                ? result.renderedMessages
-                                : effectiveMessages(result.chatModel, messages, promptArgs),
+                        // Older journal entries can lack a rendering. Never render during replay.
+                        result.renderedMessages != null ? result.renderedMessages : messages,
                         promptArgs,
                         response,
                         tools);
@@ -314,30 +313,6 @@ public final class EscalationEvaluator {
     }
 
     /**
-     * The candidate's request when its attempt recorded no rendering: its bound prompt rendered
-     * with the prompt arguments and prepended to the conversation, as {@code
-     * BaseChatModelSetup#chat} shapes the request. A Python-declared candidate renders its prompt
-     * on the Python side, and a setup whose rendering fails is judged on the raw conversation;
-     * cancellation propagates.
-     */
-    static List<ChatMessage> effectiveMessages(
-            @Nullable BaseChatModelSetup setup,
-            List<ChatMessage> messages,
-            Map<String, Object> promptArgs)
-            throws Exception {
-        if (setup == null || setup instanceof PythonChatModelSetup) {
-            return messages;
-        }
-        try {
-            return setup.prepareRequestMessages(messages, promptArgs);
-        } catch (Exception e) {
-            CancellationUtils.rethrowIfCancellation(e);
-            LOG.debug("Could not render the candidate's prompt for the quality checks", e);
-            return messages;
-        }
-    }
-
-    /**
      * The first validation error of {@code call}'s arguments against the tool's schema, or null.
      */
     @Nullable
@@ -484,11 +459,9 @@ public final class EscalationEvaluator {
     }
 
     /**
-     * The verifier's input: the conversation as the candidate received it, as text, then the answer
-     * under judgment. When no user message carries text (a request made of prompt arguments that a
-     * Python candidate renders on its side, or a media-only request), the prompt arguments are
-     * listed so the verifier still sees the task. Media in the answer is named, not forwarded:
-     * decision models take text.
+     * The verifier reads the rendered application prompt and conversation followed by the
+     * candidate's answer. When no user message carries text, include the prompt arguments so the
+     * verifier still sees the task. Decision models receive text descriptions of any media.
      */
     static String renderForVerifier(QualityContext context) {
         StringBuilder text = new StringBuilder("REQUEST:\n");

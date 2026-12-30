@@ -20,10 +20,12 @@ package org.apache.flink.agenticstreams.plan.actions;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
+import org.apache.flink.agenticstreams.api.agents.OutputSchemaRenderer;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
@@ -41,6 +43,7 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nullable;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -74,10 +77,22 @@ public final class ChatModelInvoker {
 
     private ChatModelInvoker() {}
 
+    private static String schemaInstruction(Object schema, boolean nativeSchema) {
+        String prefix =
+                nativeSchema
+                        ? "The final response must include the information for every required field"
+                                + " of the following schema. Schema: "
+                        : "The final response should be json format, and match the schema ";
+        return prefix + OutputSchemaRenderer.render(schema);
+    }
+
     /** JSON-serializable result of provider execution, including ordinary failures. */
     public static final class InvocationOutcome {
         public ChatResult response;
         public String error;
+
+        /** A declaration error survives replay and must bypass provider retries and fallback. */
+        @Nullable public String schemaError;
 
         /** A gated attempt's rendered request, so recovery need not render its prompt again. */
         @Nullable public List<ChatMessage> renderedMessages;
@@ -322,12 +337,6 @@ public final class ChatModelInvoker {
         FlinkAgentsMetricGroup requestMetricGroup = ctx.getActionMetricGroup();
 
         boolean chatAsync = chatAsync(ctx, chatModel);
-        // A gated attempt (its schema deferred to the quality gate) renders its prompt for the
-        // gate inside the durable call and records it with the outcome, so recovery replays it
-        // instead of rendering again. A Python setup renders on the Python side.
-        boolean recordRendered =
-                deferOutputSchema && !finalTurn && !(chatModel instanceof PythonChatModelSetup);
-
         int actualRetryCount = 0;
         long totalWaitTimeMs = 0;
         ChatResult response;
@@ -336,7 +345,7 @@ public final class ChatModelInvoker {
                 new DurableCallable<>() {
                     @Override
                     public String getId() {
-                        return durableCallId;
+                        return finalTurn ? durableCallId + ":final" : durableCallId;
                     }
 
                     @Override
@@ -347,23 +356,44 @@ public final class ChatModelInvoker {
                     @Override
                     public InvocationOutcome call() throws Exception {
                         try {
+                            // Keep a gated attempt's application prompt separate from provider-only
+                            // instructions.
+                            boolean preRender = deferOutputSchema || finalTurn;
                             List<ChatMessage> rendered =
-                                    recordRendered
-                                            ? chatModel.prepareRequestMessages(messages, promptArgs)
-                                            : null;
-                            InvocationOutcome outcome =
-                                    new InvocationOutcome(
-                                            chatModel.chat(messages, promptArgs, Map.of()), null);
-                            outcome.renderedMessages = rendered;
+                                    preRender
+                                            ? chatModel.renderPrompt(
+                                                    new ArrayList<>(messages), promptArgs)
+                                            : messages;
+                            String instruction = null;
+                            if (outputSchema != null) {
+                                try {
+                                    instruction = schemaInstruction(outputSchema, nativeSchema);
+                                } catch (IllegalArgumentException e) {
+                                    CancellationUtils.rethrowIfCancellation(e);
+                                    InvocationOutcome failure = new InvocationOutcome();
+                                    failure.schemaError = e.getMessage();
+                                    return failure;
+                                }
+                            }
+                            List<ChatMessage> input = rendered;
+                            ChatRequest.Builder request =
+                                    ChatRequest.builder()
+                                            .promptArgs(preRender ? null : promptArgs)
+                                            .schemaInstruction(instruction);
+                            if (finalTurn) {
+                                input = new ArrayList<>(rendered);
+                                input.add(
+                                        ChatMessage.user(
+                                                "Give your final answer now using the information already available. Do not call tools."));
+                                request.tools(List.of())
+                                        .outputSchema(nativeSchema ? outputSchema : null);
+                            }
+                            ChatResult answer = chatModel.chat(request.messages(input).build());
+                            InvocationOutcome outcome = new InvocationOutcome(answer, null);
+                            outcome.renderedMessages = deferOutputSchema ? rendered : null;
                             return outcome;
                         } catch (Exception e) {
-                            if (Thread.currentThread().isInterrupted()
-                                    || CancellationUtils.isCancellation(e)) {
-                                if (CancellationUtils.isInterruption(e)) {
-                                    Thread.currentThread().interrupt();
-                                }
-                                throw e;
-                            }
+                            CancellationUtils.rethrowIfCancellation(e);
                             LOG.debug("Chat provider failed", e);
                             return new InvocationOutcome(null, errorText(e));
                         }
@@ -372,65 +402,59 @@ public final class ChatModelInvoker {
         Map<String, Object> llmMetadata = llmMetadata(chatModel);
 
         for (int attempt = 0; attempt < numRetries + 1; attempt++) {
-            String executionId = null;
-            InvocationOutcome outcome = null;
-            if (!finalTurn) {
-                executionId =
-                        ExecutionReporters.started(
-                                ctx, ExecutionReporter.EntityTypes.LLM, model, llmMetadata);
-                // Keep persistence and recovery failures outside the request-failure catch.
-                try {
-                    outcome =
-                            chatAsync
-                                    ? ctx.durableExecuteAsync(callable).await()
-                                    : ctx.durableExecute(callable);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                }
-                ReActLoopBudgetUtils.updateTokenBudgetState(
-                        ctx.getSensoryMemory(), initialRequestId, outcome.response);
-            }
+            String executionId =
+                    ExecutionReporters.started(
+                            ctx, ExecutionReporter.EntityTypes.LLM, model, llmMetadata);
+            // Keep persistence and recovery failures outside the request-failure catch.
+            InvocationOutcome outcome;
             try {
-                if (finalTurn) {
-                    response =
-                            finalizeResponse(
-                                    chatModel,
-                                    model,
-                                    durableCallId,
-                                    chatModel.prepareRequestMessages(messages, promptArgs),
-                                    nativeSchema ? outputSchema : null,
-                                    llmMetadata,
-                                    ctx,
-                                    chatAsync,
-                                    requestMetricGroup,
-                                    initialRequestId);
-                } else {
-                    try {
-                        if (outcome.error != null) {
-                            throw new InvocationFailure(outcome.error);
-                        }
-                        response = outcome.response;
-                        Objects.requireNonNull(response, "ChatModel returned a null response.");
-                    } catch (Throwable modelError) {
-                        throw ChatModelAction.reportFailedAndPropagate(
-                                ctx,
-                                executionId,
-                                ExecutionReporter.EntityTypes.LLM,
-                                model,
-                                llmMetadata,
-                                modelError,
-                                ExecutionReporter.ProblemCategories.MODEL_CALL_FAILED);
+                outcome =
+                        chatAsync
+                                ? ctx.durableExecuteAsync(callable).await()
+                                : ctx.durableExecute(callable);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            if (outcome.schemaError != null) {
+                IllegalArgumentException error = new IllegalArgumentException(outcome.schemaError);
+                ExecutionReporters.failed(
+                        ctx,
+                        executionId,
+                        ExecutionReporter.EntityTypes.LLM,
+                        model,
+                        llmMetadata,
+                        error,
+                        ExecutionReporter.ProblemCategories.MODEL_CALL_FAILED);
+                throw new ModelRoutingExecutionException(error);
+            }
+            ReActLoopBudgetUtils.updateTokenBudgetState(
+                    ctx.getSensoryMemory(), initialRequestId, outcome.response);
+            try {
+                try {
+                    if (outcome.error != null) {
+                        throw new InvocationFailure(outcome.error);
                     }
-                    reportSuccessfulResponse(
+                    response = outcome.response;
+                    Objects.requireNonNull(response, "ChatModel returned a null response.");
+                } catch (Throwable modelError) {
+                    throw ChatModelAction.reportFailedAndPropagate(
                             ctx,
                             executionId,
+                            ExecutionReporter.EntityTypes.LLM,
                             model,
                             llmMetadata,
-                            chatModel,
-                            response,
-                            requestMetricGroup);
+                            modelError,
+                            ExecutionReporter.ProblemCategories.MODEL_CALL_FAILED);
                 }
+                reportSuccessfulResponse(
+                        ctx,
+                        executionId,
+                        model,
+                        llmMetadata,
+                        chatModel,
+                        response,
+                        requestMetricGroup);
                 // A truncated response consumed its full token budget, so the token metrics
                 // above are recorded before this rejects and abandons the response.
                 ChatModelAction.rejectIncompleteResponse(response);
@@ -442,9 +466,7 @@ public final class ChatModelInvoker {
                                 actualRetryCount,
                                 totalWaitTimeMs,
                                 nativeSchema && !finalTurn);
-                if (outcome != null) {
-                    result.renderedMessages = outcome.renderedMessages;
-                }
+                result.renderedMessages = outcome.renderedMessages;
                 if (outputSchema != null && !deferOutputSchema) {
                     result =
                             withOutputSchema(
@@ -630,9 +652,8 @@ public final class ChatModelInvoker {
     }
 
     /**
-     * Sends prepared messages without tools, optionally carrying a native schema. Used for soft
-     * finalization and the ordinary turn's structured-output conversion. Each call has its own
-     * durable slot and LLM span.
+     * Converts an ordinary answer using the native schema in a separate durable call. The
+     * conversion receives only the answer and directive, without another schema instruction.
      */
     private static ChatResult finalizeResponse(
             BaseChatModelSetup chatModel,
@@ -663,7 +684,12 @@ public final class ChatModelInvoker {
                         try {
                             return new InvocationOutcome(
                                     chatModel.chat(
-                                            finalizeMessages, List.of(), Map.of(), outputSchema),
+                                            ChatRequest.builder()
+                                                    .messages(finalizeMessages)
+                                                    .promptArgs(null)
+                                                    .tools(List.of())
+                                                    .outputSchema(outputSchema)
+                                                    .build()),
                                     null);
                         } catch (Exception e) {
                             if (Thread.currentThread().isInterrupted()

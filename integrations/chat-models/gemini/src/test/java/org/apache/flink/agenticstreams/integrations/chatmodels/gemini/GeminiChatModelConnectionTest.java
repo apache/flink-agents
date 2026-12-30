@@ -38,6 +38,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -1237,7 +1238,16 @@ class GeminiChatModelConnectionTest {
                                 connection.supportsNativeStructuredOutput(
                                         Report.class, List.of(), overrides))
                         .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
-                assertThat(setup.chat(userMessage(), List.of(), overrides, Report.class).getModel())
+                assertThat(
+                                setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(userMessage())
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(overrides)
+                                                        .outputSchema(Report.class)
+                                                        .build())
+                                        .getModel())
                         .isEqualTo(INCAPABLE_MODEL);
                 assertThat(requestedPath.get())
                         .endsWith("/models/" + INCAPABLE_MODEL + ":generateContent");
@@ -1250,7 +1260,15 @@ class GeminiChatModelConnectionTest {
                                 connection.supportsNativeStructuredOutput(
                                         Report.class, List.of(), setup.getParameters()))
                         .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
-                assertThat(setup.chat(userMessage(), List.of(), Map.of(), Report.class).getModel())
+                assertThat(
+                                setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(userMessage())
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .outputSchema(Report.class)
+                                                        .build())
+                                        .getModel())
                         .isEqualTo(CAPABLE_MODEL);
                 assertThat(requestedPath.get())
                         .endsWith("/models/" + CAPABLE_MODEL + ":generateContent");

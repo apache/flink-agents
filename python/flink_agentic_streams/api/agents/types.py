@@ -17,6 +17,7 @@
 #################################################################################
 import importlib
 import json
+from concurrent.futures import CancelledError
 from typing import Any, Callable
 
 from pydantic import (
@@ -120,11 +121,12 @@ def native_output_model(output_schema: OutputSchema | None) -> type[BaseModel] |
 
 @internal
 def render_output_schema(
-    model: type[BaseModel], render: Callable[[type[BaseModel]], dict[str, Any]]
+    model: type[BaseModel],
+    render: Callable[[type[BaseModel]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Render an output schema, reporting a render failure clearly.
 
-    The caller supplies ``render`` because callers differ in the wire format they
+    A provider can supply ``render`` because callers differ in the wire format they
     need, and this module cannot depend on the renderers that produce it.
 
     The model's own render runs first so that a model no JSON Schema can express is
@@ -140,18 +142,19 @@ def render_output_schema(
 
     Args:
         model: The model class describing the shape the response must take.
-        render: Renders ``model`` in the wire format the caller expects.
+        render: Optional provider renderer. Defaults to the model's JSON Schema.
 
     Returns:
-        The document ``render`` produced.
+        The model's JSON Schema or the document the provider renderer produced.
 
     Raises:
         TypeError: If ``model`` has no JSON Schema, or if ``render`` fails or returns
             something other than a document.
     """
     try:
-        # Run for its failure, not for its value.
-        model.model_json_schema()
+        schema = model.model_json_schema()
+    except (CancelledError, InterruptedError):
+        raise
     except Exception as e:
         msg = (
             f"Output schema {model.__module__}.{model.__qualname__} cannot be"
@@ -161,16 +164,19 @@ def render_output_schema(
         )
         raise TypeError(msg) from e
 
-    try:
-        schema = render(model)
-    except Exception as e:
-        msg = (
-            f"Output schema {model.__module__}.{model.__qualname__} cannot be"
-            " translated by the renderer in use, so it cannot constrain the response."
-            " Use a schema whose fields are all JSON-Schema-renderable, or pass no"
-            f" output schema. The renderer reported: {e}"
-        )
-        raise TypeError(msg) from e
+    if render is not None:
+        try:
+            schema = render(model)
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as e:
+            msg = (
+                f"Output schema {model.__module__}.{model.__qualname__} cannot be"
+                " translated by the renderer in use, so it cannot constrain the response."
+                " Use a schema whose fields are all JSON-Schema-renderable, or pass no"
+                f" output schema. The renderer reported: {e}"
+            )
+            raise TypeError(msg) from e
     if not isinstance(schema, dict):
         msg = (
             f"Output schema {model.__module__}.{model.__qualname__} rendered to"
@@ -180,6 +186,15 @@ def render_output_schema(
         )
         raise TypeError(msg)
     return schema
+
+
+@internal
+def render_output_schema_text(schema: OutputSchema) -> str:
+    """Render a schema for model instructions, falling back to the row description."""
+    output_type = schema.output_schema
+    if isinstance(output_type, RowTypeInfo):
+        return render_row_type_json_schema(output_type) or str(output_type)
+    return json.dumps(render_output_schema(output_type), ensure_ascii=False)
 
 
 @internal
@@ -205,6 +220,8 @@ def contains_open_object(model: type[BaseModel]) -> bool:
     """
     try:
         schema = model.model_json_schema()
+    except (CancelledError, InterruptedError):
+        raise
     except Exception:
         return False
     return _admits_undeclared_keys(schema)
@@ -253,7 +270,7 @@ def render_row_type_json_schema(row_type: RowTypeInfo) -> str | None:
     """Render a flat ``RowTypeInfo`` as a JSON Schema object.
 
     Every field is required and no additional properties are allowed. The Java
-    ``ReActAgent.renderRowTypeJsonSchema`` produces the same text for the same row,
+    ``OutputSchemaRenderer`` produces the same text for the same row,
     so both languages describe a row to the model identically.
 
     Returns ``None`` when a field has no supported mapping in this renderer,

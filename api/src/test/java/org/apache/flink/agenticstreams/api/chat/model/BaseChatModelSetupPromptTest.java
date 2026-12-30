@@ -74,7 +74,11 @@ class BaseChatModelSetupPromptTest {
                                 "X", Map.of("connection", "conn", "prompt", "prompt")),
                         resources);
         setup.open();
-        setup.chat(List.of(ChatMessage.user("hi")), Map.of("key", "value"), Map.of());
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(List.of(ChatMessage.user("hi")))
+                        .promptArgs(Map.of("key", "value"))
+                        .build());
         return connection.capturedMessages;
     }
 
