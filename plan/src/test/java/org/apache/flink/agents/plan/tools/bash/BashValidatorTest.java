@@ -194,4 +194,48 @@ class BashValidatorTest {
                     BashValidator.validate(command, List.of("echo"), List.of(), null));
         }
     }
+
+    @Test
+    void lineContinuationInsideDoubleQuotedStringIsRejected() {
+        // Bash removes the backslash-newline before parsing, which hides the
+        // command substitution from tree-sitter-bash. $"..." is a double-quoted
+        // string too (tree-sitter parses it as $ + string, or as
+        // translated_string containing a string).
+        for (String command :
+                List.of(
+                        "echo \"ok $\\\n(touch /tmp/x)\"",
+                        "echo $\"$\\\n(touch /tmp/x)\"",
+                        "x=$\"$\\\n(touch /tmp/x)\" echo hi")) {
+            assertEquals(
+                    Optional.of("Line continuation inside a double-quoted string is not allowed."),
+                    BashValidator.validate(command, List.of("echo"), List.of(), null),
+                    command);
+        }
+    }
+
+    @Test
+    void lineContinuationOutsideDoubleQuotesIsAllowed() {
+        assertEquals(
+                Optional.empty(),
+                BashValidator.validate(
+                        "echo hi \\\n&& echo bye", List.of("echo"), List.of(), null));
+    }
+
+    @Test
+    void backslashNewlineInsideSingleQuotedStringIsAllowed() {
+        // In single quotes the backslash is literal in bash; nothing is hidden.
+        assertEquals(
+                Optional.empty(),
+                BashValidator.validate("echo 'a\\\nb'", List.of("echo"), List.of(), null));
+    }
+
+    @Test
+    void expansionOperatorIsRejected() {
+        for (String command : List.of("echo \"${_@P}\"", "echo ${_@P}", "echo \"${x@A}\"")) {
+            Optional<String> error =
+                    BashValidator.validate(command, List.of("echo"), List.of(), null);
+            assertTrue(error.isPresent(), command);
+            assertTrue(error.get().contains("parameter expansion operator '@'"), command);
+        }
+    }
 }
