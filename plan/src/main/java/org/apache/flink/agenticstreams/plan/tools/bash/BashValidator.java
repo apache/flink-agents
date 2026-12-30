@@ -40,7 +40,8 @@ import java.util.Set;
  * parsed AST and rejects any named node whose type is not on the {@link #ALLOWED_NAMED} allowlist
  * (e.g. {@code command_substitution}, {@code subshell}, {@code for_statement}, etc.); for every
  * {@code command} node it requires the executable to be either in {@code allowedCommands} or to
- * resolve to a path under one of {@code allowedScriptDirs}.
+ * resolve to a path under one of {@code allowedScriptDirs}. A line continuation inside a
+ * double-quoted string and a parameter expansion with the {@code @} operator are rejected as well.
  */
 public final class BashValidator {
 
@@ -146,6 +147,23 @@ public final class BashValidator {
             return Optional.of(
                     "Disallowed shell construct '" + node.getType() + "' in: '" + snippet + "'");
         }
+        if (("string".equals(node.getType()) || "translated_string".equals(node.getType()))
+                && containsLineContinuation(nodeText(node, command))) {
+            // Bash removes a backslash-newline pair inside a double-quoted string before
+            // parsing, but tree-sitter-bash keeps it as literal string content. A "$(" that
+            // follows the continuation is therefore not a command_substitution node here
+            // while bash still runs it. $"..." is a double-quoted string too: tree-sitter
+            // parses it as $ + string in argument position and as translated_string (which
+            // contains a string child) elsewhere.
+            return Optional.of("Line continuation inside a double-quoted string is not allowed.");
+        }
+        if ("expansion".equals(node.getType()) && usesExpansionOperator(node)) {
+            String snippet = nodeText(node, command);
+            if (snippet.length() > 80) {
+                snippet = snippet.substring(0, 80);
+            }
+            return Optional.of("Disallowed parameter expansion operator '@' in: '" + snippet + "'");
+        }
         TSNode parent = node.getParent();
         if ("variable_assignment".equals(node.getType())
                 && (parent == null || parent.isNull() || !"command".equals(parent.getType()))) {
@@ -215,6 +233,27 @@ public final class BashValidator {
         }
         for (String prefix : DYNAMIC_LOADER_VARIABLE_PREFIXES) {
             if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsLineContinuation(String text) {
+        return text.contains("\\\n") || text.contains("\\\r\n");
+    }
+
+    /**
+     * Return whether a {@code ${...}} expansion applies an {@code @} operator.
+     *
+     * <p>The operator is a direct unnamed {@code @} child of the {@code expansion} node ({@code
+     * ${var@P}}). An array subscript ({@code ${arr[@]}}) nests its {@code @} under {@code
+     * subscript} and is not matched.
+     */
+    private static boolean usesExpansionOperator(TSNode node) {
+        for (int i = 0; i < node.getChildCount(); i++) {
+            TSNode child = node.getChild(i);
+            if (!child.isNamed() && "@".equals(child.getType())) {
                 return true;
             }
         }
