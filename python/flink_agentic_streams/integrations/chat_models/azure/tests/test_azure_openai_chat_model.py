@@ -27,7 +27,12 @@ from openai import InternalServerError
 from pydantic import ValidationError
 
 from flink_agentic_streams.api.chat_message import ChatMessage, MessageRole
-from flink_agentic_streams.api.resource import Resource, ResourceType
+from flink_agentic_streams.api.resource import (
+    Resource,
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.api.yaml.loader import build_agents
 from flink_agentic_streams.integrations.chat_models.azure.azure_openai_chat_model import (
@@ -38,6 +43,7 @@ from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import PythonFunction
 from flink_agentic_streams.plan.resource_provider import PythonResourceProvider
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
+from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 CONNECTION_OPTIONS = {
     "api_key": "test-key",
@@ -299,3 +305,78 @@ def test_additional_kwargs_are_only_for_setup(extras: Any) -> None:
     with pytest.raises(ValueError, match="additional_kwargs"):
         connection.chat(messages, model="deployment", additional_kwargs=extras)
     connection.client.chat.completions.create.assert_not_called()
+
+
+def test_connection_close_before_client_init_is_noop() -> None:
+    """Closing before the client is lazily created does not allocate one."""
+    conn = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS)
+    with patch(
+        "flink_agentic_streams.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAI"
+    ) as client_cls:
+        conn.close()
+    client_cls.assert_not_called()
+    assert conn._client is None
+
+
+def test_connection_close_releases_client_and_is_idempotent() -> None:
+    """close() closes the underlying AzureOpenAI client, clears it, and can repeat."""
+    conn = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS)
+    client = conn.client
+    assert not client.is_closed()
+
+    conn.close()
+    assert client.is_closed()
+    assert conn._client is None
+
+    # A second close() is a no-op and does not re-close or raise.
+    conn.close()
+    assert conn._client is None
+
+    # Accessing client after close() constructs a fresh open SDK client.
+    reopened = conn.client
+    assert reopened is not client
+    assert not reopened.is_closed()
+    conn.close()
+    assert reopened.is_closed()
+    assert conn._client is None
+
+
+def test_connection_close_clears_client_even_if_sdk_close_raises() -> None:
+    """A failure in SDK close() propagates while still clearing _client."""
+    conn = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS)
+    mock_client = MagicMock()
+    mock_client.close.side_effect = RuntimeError("transport close failed")
+    conn._client = mock_client
+
+    with pytest.raises(RuntimeError, match="transport close failed"):
+        conn.close()
+
+    mock_client.close.assert_called_once_with()
+    assert conn._client is None
+    # Subsequent close() does not invoke the already-failed client again.
+    conn.close()
+    mock_client.close.assert_called_once_with()
+
+
+def test_resource_cache_close_closes_azure_openai_connection() -> None:
+    """ResourceCache.close() closes the AzureOpenAI client on operator shutdown."""
+    descriptor = ResourceDescriptor(
+        clazz=ResourceName.ChatModel.AZURE_OPENAI_CONNECTION,
+        **CONNECTION_OPTIONS,
+    )
+    provider = PythonResourceProvider.get(
+        "azure_conn", descriptor, ResourceType.CHAT_MODEL_CONNECTION
+    )
+    cache = ResourceCache(
+        {ResourceType.CHAT_MODEL_CONNECTION: {"azure_conn": provider}}
+    )
+    conn = cache.get_resource("azure_conn", ResourceType.CHAT_MODEL_CONNECTION)
+    assert isinstance(conn, AzureOpenAIChatModelConnection)
+
+    client = conn.client
+    assert not client.is_closed()
+
+    cache.close()
+
+    assert client.is_closed()
+    assert conn._client is None
