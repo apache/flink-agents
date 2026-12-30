@@ -79,9 +79,11 @@ class HookResolver(ABC):
     @abstractmethod
     def _validate_hook(self, hook: Hook) -> None: ...
 
-    def _resolve_hooks(self, matches: list[HookBinding]) -> Iterator[tuple[str, Hook]]:
+    def _resolve_hooks(
+        self, matches: list[HookBinding]
+    ) -> Iterator[tuple[str, str, Hook]]:
         """Yield hooks in declaration order, including repeated bindings."""
         for binding in matches:
             for name in binding.hooks:
                 hook = self._cache.get_resource(name, ResourceType.HOOK)
-                yield binding.hook_point, hook
+                yield binding.hook_point, name, hook

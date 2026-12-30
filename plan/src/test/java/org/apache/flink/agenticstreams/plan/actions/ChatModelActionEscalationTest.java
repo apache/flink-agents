@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
@@ -34,8 +35,13 @@ import org.apache.flink.agenticstreams.api.decision.DecisionResult;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
+import org.apache.flink.agenticstreams.api.event.ToolResponseEvent;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
+import org.apache.flink.agenticstreams.api.resource.Resource;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
@@ -48,6 +54,9 @@ import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.F
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeDecisionModel;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelActionRoutingTest.RouterReport;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.routing.EscalationEvaluator;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.RoutingMetadata;
@@ -75,6 +84,12 @@ import java.util.stream.Collectors;
 import static org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter.of;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Quality-triggered escalation through {@link ChatModelAction}: the gate runs after each model
@@ -239,6 +254,188 @@ class ChatModelActionEscalationTest {
         public List<Tool> getTools() {
             return List.of(new LookupTool());
         }
+    }
+
+    @Test
+    void addedToolPassesTheGateAndRuns() throws Exception {
+        LookupTool lookup = new LookupTool();
+        ResourceContext scope = mock(ResourceContext.class);
+        when(scope.getResource("lookup", ResourceType.TOOL)).thenReturn(lookup);
+        FakeChatModel candidate =
+                new FakeChatModel() {
+                    @Override
+                    public ChatResult chat(ChatRequest request) {
+                        List<Tool> tools = request.getTools();
+                        assertThat(tools).containsExactly(lookup);
+                        return ChatFixtures.response("", LOOKUP_CALL);
+                    }
+                };
+        candidate.getToolNames().add("removed");
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(tiered(Escalation.tiers("small", "big"), false)) {
+                    @Override
+                    public Resource getResource(String name, ResourceType type) {
+                        if (type == ResourceType.TOOL) {
+                            assertThat(name).isEqualTo("lookup");
+                            return lookup;
+                        }
+                        return super.getResource(name, type);
+                    }
+                }.register("small", candidate);
+        ctx.chatTools = new ChatTools(scope, "lookup"::equals, null);
+        ctx.hooks.put(
+                "small",
+                new ChatHookChain(
+                        List.of(
+                                c ->
+                                        c.replaceArguments(
+                                                c.getRequest().getArguments().toBuilder()
+                                                        .setToolNames(List.of("lookup"))
+                                                        .build())),
+                        List.of()));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hi"))), ctx);
+        ToolRequestEvent event = ctx.toolRequestEvent();
+        ToolCallAction.processToolRequest(event, ctx);
+        ToolResponseEvent response =
+                (ToolResponseEvent) ctx.sentEvents.get(ctx.sentEvents.size() - 1);
+        assertThat(ChatFixtures.responseFor(response, "call-1").isSuccess()).isTrue();
+        assertThat(candidate.getToolNames()).containsExactly("removed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void missingToolInCachedCallFailsAtGateOrDispatch(boolean gated) throws Exception {
+        FakeChatModel model = new FakeChatModel();
+        FakeChatModel fallback = new FakeChatModel();
+        ResourceContext scope = mock(ResourceContext.class);
+        when(scope.getResource("lookup", ResourceType.TOOL))
+                .thenThrow(new IllegalArgumentException("Unknown tool lookup"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(gated ? tiered(Escalation.tiers("small", "big"), true) : null)
+                        .register("small", model)
+                        .register("big", fallback);
+        ctx.chatTools = new ChatTools(scope, name -> false, null);
+        ChatMessage cached = ChatFixtures.response("", LOOKUP_CALL).getMessage();
+        ctx.hooks.put(
+                "small",
+                new ChatHookChain(
+                        List.of(
+                                c ->
+                                        c.replaceArguments(
+                                                        c.getRequest().getArguments().toBuilder()
+                                                                .setToolNames(List.of("lookup"))
+                                                                .build())
+                                                .setResultMessage(cached)),
+                        List.of()));
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(gated ? "router" : "small", List.of(ChatMessage.user("hi"))),
+                ctx);
+        assertThat(model.callCount).isZero();
+        if (gated) {
+            assertThat(ctx.chatResponse().isFailed()).isTrue();
+            assertThat(ctx.chatResponse().getError())
+                    .contains("quality checks", "Unknown tool lookup");
+            assertThat(fallback.callCount).isZero();
+            return;
+        }
+        verify(scope, never()).getResource("lookup", ResourceType.TOOL);
+        ToolCallAction.processToolRequest(ctx.toolRequestEvent(), ctx);
+        ToolResponseEvent response =
+                (ToolResponseEvent) ctx.sentEvents.get(ctx.sentEvents.size() - 1);
+        ToolResponse missing = ChatFixtures.responseFor(response, "call-1");
+        assertThat(missing.isError()).isTrue();
+        assertThat(missing.getText()).isEqualTo("Failed to resolve tool lookup.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void removedToolCannotPassValidationOrRun(boolean gated) throws Exception {
+        FakeChatModel small = new ToolingChatModel(ChatFixtures.response("", LOOKUP_CALL));
+        small.getToolNames().add("lookup");
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(
+                                gated ? tiered(Escalation.tiers("small", "big"), false) : null)
+                        .register("small", small)
+                        .register("big", new FakeChatModel(ChatFixtures.response("safe")));
+        ctx.hooks.put(
+                "small",
+                new ChatHookChain(
+                        List.of(
+                                c ->
+                                        c.replaceArguments(
+                                                c.getRequest().getArguments().toBuilder()
+                                                        .setToolNames(List.of())
+                                                        .build())),
+                        List.of()));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(gated ? "router" : "small", List.of(ChatMessage.user("hi"))),
+                ctx);
+        if (gated) {
+            assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("safe");
+        } else {
+            ToolCallAction.processToolRequest(ctx.toolRequestEvent(), ctx);
+            ToolResponseEvent denied =
+                    (ToolResponseEvent) ctx.sentEvents.get(ctx.sentEvents.size() - 1);
+            assertThat(ChatFixtures.responseFor(denied, "call-1").getError())
+                    .contains("not enabled");
+        }
+    }
+
+    @Test
+    void replayOfPostFailureDuringConversionPreservesFallbackAndTokenUsage() throws Exception {
+        FakeChatModel small =
+                new FakeChatModel(
+                                ChatFixtures.response(
+                                        "draft",
+                                        Map.of("promptTokens", 3L, "completionTokens", 2L)))
+                        .withNativeStructuredOutput()
+                        .withNativeAnswers(
+                                ChatFixtures.response(
+                                        "{}", Map.of("promptTokens", 2L, "completionTokens", 1L)));
+        FakeChatModel big = new FakeChatModel(ChatFixtures.response("", LOOKUP_CALL));
+        FakeRunnerContext ctx =
+                ChatHookInvocationTest.replayingContext(
+                                tiered(Escalation.tiers("small", "big"), true), false)
+                        .withRetryBudget(2, 0)
+                        .register("small", small)
+                        .register("big", big);
+        List<String> postCalls = new ArrayList<>();
+        ctx.hooks.put(
+                "small",
+                new ChatHookChain(
+                        List.of(),
+                        List.of(
+                                c -> {
+                                    postCalls.add(c.getRequest().getSetupName());
+                                    throw new IllegalArgumentException("post failed");
+                                })));
+        ChatRequestEvent request =
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema(Map.class);
+        for (int i = 0; i < 2; i++) {
+            ctx.sentEvents.clear();
+            ctx.durableCallIds.clear();
+            ReActLoopBudgetUtils.saveBudgetState(
+                    ctx.getSensoryMemory(),
+                    request.getId(),
+                    Map.of("tokens_left", 100L, "turns_left", 2L, "mode", "HARD"));
+            ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+            assertThat(ctx.toolRequestEvent().getModel()).isEqualTo("big");
+            assertThat(ctx.durableCallIds)
+                    .containsExactly(
+                            "route:router",
+                            "chat:router:small",
+                            "chat:router:small:final",
+                            "chat:router:big");
+            assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                    .containsEntry("tokens_left", 92L);
+        }
+        assertThat(postCalls).containsExactly("small");
+        assertThat(small.callCount).isOne();
+        assertThat(small.structuredRequests).hasSize(1);
+        assertThat(big.callCount).isOne();
     }
 
     /** Escalates an answer whose text is exactly "weak". */
@@ -1633,7 +1830,8 @@ class ChatModelActionEscalationTest {
                                     List<Tool> selected,
                                     Map<String, Object> params) {
                                 assertThat(selected).hasSize(closing ? 0 : 1);
-                                requests.add(messages);
+                                requests.add(List.copyOf(messages));
+                                messages.add(ChatMessage.user("provider only"));
                                 return ChatFixtures.response("{\"answer\":\"42\"}");
                             }
                         };
@@ -1724,6 +1922,109 @@ class ChatModelActionEscalationTest {
         assertThat(String.valueOf(dm.requests.get(0).getInput()))
                 .contains("REQUEST:\nSYSTEM: Translate this into French: Hello")
                 .contains("ANSWER:\nBonjour");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void verifierSeesThePromptRenderedByThePythonSetup(boolean closing) throws Exception {
+        PythonChatModelSetup model = mock(PythonChatModelSetup.class);
+        List<ChatMessage> messages = List.of(ChatMessage.user("question"));
+        when(model.renderPrompt(messages, Map.of()))
+                .thenReturn(List.of(ChatMessage.system("remote prompt"), messages.get(0)));
+        when(model.chat(any(ChatRequest.class)))
+                .thenAnswer(
+                        invocation -> {
+                            ChatRequest request = invocation.getArgument(0);
+                            assertThat(request.getPromptArgs()).isNull();
+                            assertThat(request.getMessages().get(0).getText())
+                                    .isEqualTo("remote prompt");
+                            return ChatFixtures.response("answer");
+                        });
+
+        assertThat(
+                        verifierInput(
+                                model,
+                                new ChatRequestEvent("router", messages),
+                                closing,
+                                ChatHookChain.EMPTY))
+                .contains("remote prompt", "question")
+                .doesNotContain("Give your final answer now");
+        verify(model).renderPrompt(messages, Map.of());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void verifierSeesTheOriginalPromptAndFinalAnswerWithHooks(boolean closing) throws Exception {
+        Prompt boundPrompt = spy(new Prompt.LocalPrompt("Translate this into French: {input}"));
+        Tool loadSkill = mock(Tool.class);
+        when(loadSkill.getName()).thenReturn(Skills.LOAD_SKILL_TOOL);
+        class Candidate extends FakeChatModel {
+            Candidate() {
+                prompt = boundPrompt;
+                tools.add(loadSkill);
+                toolNames.add(Skills.LOAD_SKILL_TOOL);
+                skillDiscoveryPrompt = "Available skills";
+            }
+
+            @Override
+            public ChatResult chat(ChatRequest request) {
+                List<ChatMessage> messages = request.getMessages();
+                List<Tool> tools = request.getTools();
+                assertThat(tools).isEqualTo(closing ? List.of() : List.of(loadSkill));
+                assertThat(messages).hasSize(2);
+                assertThat(messages.get(0).getText()).isEqualTo("edited");
+                assertThat(messages.get(1).getText())
+                        .contains(closing ? "Give your final answer now" : "Available skills");
+                return ChatFixtures.response("Bonjour");
+            }
+        }
+        ChatRequestEvent request =
+                new ChatRequestEvent("router", List.of()).withPromptArgs(Map.of("input", "Hello"));
+        ChatHookChain hooks =
+                new ChatHookChain(
+                        List.of(
+                                c -> {
+                                    assertThat(c.getRequest().areToolsAllowed())
+                                            .isEqualTo(!closing);
+                                    assertThat(c.getRequest().getArguments().getMessages())
+                                            .extracting(ChatMessage::getText)
+                                            .containsExactly("Translate this into French: Hello");
+                                    return c.replaceArguments(
+                                            c.getRequest().getArguments().toBuilder()
+                                                    .setMessages(
+                                                            List.of(ChatMessage.system("edited")))
+                                                    .build());
+                                }),
+                        List.of(c -> c.setResultMessage(ChatMessage.assistant("Salut"))));
+        assertThat(verifierInput(new Candidate(), request, closing, hooks))
+                .contains("REQUEST:\nSYSTEM: Translate this into French: Hello")
+                .contains("ANSWER:\nSalut")
+                .doesNotContain("Available skills", "Give your final answer now");
+        verify(boundPrompt).formatMessages(Map.of("input", "Hello"));
+    }
+
+    private static String verifierInput(
+            BaseChatModelSetup candidate,
+            ChatRequestEvent request,
+            boolean closing,
+            ChatHookChain hooks)
+            throws Exception {
+        FakeDecisionModel dm = new FakeDecisionModel(verdict(0.99));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(decisionTiers())
+                        .registerDecision("dm", dm)
+                        .register("small", candidate);
+        ctx.hooks.put("small", hooks);
+        if (closing) {
+            ReActLoopBudgetUtils.saveBudgetState(
+                    ctx.getSensoryMemory(),
+                    request.getId(),
+                    Map.of("turns_left", 0L, "mode", "SOFT"));
+        }
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(ctx.chatResponse().isSuccess()).isTrue();
+        assertThat(dm.requests).hasSize(1);
+        return String.valueOf(dm.requests.get(0).getInput());
     }
 
     @Test

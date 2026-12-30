@@ -24,4 +24,7 @@ import org.apache.flink.agenticstreams.api.annotation.Internal;
 @Internal
 public interface ChatHookProvider {
     ChatHookChain getChatHooks(String setupName) throws Exception;
+
+    /** Capture the active scope before a worker resolves tools added by a pre-hook. */
+    ChatTools getChatTools();
 }

@@ -17,13 +17,17 @@
 #################################################################################
 """Fixtures exercised by the real Pemja chat hook tests."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import replace
 from decimal import Decimal
+from functools import partial
 from typing import Callable
+from unittest.mock import Mock
 
 from flink_agentic_streams.api.agents.agent import Agent
 from flink_agentic_streams.api.chat_message import ChatMessage
+from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.function import JavaFunction as ApiJavaFunction
 from flink_agentic_streams.api.hooks import (
@@ -36,6 +40,9 @@ from flink_agentic_streams.api.hooks import (
     ToolHookContext,
 )
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
+from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
+from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata
 from flink_agentic_streams.plan.agent_plan import AgentPlan
 from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
 from flink_agentic_streams.plan.configuration import AgentConfiguration
@@ -159,3 +166,84 @@ def run_java_hooks(adapter):
     read_only = ChatHookChain(post=(bind("unchanged"),))
     assert read_only.run_post(updated, result) is result
     return {"text": result.text, "response_id": result.response_id}
+
+
+def _tool(name: str, description: str) -> Tool:
+    metadata = ToolMetadata(name=name, description=description, args_schema={})
+    tool = Mock(spec=Tool, metadata=metadata)
+    tool.name = metadata.name
+    return tool
+
+
+class PythonSetup(BaseChatModelSetup):
+    _setup_configuration = ChatSetupConfiguration
+
+    def chat(self, messages, *, tools, model, prompt_args, output_schema=None):
+        assert model == "fast"
+        text = "-".join([messages[0].text, *(t.metadata.description for t in tools)])
+        return ChatResult(message=ChatMessage.assistant(text))
+
+
+def python_setup(runner):
+    root = runner.get_resource_cache()
+    child = runner.get_resource_cache("child")
+    for cache, name, description in [
+        (root, "shared", "shared"),
+        (child, "lookup", "child"),
+        (child, "extra", "extra"),
+    ]:
+        cache.put(name, ResourceType.TOOL, _tool(name, description))
+    return PythonSetup(
+        resource_context=root.get_resource_context(),
+        connection="c",
+        model="fixture",
+        tools=[_tool("lookup", "root"), _tool(LOAD_SKILL_TOOL, "skills")],
+        skill_discovery_prompt="Available skills",
+    )
+
+
+def call_java_setup(resource, runner, use_worker: bool):
+    from flink_agentic_streams.plan.actions.chat_model_action import (
+        _InvocationOutcome,
+        _invoke_hooked,
+    )
+    from flink_agentic_streams.plan.resource.java.java_chat_model import (
+        JavaChatModelSetup,
+    )
+
+    root = runner.get_resource_cache()
+    child = runner.get_resource_cache("child")
+    setup = JavaChatModelSetup(resource, root.get_java_resource_adapter())
+
+    def invoke(cache, names: list[str], worker: bool = False) -> str:
+        def select(ctx: ChatHookContext) -> ChatHookContext:
+            args = ctx.request.arguments
+            assert args.tool_names == ("lookup", LOAD_SKILL_TOOL)
+            return ctx.replace_arguments(
+                replace(args, model_name="fast", tool_names=names)
+            )
+
+        outcome = _InvocationOutcome()
+        call = partial(
+            _invoke_hooked,
+            outcome,
+            "model",
+            setup,
+            cache.get_chat_tools(),
+            ChatHookChain((select,)),
+            [ChatMessage.user("hello")],
+            {},
+            None,
+            gated=False,
+            closing=False,
+        )
+        if worker:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(call).result()
+        else:
+            call()
+        return outcome.response.text
+
+    result = invoke(child, ["lookup", "extra", "shared"], use_worker)
+    assert invoke(root, ["lookup"]) == "hello-root"
+    return result

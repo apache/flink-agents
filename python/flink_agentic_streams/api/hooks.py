@@ -341,7 +341,14 @@ class ChatCallArguments:
         if not isinstance(self.model_params, Mapping):
             msg = "Chat hook model_params must be a mapping"
             raise TypeError(msg)
-        for name in ("model", "messages", "prompt_args", "tools", "output_schema"):
+        for name in (
+            "model",
+            "messages",
+            "prompt_args",
+            "tools",
+            "output_schema",
+            "schema_instruction",
+        ):
             if name in self.model_params:
                 msg = f"Chat hook model_params cannot contain {name}"
                 raise ValueError(msg)

@@ -269,11 +269,102 @@ agent.addHooks(
 
 ## Chat Model Hooks
 
-Chat model hooks use `ChatHookContext`. Declare them on a setup with
-`pre_hooks` and `post_hooks` in Python (`@chat_model_setup`) or `preHooks` and
-`postHooks` in Java (`@ChatModelSetup`).
+The built-in chat action runs hooks for each attempt on a chat model setup,
+including retries and follow-up requests after tool calls. Calling
+`setup.chat()` directly or using a model as a routing judge bypasses these
+hooks.
 
-For separate bindings, select setups by their registered names with
-`HookTarget.chat_models(["main_model"])` in Python or
-`HookTarget.chatModels(List.of("main_model"))` in Java. Use
-`ChatHookPoint.PRE_CHAT` or `ChatHookPoint.POST_CHAT` as the hook point.
+Declare hooks with `pre_hooks` and `post_hooks` in Python (`@chat_model_setup`)
+or `preHooks` and `postHooks` in Java (`@ChatModelSetup`). Return the supplied
+`ChatHookContext` from each hook.
+
+This pre-hook disables all tools for each request to an existing setup
+named `main_model`.
+
+{{< tabs "Register chat model hooks" >}}
+{{< tab "Python" >}}
+```python
+from dataclasses import replace
+from flink_agentic_streams.api.hooks import ChatHookContext, ChatHookPoint, Hook, HookTarget
+
+
+def answer_only(ctx: ChatHookContext) -> ChatHookContext:
+    return ctx.replace_arguments(replace(ctx.request.arguments, tool_names=[]))
+
+
+agent.add_resource("answer_only", ResourceType.HOOK, Hook.from_callable(answer_only))
+agent.add_hooks(
+    HookTarget.chat_models(["main_model"]),
+    hook_point=ChatHookPoint.PRE_CHAT,
+    hooks=["answer_only"],
+)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
+import org.apache.flink.agenticstreams.api.hooks.Hook;
+import org.apache.flink.agenticstreams.api.hooks.HookTarget;
+
+public class ChatHooks {
+    public static ChatHookContext answerOnly(ChatHookContext ctx) {
+        var args = ctx.getRequest().getArguments().toBuilder().setToolNames(List.of());
+        return ctx.replaceArguments(args.build());
+    }
+}
+
+var method = ChatHooks.class.getMethod("answerOnly", ChatHookContext.class);
+agent.addResource("answerOnly", ResourceType.HOOK, Hook.fromMethod(method));
+var target = HookTarget.chatModels(List.of("main_model"));
+agent.addHooks(target, ChatHookPoint.PRE_CHAT, List.of("answerOnly"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+### Chat Hook Execution
+
+At each hook point, inherited hooks run first, followed by hooks on the setup
+declaration and then matching bindings in registration order. A hook bound
+twice runs twice.
+
+1. `ChatHookPoint.PRE_CHAT` runs after the application prompt is rendered and
+   before the framework adds schema, skill discovery or final-answer instructions.
+   Pre-hooks can replace messages, the model within the setup, JSON-compatible
+   model parameters and tool resource names. The model name defaults to the
+   setup's configured model, if available. Model parameters start empty and
+   contain only per-call overrides. The setup applies defaults after pre-hooks
+   run. The setup name and output schema are read-only. A hook implemented in
+   the other language cannot receive a non-null output schema.
+2. The action chooses the schema instruction using the effective model and
+   parameters. The setup applies provider defaults. If native structured output
+   needs a second call, it uses the same model and parameters without tools.
+   Calling `setResultMessage()` (Java) or `set_result_message()` (Python) in a
+   pre-hook skips the remaining pre-hooks and both provider calls.
+3. `ChatHookPoint.POST_CHAT` runs once on the resulting answer. Each post-hook
+   sees a snapshot of the effective request. The same methods replace the
+   assistant message, including tool calls, while preserving invocation metadata.
+4. The action validates the output schema before quality signals evaluate the
+   final response against the original rendered messages. Tool calls are
+   checked against the effective selection before execution.
+
+Use registered tool names when adding or removing tools. Adding a tool
+authorizes its use for that round. Removing `load_skill` also skips the
+skill discovery prompt for that round. During forced termination,
+`areToolsAllowed()` (Java) or `tools_allowed` (Python) is false and pre-hooks
+cannot add tools.
+
+| Outcome | Same-model retry | Routing |
+| --- | --- | --- |
+| Pre-hook rejects the request | No | Fallback if enabled |
+| A hook throws or selects an unknown tool for a provider call | No | Fallback if enabled |
+| Initial provider call fails | Configured retries | Fallback after retries |
+| Native conversion or schema validation fails | Only when no further escalation is possible | Escalate if possible, otherwise use the retry and fallback policy |
+
+Fallback applies to routed initial requests when enabled. Tool follow-ups can
+escalate but do not fall back.
+
+Every provider response with reported token usage counts toward the budget,
+even if a post-hook fails. A pre-hook supplying a cached answer consumes no
+provider tokens. Recovery reuses completed calls and their hook results.
+Hooks in a call that was not recorded may run again.

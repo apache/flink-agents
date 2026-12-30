@@ -31,6 +31,8 @@ import org.apache.flink.agenticstreams.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import pemja.core.object.PyObject;
 
+import javax.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +84,30 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public ChatResult chatWithToolNames(
+            PyObject setup,
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction) {
+        List<Map<String, Object>> encoded = new ArrayList<>();
+        for (ChatMessage message : messages) {
+            encoded.add(message.toMap());
+        }
+        return ChatResult.fromMap(
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "chat_with_tool_names",
+                                setup,
+                                encoded,
+                                names,
+                                params,
+                                schemaInstruction,
+                                pythonResourceCache));
+    }
+
+    @Override
     public void validatePythonChatHook(String module, String qualName) {
         interpreterManager.invoke(
                 PYTHON_MODULE_PREFIX + "validate_python_chat_hook", module, qualName);
@@ -101,7 +127,7 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter {
             throw new CancellationException((String) data.get("cancelled"));
         }
         return ChatHookContextCodec.applyChanges(context, data);
-        }
+    }
 
     @Override
     public PyObject getResource(String resourceName, String resourceType) {

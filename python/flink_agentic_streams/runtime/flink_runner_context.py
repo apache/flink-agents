@@ -56,6 +56,7 @@ from flink_agentic_streams.plan.chat.chat_hook_chain import (
     ChatHookChain,
     ChatHookProvider,
 )
+from flink_agentic_streams.plan.chat.chat_tools import ChatTools
 from flink_agentic_streams.plan.exceptions import (
     UncapturableException,
     raise_if_framework_fault_or_cancellation,
@@ -335,6 +336,11 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatHookProvider):
     def has_resource(self, name: str, type: ResourceType) -> bool:
         self._j_runner_context.checkMailboxThread()
         return self.__active_resource_cache().has_resource(name, type)
+
+    @override
+    def get_chat_tools(self) -> ChatTools:
+        self._j_runner_context.checkMailboxThread()
+        return self.__active_resource_cache().get_chat_tools()
 
     @override
     def get_chat_hooks(self, setup_name: str) -> ChatHookChain:

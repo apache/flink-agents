@@ -849,10 +849,7 @@ class BaseChatModelSetup(Resource):
         )
         if tools is None:
             tools = self._get_tools()
-        if kwargs:
-            kwargs = self._setup_configuration.parse_parameters(kwargs)
-        merged_kwargs = self.model_kwargs
-        merged_kwargs.update(kwargs)
+        merged_kwargs = self._merged_parameters(kwargs)
         connection = self._get_connection()
         if not tools:
             merged_kwargs = _without_tool_only_params(merged_kwargs)
@@ -861,6 +858,13 @@ class BaseChatModelSetup(Resource):
         return connection.chat(
             messages, tools=tools, output_schema=output_schema, **merged_kwargs
         )
+
+    def _merged_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
+        if overrides:
+            overrides = self._setup_configuration.parse_parameters(overrides)
+        params = dict(self.model_kwargs)
+        params.update(overrides)
+        return params
 
     @internal
     def will_apply_native_structured_output(
@@ -900,6 +904,20 @@ class BaseChatModelSetup(Resource):
             ValueError: If the setup rejects structured output, or the strategy is
                 ``NATIVE`` and the connection cannot apply this schema.
         """
+        return self._supports_schema(output_schema, {})
+
+    @internal
+    def will_apply_native_structured_output_with_params(
+        self, output_schema: OutputSchema | None, overrides: Mapping[str, Any]
+    ) -> bool:
+        """Check native schema support with the overrides for this call."""
+        if not overrides or self._resolved_connection is None:
+            return self.will_apply_native_structured_output(output_schema)
+        return self._supports_schema(output_schema, overrides)
+
+    def _supports_schema(
+        self, output_schema: OutputSchema | None, overrides: Mapping[str, Any]
+    ) -> bool:
         if output_schema is None:
             return False
         self._validate_structured_output_request()
@@ -912,7 +930,9 @@ class BaseChatModelSetup(Resource):
             )
             raise TypeError(msg)
         support = connection.supports_native_structured_output(
-            output_schema, [], _without_tool_only_params(self.model_kwargs)
+            output_schema,
+            [],
+            _without_tool_only_params(self._merged_parameters(overrides)),
         )
         if (
             support == NativeStructuredOutputSupport.INFEASIBLE

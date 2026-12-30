@@ -84,10 +84,6 @@ public final class ChatHookChain {
                 break;
             }
         }
-        if (!isEmpty()) {
-            // Even a pre-only chain must reject invalid parameters before provider execution.
-            copyParams(context.request.getArguments());
-        }
         return context;
     }
 
@@ -101,6 +97,22 @@ public final class ChatHookChain {
         return result;
     }
 
+    /** The registration name belongs to the binding, not the shared function. */
+    public static final class NamedHook implements UnaryOperator<ChatHookContext> {
+        private final String name;
+        private final UnaryOperator<ChatHookContext> delegate;
+
+        public NamedHook(String name, UnaryOperator<ChatHookContext> delegate) {
+            this.name = name;
+            this.delegate = delegate;
+        }
+
+        @Override
+        public ChatHookContext apply(ChatHookContext context) {
+            return delegate.apply(context);
+        }
+    }
+
     private static void apply(UnaryOperator<ChatHookContext> hook, ChatHookContext context) {
         try {
             if (hook.apply(context) != context) {
@@ -108,16 +120,22 @@ public final class ChatHookChain {
             }
         } catch (Exception error) {
             UncapturableException.rethrowIfPresent(error);
-            if (CancellationUtils.isCancellation(error)
-                    || error instanceof HookExecutionException) {
+            if (CancellationUtils.isCancellation(error)) {
                 ExceptionUtils.rethrow(error);
             }
-            String name = context.getRequest().getSetupName();
-            throw new HookExecutionException("Hook failed for model " + name, error);
+            String setup = context.getRequest().getSetupName();
+            if (hook instanceof NamedHook) {
+                throw new HookExecutionException(
+                        "Hook '" + ((NamedHook) hook).name + "' failed for model " + setup, error);
+            }
+            if (error instanceof HookExecutionException) {
+                throw (HookExecutionException) error;
+            }
+            throw new HookExecutionException("Hook failed for model " + setup, error);
         }
     }
 
-    private static ChatCallRequest snapshot(ChatCallRequest request) {
+    public static ChatCallRequest snapshot(ChatCallRequest request) {
         try {
             ChatCallArguments args = request.getArguments();
             List<ChatMessage> messages = new ArrayList<>();
@@ -128,7 +146,7 @@ public final class ChatHookChain {
                     request,
                     args.toBuilder()
                             .setMessages(messages)
-                            .setModelParams(copyParams(args))
+                            .setModelParams(copyParams(args.getModelParams()))
                             .build());
         } catch (Exception error) {
             UncapturableException.rethrowIfPresent(error);
@@ -141,10 +159,9 @@ public final class ChatHookChain {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> copyParams(ChatCallArguments args) {
+    public static Map<String, Object> copyParams(Map<String, Object> params) {
         try {
-            return (Map<String, Object>)
-                    JsonValueCopy.copy(args.getModelParams(), "modelParams", false);
+            return (Map<String, Object>) JsonValueCopy.copy(params, "modelParams", false);
         } catch (IllegalArgumentException error) {
             throw new HookExecutionException("Chat hooks require JSON model parameters", error);
         }

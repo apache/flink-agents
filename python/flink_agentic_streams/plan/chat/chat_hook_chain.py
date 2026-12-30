@@ -42,8 +42,21 @@ from flink_agentic_streams.plan.hooks import (
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_result import ChatResult
     from flink_agentic_streams.api.runner_context import RunnerContext
+    from flink_agentic_streams.plan.chat.chat_tools import ChatTools
 
 _ChatHook = Callable[[ChatHookContext], ChatHookContext]
+
+
+@dataclass(frozen=True)
+class NamedChatHook:
+    """Keep the registration name with the binding for error reporting."""
+
+    name: str
+    delegate: _ChatHook
+
+    def __call__(self, context: ChatHookContext) -> ChatHookContext:
+        """Invoke the hook with the current call context."""
+        return self.delegate(context)
 
 
 class ChatHookProvider(ABC):
@@ -52,6 +65,10 @@ class ChatHookProvider(ABC):
     @abstractmethod
     def get_chat_hooks(self, setup_name: str) -> ChatHookChain:
         """Resolve a setup's chain on the mailbox thread."""
+
+    @abstractmethod
+    def get_chat_tools(self) -> ChatTools:
+        """Capture the active scope before the worker resolves a hook's tools."""
 
 
 def _snapshot(request: ChatCallRequest) -> ChatCallRequest:
@@ -76,11 +93,14 @@ def _snapshot(request: ChatCallRequest) -> ChatCallRequest:
 def _apply(hook: _ChatHook, context: _ChatHookContext) -> None:
     try:
         _validate_hook_output(context, hook(context))
-    except HookExecutionError:
-        raise
     except Exception as error:
         raise_if_framework_fault_or_cancellation(error)
-        msg = f"Hook failed for model {context.request.setup_name}"
+        if isinstance(hook, NamedChatHook):
+            msg = f"Hook '{hook.name}' failed for model {context.request.setup_name}"
+        elif isinstance(error, HookExecutionError):
+            raise
+        else:
+            msg = f"Hook failed for model {context.request.setup_name}"
         raise HookExecutionError(msg) from error
 
 
@@ -107,12 +127,6 @@ class ChatHookChain:
                 raise CallRejectedError(context._rejection)
             if context._result is not None:
                 break
-        if self.pre or self.post:
-            try:
-                _copy_json_arguments(dict(context.request.arguments.model_params))
-            except ValueError as error:
-                msg = "Chat hooks require JSON model parameters"
-                raise HookExecutionError(msg) from error
         return context
 
     def run_post(self, request: ChatCallRequest, result: ChatResult) -> ChatResult:

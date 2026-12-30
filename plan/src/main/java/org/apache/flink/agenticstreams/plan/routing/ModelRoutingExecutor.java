@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporter;
 import org.apache.flink.agenticstreams.api.trace.ExecutionReporters;
@@ -209,7 +210,7 @@ public final class ModelRoutingExecutor {
                                         route.durableChatCallId(candidate),
                                         ctx,
                                         requestId);
-                        if (result.nativeSchema) {
+                        if (result.useNativeConversion) {
                             conversion = result.response;
                         }
                     } catch (ChatModelInvoker.DurableExecutionFailure e) {
@@ -218,6 +219,9 @@ public final class ModelRoutingExecutor {
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw e;
+                    } catch (HookExecutionException e) {
+                        throw new ChatModelInvoker.ChatAttemptFailed(
+                                candidate, result.chatModel, e, 0, 0);
                     } catch (ChatModelInvoker.OutputSchemaFailure e) {
                         // A cancellation the parser wrapped, or an interrupted thread, is not a
                         // rejection.

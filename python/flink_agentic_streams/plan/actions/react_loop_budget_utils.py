@@ -22,7 +22,7 @@ import time
 from datetime import timedelta
 from uuid import UUID
 
-from flink_agentic_streams.api.chat_result import ChatResult
+from flink_agentic_streams.api.chat_result import TokenUsage
 from flink_agentic_streams.api.core_options import ReActLoopBudgetOptions
 from flink_agentic_streams.api.decision_models.decision_result import (
     TokenUsage as DecisionTokenUsage,
@@ -151,15 +151,10 @@ def _try_start_turn(
     return None
 
 
-def update_token_budget_state(
-    memory: MemoryObject,
-    request_id: UUID,
-    response: ChatResult | None,
+def update_token_usage(
+    memory: MemoryObject, request_id: UUID, usage: TokenUsage | None
 ) -> None:
-    """Deduct reported input and output tokens from the loop budget."""
-    if not isinstance(response, ChatResult):
-        return
-    usage = response.usage
+    """Charge actual provider usage independently of the business response."""
     _deduct_tokens(
         memory,
         request_id,

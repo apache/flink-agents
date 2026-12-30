@@ -26,6 +26,7 @@ from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.plan.chat.chat_hook_chain import (
     EMPTY_CHAT_HOOKS,
     ChatHookChain,
+    NamedChatHook,
 )
 from flink_agentic_streams.runtime.hook_resolver import HookResolver
 
@@ -67,9 +68,9 @@ class ChatHookResolver(HookResolver):
         if not matches:
             return inherited
         pre, post = list(inherited.pre), list(inherited.post)
-        for point, hook in self._resolve_hooks(matches):
+        for point, hook_name, hook in self._resolve_hooks(matches):
             chain = pre if point == ChatHookPoint.PRE_CHAT else post
-            chain.append(hook.for_chat())
+            chain.append(NamedChatHook(hook_name, hook.for_chat()))
         resolved = ChatHookChain(tuple(pre), tuple(post))
         self._chains[name] = resolved
         return resolved

@@ -29,6 +29,8 @@ import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
 import pemja.core.object.PyObject;
 
+import javax.annotation.Nullable;
+
 import java.util.List;
 import java.util.Map;
 
@@ -171,6 +173,16 @@ public interface PythonResourceAdapter extends AutoCloseable {
      */
     Object invokePythonTool(
             String module, String qualName, Map<String, Object> kwargs, List<String> injectedArgs);
+
+    /** Invoke a prepared setup with tool names resolved through this scope's Python cache. */
+    default ChatResult chatWithToolNames(
+            PyObject setup,
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction) {
+        throw new UnsupportedOperationException("Python chat with selected tools is unavailable");
+    }
 
     /** Resolve and validate a Python tool hook without invoking it. */
     default void validatePythonToolHook(String module, String qualName) {

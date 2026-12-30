@@ -217,8 +217,10 @@ def test_java_chat_model_setup_never_applies_native_structured_output(
     arguments = {} if strategy is None else {"structured_output_strategy": strategy}
     setup, j_resource, adapter = _java_chat_model_setup(**arguments)
 
+    schema = OutputSchema(output_schema=_Answer)
+    assert setup.will_apply_native_structured_output(schema) is False
     assert (
-        setup.will_apply_native_structured_output(OutputSchema(output_schema=_Answer))
+        setup.will_apply_native_structured_output_with_params(schema, {"model": "fast"})
         is False
     )
     assert j_resource.mock_calls == []

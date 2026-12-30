@@ -71,6 +71,9 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.ChatFixtures;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookProvider;
+import org.apache.flink.agenticstreams.plan.chat.ChatTools;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.ModelRoutingResolver;
 import org.apache.flink.metrics.Counter;
@@ -353,7 +356,20 @@ public class ChatModelActionRoutingTest {
         }
     }
 
-    static class FakeRunnerContext implements RunnerContext, ExecutionReporter {
+    static class FakeRunnerContext implements RunnerContext, ExecutionReporter, ChatHookProvider {
+        final Map<String, ChatHookChain> hooks = new HashMap<>();
+        ChatTools chatTools = new ChatTools(null, name -> false, null);
+
+        @Override
+        public ChatHookChain getChatHooks(String setupName) {
+            return hooks.getOrDefault(setupName, ChatHookChain.EMPTY);
+        }
+
+        @Override
+        public ChatTools getChatTools() {
+            return chatTools;
+        }
+
         final List<Event> sentEvents = new ArrayList<>();
         final List<RouterReport> routerReports = new ArrayList<>();
         final List<String> resolvedChatModels = new ArrayList<>();
@@ -387,6 +403,11 @@ public class ChatModelActionRoutingTest {
         /** Marks a chat-model name whose resource lookup fails (e.g. a typo'd candidate). */
         FakeRunnerContext unresolvable(String name) {
             unresolvable.add(name);
+            return this;
+        }
+
+        FakeRunnerContext withSyncChat() {
+            config.set(AgentExecutionOptions.CHAT_ASYNC, false);
             return this;
         }
 
@@ -2219,6 +2240,10 @@ public class ChatModelActionRoutingTest {
                 new FakeRunnerContext(judgeRouter())
                         .register("judge", judge)
                         .register("big", target);
+        ctx.hooks.put(
+                "judge",
+                new ChatHookChain(
+                        List.of(c -> c.rejectChatCall("unexpected judge hook")), List.of()));
         ChatRequestEvent request = budgetRequest();
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
         assertThat(ctx.toolRequestEvent()).isNotNull();

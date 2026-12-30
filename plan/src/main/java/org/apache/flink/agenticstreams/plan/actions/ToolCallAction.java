@@ -115,10 +115,18 @@ public class ToolCallAction {
         List<ToolCallExecution> executions = new ArrayList<>();
         Set<String> allowedToolNames = null;
         if (toolRequest.getModel() != null) {
-            BaseChatModelSetup model =
-                    (BaseChatModelSetup)
-                            ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
-            allowedToolNames = new HashSet<>(model.getToolNames());
+            List<String> names =
+                    toolRequest.getChatRequestId() == null
+                            ? null
+                            : ChatModelAction.effectiveToolNames(
+                                    ctx.getSensoryMemory(), toolRequest);
+            if (names == null) {
+                BaseChatModelSetup model =
+                        (BaseChatModelSetup)
+                                ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
+                names = model.getToolNames();
+            }
+            allowedToolNames = new HashSet<>(names);
         } else if (toolRequest.getChatRequestId() != null) {
             throw new IllegalArgumentException("A chat tool request requires a model.");
         }

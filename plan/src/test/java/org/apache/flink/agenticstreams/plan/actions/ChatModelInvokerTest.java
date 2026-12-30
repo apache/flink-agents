@@ -144,7 +144,7 @@ class ChatModelInvokerTest {
                                 ChatFixtures.response("done"), null));
         IllegalStateException failure = new IllegalStateException("budget state write failed");
         try (var budgets = org.mockito.Mockito.mockStatic(ReActLoopBudgetUtils.class)) {
-            budgets.when(() -> ReActLoopBudgetUtils.updateTokenBudgetState(any(), any(), any()))
+            budgets.when(() -> ReActLoopBudgetUtils.updateTokenUsage(any(), any(), any()))
                     .thenThrow(failure);
             assertSame(
                     failure,
@@ -321,33 +321,31 @@ class ChatModelInvokerTest {
         assertTrue(Thread.interrupted(), "interrupt status should be restored on the thread");
     }
 
-    @Test
-    void testChatWithRetriesRetriesOnOrdinaryFailure() throws Exception {
-        RunnerContext ctx = mock(RunnerContext.class);
-        when(ctx.getSensoryMemory()).thenReturn(mock(MemoryObject.class));
-        BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
-        ReadableConfiguration config = mock(ReadableConfiguration.class);
-        when(ctx.getConfig()).thenReturn(config);
-        when(config.get(AgentExecutionOptions.CHAT_ASYNC)).thenReturn(false);
-        when(ctx.getResource("test-model", ResourceType.CHAT_MODEL)).thenReturn(chatModel);
-        when(ctx.getActionMetricGroup()).thenReturn(mock(FlinkAgentsMetricGroup.class));
+    @ParameterizedTest
+    @CsvSource({"transient failure,transient failure", ",ChatModel returned a null response."})
+    void testChatWithRetriesRetriesOnOrdinaryFailure(String error, String expected)
+            throws Exception {
+        RunnerContext ctx = syncContext(mock(BaseChatModelSetup.class));
         when(ctx.durableExecute(any()))
-                .thenReturn(new ChatModelInvoker.InvocationOutcome(null, "transient failure"));
+                .thenReturn(new ChatModelInvoker.InvocationOutcome(null, error));
 
-        assertThrows(
-                ChatModelInvoker.ChatAttemptFailed.class,
-                () ->
-                        ChatModelInvoker.chatWithRetries(
-                                UUID.randomUUID(),
-                                "test-model",
-                                "durable-call-id",
-                                List.of(),
-                                Map.of(),
-                                null,
-                                ctx,
-                                2,
-                                0L));
+        ChatModelInvoker.ChatAttemptFailed failure =
+                assertThrows(
+                        ChatModelInvoker.ChatAttemptFailed.class,
+                        () ->
+                                ChatModelInvoker.chatWithRetries(
+                                        UUID.randomUUID(),
+                                        "test-model",
+                                        "durable-call-id",
+                                        List.of(),
+                                        Map.of(),
+                                        null,
+                                        ctx,
+                                        2,
+                                        0L));
 
+        assertTrue(failure.error instanceof ChatModelInvoker.InvocationFailure);
+        assertEquals(expected, failure.error.getMessage());
         // An ordinary failure must still consume the full retry budget (initial attempt + 2
         // retries), confirming the interruption fix doesn't disturb normal retry behavior.
         verify(ctx, times(3)).durableExecute(any());

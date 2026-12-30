@@ -21,6 +21,7 @@ import pytest
 
 from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.routing import Strategies
+from flink_agentic_streams.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agentic_streams.plan.actions.chat_model_action import chat
 from flink_agentic_streams.plan.tests.actions.test_model_routing import Select, setup
 from flink_agentic_streams.runtime.tests.test_flink_runner_context_reconcilable import (
@@ -66,8 +67,9 @@ def test_route_and_fallback_replay_through_runtime_journal(asynchronous, custom)
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize("fallback", [False, True])
 @pytest.mark.parametrize("recovery_render", ["raises", "differs"])
+@pytest.mark.parametrize("closing", [False, True])
 def test_gated_attempt_replays_without_rendering_again(
-    recovery_render, fallback, asynchronous
+    recovery_render, fallback, asynchronous, closing
 ):
     # A journaled gated attempt must replay its saved response on recovery, even if
     # the bound prompt cannot be rendered then (an MCP prompt server is down) or
@@ -84,7 +86,7 @@ def test_gated_attempt_replays_without_rendering_again(
         setup as escalation_setup,
     )
 
-    ctx, events, models, _ = escalation_setup(
+    ctx, events, models, memory = escalation_setup(
         Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages)),
         fallback=fallback,
         chat_async=asynchronous,
@@ -103,15 +105,25 @@ def test_gated_attempt_replays_without_rendering_again(
     SeesMessages.seen.clear()
     small.render_prompt.side_effect = render
     journal = _FakeJavaRunnerContext()
-    for run in range(2):
-        recovering = run == 1
+    request_id = uuid4()
+    for run in range(3):
+        recovering = run > 0
+        if run == 1:
+            # Recover after the candidate, then replay the completed verdict too.
+            verdict = journal.call_results.pop()
+            assert verdict.function_id == "escalate:router:small:0"
+            SeesMessages.seen.clear()
+        if closing:
+            budget_utils.save_budget_state(
+                memory, request_id, {"turns_left": 0, "mode": "SOFT"}
+            )
         journal.current_call_index = 0
         runner = _create_runner_context(journal)
         ctx.durable_execute = runner.durable_execute
         ctx.durable_execute_async = runner.durable_execute_async
         try:
             _run_async(
-                chat(uuid4(), "router", [ChatMessage.user("q")], None, None, ctx)
+                chat(request_id, "router", [ChatMessage.user("q")], None, None, ctx)
             )
         finally:
             _close_runner_context(runner)

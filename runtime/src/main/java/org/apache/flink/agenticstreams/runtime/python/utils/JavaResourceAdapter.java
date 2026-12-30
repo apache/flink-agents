@@ -32,6 +32,7 @@ import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameterInjection;
@@ -41,6 +42,7 @@ import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.chat.ChatTools;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
@@ -201,6 +203,27 @@ public class JavaResourceAdapter {
                         .modelParams(modelParams)
                         .tools(bindTools ? null : List.of())
                         .schemaInstruction(schemaInstruction)
+                        .build());
+    }
+
+    /** Apply a Python action's prepared request using Java-owned tools. */
+    public ChatResult chatWithToolNames(
+            BaseChatModelSetup model,
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction)
+            throws Exception {
+        return model.chat(
+                ChatRequest.builder()
+                        .messages(
+                                model.injectSystemInstructions(
+                                        messages,
+                                        schemaInstruction,
+                                        names.contains(Skills.LOAD_SKILL_TOOL)))
+                        .promptArgs(null)
+                        .tools(ChatTools.resolve(model, names, resourceContext))
+                        .modelParams(params)
                         .build());
     }
 

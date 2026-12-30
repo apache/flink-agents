@@ -31,6 +31,7 @@ import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateSerde;
@@ -133,6 +134,7 @@ class ReActLoopBudgetRecoveryTest {
                                 new ArrayList<>()));
         doReturn(memory).when(ctx).getSensoryMemory();
         doReturn(null).when(ctx).getActionMetricGroup();
+        doReturn(ChatHookChain.EMPTY).when(ctx).getChatHooks(anyString());
         doReturn(model).when(ctx).getResource(anyString(), eq(ResourceType.CHAT_MODEL));
         doAnswer(
                         i -> {

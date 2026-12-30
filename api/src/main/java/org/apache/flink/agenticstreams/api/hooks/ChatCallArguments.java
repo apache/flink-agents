@@ -38,7 +38,13 @@ import static org.apache.flink.agenticstreams.api.utils.StringValidationUtils.re
 public final class ChatCallArguments {
     // These fields belong to the request or the setup, not per-call provider parameters.
     private static final List<String> RESERVED_MODEL_PARAMS =
-            List.of("model", "messages", "prompt_args", "tools", "output_schema");
+            List.of(
+                    "model",
+                    "messages",
+                    "prompt_args",
+                    "tools",
+                    "output_schema",
+                    "schema_instruction");
 
     private final List<ChatMessage> messages;
     @Nullable private final String modelName;

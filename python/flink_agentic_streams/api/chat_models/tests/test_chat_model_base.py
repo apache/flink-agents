@@ -1088,8 +1088,12 @@ def test_will_apply_native_structured_output_queries_without_tool_only_params() 
     setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
     setup.setup_params = _params_with_tool_choice()
 
-    setup.will_apply_native_structured_output(OutputSchema(output_schema=_Answer))
+    schema = OutputSchema(output_schema=_Answer)
+    overrides = {"model": "fast", "temperature": 0.1}
+    setup.will_apply_native_structured_output_with_params(schema, overrides)
+    assert connection.queried_model_kwargs == {**_STRIPPED_PARAMS, **overrides}
 
+    setup.will_apply_native_structured_output(schema)
     assert connection.queried_model_kwargs == _STRIPPED_PARAMS
 
 

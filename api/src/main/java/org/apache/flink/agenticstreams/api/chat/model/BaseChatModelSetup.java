@@ -301,7 +301,8 @@ public abstract class BaseChatModelSetup extends Resource {
      * Insert request-only instructions after the first system message, or at the start. Keep the
      * rendered application messages intact for quality checks. Tool-free closing turns omit skills.
      */
-    private List<ChatMessage> injectSystemInstructions(
+    @Internal
+    public List<ChatMessage> injectSystemInstructions(
             List<ChatMessage> rendered, @Nullable String schemaInstruction, boolean includeSkills) {
         List<ChatMessage> request = new ArrayList<>(rendered);
         int index = ChatMessage.findFirstSystemMessage(request) + 1;
@@ -341,7 +342,7 @@ public abstract class BaseChatModelSetup extends Resource {
     @Internal
     protected Map<String, Object> resolveModelParams(
             Map<String, Object> modelParams, List<Tool> selected) {
-        Map<String, Object> params = getParameters();
+        Map<String, Object> params = new HashMap<>(getParameters());
         if (!modelParams.isEmpty()) {
             params.putAll(setupConfiguration.parseParameters(modelParams));
         }
@@ -384,6 +385,20 @@ public abstract class BaseChatModelSetup extends Resource {
      */
     @Internal
     public boolean willApplyNativeStructuredOutput(@Nullable Object outputSchema) {
+        return supportsSchema(outputSchema, Map.of());
+    }
+
+    /** Check the same effective parameters that a tool-free conversion will send. */
+    @Internal
+    public boolean willApplyNativeStructuredOutput(
+            @Nullable Object outputSchema, Map<String, Object> overrides) {
+        if (overrides.isEmpty() || connection == null) {
+            return willApplyNativeStructuredOutput(outputSchema);
+        }
+        return supportsSchema(outputSchema, overrides);
+    }
+
+    private boolean supportsSchema(@Nullable Object outputSchema, Map<String, Object> overrides) {
         if (outputSchema == null) {
             return false;
         }
@@ -393,7 +408,7 @@ public abstract class BaseChatModelSetup extends Resource {
                         + " willApplyNativeStructuredOutput() in a setup that has none.");
         NativeStructuredOutputSupport support =
                 connection.supportsNativeStructuredOutput(
-                        outputSchema, List.of(), withoutToolOnlyParams(getParameters()));
+                        outputSchema, List.of(), resolveModelParams(overrides, List.of()));
         if (support == NativeStructuredOutputSupport.INFEASIBLE
                 && structuredOutputStrategy == StructuredOutputStrategy.NATIVE) {
             throw new IllegalArgumentException(

@@ -23,10 +23,15 @@ import org.apache.flink.agenticstreams.api.AgentsExecutionEnvironment;
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.InputEvent;
 import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
+import org.apache.flink.agenticstreams.api.context.DurableCallable;
+import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.hooks.CallRejectedException;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallArguments;
@@ -38,12 +43,19 @@ import org.apache.flink.agenticstreams.api.hooks.HookTarget;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.skills.Skills;
+import org.apache.flink.agenticstreams.api.tools.Tool;
+import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
+import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
 import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
+import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
+import org.apache.flink.agenticstreams.runtime.async.AsyncExecutorThreadFactory;
+import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonResourceAdapterImpl;
@@ -54,19 +66,26 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
+import pemja.core.object.PyObject;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class ChatHookBridgeTest {
     private static final String MODULE = "flink_agentic_streams.runtime.tests.chat_hook_bridge";
@@ -171,6 +190,127 @@ public class ChatHookBridgeTest {
                 .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
                 .addPythonPaths(root.resolve("python").toString())
                 .build();
+    }
+
+    private static Tool tool(String name, String description) {
+        Tool tool = mock(Tool.class);
+        when(tool.getName()).thenReturn(name);
+        when(tool.getDescription()).thenReturn(description);
+        return tool;
+    }
+
+    public static final class JavaSetup extends TestingChatSetup {
+        JavaSetup(ResourceContext resources) {
+            super(new ResourceDescriptor("fixture", Map.of("connection", "c")), resources);
+            model = "fixture";
+            skillDiscoveryPrompt = "Available skills";
+            toolNames.addAll(List.of("lookup", Skills.LOAD_SKILL_TOOL));
+            tools.add(tool("lookup", "root"));
+            tools.add(tool(Skills.LOAD_SKILL_TOOL, "skills"));
+        }
+
+        @Override
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+            List<Tool> selected = request.getTools();
+            Map<String, Object> params = request.getModelParams();
+            assertThat(params).containsEntry("model", "fast");
+            String text = messages.get(0).getText();
+            for (Tool tool : selected) {
+                text += "-" + tool.getDescription();
+            }
+            return new ChatResult(ChatMessage.assistant(text));
+        }
+    }
+
+    @ParameterizedTest(name = "worker thread: {0}")
+    @ValueSource(booleans = {false, true})
+    @Timeout(60)
+    void inheritedSetupsResolveSelectedToolsInTheCallingScope(boolean useWorker) throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
+        AgentPlan plan = new AgentPlan(new Agent());
+        try (PythonInterpreterManager manager =
+                        new PythonInterpreterManager(
+                                new PythonInterpreter(config),
+                                () -> new PythonInterpreter(config));
+                ResourceCache root = new ResourceCache(Map.of());
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, root);
+                ResourceCache child =
+                        new ResourceCache(
+                                Map.of(), List.of(), getClass().getClassLoader(), root, "child")) {
+            child.initializeResourceScope(new ObjectMapper().writeValueAsString(plan));
+            root.put("shared", ResourceType.TOOL, tool("shared", "shared"));
+            child.put("lookup", ResourceType.TOOL, tool("lookup", "child"));
+            child.put("extra", ResourceType.TOOL, tool("extra", "extra"));
+            manager.exec("from flink_agentic_streams.runtime.tests import chat_hook_bridge");
+            PyObject runner = scope.executor.getPythonRunnerContext();
+            PythonChatModelSetup setup =
+                    new PythonChatModelSetup(
+                            scope.adapter,
+                            (PyObject) manager.invoke("chat_hook_bridge.python_setup", runner),
+                            new ResourceDescriptor("fixture", Map.of("connection", "c")),
+                            root.getResourceContext());
+            root.put("model", ResourceType.CHAT_MODEL, setup);
+            assertThat(
+                            manager.invoke(
+                                    "chat_hook_bridge.call_java_setup",
+                                    new JavaSetup(root.getResourceContext()),
+                                    runner,
+                                    useWorker))
+                    .isEqualTo("hello-child-extra-shared");
+            AsyncExecutorThreadFactory workers =
+                    new AsyncExecutorThreadFactory(manager::releaseCurrentThreadInterpreter);
+            Executor executor = useWorker ? task -> workers.newThread(task).start() : Runnable::run;
+            try {
+                assertThat(callPythonSetup(child, List.of("lookup", "extra", "shared"), executor))
+                        .isEqualTo("hello-child-extra-shared");
+            } finally {
+                workers.awaitThreadExit();
+            }
+            assertThat(callPythonSetup(root, List.of("lookup"), Runnable::run))
+                    .isEqualTo("hello-root");
+        }
+    }
+
+    private static String callPythonSetup(
+            ResourceCache cache, List<String> names, Executor executor) throws Exception {
+        RunnerContextImpl ctx = mock(RunnerContextImpl.class);
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.CHAT_ASYNC, false);
+        when(ctx.getConfig()).thenReturn(config);
+        when(ctx.getSensoryMemory()).thenReturn(mock(MemoryObject.class));
+        when(ctx.getResource("model", ResourceType.CHAT_MODEL))
+                .thenReturn(cache.getResource("model", ResourceType.CHAT_MODEL));
+        when(ctx.getChatTools()).thenReturn(cache.getChatTools());
+        when(ctx.durableExecute(any()))
+                .thenAnswer(
+                        call -> {
+                            DurableCallable<?> callable = call.getArgument(0);
+                            FutureTask<?> task = new FutureTask<>(callable::call);
+                            executor.execute(task);
+                            return task.get();
+                        });
+        UnaryOperator<ChatHookContext> select =
+                c -> {
+                    ChatCallArguments args = c.getRequest().getArguments();
+                    assertThat(args.getToolNames())
+                            .containsExactly("lookup", Skills.LOAD_SKILL_TOOL);
+                    return c.replaceArguments(
+                            args.toBuilder().setToolNames(names).setModelName("fast").build());
+                };
+        when(ctx.getChatHooks("model")).thenReturn(new ChatHookChain(List.of(select), List.of()));
+        return ChatModelInvoker.chatWithRetries(
+                        UUID.randomUUID(),
+                        "model",
+                        "chat",
+                        List.of(ChatMessage.user("hello")),
+                        Map.of(),
+                        null,
+                        ctx,
+                        0,
+                        0L)
+                .response
+                .getText();
     }
 
     @ParameterizedTest(name = "worker thread: {0}")

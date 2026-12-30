@@ -53,7 +53,15 @@ def test_replacing_arguments_preserves_original_collections() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["model", "messages", "tools", "prompt_args", "output_schema"]
+    "name",
+    [
+        "model",
+        "messages",
+        "tools",
+        "prompt_args",
+        "output_schema",
+        "schema_instruction",
+    ],
 )
 def test_rejects_reserved_model_params(name: str) -> None:
     with pytest.raises(ValueError, match=name):

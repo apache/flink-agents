@@ -115,6 +115,7 @@ public class ChatModelAction {
     private static final Logger LOG = LoggerFactory.getLogger(ChatModelAction.class);
 
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
+    private static final String EFFECTIVE_TOOL_NAMES = "effective_tool_names";
     private static final String TOOL_REQUEST_ID = "tool_request_id";
     private static final String MESSAGES = "messages";
     private static final String MODEL = "model";
@@ -151,9 +152,29 @@ public class ChatModelAction {
                 : new HashMap<>();
     }
 
+    /** Only the pending event may use the effective tools of this particular round. */
+    @Nullable
+    @SuppressWarnings("unchecked")
+    static List<String> effectiveToolNames(MemoryObject memory, ToolRequestEvent event)
+            throws Exception {
+        if (memory == null) {
+            return null;
+        }
+        Map<String, Object> round = toolContexts(memory).get(event.getChatRequestId());
+        if (round == null || !round.containsKey(EFFECTIVE_TOOL_NAMES)) {
+            return null;
+        }
+        if (!event.getId().equals(round.get(TOOL_REQUEST_ID))
+                || !event.getModel().equals(round.get(MODEL))) {
+            return List.of();
+        }
+        return (List<String>) round.get(EFFECTIVE_TOOL_NAMES);
+    }
+
     private static void saveToolRequestEventContext(
             MemoryObject sensoryMem,
             UUID toolRequestEventId,
+            @Nullable List<String> effectiveToolNames,
             UUID initialRequestId,
             List<ChatMessage> messages,
             String model,
@@ -165,6 +186,9 @@ public class ChatModelAction {
         Map<UUID, Map<String, Object>> contexts = toolContexts(sensoryMem);
         Map<String, Object> context = new HashMap<>();
         context.put(TOOL_REQUEST_ID, toolRequestEventId);
+        if (effectiveToolNames != null) {
+            context.put(EFFECTIVE_TOOL_NAMES, effectiveToolNames);
+        }
         context.put(MESSAGES, messages);
         context.put(MODEL, model);
         context.put(PROMPT_ARGS, promptArgs != null ? promptArgs : Collections.emptyMap());
@@ -182,10 +206,8 @@ public class ChatModelAction {
     }
 
     private static void handleToolCalls(
-            ChatResult response,
+            ChatModelInvoker.ChatAttemptResult result,
             UUID initialRequestId,
-            String model,
-            BaseChatModelSetup chatModel,
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,
             Object outputSchema,
@@ -193,6 +215,9 @@ public class ChatModelAction {
             @Nullable ContextManagementPolicy requestPolicy,
             RunnerContext ctx)
             throws Exception {
+        ChatResult response = result.response;
+        BaseChatModelSetup chatModel = result.chatModel;
+        String model = result.model;
         List<ChatMessage> history = new ArrayList<>(messages);
         history.add(response.getMessage());
 
@@ -203,6 +228,7 @@ public class ChatModelAction {
         saveToolRequestEventContext(
                 ctx.getSensoryMemory(),
                 toolRequestEvent.getId(),
+                result.effectiveToolNames,
                 initialRequestId,
                 history,
                 model,
@@ -344,10 +370,8 @@ public class ChatModelAction {
             // hops from it.
             ModelRoutingExecutor.saveRoutingMetadata(ctx.getSensoryMemory(), routed);
             handleToolCalls(
-                    result.response,
+                    result,
                     initialRequestId,
-                    result.model,
-                    result.chatModel,
                     messages,
                     promptArgs,
                     outputSchema,

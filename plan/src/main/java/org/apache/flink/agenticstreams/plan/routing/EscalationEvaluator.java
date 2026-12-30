@@ -48,6 +48,8 @@ import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
 import org.apache.flink.agenticstreams.plan.actions.ChatRetryStats;
 import org.apache.flink.agenticstreams.plan.actions.DecisionModelInvoker;
+import org.apache.flink.agenticstreams.plan.chat.ChatTools;
+import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
@@ -126,11 +128,27 @@ public final class EscalationEvaluator {
             throws Exception {
         int tierIndex = policy.tierIndex(candidate);
         ChatResult response = Objects.requireNonNull(result.response, "response");
-        // A Python-declared candidate binds its tools on the Python side; the Java setup never
-        // opens them, so the tool checks cannot be applied to it.
+        // A foreign setup normally owns its tools. A hooked request records the selection.
         boolean toolsKnown =
-                result.chatModel != null && !(result.chatModel instanceof PythonChatModelSetup);
-        List<Tool> tools = toolsKnown ? safeTools(result.chatModel) : List.of();
+                result.effectiveToolNames != null
+                        || (result.chatModel != null
+                                && !(result.chatModel instanceof PythonChatModelSetup));
+        List<Tool> tools;
+        if (result.effectiveToolNames != null) {
+            try {
+                tools = ChatTools.selected(result.chatModel, result.effectiveToolNames, ctx);
+            } catch (Exception e) {
+                UncapturableException.rethrowIfPresent(e);
+                CancellationUtils.rethrowIfCancellation(e);
+                throw new ModelRoutingResolver.RoutingFailure(
+                        "Could not resolve tools for quality checks on '"
+                                + candidate
+                                + "': "
+                                + ChatModelInvoker.errorText(e));
+            }
+        } else {
+            tools = toolsKnown ? safeTools(result.chatModel) : List.of();
+        }
         QualityContext context =
                 new QualityContext(
                         requestId,
@@ -283,7 +301,7 @@ public final class EscalationEvaluator {
      * True when the answer carries something a reader can use: non-blank text, a media block or a
      * tool call. Reasoning alone is not an answer.
      */
-    static boolean hasContent(ChatResult response) {
+    public static boolean hasContent(ChatResult response) {
         for (ContentBlock block : response.getBlocks()) {
             if (block instanceof TextBlock) {
                 if (!((TextBlock) block).getText().isBlank()) {

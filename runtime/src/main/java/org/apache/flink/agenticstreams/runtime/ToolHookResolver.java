@@ -102,7 +102,7 @@ final class ToolHookResolver extends HookResolver {
         }
         forEachHook(
                 matches,
-                (point, hook) ->
+                (point, hookName, hook) ->
                         (ToolHookPoint.PRE_CALL.equals(point) ? pre : post).add(hook.forTool()));
         view =
                 delegate instanceof AsyncTool

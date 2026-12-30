@@ -18,16 +18,19 @@
 """Quality-triggered escalation through the chat model action."""
 
 import asyncio
-from typing import Callable, ClassVar
+from dataclasses import replace
+from typing import Any, Callable, ClassVar
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import cloudpickle
 import pytest
 from pydantic import BaseModel, ConfigDict
 from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import ChatMessage, TextBlock, ToolCallBlock
+from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agentic_streams.api.chat_models.escalation import (
     Escalation,
     QualityContext,
@@ -47,7 +50,9 @@ from flink_agentic_streams.api.events.tool_event import (
     ToolRequestEvent,
     ToolResponseEvent,
 )
+from flink_agentic_streams.api.hooks import ChatHookContext
 from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
 from flink_agentic_streams.api.trace import (
     ExecutionEntityTypes,
@@ -59,6 +64,10 @@ from flink_agentic_streams.plan.actions.chat_model_action import (
     chat,
     process_chat_request_or_tool_response,
 )
+from flink_agentic_streams.plan.actions.tool_call_action import process_tool_request
+from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
+from flink_agentic_streams.plan.chat.chat_tools import ChatTools
+from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
 )
@@ -127,8 +136,17 @@ def setup(
         model.chat.return_value = result()
         model.allowed_script_dirs = []
         model.skills = []
+        model.get_tool_names.return_value = ["lookup"]
         model._get_tools.return_value = [tool]
         _stub_prompt_rendering(model)
+        model.skill_discovery_prompt = None
+        model.inject_framework_instructions.side_effect = (
+            lambda *args,
+            model=model,
+            **kwargs: BaseChatModelSetup.inject_framework_instructions(
+                model, *args, **kwargs
+            )
+        )
     ctx, events, _, memory = _create_mock_runner_context(
         models["small"],
         max_retries=max_retries,
@@ -203,8 +221,13 @@ def setup_with_verifier(probability):
     return ctx, events, models, decision
 
 
-def run(ctx, text="question", schema=None):
-    asyncio.run(chat(uuid4(), "router", [ChatMessage.user(text)], None, schema, ctx))
+def run(ctx, text="question", schema=None, *, closing=False):
+    request_id = uuid4()
+    if closing:
+        budget_utils.save_budget_state(
+            ctx.sensory_memory, request_id, {"turns_left": 0, "mode": "SOFT"}
+        )
+    asyncio.run(chat(request_id, "router", [ChatMessage.user(text)], None, schema, ctx))
 
 
 def durable_ids(ctx, *, asynchronous=False):
@@ -715,22 +738,6 @@ class SeesMessages(QualitySignal):
         return QualityVerdict.accept()
 
 
-def test_schema_instruction_only_reaches_provider():
-    ctx, events, models, _ = setup(
-        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
-    )
-    models["small"].chat.return_value = result('{"value": 42}')
-    SeesMessages.seen.clear()
-    run(ctx, schema=OutputSchema(output_schema=_Answer))
-
-    assert events[0].structured_output == _Answer(value=42)
-    assert (
-        "match the schema"
-        in models["small"].chat.call_args.kwargs["schema_instruction"]
-    )
-    assert SeesMessages.seen == [["question"]]
-
-
 def test_signal_sees_the_prompt_the_candidate_received():
     # A bound prompt can render differently each time; the gate must judge the
     # request the candidate answered, not a second rendering of it.
@@ -750,6 +757,7 @@ def test_signal_sees_the_prompt_the_candidate_received():
         if prompt_args is not None:
             messages = small.prepare_request_messages(messages, prompt_args)
         sent.append([m.text for m in messages])
+        messages.append(ChatMessage.user("provider only"))
         return result()
 
     small.chat.side_effect = chat
@@ -757,6 +765,29 @@ def test_signal_sees_the_prompt_the_candidate_received():
     run(ctx)
     assert sent == [["A", "question"]]
     assert SeesMessages.seen == [["A", "question"]]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+def test_signal_sees_the_prompt_rendered_by_the_java_setup(closing):
+    ctx, _, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    small = MagicMock(
+        spec=JavaChatModelSetup, model="small", skills=[], allowed_script_dirs=[]
+    )
+    models["small"] = small
+    small.render_prompt.return_value = [
+        ChatMessage.system("remote prompt"),
+        ChatMessage.user("question"),
+    ]
+    small.chat.return_value = result()
+    SeesMessages.seen.clear()
+    run(ctx, closing=closing)
+    small.render_prompt.assert_called_once()
+    small.chat.assert_called_once()
+    assert small.chat.call_args.kwargs["prompt_args"] is None
+    assert small.chat.call_args.args[0][0].text == "remote prompt"
+    assert SeesMessages.seen == [["remote prompt", "question"]]
 
 
 def test_closing_turn_signal_sees_the_task_without_the_instruction(monkeypatch):
@@ -775,3 +806,224 @@ def test_closing_turn_signal_sees_the_task_without_the_instruction(monkeypatch):
     assert [m.text for m in sent][:-1] == ["question"]
     assert "final answer" in sent[-1].text
     assert SeesMessages.seen == [["question"]]
+
+
+def test_schema_instruction_only_reaches_provider():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    models["small"].chat.return_value = result('{"value": 42}')
+    SeesMessages.seen.clear()
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+
+    assert events[0].structured_output == _Answer(value=42)
+    assert (
+        "match the schema"
+        in models["small"].chat.call_args.kwargs["schema_instruction"]
+    )
+    assert SeesMessages.seen == [["question"]]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+def test_signal_sees_original_prompt_and_final_answer(closing):
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    small = models["small"]
+
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        assert c.request.tools_allowed == (not closing)
+        assert [m.text for m in c.request.arguments.messages] == ["A", "question"]
+        return c.replace_arguments(
+            replace(
+                c.request.arguments,
+                messages=[ChatMessage.system("edited"), ChatMessage.user("question")],
+            )
+        )
+
+    small.get_tool_names.return_value = [LOAD_SKILL_TOOL]
+    small._get_tools.return_value[0].name = LOAD_SKILL_TOOL
+    ctx.get_chat_tools.return_value = ChatTools(small.resource_context, lambda _: False)
+    ctx.get_chat_hooks.return_value = ChatHookChain(
+        (pre,), (lambda c: c.set_result_message(ChatMessage.assistant("post")),)
+    )
+    renders = iter(["A", "B"])
+    small.render_prompt.side_effect = lambda messages, args: [
+        ChatMessage.system(next(renders)),
+        *messages,
+    ]
+    small.skill_discovery_prompt = "Available skills"
+    SeesMessages.seen.clear()
+    run(ctx, closing=closing)
+    assert events[-1].status == ChatResponseEvent.SUCCESS
+    small.render_prompt.assert_called_once()
+    small.chat.assert_called_once()
+    sent = [m.text for m in small.chat.call_args.args[0]]
+    if closing:
+        assert "Give your final answer now" in sent.pop()
+    expected = ["edited", "question"]
+    if not closing:
+        expected.insert(1, "Available skills")
+    assert sent == expected
+    assert events[-1].response.text == "post"
+    assert small.chat.call_args.kwargs["tools"] == (
+        [] if closing else small._get_tools.return_value
+    )
+    assert SeesMessages.seen == [["A", "question"]]
+
+
+def test_added_tool_passes_gate_and_runs():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    small = models["small"]
+    lookup = small._get_tools.return_value[0]
+    lookup.call.return_value = ToolResponse.text("found")
+    small.skills = None
+    small.get_tool_names.return_value = ["removed"]
+    small._get_tools.return_value = []
+    small.chat.return_value = result([call(q="x")])
+    scope = MagicMock()
+    scope.get_resource.return_value = lookup
+    ctx.get_chat_tools.return_value = ChatTools(scope, lambda name: name == "lookup")
+    models["lookup"] = lookup
+    ctx.get_chat_hooks.return_value = ChatHookChain(
+        (
+            lambda c: c.replace_arguments(
+                replace(c.request.arguments, tool_names=["lookup"])
+            ),
+        )
+    )
+    run(ctx)
+    assert small.chat.call_args.kwargs["tools"] == [lookup]
+    event = events[-1]
+    assert isinstance(event, ToolRequestEvent)
+    asyncio.run(process_tool_request(event, ctx))
+    (response,) = events[-1].responses
+    assert response.call_id == "c"
+    assert response.is_success()
+    lookup.call.assert_called_once_with(q="x")
+    assert small.get_tool_names.return_value == ["removed"]
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_missing_tool_in_cached_call_fails_at_gate_or_dispatch(gated):
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"), fallback=True)
+    scope = MagicMock()
+    scope.get_resource.side_effect = ValueError("Unknown tool lookup")
+    ctx.get_chat_tools.return_value = ChatTools(scope, lambda _: False)
+    small = models["small"]
+    small.skills = None
+    small.get_tool_names.return_value = []
+    small._get_tools.return_value = []
+
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        return c.replace_arguments(
+            replace(c.request.arguments, tool_names=["lookup"])
+        ).set_result_message(ChatMessage.assistant([call(q="x")]))
+
+    ctx.get_chat_hooks.return_value = ChatHookChain((pre,))
+    if gated:
+        run(ctx)
+        assert events[-1].status == ChatResponseEvent.FAILED
+        assert "quality checks" in str(events[-1].error)
+        assert "Unknown tool lookup" in str(events[-1].error)
+        models["big"].chat.assert_not_called()
+        small.chat.assert_not_called()
+        return
+    asyncio.run(chat(uuid4(), "small", [ChatMessage.user("hi")], None, None, ctx))
+    small.chat.assert_not_called()
+    scope.get_resource.assert_not_called()
+    assert isinstance(events[-1], ToolRequestEvent)
+    asyncio.run(process_tool_request(events[-1], ctx))
+    (response,) = events[-1].responses
+    assert response.call_id == "c"
+    assert response.is_error()
+    assert response.get_text() == "Tool `lookup` does not exist."
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_removed_tool_cannot_pass_validation_or_run(gated):
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    small = models["small"]
+    small.skills = None
+    small.chat.return_value = result([call(q="x")])
+    models["big"].chat.return_value = result("safe")
+    hooks = ChatHookChain(
+        (lambda c: c.replace_arguments(replace(c.request.arguments, tool_names=[])),)
+    )
+    ctx.get_chat_hooks.side_effect = (
+        lambda name: hooks if name == "small" else ChatHookChain()
+    )
+    if gated:
+        run(ctx)
+        assert events[-1].response.text == "safe"
+    else:
+        asyncio.run(chat(uuid4(), "small", [ChatMessage.user("hi")], None, None, ctx))
+        asyncio.run(process_tool_request(events[-1], ctx))
+        assert "not enabled" in events[-1].responses[0].error_message
+    small._get_tools.return_value[0].call.assert_not_called()
+
+
+def test_replay_of_post_failure_during_conversion_preserves_fallback_and_token_usage():
+    ctx, events, models, memory = setup(Escalation.tiers("small", "big"), fallback=True)
+    small = models["small"]
+    small.skills = None
+    small.will_apply_native_structured_output_with_params.return_value = True
+    small.chat.side_effect = [
+        result("draft", tokens=(3, 2)),
+        result("{}", tokens=(2, 1)),
+    ]
+    models["big"].chat.return_value = result([call(q="x")])
+
+    post_calls = 0
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        nonlocal post_calls
+        post_calls += 1
+        msg = "post failed"
+        raise ValueError(msg)
+
+    ctx.get_chat_hooks.side_effect = (
+        lambda name: ChatHookChain(post=(post,)) if name == "small" else ChatHookChain()
+    )
+    journal = {}
+
+    def durable(fn, *args: Any, durable_id=None, **kwargs: Any) -> Any:
+        if durable_id not in journal:
+            journal[durable_id] = cloudpickle.dumps(fn(*args, **kwargs))
+        return cloudpickle.loads(journal[durable_id])
+
+    ctx.durable_execute.side_effect = durable
+    request_id = uuid4()
+    for _ in range(2):
+        events.clear()
+        ctx._router_reports.clear()
+        ctx.durable_execute.reset_mock()
+        budget_utils.save_budget_state(
+            memory, request_id, {"tokens_left": 100, "turns_left": 2, "mode": "HARD"}
+        )
+        asyncio.run(
+            chat(
+                request_id,
+                "router",
+                [ChatMessage.user("question")],
+                None,
+                OutputSchema(output_schema=_Answer),
+                ctx,
+            )
+        )
+        assert isinstance(events[-1], ToolRequestEvent)
+        assert events[-1].model == "big"
+        assert (
+            router_successes(ctx)[-1][ModelRouterExecutionMetadataKeys.DECISION_SOURCE]
+            == ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK
+        )
+        assert durable_ids(ctx) == [
+            "route:router",
+            "chat:router:small",
+            "chat:router:small:final",
+            "chat:router:big",
+        ]
+        assert budget_utils.get_budget_state(memory, request_id)["tokens_left"] == 92
+    assert post_calls == 1
+    assert small.chat.call_count == 2
+    models["big"].chat.assert_called_once()

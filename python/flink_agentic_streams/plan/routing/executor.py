@@ -146,6 +146,20 @@ async def execute(
                 selection.durable_chat_call_id(candidate),
                 gated=next_tier is not None,
             )
+            if next_tier is not None and judge is not None:
+                eval_start = _utc_now_iso()
+                try:
+                    decision, judged, schema_discarded = await judge(
+                        candidate, result, next_tier
+                    )
+                except escalation_evaluator.SignalFailure as error:
+                    _report_escalation_failure(
+                        initial_request_id, selection, candidate, eval_start, error, ctx
+                    )
+                    # A signal that cannot judge the round fails the logical request.
+                    raise ModelRoutingExecutionException(
+                        [candidate], [error]
+                    ) from error
         except CandidateAttemptFailed as failure:
             failed.append(candidate)
             errors.append(failure.error)
@@ -153,17 +167,6 @@ async def execute(
             fallback_attempted = True
             continue
         if next_tier is not None and judge is not None:
-            eval_start = _utc_now_iso()
-            try:
-                decision, judged, schema_discarded = await judge(
-                    candidate, result, next_tier
-                )
-            except escalation_evaluator.SignalFailure as error:
-                _report_escalation_failure(
-                    initial_request_id, selection, candidate, eval_start, error, ctx
-                )
-                # A signal that cannot judge the round fails the logical request.
-                raise ModelRoutingExecutionException([candidate], [error]) from error
             if decision is not None:
                 escalations += 1
                 discarded = schema_discarded + (

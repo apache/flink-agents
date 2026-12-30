@@ -60,7 +60,15 @@ class ChatCallRequestTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"model", "messages", "tools", "prompt_args", "output_schema"})
+    @ValueSource(
+            strings = {
+                "model",
+                "messages",
+                "tools",
+                "prompt_args",
+                "output_schema",
+                "schema_instruction"
+            })
     void rejectsReservedModelParams(String name) {
         assertThatThrownBy(
                         () ->

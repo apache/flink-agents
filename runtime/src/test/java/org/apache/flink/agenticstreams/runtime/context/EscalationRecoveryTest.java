@@ -44,6 +44,8 @@ import org.apache.flink.agenticstreams.api.trace.TraceContext;
 import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
+import org.apache.flink.agenticstreams.plan.chat.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.chat.ChatTools;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.RoutingMetadata;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
@@ -116,15 +118,18 @@ class EscalationRecoveryTest {
 
     /** Escalates every answer; records the conversation each evaluation was judged on. */
     public static final class SeenSignal implements QualitySignal {
+        static final List<String> RESPONSES = new CopyOnWriteArrayList<>();
         static final List<List<ChatMessage>> SEEN = new CopyOnWriteArrayList<>();
 
         @Override
         public QualityVerdict evaluate(QualityContext context) {
+            RESPONSES.add(context.getResponse().getText());
             SEEN.add(context.getMessages());
             return QualityVerdict.escalate("always");
         }
     }
 
+    private ChatHookChain smallHooks = ChatHookChain.EMPTY;
     private static final Escalation.Signal DECISION_SIGNAL =
             QualitySignals.decision("verifier", 0.7);
     private static final Escalation.Signal CUSTOM_SIGNAL = QualitySignals.custom(DraftSignal.class);
@@ -145,6 +150,7 @@ class EscalationRecoveryTest {
     void resetCounters() {
         DraftSignal.EVALUATIONS.set(0);
         SeenSignal.SEEN.clear();
+        SeenSignal.RESPONSES.clear();
     }
 
     @AfterEach
@@ -291,8 +297,75 @@ class EscalationRecoveryTest {
         assertThat(smallCalls).hasValue(1);
         assertThat(bigCalls).hasValue(1);
         assertThat(SeenSignal.SEEN).hasSize(1);
+        assertThat(SeenSignal.RESPONSES).containsExactly("draft");
         assertThat(SeenSignal.SEEN.get(0).get(0).getText()).isEqualTo("rendered 1");
         assertThat(routingBlock(replay)).containsEntry("final_model", "big");
+    }
+
+    /**
+     * Recover after the pre-hooks or after the provider call. The gate must see the original
+     * rendering even if the remote prompt is no longer available.
+     */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void restoreHookedCandidateJudgesTheRecordedPromptWithoutRenderingAgain(
+            boolean async, boolean closing) throws Exception {
+        List<String> steps = new CopyOnWriteArrayList<>();
+        smallHooks =
+                new ChatHookChain(
+                        List.of(
+                                c -> {
+                                    steps.add("pre");
+                                    return c.replaceArguments(
+                                            c.getRequest().getArguments().toBuilder()
+                                                    .setMessages(
+                                                            List.of(ChatMessage.user("edited")))
+                                                    .build());
+                                }),
+                        List.of(
+                                c -> {
+                                    steps.add("post");
+                                    return c.setResultMessage(
+                                            ChatMessage.assistant("post-processed"));
+                                }));
+        Escalation.Signal signal = QualitySignals.custom(SeenSignal.class);
+        RunnerContextImpl first = context(new ActionState(request), async, 2, signal);
+        if (closing) {
+            exhaustTurnBudget(first);
+        }
+        assertThatThrownBy(() -> runAction(request, first)).hasMessageContaining(FAILURE);
+        assertThat(smallCalls).hasValue(1);
+        assertThat(SeenSignal.SEEN).isEmpty();
+
+        ActionState restored = ActionStateSerde.deserialize(persisted.get());
+        assertThat(recordIds(restored))
+                .containsExactly(
+                        "route:router", closing ? "chat:router:small:final" : "chat:router:small");
+        assertThat(smallRenders).hasValue(1);
+        renderFails.set(true);
+        RunnerContextImpl replay = context(restored, async, Integer.MAX_VALUE, signal);
+        if (closing) {
+            exhaustTurnBudget(replay);
+        }
+        runAction(restored.getTaskEvent(), replay);
+
+        assertThat(smallRenders).hasValue(1);
+        assertThat(smallCalls).hasValue(1);
+        assertThat(bigCalls).hasValue(1);
+        assertThat(steps).containsExactly("pre", "post");
+        assertThat(SeenSignal.SEEN).hasSize(1);
+        assertThat(SeenSignal.RESPONSES).containsExactly("post-processed");
+        assertThat(SeenSignal.SEEN.get(0))
+                .extracting(ChatMessage::getText)
+                .containsExactly("rendered 1", "write some sql");
+        assertThat(routingBlock(replay)).containsEntry("final_model", "big");
+    }
+
+    private void exhaustTurnBudget(RunnerContextImpl context) throws Exception {
+        context.getSensoryMemory()
+                .set(
+                        "_LOOP_BUDGET_CONTEXT",
+                        Map.of(request.getId(), Map.of("turns_left", 0L, "mode", "SOFT")));
     }
 
     /** Runs the request to completion on a fresh journal and returns its routing block. */
@@ -528,6 +601,9 @@ class EscalationRecoveryTest {
                         smallRenders);
         BaseChatModelSetup big = chatModel("final", bigCalls, 50L, 20L);
         ResourceCache resources = mock(ResourceCache.class);
+        when(resources.getChatTools()).thenReturn(new ChatTools(null, name -> false, null));
+        when(resources.getChatHooks("small")).thenReturn(smallHooks);
+        when(resources.getChatHooks("big")).thenReturn(ChatHookChain.EMPTY);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);
         when(resources.getResource("router", ResourceType.MODEL_ROUTER)).thenReturn(router);
         when(resources.getResource("verifier", ResourceType.DECISION_MODEL)).thenReturn(verifier);

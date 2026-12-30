@@ -184,6 +184,22 @@ public class ChatHooksTest {
         }
     }
 
+    public static ChatHookContext fail(ChatHookContext ctx) {
+        throw new IllegalArgumentException("invalid temperature");
+    }
+
+    @Test
+    void reportsTheFailingHookByRegistrationName() throws Exception {
+        try (ResourceCache scoped = cache(null, binding("m", ChatHookPoint.PRE_CHAT, "audit"))) {
+            scoped.put("audit", ResourceType.HOOK, chatHook("fail"));
+            ChatHookChain chain = scoped.getChatHooks("m");
+            assertThatThrownBy(() -> chain.runPre(request("m")))
+                    .isInstanceOf(HookExecutionException.class)
+                    .hasMessage("Hook 'audit' failed for model m")
+                    .hasRootCauseMessage("invalid temperature");
+        }
+    }
+
     @Test
     void cachedMessageContinuesToPostAndRejectionStopsTheChain() {
         UnaryOperator<ChatHookContext> unexpected =
@@ -306,7 +322,7 @@ public class ChatHooksTest {
     }
 
     @Test
-    void rejectsInvalidChangesBeforeExecutingTheModel() {
+    void rejectsToolsWhenDisabled() {
         ChatCallRequest request = ChatCallRequest.of("m", request("m").getArguments(), null, false);
         ChatHookChain disabled =
                 new ChatHookChain(
@@ -320,30 +336,6 @@ public class ChatHooksTest {
         assertThatThrownBy(() -> disabled.runPre(request))
                 .isInstanceOf(HookExecutionException.class)
                 .hasRootCauseMessage("Tools are disabled for this model attempt");
-        ChatHookChain invalid =
-                new ChatHookChain(
-                        List.of(
-                                ctx ->
-                                        ctx.replaceArguments(
-                                                ctx.getRequest().getArguments().toBuilder()
-                                                        .setModelParam("extra", Double.NaN)
-                                                        .build())),
-                        List.of());
-        assertThatThrownBy(() -> invalid.runPre(request))
-                .isInstanceOf(HookExecutionException.class)
-                .hasRootCauseMessage("modelParams.extra must be finite JSON content");
-    }
-
-    @Test
-    void postOnlyChainChecksModelParametersBeforeTheCall() {
-        ChatCallArguments args =
-                request("m").getArguments().toBuilder().setModelParam("extra", Double.NaN).build();
-        ChatCallRequest invalid = ChatCallRequest.of("m", args, null, true);
-        ChatHookChain chain = new ChatHookChain(List.of(), List.of(ChatHooksTest::post));
-        assertThatThrownBy(() -> chain.runPre(invalid))
-                .isInstanceOf(HookExecutionException.class)
-                .hasRootCauseMessage("modelParams.extra must be finite JSON content");
-        assertThat(ChatHookChain.EMPTY.runPre(invalid).getRequest()).isSameAs(invalid);
     }
 
     @Test

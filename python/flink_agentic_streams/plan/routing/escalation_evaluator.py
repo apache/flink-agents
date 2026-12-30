@@ -66,6 +66,10 @@ from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.plan.actions import chat_retry_stats
 from flink_agentic_streams.plan.actions.decision_model_action import decide_with_retries
+from flink_agentic_streams.plan.chat.chat_tools import selected_tools
+from flink_agentic_streams.plan.exceptions import (
+    raise_if_framework_fault_or_cancellation,
+)
 from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 
 if TYPE_CHECKING:
@@ -150,6 +154,7 @@ async def evaluate(
     response: ChatResult,
     chat_model: "BaseChatModelSetup | None",
     ctx: RunnerContext,
+    effective_tool_names: Sequence[str] | None = None,
 ) -> EscalationDecision | None:
     """Decide whether the round produced by ``candidate`` should escalate.
 
@@ -160,12 +165,23 @@ async def evaluate(
     judge it (resource lookup, provider error after retries, a custom signal
     raising); cancellation and durable storage failures propagate.
     """
-    # A Java-declared candidate binds its tools on the Java side; the Python setup
-    # never opens them, so the tool checks cannot be applied to it.
+    # A foreign setup normally owns its tools. A hooked request records the selection.
     tools_known = chat_model is not None and not isinstance(
         chat_model, JavaChatModelSetup
     )
-    tools = _safe_tools(chat_model) if tools_known else []
+    if effective_tool_names is not None:
+        tools_known = True
+        try:
+            tools = selected_tools(chat_model, effective_tool_names, ctx)
+        except Exception as error:
+            raise_if_framework_fault_or_cancellation(error)
+            msg = (
+                f"Could not resolve tools for quality checks on '{candidate}': "
+                f"{_error_text(error)}"
+            )
+            raise SignalFailure(msg) from error
+    else:
+        tools = _safe_tools(chat_model) if tools_known else []
     context = QualityContext(
         request_id=request_id,
         router=router,

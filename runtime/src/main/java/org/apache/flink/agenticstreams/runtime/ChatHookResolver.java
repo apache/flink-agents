@@ -75,8 +75,9 @@ final class ChatHookResolver extends HookResolver {
         List<UnaryOperator<ChatHookContext>> post = new ArrayList<>(inherited.getPostHooks());
         forEachHook(
                 matches,
-                (point, hook) ->
-                        (ChatHookPoint.PRE_CHAT.equals(point) ? pre : post).add(hook.forChat()));
+                (point, hookName, hook) ->
+                        (ChatHookPoint.PRE_CHAT.equals(point) ? pre : post)
+                                .add(new ChatHookChain.NamedHook(hookName, hook.forChat())));
         ChatHookChain chain = new ChatHookChain(pre, post);
         chains.put(name, chain);
         return chain;

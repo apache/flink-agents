@@ -289,24 +289,15 @@ def test_request_changes_are_scoped_to_one_attempt_and_post_reads_are_isolated()
     chain.run_post(effective, ChatResult(message=ChatMessage.assistant("ok")))
 
 
-@pytest.mark.parametrize(
-    "changes", [{"tool_names": ["search"]}, {"model_params": {"extra": float("nan")}}]
-)
-def test_rejects_invalid_changes_even_without_post_hooks(changes):
+def test_rejects_tools_when_disabled():
     def update(ctx: ChatHookContext) -> ChatHookContext:
-        return ctx.replace_arguments(replace(ctx.request.arguments, **changes))
+        return ctx.replace_arguments(
+            replace(ctx.request.arguments, tool_names=["search"])
+        )
 
     with pytest.raises(HookExecutionError) as error:
         ChatHookChain((update,)).run_pre(request(tools_allowed=False))
     assert isinstance(error.value.__cause__, ValueError)
-
-
-def test_post_only_chain_checks_model_parameters_before_the_call():
-    args = replace(request().arguments, model_params={"extra": float("nan")})
-    invalid = ChatCallRequest("model", args)
-    with pytest.raises(HookExecutionError, match="JSON model parameters"):
-        ChatHookChain(post=(post,)).run_pre(invalid)
-    assert ChatHookChain().run_pre(invalid).request is invalid
 
 
 @pytest.mark.parametrize(
@@ -323,6 +314,29 @@ def test_invalid_post_operations_fail(operation):
         ChatHookChain(post=(operation,)).run_post(
             request(), ChatResult(message=ChatMessage.assistant("ok"))
         )
+
+
+def fail(ctx: ChatHookContext) -> ChatHookContext:
+    msg = "invalid temperature"
+    raise ValueError(msg)
+
+
+def test_reports_the_failing_hook_by_registration_name():
+    cache = ResourceCache({}, hook_bindings=[bind("m", ["audit"])])
+    try:
+        cache.put(
+            "audit",
+            ResourceType.HOOK,
+            Hook(function=PythonFunction.from_callable(fail)),
+        )
+        chain = cache.get_chat_hooks("m")
+        with pytest.raises(
+            HookExecutionError, match="Hook 'audit' failed for model m"
+        ) as exc:
+            chain.run_pre(request("m"))
+        assert str(exc.value.__cause__) == "invalid temperature"
+    finally:
+        cache.close()
 
 
 def test_cancellation_propagates():

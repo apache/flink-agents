@@ -82,7 +82,7 @@ class ToolHookResolver(HookResolver):
         else:
             delegate = tool
             pre, post = [], []
-        for point, hook in self._resolve_hooks(bindings):
+        for point, _, hook in self._resolve_hooks(bindings):
             chain = pre if point == ToolHookPoint.PRE_CALL else post
             chain.append(hook.for_tool(delegate))
 

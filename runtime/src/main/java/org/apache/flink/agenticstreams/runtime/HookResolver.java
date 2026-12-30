@@ -22,12 +22,12 @@ import org.apache.flink.agenticstreams.api.hooks.HookBinding;
 import org.apache.flink.agenticstreams.api.hooks.HookTarget;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
+import org.apache.flink.util.function.TriConsumer;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BiConsumer;
 
 /** Validates and resolves hook bindings for one resource type and scope. */
 abstract class HookResolver {
@@ -90,12 +90,14 @@ abstract class HookResolver {
     protected abstract void validateHook(Hook hook);
 
     /** Preserve declaration order and repeated hooks when assembling a chain. */
-    protected final void forEachHook(List<HookBinding> matches, BiConsumer<String, Hook> add)
-            throws Exception {
+    protected final void forEachHook(
+            List<HookBinding> matches, TriConsumer<String, String, Hook> add) throws Exception {
         for (HookBinding binding : matches) {
             for (String name : binding.getHooks()) {
                 add.accept(
-                        binding.getHookPoint(), (Hook) cache.getResource(name, ResourceType.HOOK));
+                        binding.getHookPoint(),
+                        name,
+                        (Hook) cache.getResource(name, ResourceType.HOOK));
             }
         }
     }

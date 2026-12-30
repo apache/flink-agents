@@ -176,6 +176,16 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
         return false;
     }
 
+    /** Keep the setup in its declaring scope but resolve tools in the caller's Python cache. */
+    public ChatResult chatWithToolNames(
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction,
+            PythonResourceAdapter caller) {
+        return caller.chatWithToolNames(chatModelSetup, messages, names, params, schemaInstruction);
+    }
+
     @Override
     public Object getPythonResource() {
         return chatModelSetup;
