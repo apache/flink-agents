@@ -103,20 +103,10 @@ class EchoChatModel(BaseChatModelSetup):
 
     _setup_configuration = ChatSetupConfiguration
 
-    def open(self) -> None:
-        """Do nothing."""
-
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return the model name."""
         return {"model": self.model}
-
-    def chat(self, messages: Sequence[ChatMessage], **kwargs: Any) -> ChatResult:
-        """Delegate to the connection."""
-        connection = self.resource_context.get_resource(
-            self.connection, ResourceType.CHAT_MODEL_CONNECTION
-        )
-        return connection.chat(messages, **self.model_kwargs)
 
 
 class UrgentExecutor(CustomRoutingExecutor):

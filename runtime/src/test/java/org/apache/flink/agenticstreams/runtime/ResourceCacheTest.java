@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agenticstreams.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
@@ -62,14 +63,19 @@ import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import pemja.core.object.PyObject;
 
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,12 +85,98 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Tests for {@link ResourceCache}. */
 public class ResourceCacheTest {
+
+    @ParameterizedTest
+    @CsvSource({"true, root", "false, child#1"})
+    void workerCanReuseButNotInitializeResources(boolean inherited, String ownerScope)
+            throws Exception {
+        ResourceProvider provider = mock(ResourceProvider.class);
+        Resource tool = new TestTool("search");
+        when(provider.provide(any(), any())).thenReturn(tool);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                Map.of(ResourceType.TOOL, Map.of("search", provider));
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (ResourceCache root = new ResourceCache(inherited ? providers : Map.of());
+                ResourceCache child =
+                        new ResourceCache(
+                                inherited ? Map.of() : providers,
+                                List.of(),
+                                getClass().getClassLoader(),
+                                root,
+                                "child#1")) {
+            ResourceContext context = child.getResourceContext();
+            assertThatThrownBy(
+                            () ->
+                                    worker.submit(
+                                                    () ->
+                                                            context.getResource(
+                                                                    "search", ResourceType.TOOL))
+                                            .get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(
+                            "resource 'search' of type TOOL in scope '%s'", ownerScope)
+                    .hasMessageContaining("action thread");
+            verify(provider, never()).provide(any(), any());
+            assertThat(context.getResource("search", ResourceType.TOOL)).isSameAs(tool);
+            assertThat(
+                            worker.submit(() -> context.getResource("search", ResourceType.TOOL))
+                                    .get(5, TimeUnit.SECONDS))
+                    .isSameAs(tool);
+            verify(provider).provide(any(), any());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workerLookupFailureDoesNotDisableSkills(boolean inherited) throws Exception {
+        Path dir = Path.of("src/test/resources/skills").toAbsolutePath();
+        ResourceProvider provider =
+                JavaSerializableResourceProvider.createResourceProvider(
+                        Skills.SKILLS_CONFIG,
+                        ResourceType.SKILLS,
+                        Skills.fromLocalDir(dir.toString()));
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (ResourceCache root =
+                        new ResourceCache(
+                                Map.of(
+                                        ResourceType.SKILLS,
+                                        Map.of(Skills.SKILLS_CONFIG, provider)));
+                ResourceCache child =
+                        new ResourceCache(Map.of(), getClass().getClassLoader(), root)) {
+            ResourceContext context = (inherited ? child : root).getResourceContext();
+            List<String> names = List.of("github");
+            assertThatThrownBy(
+                            () ->
+                                    worker.submit(() -> context.getSkillDirs(names))
+                                            .get(5, TimeUnit.SECONDS))
+                    .hasRootCauseInstanceOf(IllegalStateException.class)
+                    .hasStackTraceContaining("action thread");
+
+            assertThat(context.getSkillDirs(names))
+                    .containsExactly(dir.resolve("github").toString());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void unconfiguredSkillsReturnEmptyResults() throws Exception {
+        try (ResourceCache cache = new ResourceCache(Map.of())) {
+            ResourceContext context = cache.getResourceContext();
+            assertThat(context.getSkillDirs(List.of())).isEmpty();
+            assertThat(context.generateAvailableSkillsPrompt(List.of())).isEmpty();
+        }
+    }
 
     /** Test tool resource class. */
     public static class TestTool extends SerializableResource {

@@ -65,6 +65,12 @@ public class LoadSkillTool extends Tool implements ToolExecutionMetadataProvider
     }
 
     @Override
+    public void open() throws Exception {
+        // Resolve skills on the action thread before a worker can call this tool.
+        resolveSkillManager();
+    }
+
+    @Override
     public ToolType getToolType() {
         return ToolType.FUNCTION;
     }

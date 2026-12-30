@@ -17,87 +17,69 @@
 ################################################################################
 """Tests for LoadSkillTool."""
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-from flink_agentic_streams.api.resource import ResourceType
-from flink_agentic_streams.api.resource_context import ResourceContext
-from flink_agentic_streams.api.skills import Skills, SkillSourceSpec
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.resource import (
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
+from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL, Skills, SkillSourceSpec
 from flink_agentic_streams.api.tools import ToolResponse
 from flink_agentic_streams.api.trace import ToolExecutionMetadataKeys
-from flink_agentic_streams.plan.agent_plan import SKILLS_CONFIG
+from flink_agentic_streams.plan.agent_plan import AgentPlan
+from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
-from flink_agentic_streams.runtime.skill.skill_manager import SkillManager
 from flink_agentic_streams.runtime.skill.skill_tools import LoadSkillTool
-from flink_agentic_streams.runtime.skill.tests.utils import default_limits
 
-base_dir = Path(__file__).parent
-skills_dir = base_dir / "resources" / "skills"
+skills_dir = Path(__file__).parent / "resources" / "skills"
 
 
-@pytest.fixture
-def manager() -> SkillManager:
-    """SkillManager loaded with test skills."""
-    return SkillManager(Skills.from_local_dir(str(skills_dir)), limits=default_limits())
+def _cache_for(agent: Agent) -> ResourceCache:
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    return ResourceCache(plan.resource_providers, plan.config)
 
 
 @pytest.fixture
-def tool(manager: SkillManager) -> LoadSkillTool:
-    """LoadSkillTool wired to a real SkillManager."""
-    from flink_agentic_streams.runtime.resource_context import ResourceContextImpl
-
-    runtime_ctx = MagicMock(spec=ResourceContextImpl)
-    runtime_ctx.get_skill_manager.return_value = manager
-    return LoadSkillTool(resource_context=runtime_ctx)
+def tool() -> Iterator[LoadSkillTool]:
+    """Open the built-in tool without opening a chat model first."""
+    skills = Skills.from_local_dir(str(skills_dir))
+    agent = Agent().add_resource("local", ResourceType.SKILLS, skills)
+    with closing(_cache_for(agent)) as cache:
+        tool = cache.get_resource(LOAD_SKILL_TOOL, ResourceType.TOOL)
+        assert isinstance(tool, LoadSkillTool)
+        yield tool
 
 
 class TestLoadSkillTool:
-    """Tests for LoadSkillTool.call."""
+    """Tests for LoadSkillTool."""
 
-    @pytest.mark.parametrize(
-        ("config", "source"),
-        [
-            (Skills.from_classpath("missing"), "classpath:missing"),
-            (
-                Skills(
-                    sources=[
-                        SkillSourceSpec(
-                            scheme="url",
-                            params={
-                                "url": "https://user:password@example.com/skills.zip?token=secret#part"
-                            },
-                        )
-                    ]
-                ),
-                "url:https://example.com/skills.zip",
-            ),
-        ],
-    )
-    def test_initialization_errors_return_responses_on_repeated_calls(
-        self, config: Skills, source: str, caplog: pytest.LogCaptureFixture
+    def test_worker_can_call_load_skill_directly_after_lookup(
+        self, tool: LoadSkillTool
     ) -> None:
-        cache = ResourceCache({})
-        cache._cache[ResourceType.SKILLS] = {SKILLS_CONFIG: config}
-        tool = LoadSkillTool(resource_context=cache.get_resource_context())
-        try:
-            for _ in range(2):
-                response = tool.call(name="demo")
-                assert isinstance(response, ToolResponse)
-                assert response.is_error()
-                assert response.error_message == (
-                    f"Failed to initialize skill manager: Failed to load skills from {source}"
-                )
-            failures = [
-                record
-                for record in caplog.records
-                if record.getMessage() == "Failed to initialize skill manager"
-            ]
-            assert len(failures) == 2
-            assert all(record.exc_info[1].__cause__ is not None for record in failures)
-        finally:
-            cache.close()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            result = worker.submit(tool.call, name="github").result(timeout=5)
+        assert isinstance(result, str)
+        assert "# Skill: github" in result
+
+    def test_opening_load_skill_reports_invalid_source_without_credentials(
+        self,
+    ) -> None:
+        url = "https://user:password@example.com/skills.zip?token=secret#part"
+        skills = Skills(sources=[SkillSourceSpec(scheme="url", params={"url": url})])
+        agent = Agent().add_resource("remote", ResourceType.SKILLS, skills)
+        with closing(_cache_for(agent)) as cache, pytest.raises(RuntimeError) as exc:
+            cache.get_resource(LOAD_SKILL_TOOL, ResourceType.TOOL)
+        assert (
+            str(exc.value)
+            == "Failed to load skills from url:https://example.com/skills.zip"
+        )
 
     # -- load SKILL.md content -----------------------------------------------
 
@@ -184,9 +166,15 @@ class TestLoadSkillTool:
 
     def test_no_skill_manager(self) -> None:
         """When no SkillManager is available, return error message."""
-        mock_ctx = MagicMock(spec=ResourceContext)
-        tool = LoadSkillTool(resource_context=mock_ctx)
-        result = tool.call(name="github")
+        agent = Agent().add_resource(
+            LOAD_SKILL_TOOL,
+            ResourceType.TOOL,
+            ResourceDescriptor(clazz=ResourceName.Tool.LOAD_SKILL),
+        )
+        with closing(_cache_for(agent)) as cache:
+            tool = cache.get_resource(LOAD_SKILL_TOOL, ResourceType.TOOL)
+            assert isinstance(tool, LoadSkillTool)
+            result = tool.call(name="github")
         assert isinstance(result, ToolResponse)
         assert result.is_error()
         assert "not available" in result.error_message
