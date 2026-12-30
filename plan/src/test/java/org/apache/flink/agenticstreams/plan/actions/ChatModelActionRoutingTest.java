@@ -74,6 +74,7 @@ import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.ChatFixtures;
 import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
 import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.plan.routing.ModelRoutingResolver;
@@ -363,16 +364,6 @@ public class ChatModelActionRoutingTest {
         final Map<String, ChatHookChain> hooks = new HashMap<>();
         ChatToolResolver chatToolResolver = new ChatToolResolver(null, name -> false, null);
 
-        @Override
-        public ChatHookChain getChatHooks(String setupName) {
-            return hooks.getOrDefault(setupName, ChatHookChain.EMPTY);
-        }
-
-        @Override
-        public ChatToolResolver getChatToolResolver() {
-            return chatToolResolver;
-        }
-
         final List<Event> sentEvents = new ArrayList<>();
         final List<RouterReport> routerReports = new ArrayList<>();
         final List<String> tracedModels = new ArrayList<>();
@@ -448,7 +439,11 @@ public class ChatModelActionRoutingTest {
                     throw new IllegalArgumentException("resource not found: " + name);
                 }
                 resolvedChatModels.add(name);
-                return models.getOrDefault(name, new FakeChatModel());
+                BaseChatModelSetup model = models.getOrDefault(name, new FakeChatModel());
+                ChatHookChain chain = hooks.getOrDefault(name, ChatHookChain.EMPTY);
+                return chain.isEmpty()
+                        ? model
+                        : new HookedChatModelSetup(name, model, chain, chatToolResolver);
             }
             if (type == ResourceType.DECISION_MODEL) {
                 BaseDecisionModelSetup model = decisionModels.get(name);

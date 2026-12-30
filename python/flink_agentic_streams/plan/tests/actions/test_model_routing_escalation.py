@@ -51,6 +51,7 @@ from flink_agentic_streams.api.events.tool_event import (
     ToolResponseEvent,
 )
 from flink_agentic_streams.api.hooks import ChatHookContext
+from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
@@ -67,12 +68,14 @@ from flink_agentic_streams.plan.actions.chat_model_action import (
 from flink_agentic_streams.plan.actions.tool_call_action import process_tool_request
 from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, NamedChatHook
 from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agentic_streams.plan.routing.model_router import (
     ModelRouter as RouterResource,
 )
 from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
     _create_mock_runner_context,
+    _SchemaSetup,
     _stub_prompt_rendering,
 )
 
@@ -207,6 +210,11 @@ def setup(
     )
     ctx._router_reports = reports
     return ctx, events, models, memory
+
+
+def hooked_small(small, hooks):
+    resolver = ChatToolResolver(small.resource_context, lambda _: False)
+    return HookedChatModelSetup("small", small, hooks, resolver)
 
 
 def setup_with_verifier(probability):
@@ -528,6 +536,63 @@ def test_verifier_judges_the_native_conversion():
     assert "chat:router:small:final" in durable_ids(ctx)
 
 
+@pytest.mark.parametrize("valid", [True, False])
+def test_validates_post_hook_answer_before_calling_verifier(valid):
+    ctx, events, models, verifier = setup_with_verifier(0.9)
+    small = models["small"]
+    small.render_prompt.side_effect = _SchemaSetup(
+        connection="test",
+        model="small",
+        prompt=Prompt.from_text("Answer in {language}"),
+    ).render_prompt
+    small.will_apply_native_structured_output_with_params.return_value = True
+    small.chat.side_effect = [result("draft"), result('{"value": 1}')]
+    models["big"].chat.return_value = result('{"value": 3}')
+    steps = []
+
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        steps.append("pre")
+        assert [m.text for m in c.request.arguments.messages] == [
+            "Answer in French",
+            "original",
+        ]
+        return c.replace_arguments(
+            replace(c.request.arguments, messages=[ChatMessage.user("edited")])
+        )
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        steps.append("post")
+        assert c.result.text == '{"value": 1}'
+        return c.set_result_message(
+            ChatMessage.assistant('{"value": 2}' if valid else "invalid")
+        )
+
+    hooks = ChatHookChain((NamedChatHook("pre", pre),), (NamedChatHook("post", post),))
+    models["small"] = hooked_small(small, hooks)
+    asyncio.run(
+        chat(
+            uuid4(),
+            "router",
+            [ChatMessage.user("original")],
+            {"language": "French"},
+            OutputSchema(output_schema=_Answer),
+            ctx,
+        )
+    )
+    assert steps == ["pre", "post"]
+    assert events[-1].structured_output == _Answer(value=2 if valid else 3)
+    if valid:
+        verifier.decide.assert_called_once()
+        text = verifier.decide.call_args.args[0].input
+        assert "SYSTEM: Answer in French" in text
+        assert "USER: original" in text
+        assert "edited" not in text
+        assert text.endswith('ANSWER:\n{"value": 2}')
+    else:
+        verifier.decide.assert_not_called()
+        assert events[-1].routing_metadata["escalations"][0]["signal"] == "structural"
+
+
 @pytest.mark.parametrize(
     ("converted", "signal"),
     [("not json", "structural"), ('{"value": 1}', "decision_model:judge")],
@@ -843,18 +908,15 @@ def test_signal_sees_original_prompt_and_final_answer(closing):
 
     small.get_tool_names.return_value = [LOAD_SKILL_TOOL]
     small._get_tools.return_value[0].name = LOAD_SKILL_TOOL
-    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
-        small.resource_context, lambda _: False
-    )
-    ctx.get_chat_hooks.return_value = ChatHookChain(
+    hooks = ChatHookChain(
         (NamedChatHook("pre", pre),),
         (
             NamedChatHook(
-                "post",
-                lambda c: c.set_result_message(ChatMessage.assistant("post")),
+                "post", lambda c: c.set_result_message(ChatMessage.assistant("post"))
             ),
         ),
     )
+    models["small"] = hooked_small(small, hooks)
     renders = iter(["A", "B"])
     small.render_prompt.side_effect = lambda messages, args: [
         ChatMessage.system(next(renders)),
@@ -891,11 +953,9 @@ def test_added_tool_passes_gate_and_runs():
     small.chat.return_value = result([call(q="x")])
     scope = MagicMock()
     scope.get_resource.return_value = lookup
-    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
-        scope, lambda name: name == "lookup"
-    )
+    resolver = ChatToolResolver(scope, lambda name: name == "lookup")
     models["lookup"] = lookup
-    ctx.get_chat_hooks.return_value = ChatHookChain(
+    hooks = ChatHookChain(
         (
             NamedChatHook(
                 "select",
@@ -905,6 +965,7 @@ def test_added_tool_passes_gate_and_runs():
             ),
         )
     )
+    models["small"] = HookedChatModelSetup("small", small, hooks, resolver)
     run(ctx)
     assert small.chat.call_args.kwargs["tools"] == [lookup]
     event = events[-1]
@@ -918,13 +979,9 @@ def test_added_tool_passes_gate_and_runs():
 
 
 @pytest.mark.parametrize("gated", [False, True])
-def test_missing_tool_in_cached_call_fails_at_gate_or_dispatch(gated):
+def test_unknown_tool_in_cached_call_fails_before_gate_or_dispatch(gated):
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"), fallback=True)
-    scope = MagicMock()
-    scope.get_resource.side_effect = ValueError("Unknown tool lookup")
-    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(scope, lambda _: False)
     small = models["small"]
-    small.skills = None
     small.get_tool_names.return_value = []
     small._get_tools.return_value = []
 
@@ -933,24 +990,19 @@ def test_missing_tool_in_cached_call_fails_at_gate_or_dispatch(gated):
             replace(c.request.arguments, tool_names=["lookup"])
         ).set_result_message(ChatMessage.assistant([call(q="x")]))
 
-    ctx.get_chat_hooks.return_value = ChatHookChain((NamedChatHook("pre", pre),))
+    hooks = ChatHookChain((NamedChatHook("pre", pre),))
+    models["small"] = hooked_small(small, hooks)
     if gated:
         run(ctx)
+        assert events[-1].status == ChatResponseEvent.SUCCESS
+        assert events[-1].routing_metadata["decision_source"] == "fallback"
+        models["big"].chat.assert_called_once()
+    else:
+        asyncio.run(chat(uuid4(), "small", [ChatMessage.user("hi")], None, None, ctx))
         assert events[-1].status == ChatResponseEvent.FAILED
-        assert "quality checks" in str(events[-1].error)
-        assert "Unknown tool lookup" in str(events[-1].error)
-        models["big"].chat.assert_not_called()
-        small.chat.assert_not_called()
-        return
-    asyncio.run(chat(uuid4(), "small", [ChatMessage.user("hi")], None, None, ctx))
+        assert "Unknown tool selected by chat hook: lookup" in str(events[-1].error)
     small.chat.assert_not_called()
-    scope.get_resource.assert_not_called()
-    assert isinstance(events[-1], ToolRequestEvent)
-    asyncio.run(process_tool_request(events[-1], ctx))
-    (response,) = events[-1].responses
-    assert response.call_id == "c"
-    assert response.is_error()
-    assert response.get_text() == "Tool `lookup` does not exist."
+    small.resource_context.get_resource.assert_not_called()
 
 
 @pytest.mark.parametrize("gated", [False, True])
@@ -970,9 +1022,7 @@ def test_removed_tool_cannot_pass_validation_or_run(gated):
             ),
         )
     )
-    ctx.get_chat_hooks.side_effect = (
-        lambda name: hooks if name == "small" else ChatHookChain()
-    )
+    models["small"] = hooked_small(small, hooks)
     if gated:
         run(ctx)
         assert events[-1].response.text == "safe"
@@ -1003,9 +1053,7 @@ def test_replay_of_post_failure_during_conversion_preserves_fallback_and_token_u
         raise ValueError(msg)
 
     hooks = ChatHookChain(post=(NamedChatHook("post", post),))
-    ctx.get_chat_hooks.side_effect = (
-        lambda name: hooks if name == "small" else ChatHookChain()
-    )
+    models["small"] = hooked_small(small, hooks)
     journal = {}
 
     def durable(fn, *args: Any, durable_id=None, **kwargs: Any) -> Any:

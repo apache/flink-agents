@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Resolve and cache chat hook chains for one resource scope."""
+"""Resolve and cache hooked chat setups for one resource scope."""
 
 from __future__ import annotations
 
@@ -28,10 +28,12 @@ from flink_agentic_streams.plan.chat.chat_hook_chain import (
     ChatHookChain,
     NamedChatHook,
 )
+from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agentic_streams.runtime.hook_resolver import HookResolver
 
 if TYPE_CHECKING:
     from flink_agentic_streams.api.hooks import HookBinding
+    from flink_agentic_streams.api.resource import Resource
     from flink_agentic_streams.plan.hook import Hook
     from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
@@ -48,37 +50,42 @@ class ChatHookResolver(HookResolver):
             {ChatHookPoint.PRE_CHAT, ChatHookPoint.POST_CHAT},
         )
 
-        self._chains: dict[str, ChatHookChain] = {}
+        self._views: dict[str, HookedChatModelSetup] = {}
 
     def _validate_hook(self, hook: Hook) -> None:
         hook.validate_for_chat()
 
-    def resolve(self, name: str) -> ChatHookChain:
-        """Inherit only when the setup is resolved from the parent scope."""
-        if name in self._chains:
-            return self._chains[name]
-        parent = self._cache._parent
-        inherited = (
-            parent.get_chat_hooks(name)
-            if parent is not None
-            and self._cache._can_inherit_resource(name, ResourceType.CHAT_MODEL)
-            else EMPTY_CHAT_HOOKS
-        )
+    def resolve(self, name: str) -> Resource:
+        """Use the caller's tool scope even when all hooks are inherited."""
+        if name in self._views:
+            return self._views[name]
+        setup = self._cache._get_resource(name, ResourceType.CHAT_MODEL)
+        inherited = EMPTY_CHAT_HOOKS
+        if isinstance(setup, HookedChatModelSetup):
+            inherited = setup._hooks
+            setup = setup._delegate
+        elif not self._bindings:
+            return setup
         matches = [b for b in self._bindings if b.target._matches(name, None)]
-        if not matches:
-            return inherited
+        if not matches and not (inherited.pre or inherited.post):
+            return setup
         pre, post = list(inherited.pre), list(inherited.post)
         for point, hook_name, hook in self._resolve_hooks(matches):
             chain = pre if point == ChatHookPoint.PRE_CHAT else post
             chain.append(NamedChatHook(hook_name, hook.for_chat()))
-        resolved = ChatHookChain(tuple(pre), tuple(post))
-        self._chains[name] = resolved
+        resolved = HookedChatModelSetup(
+            name,
+            setup,
+            ChatHookChain(tuple(pre), tuple(post)),
+            self._cache.get_chat_tool_resolver(),
+        )
+        self._views[name] = resolved
         return resolved
 
     def invalidate(self, name: str) -> None:
         """A local setup or router can shadow an inherited setup."""
-        self._chains.pop(name, None)
+        self._views.pop(name, None)
 
     def clear(self) -> None:
         """Release references to resolved hooks."""
-        self._chains.clear()
+        self._views.clear()

@@ -29,6 +29,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
@@ -51,6 +52,7 @@ import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.PythonFunction;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
@@ -85,6 +87,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -240,7 +243,7 @@ public class ChatHookBridgeTest {
     private static ChatResult describeTools(
             List<ChatMessage> messages, List<Tool> selected, Map<String, Object> params) {
         assertThat(params).containsEntry("model", "fast");
-        String text = messages.get(0).getText();
+        String text = messages.stream().map(ChatMessage::getText).collect(Collectors.joining("-"));
         for (Tool tool : selected) {
             text += "-" + tool.getDescription();
         }
@@ -345,9 +348,6 @@ public class ChatHookBridgeTest {
         config.set(AgentExecutionOptions.CHAT_ASYNC, async);
         when(ctx.getConfig()).thenReturn(config);
         when(ctx.getSensoryMemory()).thenReturn(mock(MemoryObject.class));
-        when(ctx.getResource("model", ResourceType.CHAT_MODEL))
-                .thenReturn(cache.getResource("model", ResourceType.CHAT_MODEL));
-        when(ctx.getChatToolResolver()).thenReturn(cache.getChatToolResolver());
         when(ctx.durableExecute(any()))
                 .thenAnswer(call -> ((DurableCallable<?>) call.getArgument(0)).call());
         when(ctx.durableExecuteAsync(any()))
@@ -361,25 +361,46 @@ public class ChatHookBridgeTest {
         UnaryOperator<ChatHookContext> select =
                 c -> {
                     ChatCallArguments args = c.getRequest().getArguments();
+                    assertThat(args.getMessages())
+                            .extracting(ChatMessage::getText)
+                            .containsExactly("hello");
                     assertThat(args.getToolNames())
                             .containsExactly("lookup", Skills.LOAD_SKILL_TOOL);
                     return c.replaceArguments(
                             args.toBuilder().setToolNames(names).setModelName("fast").build());
                 };
-        when(ctx.getChatHooks("model"))
-                .thenReturn(new ChatHookChain(List.of(new NamedHook("select", select)), List.of()));
-        return ChatModelInvoker.chatWithRetries(
-                        UUID.randomUUID(),
+        HookedChatModelSetup model =
+                new HookedChatModelSetup(
                         "model",
-                        "chat",
-                        List.of(ChatMessage.user("hello")),
-                        Map.of(),
-                        null,
-                        ctx,
-                        0,
-                        0L)
-                .response
-                .getText();
+                        (BaseChatModelSetup) cache.getResource("model", ResourceType.CHAT_MODEL),
+                        new ChatHookChain(List.of(new NamedHook("select", select)), List.of()),
+                        cache.getChatToolResolver());
+        when(ctx.getResource("model", ResourceType.CHAT_MODEL)).thenReturn(model);
+        String response =
+                ChatModelInvoker.chatWithRetries(
+                                UUID.randomUUID(),
+                                "model",
+                                "chat",
+                                List.of(ChatMessage.user("hello")),
+                                Map.of(),
+                                null,
+                                ctx,
+                                0,
+                                0L)
+                        .response
+                        .getText();
+        // Quality checks resolve a foreign setup's tool metadata in the caller's scope.
+        Tool lookup = (Tool) cache.getResource("lookup", ResourceType.TOOL);
+        assertThat(model.resolveSelectedTools(List.of("lookup"))).containsExactly(lookup);
+        assertThat(
+                        model.chat(
+                                        ChatRequest.builder()
+                                                .messages(List.of(ChatMessage.user("hello")))
+                                                .schemaInstruction("schema")
+                                                .build())
+                                .getText())
+                .isEqualTo("schema-" + response);
+        return response;
     }
 
     private static DurableFuture<?> runAsync(DurableCallable<?> call, Executor executor)

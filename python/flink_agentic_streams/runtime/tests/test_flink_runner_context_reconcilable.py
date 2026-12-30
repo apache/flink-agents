@@ -239,6 +239,7 @@ def test_chat_failure_outcome_replays_without_provider_call(
         NamedChatHook,
     )
     from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+    from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 
     class Runner(ExecutionReporter, ChatRuntimeContext):
         pass
@@ -283,8 +284,7 @@ def test_chat_failure_outcome_replays_without_provider_call(
         store.current_call_index = 0
         runner = _create_runner_context(store)
         ctx = MagicMock(spec=Runner)
-        ctx.get_resource = MagicMock(return_value=model)
-        ctx.get_chat_hooks.return_value = ChatHookChain(
+        hooks = ChatHookChain(
             (NamedChatHook("pre", pre),), (NamedChatHook("post", post),)
         )
         ctx.action_metric_group = None
@@ -298,8 +298,11 @@ def test_chat_failure_outcome_replays_without_provider_call(
         ctx.durable_execute = runner.durable_execute
         ctx.durable_execute_async = runner.durable_execute_async
         ctx.durable_chat_async = runner.durable_chat_async
-        ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
+        resolver = ChatToolResolver(
             model.resource_context, lambda name: name == "extra"
+        )
+        ctx.get_resource = MagicMock(
+            return_value=HookedChatModelSetup("m", model, hooks, resolver)
         )
         try:
             with pytest.raises(_ChatAttemptFailed, match=reason) as exc:

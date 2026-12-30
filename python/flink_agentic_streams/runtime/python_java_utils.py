@@ -203,22 +203,25 @@ def chat_with_tool_names(
 ) -> dict:
     """Resolve tools in the Java caller's peer Python cache."""
     from flink_agentic_streams.api.chat_message import ChatMessage
-    from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
+    from flink_agentic_streams.plan.chat.hooked_chat_model import call_with_tools
 
-    prepared = setup.inject_framework_instructions(
-        [ChatMessage.model_validate(message) for message in messages],
-        schema_instruction,
-        include_skills=LOAD_SKILL_TOOL in names,
-    )
+    prepared = [ChatMessage.model_validate(message) for message in messages]
     tools = cache.get_chat_tool_resolver().resolve(setup, names)
-    result = setup.chat(prepared, prompt_args=None, tools=tools, **params)
+    result = call_with_tools(
+        setup, prepared, names, tools, params, None, schema_instruction
+    )
     return result.model_dump(mode="json")
 
 
 def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resource:
     """Look up an instance in the native cache that owns this scope."""
-    # The calling Java scope applies its own hooks to the proxy.
-    return cache._get_resource(name, ResourceType(resource_type))
+    from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
+
+    # A parent may have returned a view. Java applies its own hooks to the proxy.
+    resource = cache._get_resource(name, ResourceType(resource_type))
+    return (
+        resource._delegate if isinstance(resource, HookedChatModelSetup) else resource
+    )
 
 
 def get_mcp_resources(

@@ -20,7 +20,6 @@ package org.apache.flink.agenticstreams.plan.chat;
 
 import org.apache.flink.agenticstreams.api.annotation.Internal;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
-import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -60,7 +59,7 @@ public final class ChatToolResolver {
     }
 
     /** Check additions without opening tools. Initialization failures remain retryable. */
-    public void validateAdditions(List<String> configured, List<String> selected) {
+    void validateAdditions(List<String> configured, List<String> selected) {
         if (configured.equals(selected)) {
             return;
         }
@@ -85,19 +84,14 @@ public final class ChatToolResolver {
         return resolve(setup, names);
     }
 
-    public List<Tool> resolve(BaseChatModelSetup setup, List<String> names) throws Exception {
-        return resolve(setup, names, context);
-    }
-
-    /** The bridge exposes names only. Obtain metadata from the calling scope for validation. */
-    public static List<Tool> selected(
-            BaseChatModelSetup setup, List<String> names, RunnerContext ctx) throws Exception {
+    List<Tool> resolve(BaseChatModelSetup setup, List<String> names) throws Exception {
         if (!(setup instanceof PythonChatModelSetup)) {
-            return ((ChatRuntimeContext) ctx).getChatToolResolver().resolve(setup, names);
+            return resolve(setup, names, context);
         }
+        // The bridge exposes names only. Look up metadata in the captured calling scope.
         List<Tool> selected = new ArrayList<>();
         for (String name : names) {
-            selected.add((Tool) ctx.getResource(name, ResourceType.TOOL));
+            selected.add((Tool) context.getResource(name, ResourceType.TOOL));
         }
         return selected;
     }
@@ -106,10 +100,22 @@ public final class ChatToolResolver {
             BaseChatModelSetup setup, List<String> names, ResourceContext scope) throws Exception {
         List<String> configured = setup.getToolNames();
         List<Tool> bound = setup.getTools();
+        return resolve(
+                names, scope, scope == setup.getResourceContext() ? configured : List.of(), bound);
+    }
+
+    List<Tool> resolveExplicit(List<String> names, List<Tool> supplied, List<String> selected)
+            throws Exception {
+        return resolve(selected, context, names, supplied);
+    }
+
+    private static List<Tool> resolve(
+            List<String> names, ResourceContext scope, List<String> configured, List<Tool> bound)
+            throws Exception {
         List<Tool> selected = new ArrayList<>();
         Set<String> visible = new HashSet<>();
         for (String name : names) {
-            int index = scope == setup.getResourceContext() ? configured.indexOf(name) : -1;
+            int index = configured.indexOf(name);
             Tool tool =
                     index >= 0 && index < bound.size()
                             ? bound.get(index)

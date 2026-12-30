@@ -27,7 +27,6 @@ import org.apache.flink.agenticstreams.api.tools.MCPServerNameProvider;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
-import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
@@ -290,10 +289,6 @@ public class ResourceCache implements AutoCloseable {
         chatHookResolver.validateBindings();
     }
 
-    public synchronized ChatHookChain getChatHooks(String setupName) throws Exception {
-        return chatHookResolver.resolve(setupName);
-    }
-
     /** Capture the calling scope even when the model setup is inherited. */
     public ChatToolResolver getChatToolResolver() {
         return new ChatToolResolver(
@@ -368,7 +363,7 @@ public class ResourceCache implements AutoCloseable {
     }
 
     /** A local model or router hides both types with the same name in parent agents. */
-    boolean canInheritResource(String name, ResourceType type) {
+    private boolean canInheritResource(String name, ResourceType type) {
         if (type == ResourceType.CHAT_MODEL || type == ResourceType.MODEL_ROUTER) {
             return !hasLocalResource(name, ResourceType.CHAT_MODEL)
                     && !hasLocalResource(name, ResourceType.MODEL_ROUTER);
@@ -385,10 +380,13 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
-        if (type != ResourceType.TOOL) {
-            return resolveResource(name, type);
+        if (type == ResourceType.TOOL) {
+            return toolHookResolver.resolve(name);
         }
-        return toolHookResolver.resolve(name);
+        if (type == ResourceType.CHAT_MODEL) {
+            return chatHookResolver.resolve(name);
+        }
+        return resolveResource(name, type);
     }
 
     Resource resolveResource(String name, ResourceType type) throws Exception {

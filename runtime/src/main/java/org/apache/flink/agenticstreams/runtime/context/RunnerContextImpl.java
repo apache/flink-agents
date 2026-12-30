@@ -50,9 +50,7 @@ import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
 import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
-import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
-import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.agenticstreams.plan.utils.JsonUtils;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
@@ -1073,18 +1071,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter, Chat
     public BaseLongTermMemory getLongTermMemory() throws Exception {
         Preconditions.checkNotNull(this.ltm);
         return this.ltm;
-    }
-
-    @Override
-    public ChatToolResolver getChatToolResolver() {
-        mailboxThreadChecker.run();
-        return currentResourceCache().getChatToolResolver();
-    }
-
-    @Override
-    public ChatHookChain getChatHooks(String setupName) throws Exception {
-        mailboxThreadChecker.run();
-        return currentResourceCache().getChatHooks(setupName);
     }
 
     @Override

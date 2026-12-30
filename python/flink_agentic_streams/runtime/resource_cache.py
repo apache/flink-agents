@@ -23,7 +23,6 @@ from flink_agentic_streams.api.hooks import HookBinding
 from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.subagent import SubagentSetup
 from flink_agentic_streams.api.tools.tool import MCPServerNameProvider, Tool
-from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain
 from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
@@ -199,9 +198,11 @@ class ResourceCache:
             resource.set_java_resource_adapter(self._j_resource_adapter)
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
-        """Return the resource with any applicable tool hooks."""
+        """Return the resource with any applicable hooks."""
         if type == ResourceType.TOOL:
             return self._tool_hook_resolver.resolve(name)
+        if type == ResourceType.CHAT_MODEL:
+            return self._chat_hook_resolver.resolve(name)
         return self._get_resource(name, type)
 
     def validate_hook_bindings(self) -> None:
@@ -216,10 +217,6 @@ class ResourceCache:
             lambda name: self.has_resource(name, ResourceType.TOOL),
             self._j_resource_adapter,
         )
-
-    def get_chat_hooks(self, setup_name: str) -> ChatHookChain:
-        """Resolve the hooks independently of the model setup."""
-        return self._chat_hook_resolver.resolve(setup_name)
 
     def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.

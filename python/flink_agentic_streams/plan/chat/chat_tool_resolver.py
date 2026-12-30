@@ -24,13 +24,13 @@ from typing import TYPE_CHECKING
 
 from flink_agentic_streams.api.hooks import HookExecutionError
 from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
     from flink_agentic_streams.api.resource_context import ResourceContext
-    from flink_agentic_streams.api.runner_context import RunnerContext
     from flink_agentic_streams.api.tools.tool import Tool
     from flink_agentic_streams.plan.resource.java.java_resource_adapter import (
         JavaResourceAdapter,
@@ -59,10 +59,6 @@ class ChatToolResolver:
 
     def prepare(self, setup: BaseChatModelSetup, names: Sequence[str]) -> list[Tool]:
         """Initialize tools on the action thread, including the peer cache."""
-        from flink_agentic_streams.plan.resource.java.java_chat_model import (
-            JavaChatModelSetup,
-        )
-
         if not names:
             return []
         if isinstance(setup, JavaChatModelSetup):
@@ -72,11 +68,19 @@ class ChatToolResolver:
 
     def resolve(self, setup: BaseChatModelSetup, names: Sequence[str]) -> list[Tool]:
         """Resolve tools in the captured scope."""
-        configured = (
-            {tool.name: tool for tool in setup._get_tools()}
-            if self.context is setup.resource_context
-            else {}
-        )
+        if isinstance(setup, JavaChatModelSetup):
+            # The bridge exposes names only. Resolve metadata in the calling scope.
+            return [
+                self.context.get_resource(name, ResourceType.TOOL) for name in names
+            ]
+        tools = setup._get_tools() if self.context is setup.resource_context else ()
+        return self.resolve_explicit(tools, names)
+
+    def resolve_explicit(
+        self, tools: Sequence[Tool], names: Sequence[str]
+    ) -> list[Tool]:
+        """Keep supplied tools and resolve additions in the calling scope."""
+        configured = {tool.name: tool for tool in tools}
         selected = []
         visible = set()
         for name in names:
@@ -89,16 +93,3 @@ class ChatToolResolver:
             visible.add(tool.name)
             selected.append(tool)
         return selected
-
-
-def selected_tools(
-    setup: BaseChatModelSetup, names: Sequence[str], ctx: RunnerContext
-) -> list[Tool]:
-    """Obtain metadata from the calling scope for a foreign setup."""
-    from flink_agentic_streams.plan.resource.java.java_chat_model import (
-        JavaChatModelSetup,
-    )
-
-    if isinstance(setup, JavaChatModelSetup):
-        return [ctx.get_resource(name, ResourceType.TOOL) for name in names]
-    return ctx.get_chat_tool_resolver().resolve(setup, names)

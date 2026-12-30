@@ -45,6 +45,7 @@ from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfig
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata
 from flink_agentic_streams.plan.agent_plan import AgentPlan
 from flink_agentic_streams.plan.chat.chat_hook_chain import ChatHookChain, NamedChatHook
+from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook as PlanHook
@@ -182,9 +183,13 @@ def _tool(name: str, description: str) -> Tool:
 class PythonSetup(BaseChatModelSetup):
     _setup_configuration = ChatSetupConfiguration
 
-    def chat(self, messages, *, tools, model, prompt_args, output_schema=None):
+    def chat(self, messages, *, tools, model, prompt_args, output_schema):
+        assert prompt_args is None
+        assert output_schema is None
         assert model == "fast"
-        text = "-".join([messages[0].text, *(t.metadata.description for t in tools)])
+        text = "-".join(
+            [*(m.text for m in messages), *(t.metadata.description for t in tools)]
+        )
         return ChatResult(message=ChatMessage.assistant(text))
 
 
@@ -249,16 +254,18 @@ def call_from_python(resource, runner, use_worker: bool):
     def invoke(cache, names: list[str], worker: bool = False) -> str:
         def select(ctx: ChatHookContext) -> ChatHookContext:
             args = ctx.request.arguments
+            assert [m.text for m in args.messages] == ["hello"]
             assert args.tool_names == ("lookup", LOAD_SKILL_TOOL)
             return ctx.replace_arguments(
                 replace(args, model_name="fast", tool_names=names)
             )
 
         hooks = ChatHookChain((NamedChatHook("select", select),))
+        view = HookedChatModelSetup(
+            "model", setup, hooks, cache.get_chat_tool_resolver()
+        )
         pre = _run_pre_hooks(
-            "model",
-            setup,
-            hooks,
+            view,
             [ChatMessage.user("hello")],
             {},
             None,
@@ -267,10 +274,7 @@ def call_from_python(resource, runner, use_worker: bool):
         )
         assert pre.completed is None
         call = _prepare_chat(
-            cache,
-            "model",
-            setup,
-            hooks,
+            view,
             pre,
             None,
             gated=False,
@@ -282,6 +286,12 @@ def call_from_python(resource, runner, use_worker: bool):
         else:
             outcome = call()
         assert outcome.error is None, outcome.error
+        if resource is not None and cache is child:
+            # Quality checks use the calling scope even when the Java setup is wrapped.
+            (lookup,) = view._resolve_selected_tools(["lookup"])
+            assert lookup.metadata.description == "child"
+        direct = view.chat([ChatMessage.user("hello")], schema_instruction="schema")
+        assert direct.text == "schema-" + outcome.response.text
         return outcome.response.text
 
     result = invoke(child, ["lookup", "from_python", "shared"], use_worker)

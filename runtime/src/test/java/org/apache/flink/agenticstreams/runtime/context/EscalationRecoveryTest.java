@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
 import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
@@ -620,13 +621,14 @@ class EscalationRecoveryTest {
                             preparedOn.add(Thread.currentThread());
                             return List.of();
                         });
-        when(resources.getChatToolResolver()).thenReturn(resolver);
-        when(resources.getChatHooks("small")).thenReturn(smallHooks);
-        when(resources.getChatHooks("big")).thenReturn(ChatHookChain.EMPTY);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);
         when(resources.getResource("router", ResourceType.MODEL_ROUTER)).thenReturn(router);
         when(resources.getResource("verifier", ResourceType.DECISION_MODEL)).thenReturn(verifier);
-        when(resources.getResource("small", ResourceType.CHAT_MODEL)).thenReturn(small);
+        BaseChatModelSetup candidate =
+                smallHooks.isEmpty()
+                        ? small
+                        : new HookedChatModelSetup("small", small, smallHooks, resolver);
+        when(resources.getResource("small", ResourceType.CHAT_MODEL)).thenReturn(candidate);
         when(resources.getResource("big", ResourceType.CHAT_MODEL)).thenReturn(big);
         FlinkAgentsMetricGroupImpl metrics =
                 new FlinkAgentsMetricGroupImpl(

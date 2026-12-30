@@ -306,12 +306,10 @@ class ChatModelActionEscalationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void missingToolInCachedCallFailsAtGateOrDispatch(boolean gated) throws Exception {
+    void unknownToolInCachedCallFailsBeforeGateOrDispatch(boolean gated) throws Exception {
         FakeChatModel model = new FakeChatModel();
-        FakeChatModel fallback = new FakeChatModel();
+        FakeChatModel fallback = new FakeChatModel(ChatFixtures.response("safe"));
         ResourceContext scope = mock(ResourceContext.class);
-        when(scope.getResource("lookup", ResourceType.TOOL))
-                .thenThrow(new IllegalArgumentException("Unknown tool lookup"));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(gated ? tiered(Escalation.tiers("small", "big"), true) : null)
                         .register("small", model)
@@ -334,20 +332,15 @@ class ChatModelActionEscalationTest {
                 new ChatRequestEvent(gated ? "router" : "small", List.of(ChatMessage.user("hi"))),
                 ctx);
         assertThat(model.callCount).isZero();
+        verify(scope, never()).getResource("lookup", ResourceType.TOOL);
         if (gated) {
+            assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("safe");
+            assertThat(routing(ctx.chatResponse())).containsEntry("decision_source", "fallback");
+        } else {
             assertThat(ctx.chatResponse().isFailed()).isTrue();
             assertThat(ctx.chatResponse().getError())
-                    .contains("quality checks", "Unknown tool lookup");
-            assertThat(fallback.callCount).isZero();
-            return;
+                    .contains("Unknown tool selected by chat hook: lookup");
         }
-        verify(scope, never()).getResource("lookup", ResourceType.TOOL);
-        ToolCallAction.processToolRequest(ctx.toolRequestEvent(), ctx);
-        ToolResponseEvent response =
-                (ToolResponseEvent) ctx.sentEvents.get(ctx.sentEvents.size() - 1);
-        ToolResponse missing = ChatFixtures.responseFor(response, "call-1");
-        assertThat(missing.isError()).isTrue();
-        assertThat(missing.getText()).isEqualTo("Failed to resolve tool lookup.");
     }
 
     @ParameterizedTest
@@ -772,6 +765,64 @@ class ChatModelActionEscalationTest {
                         "chat:router:small", "chat:router:small:final", "escalate:router:small");
         assertThat(small.structuredRequests).hasSize(1);
         assertThat(small.structuredRequests.get(0).get(0).getText()).contains("the answer is 41");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void validatesPostHookAnswerBeforeCallingVerifier(boolean valid) throws Exception {
+        FakeDecisionModel verifier = new FakeDecisionModel(verdict(0.99));
+        FakeChatModel small =
+                spy(new FakeChatModel(ChatFixtures.response("draft")).withNativeStructuredOutput());
+        when(small.getPrompt()).thenReturn(new Prompt.LocalPrompt("Answer in {language}"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(decisionTiers())
+                        .registerDecision("dm", verifier)
+                        .register("small", small)
+                        .register(
+                                "big", new FakeChatModel(ChatFixtures.response("{\"answer\":3}")));
+        List<String> steps = new ArrayList<>();
+        ctx.hooks.put(
+                "small",
+                new ChatHookChain(
+                        namedHooks(
+                                c -> {
+                                    steps.add("pre");
+                                    assertThat(c.getRequest().getArguments().getMessages())
+                                            .extracting(ChatMessage::getText)
+                                            .containsExactly("Answer in French", "original");
+                                    return c.replaceArguments(
+                                            c.getRequest().getArguments().toBuilder()
+                                                    .setMessages(
+                                                            List.of(ChatMessage.user("edited")))
+                                                    .build());
+                                }),
+                        namedHooks(
+                                c -> {
+                                    steps.add("post");
+                                    assertThat(c.getResult().getText())
+                                            .isEqualTo("{\"answer\":\"42\"}");
+                                    return c.setResultMessage(
+                                            ChatMessage.assistant(
+                                                    valid ? "{\"answer\":2}" : "invalid"));
+                                })));
+        ChatRequestEvent request =
+                new ChatRequestEvent("router", List.of(ChatMessage.user("original")))
+                        .withPromptArgs(Map.of("language", "French"))
+                        .withOutputSchema(Map.class);
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(steps).containsExactly("pre", "post");
+        assertThat(ctx.chatResponse().getStructuredOutput())
+                .isEqualTo(Map.of("answer", valid ? 2 : 3));
+        if (valid) {
+            assertThat(verifier.requests).hasSize(1);
+            assertThat(String.valueOf(verifier.requests.get(0).getInput()))
+                    .contains(
+                            "SYSTEM: Answer in French", "USER: original", "ANSWER:\n{\"answer\":2}")
+                    .doesNotContain("edited");
+        } else {
+            assertThat(verifier.requests).isEmpty();
+            assertThat(hops(ctx.chatResponse()).get(0)).containsEntry("signal", "structural");
+        }
     }
 
     @Test

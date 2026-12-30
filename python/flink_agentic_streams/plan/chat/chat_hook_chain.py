@@ -41,8 +41,7 @@ from flink_agentic_streams.plan.hooks import (
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_result import ChatResult
     from flink_agentic_streams.api.hooks import ChatHookContext
-    from flink_agentic_streams.api.runner_context import DurableFuture, RunnerContext
-    from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+    from flink_agentic_streams.api.runner_context import DurableFuture
 
 
 @dataclass(frozen=True)
@@ -64,15 +63,7 @@ class NamedChatHook:
 
 
 class ChatRuntimeContext(ABC):
-    """Runtime access to chat hooks and tool resolution in the active agent scope."""
-
-    @abstractmethod
-    def get_chat_hooks(self, setup_name: str) -> ChatHookChain:
-        """Resolve a setup's chain on the mailbox thread."""
-
-    @abstractmethod
-    def get_chat_tool_resolver(self) -> ChatToolResolver:
-        """Resolve tools in the active agent scope."""
+    """Durable chat calls with action-thread preparation."""
 
     @abstractmethod
     def durable_chat_async(
@@ -106,13 +97,6 @@ class ChatHookChain:
 
     pre: tuple[NamedChatHook, ...] = ()
     post: tuple[NamedChatHook, ...] = ()
-
-    @staticmethod
-    def resolve(ctx: RunnerContext, setup_name: str) -> ChatHookChain:
-        """Look up the chain when the context supports scoped hooks."""
-        if isinstance(ctx, ChatRuntimeContext):
-            return ctx.get_chat_hooks(setup_name)
-        return EMPTY_CHAT_HOOKS
 
     def run_pre(self, request: ChatCallRequest) -> ChatHookContext:
         """A supplied message skips provider calls and continues to post-hooks."""

@@ -66,11 +66,13 @@ from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.plan.actions import chat_retry_stats
 from flink_agentic_streams.plan.actions.decision_model_action import decide_with_retries
-from flink_agentic_streams.plan.chat.chat_tool_resolver import selected_tools
+from flink_agentic_streams.plan.chat.hooked_chat_model import (
+    HookedChatModelSetup,
+    is_java_chat_model,
+)
 from flink_agentic_streams.plan.exceptions import (
     raise_if_framework_fault_or_cancellation,
 )
-from flink_agentic_streams.plan.resource.java.java_chat_model import JavaChatModelSetup
 
 if TYPE_CHECKING:
     from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
@@ -166,13 +168,13 @@ async def evaluate(
     raising); cancellation and durable storage failures propagate.
     """
     # A foreign setup normally owns its tools. A hooked request records the selection.
-    tools_known = chat_model is not None and not isinstance(
-        chat_model, JavaChatModelSetup
-    )
-    if effective_tool_names is not None:
+    if (
+        isinstance(chat_model, HookedChatModelSetup)
+        and effective_tool_names is not None
+    ):
         tools_known = True
         try:
-            tools = selected_tools(chat_model, effective_tool_names, ctx)
+            tools = chat_model._resolve_selected_tools(effective_tool_names)
         except Exception as error:
             raise_if_framework_fault_or_cancellation(error)
             msg = (
@@ -181,6 +183,7 @@ async def evaluate(
             )
             raise SignalFailure(msg) from error
     else:
+        tools_known = chat_model is not None and not is_java_chat_model(chat_model)
         tools = _safe_tools(chat_model) if tools_known else []
     context = QualityContext(
         request_id=request_id,

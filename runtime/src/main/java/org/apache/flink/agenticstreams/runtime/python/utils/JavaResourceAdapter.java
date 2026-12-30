@@ -32,7 +32,6 @@ import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
-import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameterInjection;
@@ -42,6 +41,7 @@ import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
@@ -116,7 +116,11 @@ public class JavaResourceAdapter {
      * @throws Exception if the resource cannot be retrieved
      */
     public Resource getResource(String name, String typeValue) throws Exception {
-        return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+        Resource resource = resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+        // The Python cache applies its own scoped hooks to the setup proxy.
+        return resource instanceof HookedChatModelSetup
+                ? ((HookedChatModelSetup) resource).getDelegate()
+                : resource;
     }
 
     /** Share the Java discovery result with the Python cache during scope initialization. */
@@ -219,17 +223,14 @@ public class JavaResourceAdapter {
             Map<String, Object> params,
             @Nullable String schemaInstruction)
             throws Exception {
-        return model.chat(
-                ChatRequest.builder()
-                        .messages(
-                                model.injectSystemInstructions(
-                                        messages,
-                                        schemaInstruction,
-                                        names.contains(Skills.LOAD_SKILL_TOOL)))
-                        .promptArgs(null)
-                        .tools(ChatToolResolver.resolve(model, names, resourceContext))
-                        .modelParams(params)
-                        .build());
+        return HookedChatModelSetup.callWithTools(
+                model,
+                messages,
+                names,
+                ChatToolResolver.resolve(model, names, resourceContext),
+                params,
+                null,
+                schemaInstruction);
     }
 
     /** Restore a batch of data blocks in one call from Python, preserving input order. */

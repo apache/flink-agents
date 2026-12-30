@@ -38,7 +38,6 @@ import org.apache.flink.agenticstreams.api.trace.TraceContext;
 import org.apache.flink.agenticstreams.api.trace.TraceRecord;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelAction;
-import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
@@ -254,7 +253,6 @@ class DecisionRoutingRecoveryTest {
         BaseChatModelSetup small = chatModel();
         BaseChatModelSetup big = chatModel();
         ResourceCache resources = mock(ResourceCache.class);
-        when(resources.getChatHooks(any())).thenReturn(ChatHookChain.EMPTY);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);
         when(resources.getResource("router", ResourceType.MODEL_ROUTER)).thenReturn(router);
         when(resources.getResource("dm", ResourceType.DECISION_MODEL)).thenReturn(decisionModel);

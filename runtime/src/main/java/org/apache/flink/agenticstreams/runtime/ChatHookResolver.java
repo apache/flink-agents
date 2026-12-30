@@ -18,9 +18,12 @@
 
 package org.apache.flink.agenticstreams.runtime;
 
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
 import org.apache.flink.agenticstreams.api.hooks.HookBinding;
+import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
@@ -31,9 +34,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Resolves and caches chat hook chains for one resource scope. */
+/** Resolves and caches hooked chat setups for one resource scope. */
 final class ChatHookResolver extends HookResolver {
-    private final Map<String, ChatHookChain> chains = new HashMap<>();
+    private final Map<String, HookedChatModelSetup> views = new HashMap<>();
 
     ChatHookResolver(ResourceCache cache, List<HookBinding> hookBindings) {
         super(
@@ -48,18 +51,20 @@ final class ChatHookResolver extends HookResolver {
         hook.validateForChat();
     }
 
-    ChatHookChain resolve(String name) throws Exception {
-        ChatHookChain existing = chains.get(name);
-        if (existing != null) {
-            return existing;
+    Resource resolve(String name) throws Exception {
+        HookedChatModelSetup view = views.get(name);
+        if (view != null) {
+            return view;
         }
-        ResourceCache parent = cache.getParent();
-        ChatHookChain inherited =
-                parent != null && cache.canInheritResource(name, ResourceType.CHAT_MODEL)
-                        ? parent.getChatHooks(name)
-                        : ChatHookChain.EMPTY;
-        if (bindings.isEmpty()) {
-            return inherited;
+        Resource resource = cache.resolveResource(name, ResourceType.CHAT_MODEL);
+        // An inherited setup still needs the calling scope's tool resolver.
+        ChatHookChain inherited = ChatHookChain.EMPTY;
+        if (resource instanceof HookedChatModelSetup) {
+            HookedChatModelSetup parent = (HookedChatModelSetup) resource;
+            inherited = parent.getHooks();
+            resource = parent.getDelegate();
+        } else if (bindings.isEmpty()) {
+            return resource;
         }
         List<HookBinding> matches = new ArrayList<>();
         for (HookBinding binding : bindings) {
@@ -67,8 +72,8 @@ final class ChatHookResolver extends HookResolver {
                 matches.add(binding);
             }
         }
-        if (matches.isEmpty()) {
-            return inherited;
+        if (matches.isEmpty() && inherited.isEmpty()) {
+            return resource;
         }
         List<NamedHook> pre = new ArrayList<>(inherited.getPreHooks());
         List<NamedHook> post = new ArrayList<>(inherited.getPostHooks());
@@ -77,16 +82,21 @@ final class ChatHookResolver extends HookResolver {
                 (point, hookName, hook) ->
                         (ChatHookPoint.PRE_CHAT.equals(point) ? pre : post)
                                 .add(new NamedHook(hookName, hook.forChat())));
-        ChatHookChain chain = new ChatHookChain(pre, post);
-        chains.put(name, chain);
-        return chain;
+        view =
+                new HookedChatModelSetup(
+                        name,
+                        (BaseChatModelSetup) resource,
+                        new ChatHookChain(pre, post),
+                        cache.getChatToolResolver());
+        views.put(name, view);
+        return view;
     }
 
     void invalidate(String name) {
-        chains.remove(name);
+        views.remove(name);
     }
 
     void clear() {
-        chains.clear();
+        views.clear();
     }
 }

@@ -48,9 +48,8 @@ import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.plan.actions.ChatModelInvoker;
 import org.apache.flink.agenticstreams.plan.actions.ChatRetryStats;
 import org.apache.flink.agenticstreams.plan.actions.DecisionModelInvoker;
-import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
-import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -129,14 +128,14 @@ public final class EscalationEvaluator {
         int tierIndex = policy.tierIndex(candidate);
         ChatResult response = Objects.requireNonNull(result.response, "response");
         // A foreign setup normally owns its tools. A hooked request records the selection.
-        boolean toolsKnown =
-                result.effectiveToolNames != null
-                        || (result.chatModel != null
-                                && !(result.chatModel instanceof PythonChatModelSetup));
+        boolean toolsKnown;
         List<Tool> tools;
-        if (result.effectiveToolNames != null) {
+        if (result.chatModel instanceof HookedChatModelSetup && result.effectiveToolNames != null) {
+            toolsKnown = true;
             try {
-                tools = ChatToolResolver.selected(result.chatModel, result.effectiveToolNames, ctx);
+                tools =
+                        ((HookedChatModelSetup) result.chatModel)
+                                .resolveSelectedTools(result.effectiveToolNames);
             } catch (Exception e) {
                 UncapturableException.rethrowIfPresent(e);
                 CancellationUtils.rethrowIfCancellation(e);
@@ -147,6 +146,9 @@ public final class EscalationEvaluator {
                                 + ChatModelInvoker.errorText(e));
             }
         } else {
+            toolsKnown =
+                    result.chatModel != null
+                            && !HookedChatModelSetup.isPythonChatModel(result.chatModel);
             tools = toolsKnown ? safeTools(result.chatModel) : List.of();
         }
         QualityContext context =

@@ -89,6 +89,7 @@ from flink_agentic_streams.plan.chat.chat_hook_chain import (
     NamedChatHook,
 )
 from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 
 _LLM_METADATA = {LLMExecutionMetadataKeys.MODEL: "configured-model"}
@@ -231,7 +232,6 @@ def _create_mock_runner_context(
     )
 
     ctx = MagicMock(spec=_ReportingRunner)
-    ctx.get_chat_hooks.return_value = ChatHookChain()
     ctx.config = config
     ctx.sensory_memory = sensory_memory
     ctx.action_metric_group = metric_group
@@ -2565,17 +2565,21 @@ def _hooked_candidate(
     *pre: Callable[[ChatHookContext], ChatHookContext],
     post: Callable[[ChatHookContext], ChatHookContext] | None = None,
     max_retries: int = 3,
+    registered_tools: tuple[str, ...] = (),
 ) -> tuple:
     setup = MagicMock()
     ctx, _, _, memory = _create_mock_runner_context(
         setup, max_retries=max_retries, retry_wait_interval_sec=0
     )
-    ctx.get_chat_hooks.return_value = ChatHookChain(
+    hooks = ChatHookChain(
         tuple(NamedChatHook(hook.__name__, hook) for hook in pre),
         (NamedChatHook("post", post),) if post else (),
     )
-    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
-        setup.resource_context, lambda _: False
+    resolver = ChatToolResolver(
+        setup.resource_context, lambda name: name in registered_tools
+    )
+    ctx.get_resource.side_effect = lambda name, _: HookedChatModelSetup(
+        name, setup, hooks, resolver
     )
     setup.will_apply_native_structured_output_with_params.return_value = False
     setup.skills = None
@@ -2750,10 +2754,8 @@ def test_unknown_tool_added_by_pre_hook_skips_retries():
     with pytest.raises(_ChatAttemptFailed, match="missing") as caught:
         invoke()
     assert isinstance(caught.value.error, HookExecutionError)
-    assert [c.kwargs["durable_id"] for c in ctx.durable_execute.call_args_list] == [
-        "chat:pre",
-        "chat",
-    ]
+    ctx.durable_execute.assert_called_once()
+    assert ctx.durable_execute.call_args.kwargs["durable_id"] == "chat:pre"
     setup.chat.assert_not_called()
 
 
@@ -2779,13 +2781,14 @@ def test_retries_rerun_pre_hooks_and_only_post_process_success(fail_opening_tool
             raise RuntimeError(msg)
         return _response_fixture(MessageRole.ASSISTANT, '{"result":42}')
 
-    ctx, setup, invoke, _ = _hooked_candidate(pre, post=post)
-    scope = setup.resource_context
-    ctx.get_chat_tool_resolver.return_value = ChatToolResolver(
-        scope, lambda name: name == "lookup"
+    ctx, setup, invoke, _ = _hooked_candidate(
+        pre, post=post, registered_tools=("lookup",)
     )
     if fail_opening_tool:
-        scope.get_resource.side_effect = [KeyError("tool unavailable"), MagicMock()]
+        setup.resource_context.get_resource.side_effect = [
+            KeyError("tool unavailable"),
+            MagicMock(),
+        ]
     setup.chat.side_effect = provider
     assert invoke().result == 42
     assert _traced_models(ctx) == ["fast", "fast", "backup", "backup"]

@@ -21,14 +21,12 @@ package org.apache.flink.agenticstreams.plan.hooks;
 import org.apache.flink.agenticstreams.api.annotation.Internal;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
-import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.hooks.CallRejectedException;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallArguments;
 import org.apache.flink.agenticstreams.api.hooks.ChatCallRequest;
 import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.HookExecutionException;
 import org.apache.flink.agenticstreams.api.utils.JsonValueCopy;
-import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.util.ExceptionUtils;
@@ -52,12 +50,6 @@ public final class ChatHookChain {
     public ChatHookChain(List<NamedHook> pre, List<NamedHook> post) {
         this.pre = List.copyOf(pre);
         this.post = List.copyOf(post);
-    }
-
-    public static ChatHookChain resolve(RunnerContext context, String setupName) throws Exception {
-        return context instanceof ChatRuntimeContext
-                ? ((ChatRuntimeContext) context).getChatHooks(setupName)
-                : EMPTY;
     }
 
     public List<NamedHook> getPreHooks() {
