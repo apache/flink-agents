@@ -83,6 +83,13 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress install -pl api -am -DskipTests -Dspotless.skip=true
           mvn --batch-mode --no-transfer-progress test -pl api -Dtest=ApiStabilityMarkerCheck -Dspotless.skip=true
+      - name: Check Java integration option markers
+        # All integrations inherit the API test jar. Some utility modules
+        # (e.g. chat-models/common) do not depend on the main API jar.
+        run: |
+          mvn --batch-mode --no-transfer-progress test -f integrations/pom.xml \
+            -Dtest=ResourceOptionMarkerCheck -DdependenciesToScan=org.apache.flink:flink-agentic-streams-api \
+            -Dmaven.test.additionalClasspath="$PWD/api/target/classes" -Dspotless.skip=true
 
   tools_script_tests:
     name: tools script tests (${{ matrix.os }})

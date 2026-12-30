@@ -16,19 +16,19 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""Check the stability markers of the Python code APIs under python/flink_agentic_streams/api.
+"""Check stability markers on the Python code APIs and built-in Resource options.
 
-Every public class, module-level function and type alias, and every module-level
-constant that a module exports through ``__all__``, resolves a stability
-classification, from its own marker or the nearest enclosing class's. Members use
-their class's classification, so a declaration can only be unmarked when its class
-is. Every marker, including those on fields and parameters, carries valid lifecycle
-metadata, and only a stable declaration can be deprecated. YAML declarations are
-checked by their own lifecycle validation. Declarations are read from source with
-``ast``: stdlib only, nothing imported, no build step.
+In the API package, public classes, module-level functions, type aliases and
+constants exported through ``__all__`` need a classification. Members can use
+their enclosing class's marker. In integrations, only ResourceOption fields
+on configuration classes and their enclosing markers are checked.
+Every marker, including those on API fields and parameters,
+carries valid lifecycle metadata, and only a stable declaration can be deprecated.
+YAML declarations are checked by their own lifecycle validation. Declarations
+are read from source with ``ast``: stdlib only, nothing imported, no build step.
 
 Usage, from the repository root:
-    python3 tools/check-api-stability.py              # check python/flink_agentic_streams/api
+    python3 tools/check-api-stability.py              # check the Python declarations
     python3 tools/check-api-stability.py --self-test  # check the checker's rules
 
 Exits 1 and lists the problems when a check fails.
@@ -44,6 +44,7 @@ from typing import Dict, Iterator, List, Set, Tuple
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PACKAGE_ROOT = _REPO_ROOT / "python"
 _API_ROOT = _PACKAGE_ROOT / "flink_agentic_streams" / "api"
+_INTEGRATIONS_ROOT = _PACKAGE_ROOT / "flink_agentic_streams" / "integrations"
 _STABILITY_MODULE = "flink_agentic_streams.api.stability"
 _VERSIONS_MODULE = "flink_agentic_streams.api.api_versions"
 _DECORATORS = {"stable", "experimental", "internal", "deprecated"}
@@ -403,10 +404,151 @@ def _module_constants(names: _StabilityNames, tree: ast.Module) -> Dict[str, boo
     return {n: c for n, c in constants.items() if not n.startswith("__")}
 
 
-def scan_source(source: str, module: str, *, is_package: bool = False) -> _ModuleScan:
+def _declarations(body: List[ast.stmt], scope: str) -> Iterator[Tuple[str, ast.stmt]]:
+    """Module and class declarations, keeping nested classes in their own scope."""
+    for node in body:
+        yield scope, node
+        if isinstance(node, ast.ClassDef):
+            yield from _declarations(node.body, f"{scope}.{node.name}")
+
+
+def _assigned_names(node: ast.Assign | ast.AnnAssign, scope: str) -> List[str]:
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    return [f"{scope}.{t.id}" for t in targets if isinstance(t, ast.Name)]
+
+
+def _option_type(expr: ast.expr) -> ast.expr:
+    """Unwrap a single option type, leaving collections at their outer type."""
+    while isinstance(expr, ast.Subscript):
+        if _name(expr.value) in {"ClassVar", "Final"}:
+            expr = expr.slice
+        elif _name(expr.value) == "Annotated" and isinstance(expr.slice, ast.Tuple):
+            expr = expr.slice.elts[0]
+        else:
+            return expr.value
+    return expr
+
+
+def _option_fields(modules: List[Tuple[str, ast.Module, bool]]) -> Set[str]:
+    """Find configuration fields without importing providers or running their SDKs."""
+    derived: Dict[str, Set[str]] = {}
+    shared: Dict[str, Set[str]] = {}
+    options: Set[str] = set()
+    option_type = "flink_agentic_streams.api.resource_option.ResourceOption"
+
+    def collect(module: str, tree: ast.Module, *, is_package: bool) -> None:
+        imports: Dict[str, str] = {}
+
+        def resolve(expr: ast.expr) -> str:
+            root, dot, rest = ast.unparse(expr).partition(".")
+            return imports.get(root, f"{module}.{root}") + dot + rest
+
+        for scope, node in _declarations(tree.body, module):
+            if isinstance(node, ast.ImportFrom) and scope == module:
+                origin = _import_source(node, module, is_package=is_package)
+                for alias in node.names:
+                    local = alias.asname or alias.name
+                    imports[local] = f"{origin}.{alias.name}"
+                    # An imported base or shared option can be re-exported.
+                    for links in (derived, shared):
+                        links.setdefault(imports[local], set()).add(f"{module}.{local}")
+            elif isinstance(node, ast.Import) and scope == module:
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    imports[alias.asname or root] = alias.name if alias.asname else root
+            elif isinstance(node, ast.ClassDef):
+                for base in node.bases:
+                    if isinstance(base, ast.Subscript):
+                        base = base.value
+                    derived.setdefault(resolve(base), set()).add(f"{scope}.{node.name}")
+            elif (
+                isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None
+            ):
+                fields = _assigned_names(node, scope)
+                if (
+                    isinstance(node.value, ast.Call)
+                    and resolve(_option_type(node.value.func)) == option_type
+                ) or (
+                    isinstance(node, ast.AnnAssign)
+                    and resolve(_option_type(node.annotation)) == option_type
+                ):
+                    options.update(fields)
+                elif isinstance(node.value, ast.Name | ast.Attribute):
+                    shared.setdefault(resolve(node.value), set()).update(fields)
+
+    def reachable(roots: Set[str], links: Dict[str, Set[str]]) -> Set[str]:
+        found = set(roots)
+        pending = list(roots)
+        while pending:
+            for name in links.get(pending.pop(), ()):
+                if name not in found:
+                    found.add(name)
+                    pending.append(name)
+        return found
+
+    for module, tree, is_package in modules:
+        collect(module, tree, is_package=is_package)
+    configs = reachable(
+        {"flink_agentic_streams.api.resource_configuration.ResourceConfiguration"},
+        derived,
+    )
+    return {
+        name
+        for name in reachable(options, shared)
+        if name.rpartition(".")[0] in configs
+    }
+
+
+def _scan_resource_options(
+    tree: ast.Module, module: str, names: _StabilityNames, fields: Set[str]
+) -> _ModuleScan:
+    """Check options at their declarations, never inheriting a base class marker."""
+    scan = _ModuleScan()
+
+    def visit(cls: ast.ClassDef, prefix: str, inherited: str | None) -> bool:
+        qualname = f"{prefix}.{cls.name}"
+        markers = _decorator_markers(names, cls)
+        classification = _classification(markers)
+        default = classification or inherited
+        has_options = False
+        for child in cls.body:
+            if isinstance(child, ast.ClassDef):
+                has_options |= visit(child, qualname, default)
+                continue
+            if not isinstance(child, ast.Assign | ast.AnnAssign) or child.value is None:
+                continue
+            for name in _assigned_names(child, qualname):
+                if name not in fields:
+                    continue
+                has_options = True
+                own = (
+                    _annotated_markers(names, child.annotation)
+                    if isinstance(child, ast.AnnAssign)
+                    else []
+                )
+                scan.problems.extend(_problems(name, own, default))
+                if not (_classification(own) or default):
+                    scan.unmarked.append(name)
+        if has_options:
+            scan.problems.extend(_problems(qualname, markers, inherited))
+        # Check the enclosing class only if its marker supplies the default.
+        return has_options and classification is None
+
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            visit(node, module, None)
+    return scan
+
+
+def _scan_module(
+    tree: ast.Module, module: str, fields: Set[str], *, is_package: bool
+) -> _ModuleScan:
     """Scan one module's source for unmarked declarations and invalid markers."""
-    tree = ast.parse(source)
     names = _StabilityNames(tree, module, is_package=is_package)
+    if module == "flink_agentic_streams.integrations" or module.startswith(
+        "flink_agentic_streams.integrations."
+    ):
+        return _scan_resource_options(tree, module, names, fields)
     scan = _ModuleScan()
     public = _public_names(tree)
     scan.exports = public
@@ -476,11 +618,13 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
     return scan
 
 
-def _api_modules() -> Iterator[Tuple[str, Path, bool]]:
-    for path in sorted(_API_ROOT.rglob("*.py")):
+def _api_modules(root: Path) -> Iterator[Tuple[str, Path, bool]]:
+    for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(_PACKAGE_ROOT).with_suffix("")
         parts = relative.parts
-        if "tests" in parts or any(
+        if "tests" in parts:
+            continue
+        if root == _API_ROOT and any(
             p.startswith("_") and p != "__init__" for p in parts
         ):
             continue
@@ -515,12 +659,19 @@ def _unmarked_constants(scans: Dict[str, _ModuleScan]) -> List[str]:
     return sorted(unmarked)
 
 
+def scan_source(source: str, module: str, *, is_package: bool = False) -> _ModuleScan:
+    """Scan a single source module."""
+    return scan_sources([(module, source, is_package)])
+
+
 def scan_sources(sources: List[Tuple[str, str, bool]]) -> _ModuleScan:
     """Scan modules, given as (module, source, is_package), and their exports."""
     total = _ModuleScan()
     scans = {}
-    for module, source, is_package in sources:
-        scan = scan_source(source, module, is_package=is_package)
+    modules = [(mod, ast.parse(source), pkg) for mod, source, pkg in sources]
+    fields = _option_fields(modules)
+    for module, tree, is_package in modules:
+        scan = _scan_module(tree, module, fields, is_package=is_package)
         scans[module] = scan
         total.unmarked.extend(scan.unmarked)
         total.problems.extend(scan.problems)
@@ -532,13 +683,85 @@ def _scan_api() -> _ModuleScan:
     return scan_sources(
         [
             (module, path.read_text(encoding="utf-8"), is_package)
-            for module, path, is_package in _api_modules()
+            for root in (_API_ROOT, _INTEGRATIONS_ROOT)
+            for module, path, is_package in _api_modules(root)
         ]
     )
 
 
+def _test_resource_options() -> None:
+    module = "flink_agentic_streams.integrations.sample"
+    base = """
+import flink_agentic_streams.api.resource_configuration as rc
+from flink_agentic_streams.api.stability import stable
+
+@stable(since="1.0.0")
+class Settings(rc.ResourceConfiguration):
+    pass
+"""
+    source = """
+from typing import Annotated, ClassVar
+from flink_agentic_streams.api.sample import Settings as Config
+from flink_agentic_streams.integrations.common import SHARED
+from flink_agentic_streams.api.resource_option import ResourceOption as Option
+from flink_agentic_streams.api.stability import Deprecated, Experimental, Stable, stable
+
+@stable(since="1.0.0")
+class _Base(Config):
+    OLD: Annotated[Option[str], Deprecated(since="1.1.0")] = Option("old", str)
+    NEW: Annotated[Option[str], Experimental(), Deprecated(since="1.1.0")] = Option("new", str)
+
+class Child(_Base):
+    KEY = Option("key", str)
+    REUSED = SHARED
+    ALIAS: ClassVar[Option[str]] = get_option()
+    OWN: Annotated[Option[str], Stable(since="1.0.0")] = Option("own", str)
+    OPTIONS: ClassVar[tuple[Option, ...]] = ()
+
+@stable(since="1.0")
+class Outer:
+    class Nested(Config):
+        LIMIT = Option("limit", int)
+
+class Other(Outer.Nested):
+    LIMIT = Option("other", int)
+
+@stable(since="")
+class Provider:
+    class Nested:
+        LOCAL = Option("local", int)
+    PER_CALL = Option("per-call", str)
+    def request(self, timeout: Annotated[int, Experimental()]):
+        local = Option("local", int)
+"""
+    common = """
+from flink_agentic_streams.api.resource_option import ResourceOption
+SHARED = ResourceOption("shared", str)
+"""
+    scan = scan_sources(
+        [
+            (module, source, False),
+            ("flink_agentic_streams.api.sample", base, False),
+            ("flink_agentic_streams.integrations.common", common, False),
+        ]
+    )
+    assert scan.unmarked == [
+        f"{module}.Child.KEY",
+        f"{module}.Child.REUSED",
+        f"{module}.Child.ALIAS",
+        f"{module}.Other.LIMIT",
+    ]
+    assert scan.problems == [
+        f"{module}._Base.NEW: only a stable declaration can be deprecated",
+        f"{module}._Base.NEW: experimental needs since as a release version"
+        " such as 1.0.0, or in_progress=True",
+        f"{module}.Outer: stable(since) must be a release version such as 1.0.0",
+    ]
+
+
 def _self_test() -> None:
-    modules = [module for module, _, _ in _api_modules()]
+    _test_resource_options()
+    modules = [module for module, _, _ in _api_modules(_API_ROOT)]
     assert "flink_agentic_streams.api.chat_message" in modules
     assert _STABILITY_MODULE not in modules
     source = """
