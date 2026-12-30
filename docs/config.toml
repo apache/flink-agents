@@ -60,10 +60,10 @@ pygmentsUseClasses = true
   ]
 
   PreviousDocs = [
-    ["0.4", "http://nightlies.apache.org/flink/flink-agents-docs-release-0.4"],
-    ["0.3", "http://nightlies.apache.org/flink/flink-agents-docs-release-0.3"],
-    ["0.2", "http://nightlies.apache.org/flink/flink-agents-docs-release-0.2"],
-    ["0.1", "http://nightlies.apache.org/flink/flink-agents-docs-release-0.1"],
+    ["0.4", "https://nightlies.apache.org/flink/flink-agentic-streams-docs-release-0.4"],
+    ["0.3", "https://nightlies.apache.org/flink/flink-agentic-streams-docs-release-0.3"],
+    ["0.2", "https://nightlies.apache.org/flink/flink-agentic-streams-docs-release-0.2"],
+    ["0.1", "https://nightlies.apache.org/flink/flink-agentic-streams-docs-release-0.1"],
   ]
 
 [markup]
