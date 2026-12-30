@@ -20,7 +20,7 @@
 Checks that the provider accepts the content parts test_openai_multimodal.py
 pins. Skipped unless TEST_API_KEY is set; TEST_API_BASE_URL,
 TEST_MULTIMODAL_MODEL (default gpt-4o-mini) and TEST_AUDIO_MODEL (default
-gpt-4o-audio-preview) override the endpoint and models. Mirrors the Java
+gpt-audio-1.5) override the endpoint and models. Mirrors the Java
 OpenAIChatCompletionsMultimodalLiveTest.
 """
 
@@ -54,7 +54,7 @@ pytestmark = [
 ]
 
 MULTIMODAL_MODEL = os.environ.get("TEST_MULTIMODAL_MODEL") or "gpt-4o-mini"
-AUDIO_MODEL = os.environ.get("TEST_AUDIO_MODEL") or "gpt-4o-audio-preview"
+AUDIO_MODEL = os.environ.get("TEST_AUDIO_MODEL") or "gpt-audio-1.5"
 
 
 def _chat(model: str, *blocks: ContentBlock) -> str:

@@ -519,8 +519,8 @@ def test_usage_when_counts_are_missing_or_zero(endpoint, route, expected):
         conn.close()
 
 
-def test_returned_audio_is_left_out(endpoint):
-    url, _ = endpoint
+def test_returned_audio_keeps_only_transcript(endpoint):
+    url, requests = endpoint
     conn = LiteLLMRouterChatModelConnection(
         model_list=[deployment(url, "primary", "gpt-4o-audio-preview", "audio")]
     )
@@ -528,8 +528,13 @@ def test_returned_audio_is_left_out(endpoint):
     try:
         message = conn.chat([ChatMessage.user("hi")], model="primary").message
         assert not any(isinstance(block, AudioBlock) for block in message.blocks)
+        assert message.text == "Paris"
         # The next turn still goes out, as requests here reject media.
         conn.chat([ChatMessage.user("hi"), message], model="primary")
+        assert requests[-1]["messages"][-1] == {
+            "role": "assistant",
+            "content": "Paris",
+        }
     finally:
         conn.close()
 

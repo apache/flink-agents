@@ -54,7 +54,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Skipped unless {@code OPENAI_API_KEY} is set. {@code OPENAI_API_BASE_URL}, {@code
  * OPENAI_MULTIMODAL_MODEL} (default {@code gpt-4o-mini}) and {@code OPENAI_AUDIO_MODEL} (default
- * {@code gpt-4o-audio-preview}) override the endpoint and models.
+ * {@code gpt-audio-1.5}) override the endpoint and models.
  */
 class OpenAIChatCompletionsMultimodalLiveTest {
 
@@ -81,7 +81,7 @@ class OpenAIChatCompletionsMultimodalLiveTest {
     void testAudio() {
         assertThat(
                         chat(
-                                env("OPENAI_AUDIO_MODEL", "gpt-4o-audio-preview"),
+                                env("OPENAI_AUDIO_MODEL", "gpt-audio-1.5"),
                                 TextBlock.of("Describe this audio clip in one sentence."),
                                 AudioBlock.fromBase64("audio/wav", silentWav())))
                 .isNotBlank();
@@ -119,7 +119,7 @@ class OpenAIChatCompletionsMultimodalLiveTest {
     void testReturnedAudioRoundTrip() {
         OpenAICompletionsConnection connection = connection();
         Map<String, Object> params = new HashMap<>();
-        params.put("model", env("OPENAI_AUDIO_MODEL", "gpt-4o-audio-preview"));
+        params.put("model", env("OPENAI_AUDIO_MODEL", "gpt-audio-1.5"));
         params.put("modalities", List.of("text", "audio"));
         params.put("audio", Map.of("voice", "alloy", "format", "wav"));
         ChatMessage question = ChatMessage.user(List.of(TextBlock.of("Say hello in three words.")));
