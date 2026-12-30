@@ -249,6 +249,35 @@ class TestValidateCommand:
     def test_allow_fd_only_redirect(self, command: str) -> None:
         assert validate_command(command, ["echo"], []) is None
 
+    # -- line continuations and parameter-expansion operators --------------
+
+    def test_reject_line_continuation_in_double_quoted_string(self) -> None:
+        # Bash removes the backslash-newline before parsing, which hides the
+        # command substitution from tree-sitter-bash.
+        assert validate_command(
+            'echo "ok $\\\n(touch /tmp/x)"', ["echo"], []
+        ) == "Line continuation inside a double-quoted string is not allowed."
+
+    def test_allow_line_continuation_outside_double_quotes(self) -> None:
+        assert validate_command("echo hi \\\n&& echo bye", ["echo"], []) is None
+
+    def test_allow_backslash_newline_in_single_quoted_string(self) -> None:
+        # In single quotes the backslash is literal in bash; nothing is hidden.
+        assert validate_command("echo 'a\\\nb'", ["echo"], []) is None
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'echo "${_@P}"',
+            "echo ${_@P}",
+            'echo "${x@A}"',
+        ],
+    )
+    def test_reject_expansion_operator(self, command: str) -> None:
+        error = validate_command(command, ["echo"], [])
+        assert error is not None
+        assert "@" in error
+
 
 class TestBashTool:
     """Integration tests for BashTool.call."""
@@ -302,6 +331,20 @@ class TestBashTool:
             allowed_script_dirs=[],
         )
         assert "Command rejected" in result
+
+    def test_reject_line_continuation_hiding_substitution(
+        self, tool: BashTool, tmp_path: Path
+    ) -> None:
+        """A backslash-newline inside double quotes must not hide $(...)."""
+        marker = tmp_path / "continuation-marker"
+        result = tool.call(
+            command=f'echo "ok $\\\n(touch {marker})"',
+            timeout=10,
+            allowed_commands=["echo"],
+            allowed_script_dirs=[],
+        )
+        assert "Command rejected" in result
+        assert not marker.exists()
 
     def test_reject_substitution_re_evaluated_by_integer_declaration(
         self, tool: BashTool, tmp_path: Path
