@@ -32,11 +32,11 @@ one result per review.
 
 | Language | Example job | Agent definition | Shared types and resources |
 |----------|-------------|------------------|----------------------------|
-| Python | {{< gh_link file="python/flink_agents/examples/quickstart/workflow_single_agent_example.py" name="workflow_single_agent_example.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/agents/review_analysis_agent.py" name="review_analysis_agent.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
-| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/WorkflowSingleAgentExample.java" name="WorkflowSingleAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/ReviewAnalysisAgent.java" name="ReviewAnalysisAgent.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
+| Python | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/workflow_single_agent_example.py" name="workflow_single_agent_example.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/review_analysis_agent.py" name="review_analysis_agent.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
+| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/WorkflowSingleAgentExample.java" name="WorkflowSingleAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/ReviewAnalysisAgent.java" name="ReviewAnalysisAgent.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
 
 The reviews come from
-{{< gh_link file="python/flink_agents/examples/quickstart/resources/product_review.txt" name="product_review.txt" >}}
+{{< gh_link file="python/flink_agentic_streams/examples/quickstart/resources/product_review.txt" name="product_review.txt" >}}
 in Python and
 {{< gh_link file="examples/src/main/resources/input_data.txt" name="input_data.txt" >}}
 in Java.
@@ -229,7 +229,7 @@ public class ReviewAnalysisAgent extends Agent {
 private static final ObjectMapper MAPPER = new ObjectMapper();
 
 @Prompt
-public static org.apache.flink.agents.api.prompt.Prompt reviewAnalysisPrompt() {
+public static org.apache.flink.agenticstreams.api.prompt.Prompt reviewAnalysisPrompt() {
     return REVIEW_ANALYSIS_PROMPT;
 }
 
@@ -395,7 +395,7 @@ agentsEnv.execute("Workflow Agent Example Job");
 
 ## Run the Example
 
-Install Flink and Flink Agents, get the example source, prepare Ollama, and start a local
+Install Flink and Flink Agentic Streams, get the example source, prepare Ollama, and start a local
 cluster as described in
 [Before You Begin]({{< ref "docs/get-started/quickstart#before-you-begin" >}}). From the
 repository root, submit the job:
@@ -405,14 +405,14 @@ repository root, submit the job:
 {{< tab "Python" >}}
 ```bash
 # Submitted from the repository, or from the installed package by replacing the path with
-# $PYTHONPATH/flink_agents/examples/quickstart/workflow_single_agent_example.py
-$FLINK_HOME/bin/flink run -py python/flink_agents/examples/quickstart/workflow_single_agent_example.py
+# $PYTHONPATH/flink_agentic_streams/examples/quickstart/workflow_single_agent_example.py
+$FLINK_HOME/bin/flink run -py python/flink_agentic_streams/examples/quickstart/workflow_single_agent_example.py
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```bash
-$FLINK_HOME/bin/flink run -c org.apache.flink.agents.examples.WorkflowSingleAgentExample \
+$FLINK_HOME/bin/flink run -c org.apache.flink.agenticstreams.examples.WorkflowSingleAgentExample \
   examples/target/flink-agents-examples-*.jar
 ```
 {{< /tab >}}

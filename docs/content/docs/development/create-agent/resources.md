@@ -280,14 +280,24 @@ BaseChatModelSetup model =
 {{< /tab >}}
 {{< /tabs >}}
 
-Retrieve resources on the action thread before using them in asynchronous calls.
-
 Built-in Actions perform some Resource operations for you. For example, a
 `ChatRequestEvent` names a model; the built-in chat Action gets that Resource,
 calls it, and sends a `ChatResponseEvent`. Your own Action does not need to get the
 model directly. See [Chat with Models]({{< ref "docs/development/calling-llms/chat" >}})
 and [Built-in Events and Actions]({{< ref "docs/development/create-agent/events#built-in-events-and-actions" >}})
 for these workflows.
+
+### Asynchronous Resource Access
+
+In an Action, retrieve Resources through `RunnerContext` before submitting
+asynchronous work.
+
+When implementing a Resource, resolve its dependencies through `ResourceContext`
+in `open()`. Asynchronous workers can only retrieve Resources that have already
+been initialized. If a worker requests an uninitialized Resource through
+`ResourceContext`, the framework throws an exception.
+
+Resources used concurrently must be thread-safe.
 
 ## Cross-Language Resources
 

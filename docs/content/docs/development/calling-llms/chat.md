@@ -47,6 +47,15 @@ A `ChatMessage` is one message in a conversation. Its `role` identifies who is
 speaking, and its `blocks` hold the message content in order. Optional `metadata`
 carries additional message attributes.
 
+Every block also has an optional `metadata` map for provider- or application-specific data
+that belongs to the block, such as a signature that a chat model needs back with the text or
+media it generated. The integration that returns a block sets it, so keep the blocks of a
+response when you send it back in the conversation history. Block metadata is read-only,
+because a block can be shared by several messages and requests: create a new block to change
+it. In Python, construct the block rather than calling `model_copy(update=...)`, which skips
+validation. Omit `metadata` when a block has none; an explicit `null` is rejected in Java and
+Python. Serialized blocks leave out empty metadata.
+
 | Role | Purpose | Construction |
 |---|---|---|
 | `system` | Instructions or context for the model; accepts text only. | `ChatMessage.system(...)` |
@@ -60,7 +69,7 @@ containing a `TextBlock`:
 {{< tabs "Text Messages" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import ChatMessage
+from flink_agentic_streams.api.chat_message import ChatMessage
 
 messages = [
     ChatMessage.system("Answer concisely."),
@@ -71,7 +80,7 @@ messages = [
 {{< tab "Java" >}}
 ```java
 import java.util.List;
-import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 
 List<ChatMessage> messages = List.of(
         ChatMessage.system("Answer concisely."),
@@ -105,7 +114,7 @@ InputEvent → request Action → ChatRequestEvent
            → chat_model_action → ChatResponseEvent → response Action → OutputEvent
 ```
 
-A `ChatRequestEvent` can name a model router instead of a chat model. The built-in action selects the model first and emits a `ModelRoutingEvent`; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing" >}}).
+A `ChatRequestEvent` can name a model router instead of a chat model. The built-in action selects the model first and reports a `model_router` execution to Trace Log; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing" >}}).
 
 Use the Python `user_context` constructor argument or Java `withUserContext(...)` method to carry application-defined data from a request to its corresponding response. Telling responses apart is one use, including when requests come from one Action or from several. The map is propagated to the corresponding `ChatResponseEvent`, including after tool-call rounds, retries, model fallback, and a failed response. It is not added to the prompt. Values follow the same rules as other Event attributes; see [Serialization and Typed Values]({{< ref "docs/development/create-agent/events#json-serialization" >}}) and [User context]({{< ref "docs/development/create-agent/events#user-context" >}}).
 
@@ -306,7 +315,7 @@ for tool results.
 Representable content does not imply support by the selected provider integration
 or model. Check [Provider Capabilities]({{< ref "docs/development/calling-llms/chat-models/providers#provider-capabilities" >}})
 before using media. In particular, OpenAI Chat Completions and OpenAI Responses
-have different support in Flink Agents: only Chat Completions sends audio, and only
+have different support in Flink Agentic Streams: only Chat Completions sends audio, and only
 Responses accepts documents by URL. Media that the integration does not support raises
 `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python)
 before the request is sent. Even when the integration accepts the media, the
@@ -319,7 +328,7 @@ For example, a message can contain a question followed by an image:
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import ChatMessage, ImageBlock, TextBlock
+from flink_agentic_streams.api.chat_message import ChatMessage, ImageBlock, TextBlock
 
 message = ChatMessage.user([
     TextBlock(text="Describe this image"),
@@ -359,7 +368,7 @@ For inline data, all four media block types provide two separate entry points:
 {{< tab "Python" >}}
 ```python
 from pathlib import Path
-from flink_agents.api.chat_message import ImageBlock
+from flink_agentic_streams.api.chat_message import ImageBlock
 
 image = ImageBlock.from_bytes("image/png", Path("image.png").read_bytes(), name="image.png")
 # If a service already returned Base64, pass that string directly.
@@ -370,7 +379,7 @@ encoded_image = ImageBlock.from_base64("image/png", base64_from_service)
 ```java
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 
 ImageBlock image = ImageBlock.fromBytes("image/png", Files.readAllBytes(Path.of("image.png")));
 // If a service already returned Base64, pass that string directly.
@@ -380,7 +389,7 @@ ImageBlock encodedImage = ImageBlock.fromBase64("image/png", base64FromService);
 {{< /tabs >}}
 
 Choose a concrete block such as `ImageBlock`, rather than constructing the shared
-`MediaBlock` base class. Media blocks also accept optional metadata: `name` for a
+`MediaBlock` base class. Media blocks also accept optional fields: `name` for a
 file name, `size_bytes` for the media size in bytes, and `sha256` for a content checksum.
 
 ### Serialization
@@ -396,7 +405,7 @@ has a `type`, such as `image`; a media block's `source.type` is either `url` or
   raw bytes are encoded before serialization.
 
 For example, an image block with a URL source has this structure (optional
-metadata omitted):
+fields omitted):
 
 ```json
 {

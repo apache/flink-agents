@@ -384,7 +384,9 @@ ToolRequestEvent -> tool_call_action -> ToolResponseEvent -> custom Action
 directly, or supply a model setup to restrict calls to its `tools` list. Match only
 these responses with
 `type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)`; responses in
-a chat's tool loop carry `chat_request_id`.
+a chat's tool loop carry `chat_request_id`. `responses` is a list with one `ToolResponse`
+per call, in request order, with the call ID and tool name set. `blocks` is what the model
+sees; `error` (`error_message` in Python) is the application diagnostic and marks failure.
 
 Every Action listed in YAML is otherwise a custom Action and needs a concrete,
 resolvable function signature. If a purported built-in is not documented for the

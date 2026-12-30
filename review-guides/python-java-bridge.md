@@ -39,7 +39,7 @@ Run both language lanes. A bridge change verified on one side only is untested.
 - Python: from `python/`, run `uv sync --extra test`, then `uv pip install
   "apache-flink==$(mvn -q -N --batch-mode -f ../pom.xml help:evaluate
   -Dexpression=flink.version -DforceStdout)"`, then `uv run --no-sync pytest
-  flink_agents/runtime flink_agents/api flink_agents/plan`. PyFlink is not a
+  flink_agentic_streams/runtime flink_agentic_streams/api flink_agentic_streams/plan`. PyFlink is not a
   declared test dependency and the event types import it, so collection fails
   without it.
 
@@ -51,5 +51,5 @@ end-to-end modules.
 
 | Case | Pass it exercises | Review |
 |---|---|---|
-| A usage-tracking method reached both setup types but not the wrappers, so each inherited an implementation its connection cannot serve: the Python-backed setup never initializes the Java connection, the Java-backed one holds only a resource name. Calls failed instead of crossing, and the connection wrappers fell back to the legacy call, returning no usage. | Whether every wrapper carrying a call across the boundary was updated, including result conversion and cross-language tests. | [#870](https://github.com/apache/flink-agents/pull/870#discussion_r3592370999) |
-| An explicitly configured null `structured_output_strategy` was normalized to `AUTO` on the Java side, while Python rejected `None` with a validation error. | Comparing the behavior each language derives from the same declarative value. | [#843](https://github.com/apache/flink-agents/pull/843#discussion_r3637512045) |
+| A usage-tracking method reached both setup types but not the wrappers, so each inherited an implementation its connection cannot serve: the Python-backed setup never initializes the Java connection, the Java-backed one holds only a resource name. Calls failed instead of crossing, and the connection wrappers fell back to the legacy call, returning no usage. | Whether every wrapper carrying a call across the boundary was updated, including result conversion and cross-language tests. | [#870](https://github.com/apache/flink-agentic-streams/pull/870#discussion_r3592370999) |
+| An explicitly configured null `structured_output_strategy` was normalized to `AUTO` on the Java side, while Python rejected `None` with a validation error. | Comparing the behavior each language derives from the same declarative value. | [#843](https://github.com/apache/flink-agentic-streams/pull/843#discussion_r3637512045) |

@@ -23,12 +23,12 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-dist</artifactId>
+        <artifactId>flink-agentic-streams-dist</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-dist-common</artifactId>
-    <name>Flink Agents : Dist : Common</name>
+    <artifactId>flink-agentic-streams-dist-common</artifactId>
+    <name>Flink Agentic Streams : Dist : Common</name>
     <description>Common dependencies shared across all Flink versions for Python wheel</description>
 
     <dependencies>
@@ -64,7 +64,7 @@ under the License.
                 </executions>
             </plugin>
 
-            <!-- Build uber jar with all dependencies except flink-agents own code -->
+            <!-- Build uber jar with all dependencies except flink-agentic-streams own code -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -79,12 +79,12 @@ under the License.
                             <shadeTestJar>false</shadeTestJar>
                             <shadedArtifactAttached>false</shadedArtifactAttached>
                             <filters>
-                                <!-- Exclude flink-agents own code from common JAR -->
+                                <!-- Exclude flink-agentic-streams own code from common JAR -->
                                 <filter>
-                                    <artifact>org.apache.flink:flink-agents-*</artifact>
+                                    <artifact>org.apache.flink:flink-agentic-streams-*</artifact>
                                     <excludes>
-                                        <exclude>org/apache/flink/agents/**</exclude>
-                                        <exclude>META-INF/versions/*/org/apache/flink/agents/**</exclude>
+                                        <exclude>org/apache/flink/agenticstreams/**</exclude>
+                                        <exclude>META-INF/versions/*/org/apache/flink/agenticstreams/**</exclude>
                                     </excludes>
                                 </filter>
                             </filters>

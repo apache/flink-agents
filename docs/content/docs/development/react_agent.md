@@ -24,12 +24,12 @@ under the License.
 
 ## Overview
 
-Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
+Flink Agentic Streams provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
 ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires a chat model. You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
 
 {{< hint info >}}
-The snippets on this page are fragments that each focus on a single concept. For an end-to-end runnable walkthrough, see the [Use the Built-in ReAct Agent]({{< ref "docs/get-started/quickstart/react_agent" >}}) and the full source: {{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="`react_agent_example.py`" >}} (Python) and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="`ReActAgentExample.java`" >}} (Java).
+The snippets on this page are fragments that each focus on a single concept. For an end-to-end runnable walkthrough, see the [Use the Built-in ReAct Agent]({{< ref "docs/get-started/quickstart/react_agent" >}}) and the full source: {{< gh_link file="python/flink_agentic_streams/examples/quickstart/react_agent_example.py" name="`react_agent_example.py`" >}} (Python) and {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ReActAgentExample.java" name="`ReActAgentExample.java`" >}} (Java).
 {{< /hint >}}
 
 ## Create a ReAct Agent
@@ -143,7 +143,7 @@ Registering a Vector Store resource does not make a ReAct Agent retrieve from it
 #### Prompt
 The prompt is optional. Without one, the agent directly converts a Java `String` or primitive wrapper, a Python `str`, `bool`, `int`, `float`, or `None`, or a Java `Map`/Python `dict` whose only key is `input` into a user message. Other structured inputs require a prompt to map their fields into one or more user messages; otherwise, the agent rejects the input at runtime.
 
-A typical prompt contains two messages: a SYSTEM message that tells the agent what to do (and gives input and output examples), and a USER message that describes how to convert the input element into a text string. This is a recommended pattern, not a strict requirement — the agent uses all messages in the prompt, and the SYSTEM message is optional. When an output schema is configured, the ReAct Agent adds its own schema instruction as a SYSTEM message, right after the prompt's first SYSTEM message or at the start if there is none.
+A typical prompt contains two messages: a SYSTEM message that tells the agent what to do (and gives input and output examples), and a USER message that describes how to convert the input element into a text string. This is a recommended pattern, not a strict requirement — the agent uses all messages in the prompt, and the SYSTEM message is optional. When an output schema is configured, the built-in chat action adds the schema instruction as a SYSTEM message, right after the prompt's first SYSTEM message or at the start if there is none.
 
 {{< tabs "Prompt" >}}
 
@@ -237,7 +237,7 @@ The output schema is optional. If omitted, the agent returns the text of the fin
 
 When you set an output schema, the agent emits the parsed result instead. The schema should be a `BaseModel` subclass (Python), a POJO class (Java), or a `RowTypeInfo` (both). If the final response cannot be parsed after the configured retries, the chat request fails and the ReAct Agent propagates that failure.
 
-When the chat model's provider supports it, the schema is enforced natively by the provider rather than only described in the prompt. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
+The chat action determines whether to use native structured output or prompt-based output according to the configured strategy and the selected model's capabilities. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
 
 {{< tabs "Output Schema" >}}
 

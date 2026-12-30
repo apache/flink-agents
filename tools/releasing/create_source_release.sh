@@ -68,15 +68,15 @@ rsync -a \
   --exclude "docs/public" --exclude "docs/resources" --exclude "docs/themes" \
   --exclude "*/dependency-reduced-pom.xml" \
   --exclude "python/lib"  --exclude "python/build" \
-  --exclude "python/dist" --exclude "python/flink_agents.egg-info" \
+  --exclude "python/dist" --exclude "python/flink_agentic_streams.egg-info" \
   --exclude "python/.tox" --exclude "python/.cache" --exclude "python/uv.lock" \
   --exclude "python/.pytest_cache" \
-  . flink-agents-$RELEASE_VERSION
+  . flink-agentic-streams-$RELEASE_VERSION
 
-tar czf ${RELEASE_DIR}/flink-agents-${RELEASE_VERSION}-src.tgz flink-agents-$RELEASE_VERSION
-gpg --armor --detach-sig ${RELEASE_DIR}/flink-agents-$RELEASE_VERSION-src.tgz
+tar czf ${RELEASE_DIR}/flink-agentic-streams-${RELEASE_VERSION}-src.tgz flink-agentic-streams-$RELEASE_VERSION
+gpg --armor --detach-sig ${RELEASE_DIR}/flink-agentic-streams-$RELEASE_VERSION-src.tgz
 cd ${RELEASE_DIR}
-$SHASUM flink-agents-$RELEASE_VERSION-src.tgz > flink-agents-$RELEASE_VERSION-src.tgz.sha512
+$SHASUM flink-agentic-streams-$RELEASE_VERSION-src.tgz > flink-agentic-streams-$RELEASE_VERSION-src.tgz.sha512
 
 cd ${CURR_DIR}
 rm -rf ${CLONE_DIR}

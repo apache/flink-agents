@@ -19,8 +19,8 @@
 
 from pathlib import Path
 
-from flink_agents.api.events.event import Event, OutputEvent
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.events.event import Event, OutputEvent
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 
 def root(event: Event, ctx: RunnerContext) -> None:

@@ -24,7 +24,7 @@ under the License.
 
 ## Overview
 
-Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
+Flink Agentic Streams provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
 ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. You state the goal in a prompt and expose the capabilities as tools, and the model decides how to reach the goal and when to use them.
 
@@ -36,8 +36,8 @@ score (1–5) and the unsatisfied reasons from each review, and calls the
 
 | Language | Example job | Shared types and prompts |
 |----------|-------------|----------------------|
-| Python | {{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="react_agent_example.py" >}} | {{< gh_link file="python/flink_agents/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
-| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="ReActAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
+| Python | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/react_agent_example.py" name="react_agent_example.py" >}} | {{< gh_link file="python/flink_agentic_streams/examples/quickstart/agents/custom_types_and_resources.py" name="custom_types_and_resources.py" >}} |
+| Java | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ReActAgentExample.java" name="ReActAgentExample.java" >}} | {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/agents/CustomTypesAndResources.java" name="CustomTypesAndResources.java" >}} |
 
 `ReActAgent` is a built-in class, so this example declares no Agent subclass of its own and
 configures the Agent inside the job. Its tool is `notify_shipping_manager`, the one the first
@@ -45,7 +45,7 @@ walkthrough used, registered with `Tool.from_callable` in Python and
 `Tool.fromMethod` in Java. Python passes the prompt `review_analysis_react_prompt` from the shared
 file, and Java declares a `@Prompt` method that returns the shared
 `REVIEW_ANALYSIS_REACT_PROMPT`. The reviews are read from
-{{< gh_link file="python/flink_agents/examples/quickstart/resources/product_review.txt" name="product_review.txt" >}}
+{{< gh_link file="python/flink_agentic_streams/examples/quickstart/resources/product_review.txt" name="product_review.txt" >}}
 in Python and
 {{< gh_link file="examples/src/main/resources/input_data.txt" name="input_data.txt" >}}
 in Java. See [Use the ReAct Agent]({{< ref "docs/development/react_agent" >}}) for the
@@ -125,7 +125,7 @@ agentsEnv
         .addResource(
                 "notifyShippingManager",
                 ResourceType.TOOL,
-                org.apache.flink.agents.api.tools.Tool.fromMethod(
+                org.apache.flink.agenticstreams.api.tools.Tool.fromMethod(
                         ReActAgentExample.class.getMethod(
                                 "notifyShippingManager", String.class, String.class)));
 ```
@@ -277,7 +277,7 @@ See [Integrate with Flink]({{< ref "docs/development/integrate_with_flink" >}}) 
 
 ## Run the Example
 
-Install Flink and Flink Agents, get the example source, prepare Ollama, and start a local
+Install Flink and Flink Agentic Streams, get the example source, prepare Ollama, and start a local
 cluster as described in
 [Before You Begin]({{< ref "docs/get-started/quickstart#before-you-begin" >}}). From the
 repository root, submit the job:
@@ -287,14 +287,14 @@ repository root, submit the job:
 {{< tab "Python" >}}
 ```bash
 # Or submit the copy inside the installed package, at
-# $PYTHONPATH/flink_agents/examples/quickstart/react_agent_example.py
-$FLINK_HOME/bin/flink run -py python/flink_agents/examples/quickstart/react_agent_example.py
+# $PYTHONPATH/flink_agentic_streams/examples/quickstart/react_agent_example.py
+$FLINK_HOME/bin/flink run -py python/flink_agentic_streams/examples/quickstart/react_agent_example.py
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```bash
-$FLINK_HOME/bin/flink run -c org.apache.flink.agents.examples.ReActAgentExample \
+$FLINK_HOME/bin/flink run -c org.apache.flink.agenticstreams.examples.ReActAgentExample \
   examples/target/flink-agents-examples-*.jar
 ```
 {{< /tab >}}

@@ -22,12 +22,10 @@ import http.server
 import json
 import threading
 import zipfile
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
 from _build_backend.backend import (
     _ensure_jars,
     _jar_filename,
@@ -57,22 +55,25 @@ def _write_manifest(path: Path, manifest: dict) -> None:
 class TestJarFilename:
     def test_without_classifier(self) -> None:
         entry = {
-            "artifact_id": "flink-agents-dist-common",
+            "artifact_id": "flink-agentic-streams-dist-common",
             "dest": "lib/common/",
             "sha256": "abc",
         }
-        assert _jar_filename(entry, "0.3.0") == "flink-agents-dist-common-0.3.0.jar"
+        assert (
+            _jar_filename(entry, "1.0.0")
+            == "flink-agentic-streams-dist-common-1.0.0.jar"
+        )
 
     def test_with_classifier(self) -> None:
         entry = {
-            "artifact_id": "flink-agents-dist-flink-2.2",
+            "artifact_id": "flink-agentic-streams-dist-flink-2.2",
             "classifier": "thin",
             "dest": "lib/flink-2.2/",
             "sha256": "abc",
         }
         assert (
-            _jar_filename(entry, "0.3.0")
-            == "flink-agents-dist-flink-2.2-0.3.0-thin.jar"
+            _jar_filename(entry, "1.0.0")
+            == "flink-agentic-streams-dist-flink-2.2-1.0.0-thin.jar"
         )
 
 
@@ -81,7 +82,7 @@ class TestLoadManifest:
         manifest = {
             "maven_base_url": "https://repo1.maven.org/maven2",
             "group_id": "org.apache.flink",
-            "version": "0.3.0",
+            "version": "1.0.0",
             "jars": [],
         }
         _write_manifest(tmp_path / "jar_manifest.json", manifest)
@@ -118,7 +119,7 @@ class TestEnsureJars:
             {
                 "maven_base_url": "http://example.com",
                 "group_id": "org.apache.flink",
-                "version": "0.3.0",
+                "version": "1.0.0",
                 "jars": [{"artifact_id": "a", "dest": "lib/", "sha256": "abc"}],
             },
         )
@@ -130,7 +131,7 @@ class TestEnsureJars:
         monkeypatch.chdir(tmp_path)
         dest = tmp_path / "lib" / "common"
         dest.mkdir(parents=True)
-        jar = dest / "flink-agents-dist-common-0.3.0.jar"
+        jar = dest / "flink-agentic-streams-dist-common-1.0.0.jar"
         jar.write_bytes(b"existing")
 
         _write_manifest(
@@ -138,10 +139,10 @@ class TestEnsureJars:
             {
                 "maven_base_url": "http://localhost:1",
                 "group_id": "org.apache.flink",
-                "version": "0.3.0",
+                "version": "1.0.0",
                 "jars": [
                     {
-                        "artifact_id": "flink-agents-dist-common",
+                        "artifact_id": "flink-agentic-streams-dist-common",
                         "dest": "lib/common/",
                         "sha256": "abc",
                     }
@@ -173,14 +174,14 @@ def maven_server(tmp_path_factory) -> tuple[str, Path]:
     sha = _sha256(fake_jar_content)
 
     group_path = "org/apache/flink"
-    version = "0.3.0"
+    version = "1.0.0"
     artifacts = [
-        ("flink-agents-dist-common", None),
-        ("flink-agents-dist-flink-1.20", "thin"),
-        ("flink-agents-dist-flink-2.0", "thin"),
-        ("flink-agents-dist-flink-2.1", "thin"),
-        ("flink-agents-dist-flink-2.2", "thin"),
-        ("flink-agents-dist-flink-2.3", "thin"),
+        ("flink-agentic-streams-dist-common", None),
+        ("flink-agentic-streams-dist-flink-1.20", "thin"),
+        ("flink-agentic-streams-dist-flink-2.0", "thin"),
+        ("flink-agentic-streams-dist-flink-2.1", "thin"),
+        ("flink-agentic-streams-dist-flink-2.2", "thin"),
+        ("flink-agentic-streams-dist-flink-2.3", "thin"),
     ]
 
     for artifact_id, classifier in artifacts:
@@ -210,71 +211,21 @@ def test_download_jars_from_local_server(tmp_path, monkeypatch, maven_server) ->
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FLINK_AGENTS_MAVEN_MIRROR", base_url)
 
-    manifest = {
-        "maven_base_url": "https://should-not-be-used.example.com",
-        "group_id": "org.apache.flink",
-        "version": "0.3.0",
-        "jars": [
-            {
-                "artifact_id": "flink-agents-dist-common",
-                "dest": "flink_agents/lib/common/",
-                "sha256": expected_sha,
-            },
-            {
-                "artifact_id": "flink-agents-dist-flink-1.20",
-                "classifier": "thin",
-                "dest": "flink_agents/lib/flink-1.20/",
-                "sha256": expected_sha,
-            },
-            {
-                "artifact_id": "flink-agents-dist-flink-2.0",
-                "classifier": "thin",
-                "dest": "flink_agents/lib/flink-2.0/",
-                "sha256": expected_sha,
-            },
-            {
-                "artifact_id": "flink-agents-dist-flink-2.1",
-                "classifier": "thin",
-                "dest": "flink_agents/lib/flink-2.1/",
-                "sha256": expected_sha,
-            },
-            {
-                "artifact_id": "flink-agents-dist-flink-2.2",
-                "classifier": "thin",
-                "dest": "flink_agents/lib/flink-2.2/",
-                "sha256": expected_sha,
-            },
-            {
-                "artifact_id": "flink-agents-dist-flink-2.3",
-                "classifier": "thin",
-                "dest": "flink_agents/lib/flink-2.3/",
-                "sha256": expected_sha,
-            },
-        ],
-    }
+    # Exercise the same coordinates and destinations used by source installs.
+    manifest = _load_manifest(Path(__file__).resolve().parents[2] / "jar_manifest.json")
+    manifest["version"] = "1.0.0"
+    manifest["maven_base_url"] = "https://should-not-be-used.example.com"
+    for jar in manifest["jars"]:
+        jar["sha256"] = expected_sha
     _write_manifest(tmp_path / "jar_manifest.json", manifest)
 
     _ensure_jars()
 
-    assert (
-        tmp_path / "flink_agents/lib/common/flink-agents-dist-common-0.3.0.jar"
-    ).exists()
-    assert (
-        tmp_path
-        / "flink_agents/lib/flink-1.20/flink-agents-dist-flink-1.20-0.3.0-thin.jar"
-    ).exists()
-    assert (
-        tmp_path
-        / "flink_agents/lib/flink-2.0/flink-agents-dist-flink-2.0-0.3.0-thin.jar"
-    ).exists()
-    assert (
-        tmp_path
-        / "flink_agents/lib/flink-2.1/flink-agents-dist-flink-2.1-0.3.0-thin.jar"
-    ).exists()
-    assert (
-        tmp_path
-        / "flink_agents/lib/flink-2.2/flink-agents-dist-flink-2.2-0.3.0-thin.jar"
-    ).exists()
+    lib = tmp_path / "flink_agentic_streams" / "lib"
+    assert (lib / "common/flink-agentic-streams-dist-common-1.0.0.jar").is_file()
+    for version in ("1.20", "2.0", "2.1", "2.2", "2.3"):
+        filename = f"flink-agentic-streams-dist-flink-{version}-1.0.0-thin.jar"
+        assert (lib / f"flink-{version}" / filename).is_file()
 
 
 def test_download_fails_on_checksum_mismatch(
@@ -287,11 +238,11 @@ def test_download_fails_on_checksum_mismatch(
     manifest = {
         "maven_base_url": "https://should-not-be-used.example.com",
         "group_id": "org.apache.flink",
-        "version": "0.3.0",
+        "version": "1.0.0",
         "jars": [
             {
-                "artifact_id": "flink-agents-dist-common",
-                "dest": "flink_agents/lib/common/",
+                "artifact_id": "flink-agentic-streams-dist-common",
+                "dest": "flink_agentic_streams/lib/common/",
                 "sha256": "bad_checksum",
             },
         ],
@@ -302,7 +253,7 @@ def test_download_fails_on_checksum_mismatch(
         _ensure_jars()
 
     assert not (
-        tmp_path / "flink_agents/lib/common/flink-agents-dist-common-0.3.0.jar"
+        tmp_path / "flink_agentic_streams/lib/common/flink-agentic-streams-dist-common-1.0.0.jar"
     ).exists()
 
 
@@ -320,20 +271,20 @@ def test_build_wheel_produces_wheel_with_jars(
 
     # Minimal Python package structure (with __init__.py in lib dirs so
     # setuptools discovers them as packages for package-data inclusion)
-    lib_common = project_dir / "flink_agents" / "lib" / "common"
+    lib_common = project_dir / "flink_agentic_streams" / "lib" / "common"
     lib_common.mkdir(parents=True)
-    (project_dir / "flink_agents" / "__init__.py").write_text("")
-    (project_dir / "flink_agents" / "lib" / "__init__.py").write_text("")
-    (project_dir / "flink_agents" / "lib" / "common" / "__init__.py").write_text("")
+    (project_dir / "flink_agentic_streams" / "__init__.py").write_text("")
+    (project_dir / "flink_agentic_streams" / "lib" / "__init__.py").write_text("")
+    (project_dir / "flink_agentic_streams" / "lib" / "common" / "__init__.py").write_text("")
 
     manifest = {
         "maven_base_url": "https://should-not-be-used.example.com",
         "group_id": "org.apache.flink",
-        "version": "0.3.0",
+        "version": "1.0.0",
         "jars": [
             {
-                "artifact_id": "flink-agents-dist-common",
-                "dest": "flink_agents/lib/common/",
+                "artifact_id": "flink-agentic-streams-dist-common",
+                "dest": "flink_agentic_streams/lib/common/",
                 "sha256": expected_sha,
             },
         ],
@@ -347,7 +298,7 @@ def test_build_wheel_produces_wheel_with_jars(
         "[options]\n"
         "packages = find:\n\n"
         "[options.package_data]\n"
-        "flink_agents.lib = **/*.jar\n"
+        "flink_agentic_streams.lib = **/*.jar\n"
     )
 
     from _build_backend.backend import build_wheel
@@ -363,4 +314,4 @@ def test_build_wheel_produces_wheel_with_jars(
         names = zf.namelist()
         jar_entries = [n for n in names if n.endswith(".jar")]
         assert len(jar_entries) == 1
-        assert any("flink-agents-dist-common-0.3.0.jar" in n for n in jar_entries)
+        assert any("flink-agentic-streams-dist-common-1.0.0.jar" in n for n in jar_entries)

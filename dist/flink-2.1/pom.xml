@@ -5,12 +5,12 @@
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-dist</artifactId>
+        <artifactId>flink-agentic-streams-dist</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-dist-flink-2.1</artifactId>
-    <name>Flink Agents : Dist : Flink 2.1</name>
+    <artifactId>flink-agentic-streams-dist-flink-2.1</artifactId>
+    <name>Flink Agentic Streams : Dist : Flink 2.1</name>
 
     <properties>
         <flink.version>${flink.2.1.version}</flink.version>
@@ -84,13 +84,13 @@
                 </executions>
             </plugin>
 
-            <!-- Build thin jar for Python wheel (only flink-agents code) -->
+            <!-- Build thin jar for Python wheel (only flink-agentic-streams code) -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
                 <executions>
                     <execution>
-                        <id>shade-flink-agents-thin</id>
+                        <id>shade-flink-agentic-streams-thin</id>
                         <phase>package</phase>
                         <goals>
                             <goal>shade</goal>
@@ -99,19 +99,19 @@
                             <shadeTestJar>false</shadeTestJar>
                             <shadedArtifactAttached>true</shadedArtifactAttached>
                             <shadedClassifierName>thin</shadedClassifierName>
-                            <!-- Only include flink-agents artifacts -->
+                            <!-- Only include flink-agentic-streams artifacts -->
                             <artifactSet>
                                 <includes>
-                                    <include>org.apache.flink:flink-agents-*</include>
+                                    <include>org.apache.flink:flink-agentic-streams-*</include>
                                 </includes>
                             </artifactSet>
                             <filters>
-                                <!-- Only include flink-agents classes -->
+                                <!-- Only include flink-agentic-streams classes -->
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <includes>
-                                        <include>org/apache/flink/agents/**</include>
-                                        <include>META-INF/versions/*/org/apache/flink/agents/**</include>
+                                        <include>org/apache/flink/agenticstreams/**</include>
+                                        <include>META-INF/versions/*/org/apache/flink/agenticstreams/**</include>
                                     </includes>
                                 </filter>
                             </filters>

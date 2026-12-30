@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   label:
-    if: github.repository == 'apache/flink-agents'
+    if: github.repository == 'apache/flink-agentic-streams'
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"

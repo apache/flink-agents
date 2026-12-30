@@ -6,7 +6,7 @@ setup() {
     shim_setup
     UT_SH="${BATS_TEST_DIRNAME}/../../ut.sh"
     ROOT="${BATS_TEST_DIRNAME}/../../.."
-    E2E_POM="${ROOT}/e2e-test/flink-agents-end-to-end-tests-integration/pom.xml"
+    E2E_POM="${ROOT}/e2e-test/flink-agentic-streams-end-to-end-tests-integration/pom.xml"
     DIST_POM="${ROOT}/dist/pom.xml"
 }
 

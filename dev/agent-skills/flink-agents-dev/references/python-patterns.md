@@ -21,7 +21,7 @@ If the target has no dependency metadata, use the supported choices in
 source files.
 
 The patterns below are the bundled offline baseline. When a target environment is
-available, inspect the installed `flink_agents` package and its metadata for changed
+available, inspect the installed `flink_agentic_streams` package and its metadata for changed
 signatures or provider integrations. A source checkout is optional.
 
 ## Cross-language Descriptor Resources
@@ -47,8 +47,8 @@ generate importable skeletons rather than inferring event transformations or dom
 policy:
 
 ```python
-from flink_agents.api.events.event import Event
-from flink_agents.api.runner_context import RunnerContext
+from flink_agentic_streams.api.events.event import Event
+from flink_agentic_streams.api.runner_context import RunnerContext
 
 
 def process_input(event: Event, ctx: RunnerContext) -> None:
@@ -143,7 +143,7 @@ optional Prompt, and optional Pydantic or `RowTypeInfo` output schema. This is s
 pseudocode; resolve each value after the Resource interview:
 
 ```python
-from flink_agents.api.agents.react_agent import ReActAgent
+from flink_agentic_streams.api.agents.react_agent import ReActAgent
 
 agent = ReActAgent(
     chat_model=configured_chat_model_descriptor,

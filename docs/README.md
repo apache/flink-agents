@@ -1,12 +1,12 @@
-This README gives an overview of how to build and contribute to the documentation of Flink Agents.
+This README gives an overview of how to build and contribute to the documentation of Flink Agentic Streams.
 
-The documentation is included with the source of Flink Agents in order to ensure that you always have docs corresponding to your checked-out version.
+The documentation is included with the source of Flink Agentic Streams in order to ensure that you always have docs corresponding to your checked-out version.
 
 # Requirements
 
 ### Build the documentation and serve it locally
 
-The Flink Agents documentation uses [Hugo](https://gohugo.io/getting-started/installing/) to generate HTML files.  More specifically, it uses the *extended version* of Hugo with Sass/SCSS support. 
+The Flink Agentic Streams documentation uses [Hugo](https://gohugo.io/getting-started/installing/) to generate HTML files.  More specifically, it uses the *extended version* of Hugo with Sass/SCSS support. 
 
 To build the documentation, you can install Hugo locally or use a Docker image. 
 
@@ -37,6 +37,25 @@ Then build the docs from source:
 ```sh
 $ ./build_docs.sh
 ```
+
+# Publish documentation
+
+[Build Documentation](https://github.com/apache/flink-agentic-streams/actions/workflows/docs.yml)
+publishes `main` and the current stable release daily. To rebuild a historical
+version, select **Run workflow**, keep **Use workflow from** set to `main`,
+and choose the release under **Documentation branch to publish**. Only the
+selected branch and its configured alias, if any, are published.
+
+For releases 0.1 through 0.4, the workflow publishes the site under
+`flink-agentic-streams-docs-release-0.x` and then publishes a redirect for each
+HTML page under `flink-agents-docs-release-0.x`. Browsers with JavaScript
+preserve the path, query string and fragment. Without JavaScript, a meta
+refresh opens the corresponding page. The existing `flink-agents-docs-latest`
+alias stays in use while 0.4 is stable.
+
+When a release becomes stable, update `STABLE_BRANCH` in
+[`.github/workflows/docs.yml`](../.github/workflows/docs.yml) on `main`.
+This switches both the daily build and the `latest` alias to that branch.
 
 # Contribute
 
@@ -89,11 +108,11 @@ The ToC can be omitted by adding the following to the front matter of the page:
 
 ### ShortCodes 
 
-Flink Agents uses [shortcodes](https://gohugo.io/content-management/shortcodes/) to add custom functionality
+Flink Agentic Streams uses [shortcodes](https://gohugo.io/content-management/shortcodes/) to add custom functionality
 to its documentation markdown. For example:
 
     {{< version >}}
 
-Interpolates the current Flink Agents version.
+Interpolates the current Flink Agentic Streams version.
 
 Its implementation and documentation can be found at ./layouts/shortcodes/version.html. Please refer to ./layouts/shortcodes/ for other shortcodes available.

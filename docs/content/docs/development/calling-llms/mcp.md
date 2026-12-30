@@ -26,7 +26,7 @@ under the License.
 
 ## Overview
 
-MCP (Model Context Protocol) is a standardized protocol for integrating AI applications with external data sources and tools. Flink Agents provides the support for using prompts and tools from MCP server.
+MCP (Model Context Protocol) is a standardized protocol for integrating AI applications with external data sources and tools. Flink Agentic Streams provides the support for using prompts and tools from MCP server.
 
 MCP tools and prompts are discovered when the operator starts, including for
 internal sub-agents. Building or serializing an agent plan does not contact the
@@ -140,7 +140,7 @@ contain credentials.
 ```python
 import os
 
-from flink_agents.integrations.mcp.auth import BearerTokenAuth
+from flink_agentic_streams.integrations.mcp.auth import BearerTokenAuth
 
 @mcp_server
 @staticmethod
@@ -156,8 +156,8 @@ def authenticated_mcp_server() -> ResourceDescriptor:
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.MCPServer;
-import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
+import org.apache.flink.agenticstreams.api.annotation.MCPServer;
+import org.apache.flink.agenticstreams.integrations.mcp.auth.BearerTokenAuth;
 
 @MCPServer
 public static ResourceDescriptor authenticatedMcpServer() {
@@ -199,7 +199,7 @@ def make_oauth(server_url: str) -> httpx.Auth:
     return OAuthClientProvider(server_url=server_url, ...)
 
 # In the agent
-from flink_agents.integrations.mcp.auth import CustomAuth
+from flink_agentic_streams.integrations.mcp.auth import CustomAuth
 
 auth=CustomAuth(factory="my_pkg.auth:make_oauth",
                 arguments={"server_url": "https://mcp.example.com/mcp"})
@@ -281,7 +281,7 @@ MCP prompts and tools are managed by external MCP servers and automatically disc
 
 The example assumes that the server at `http://127.0.0.1:8000/mcp` provides a
 `review_analysis_prompt` prompt and a `notify_shipping_manager` tool. Reference
-the exact names exposed by the server in both Java and Python; Flink Agents does
+the exact names exposed by the server in both Java and Python; Flink Agentic Streams does
 not convert them to match language naming conventions.
 
 {{< tabs "Use MCP Prompts and Tools in Agent" >}}
@@ -349,11 +349,19 @@ public class ReviewAnalysisAgent extends Agent {
 - Reference MCP prompts and tools by their names, like reference [local prompt]({{< ref "docs/development/calling-llms/prompts#using-prompts-in-agents" >}}) and [function tool]({{< ref "docs/development/calling-llms/tool_use#define-tool-as-static-method-in-agent-class" >}}) .
 - An MCP tool's result reaches the model as text and media blocks, in order. Images and audio become image and audio blocks; a blob resource becomes an image, audio, video or document block according to its media type, and one without a media type fails the tool call. Media requires an integration that accepts it in tool results; see [Representing media returned by tools]({{< ref "docs/development/calling-llms/tool_use#representing-media-returned-by-tools" >}}).
 
+### MCP tool failures
+
+When the MCP server returns an error result (`isError`), its text is shown to the model.
+For any other failure, such as a lost connection, the model receives only a generic
+message. The reason is always kept in the response's `error`. See
+[Reporting failures]({{< ref "docs/development/calling-llms/tool_use#reporting-failures" >}})
+for the general behavior.
+
 ## Appendix
 
 ### MCP SDK
 
-Flink Agents offers two implementations of MCP support, based on MCP SDKs in different languages (Python and Java). Typically, users do not need to be aware of this, as the framework automatically determines the appropriate implementation based on the language and version. The default behavior is described as follows:
+Flink Agentic Streams offers two implementations of MCP support, based on MCP SDKs in different languages (Python and Java). Typically, users do not need to be aware of this, as the framework automatically determines the appropriate implementation based on the language and version. The default behavior is described as follows:
 
 | Agent Language | JDK Version      | Default Implementation |
 |----------------|------------------|------------------------|

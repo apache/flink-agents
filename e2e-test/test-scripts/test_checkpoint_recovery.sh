@@ -65,7 +65,7 @@ FLINK_VERSION="${FLINK_VERSION:-2.3.1}"
 FLINK_MAJOR_MINOR="${FLINK_VERSION%.*}"
 REST_URL="${REST_URL:-http://localhost:8081}"
 
-JOB_MODULE="flink_agents/e2e_tests/e2e_tests_integration/checkpoint_recovery_job.py"
+JOB_MODULE="flink_agentic_streams/e2e_tests/e2e_tests_integration/checkpoint_recovery_job.py"
 
 read_agents_project_version() {
     local pyproject="$ROOT_DIR/python/pyproject.toml"
@@ -509,7 +509,7 @@ install_flink_distribution() {
     local install_dir="$1"
 
     # Reuse install.sh's download, archive validation and extraction logic, but
-    # stop before it installs a *released* Flink Agents JAR. That step derives its
+    # stop before it installs a *released* Flink Agentic Streams JAR. That step derives its
     # download URL from the Flink version, and no such artifact is published for
     # every Flink version this test runs against — asking for one that does not
     # exist would abort the install. This test must run the artifacts built from
@@ -628,8 +628,8 @@ install_built_python_package() {
     "$VENV_DIR/bin/python" -m pip install --quiet \
         "$wheel" "apache-flink==$FLINK_VERSION"
 
-    if ! "$VENV_DIR/bin/python" -c 'import flink_agents, pyflink' >/dev/null 2>&1; then
-        log_error "The built Flink Agents wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
+    if ! "$VENV_DIR/bin/python" -c 'import flink_agentic_streams, pyflink' >/dev/null 2>&1; then
+        log_error "The built Flink Agentic Streams wheel or PyFlink is not importable from: $VENV_DIR/bin/python"
         return 1
     fi
 
@@ -638,7 +638,7 @@ install_built_python_package() {
 }
 
 build_project() {
-    log_section "Build flink-agents (Java + Python)"
+    log_section "Build flink-agentic-streams (Java + Python)"
     (
         cd "$ROOT_DIR"
         SKIP_SPOTLESS_CHECK=true bash tools/build.sh
@@ -656,19 +656,19 @@ stage_dist_jars() {
     log_info "Detected project version: $project_version"
 
     # The flink-version uber jar already bundles the common deps.
-    local flink_jar="$ROOT_DIR/dist/flink-${FLINK_MAJOR_MINOR}/target/flink-agents-dist-flink-${FLINK_MAJOR_MINOR}-${project_version}.jar"
+    local flink_jar="$ROOT_DIR/dist/flink-${FLINK_MAJOR_MINOR}/target/flink-agentic-streams-dist-flink-${FLINK_MAJOR_MINOR}-${project_version}.jar"
 
     if [[ ! -f "$flink_jar" ]]; then
         log_error "Flink dist jar not found: $flink_jar"
         exit 1
     fi
 
-    # Drop any flink-agents-dist jar already in lib/ before copying. A reused
+    # Drop both old and new distribution JARs before copying. A reused
     # FLINK_HOME may still carry one — from an earlier tools/install.sh run, or from
     # an earlier run of this test at a different project version — and a jar of a
     # different version has a different filename, so the copy below would not
     # replace it and both would sit on the classpath.
-    rm -f "$FLINK_HOME/lib/"/flink-agents-dist-*.jar
+    rm -f "$FLINK_HOME/lib/"/flink-{agents,agentic-streams}-dist-*.jar
     cp "$flink_jar"  "$FLINK_HOME/lib/"
     log_ok "Staged: $(basename "$flink_jar")"
 }
@@ -890,7 +890,7 @@ start_cluster() {
 # ---------------------------------------------------------------------------
 read_release_deadline() {
     RELEASE_DEADLINE_S=$(PYTHONPATH="$ROOT_DIR/python" "$VENV_DIR/bin/python" -c \
-        'from flink_agents.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent import RELEASE_TIMEOUT_S; print(int(RELEASE_TIMEOUT_S))') || {
+        'from flink_agentic_streams.e2e_tests.e2e_tests_integration.checkpoint_recovery_agent import RELEASE_TIMEOUT_S; print(int(RELEASE_TIMEOUT_S))') || {
         log_error "Could not read RELEASE_TIMEOUT_S from the payload module. The job would not be importable on the TaskManager either."
         exit 1
     }
@@ -1013,13 +1013,13 @@ wait_job_running() {
 
 # ---------------------------------------------------------------------------
 # The job writes an identity report from the TaskManager before it parks. This is
-# a fail-fast gate: it catches a wrong flink-agents on the TaskManager's path
+# a fail-fast gate: it catches a wrong flink-agentic-streams on the TaskManager's path
 # before we spend the whole kill/restart cycle. It describes the process that is
 # about to be killed; the copy that describes the process performing the
 # assertions travels inside the verdict record.
 # ---------------------------------------------------------------------------
 assert_runtime_identity() {
-    log_section "Check which flink-agents the TaskManager imported"
+    log_section "Check which flink-agentic-streams the TaskManager imported"
 
     local identity="$HANDSHAKE_DIR/runtime-identity.json"
     if ! wait_for_file "runtime-identity" "$identity" "$IDENTITY_TIMEOUT"; then
@@ -1040,10 +1040,10 @@ assert_runtime_identity() {
         record_result "runtime-identity" "FAIL"
         return 1
     fi
-    log_info "TaskManager imported flink_agents from: $module_file"
+    log_info "TaskManager imported flink_agentic_streams from: $module_file"
 
     if [[ "$version" != "$EXPECTED_AGENTS_VERSION" ]]; then
-        log_error "runtime-identity: TaskManager reports flink-agents $version, expected $EXPECTED_AGENTS_VERSION. The job ran against a different installation than the one just built."
+        log_error "runtime-identity: TaskManager reports flink-agentic-streams $version, expected $EXPECTED_AGENTS_VERSION. The job ran against a different installation than the one just built."
         record_result "runtime-identity" "FAIL"
         return 1
     fi
@@ -1052,14 +1052,14 @@ assert_runtime_identity() {
     # apart when they declare the same project version — an installed wheel and this
     # working tree would report the same string. The api-file probe is what identifies
     # the tree, so assert it points inside the checkout -pypath was pointed at.
-    local expected_prefix="$ROOT_DIR/python/flink_agents/api/"
+    local expected_prefix="$ROOT_DIR/python/flink_agentic_streams/api/"
     if [[ "$module_file" != "$expected_prefix"* ]]; then
-        log_error "runtime-identity: the TaskManager imported flink_agents.api from '$module_file', which is not under '$expected_prefix'. The job exercised a different copy of the code than the one in this checkout, so a pass would not be evidence about these sources."
+        log_error "runtime-identity: the TaskManager imported flink_agentic_streams.api from '$module_file', which is not under '$expected_prefix'. The job exercised a different copy of the code than the one in this checkout, so a pass would not be evidence about these sources."
         record_result "runtime-identity" "FAIL"
         return 1
     fi
 
-    log_ok "runtime-identity: flink-agents $version from $module_file"
+    log_ok "runtime-identity: flink-agentic-streams $version from $module_file"
     record_result "runtime-identity" "PASS"
 }
 

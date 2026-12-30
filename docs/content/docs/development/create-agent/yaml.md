@@ -26,7 +26,7 @@ under the License.
 
 ## Overview
 
-Flink Agents provides a **declarative YAML API** for defining and orchestrating Agents.
+Flink Agentic Streams provides a **declarative YAML API** for defining and orchestrating Agents.
 It uses the same Events, Actions, and Resources as the Java and Python APIs, described in
 [Core Concepts]({{< ref "docs/development/create-agent/overview#core-concepts" >}}).
 
@@ -336,13 +336,7 @@ lookup, and the call executes in Java. Discovery needs the Java runtime, so a jo
 running only a Python runner reports the absent Java resource bridge at startup
 instead of resolving the name.
 
-`model_routers` carries the same arguments as a programmatic `ModelRouter`
-descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,
-`strategy_args`, `strategy_executor_class`, `default_model`, and `fallback`.
-Java YAML sets `type: java`. Python YAML omits `type` and uses the Python
-implementation. The plan checks the declaration when it is built. See
-[Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}})
-for both languages and for which strategies each runtime accepts.
+Under `model_routers`, declare `candidates` and configure a routing strategy, `escalation_tiers`, or both. Java YAML sets `type: java`. Python YAML omits `type` and uses the Python implementation. See [Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}}) for the full list of fields and supported strategies.
 
 **Sub-agents** are registered under `subagents` as `AGENT` Resources. Internal
 sub-agents reference another Agent in the same file or already loaded into the same
@@ -399,7 +393,7 @@ hooks:
 
 Only Java hooks accept `parameter_types`. It defaults to a single `HookContext`
 parameter. For a method that takes `ToolHookContext`, specify
-`parameter_types: [org.apache.flink.agents.api.hooks.ToolHookContext]`.
+`parameter_types: [org.apache.flink.agenticstreams.api.hooks.ToolHookContext]`.
 
 **Binding hooks on tool declarations**
 
@@ -855,6 +849,7 @@ Common chat-model aliases:
 | `azure_openai`       | Azure OpenAI (Python)       | Azure OpenAI (Java)         |
 | `bedrock`            | —                           | Bedrock (Java)              |
 | `dashscope`          | Alibaba Cloud Model Studio (DashScope, Python) | —                           |
+| `litellm_router`     | LiteLLM Router (Python)     | —                           |
 | `vllm`               | vLLM (Python)               | vLLM (Java)                 |
 | `watsonx`            | IBM watsonx.ai (Python)     | IBM watsonx.ai (Java)       |
 
@@ -924,7 +919,7 @@ Model-router alias:
 | ----- | -------------- | ------------ |
 | `router` | ModelRouter | ModelRouter |
 
-The full alias tables live in `flink_agents.api.yaml.aliases` (Python) and `org.apache.flink.agents.api.yaml.Aliases` (Java).
+The full alias tables live in `flink_agentic_streams.api.yaml.aliases` (Python) and `org.apache.flink.agenticstreams.api.yaml.Aliases` (Java).
 
 ### Cross-language agents
 
@@ -996,14 +991,14 @@ Cross-language support varies by component:
 
 ## YAML API Specification
 
-To help users and coding agents understand the YAML format and validate YAML files, Flink Agents publishes a language-neutral **JSON Schema** for the YAML document. The schema is checked in at {{< gh_link file="docs/yaml-schema.json" name="`docs/yaml-schema.json`" >}} — point your IDE's YAML language server at it for inline validation and autocompletion.
+To help users and coding agents understand the YAML format and validate YAML files, Flink Agentic Streams publishes a language-neutral **JSON Schema** for the YAML document. The schema is checked in at {{< gh_link file="docs/yaml-schema.json" name="`docs/yaml-schema.json`" >}} — point your IDE's YAML language server at it for inline validation and autocompletion.
 
 To check the stability of a YAML field, see `x-stability` and `x-since` in its schema definition.
 For event and resource aliases, see `x-event-aliases` and `x-clazz-aliases`, respectively.
 
 The schema benefits both humans and machines:
 
-- It defines an interface contract, so LLMs and external systems can interact with Flink Agents declaratively.
+- It defines an interface contract, so LLMs and external systems can interact with Flink Agentic Streams declaratively.
 - It is language-neutral, so it doubles as the compatibility contract between the Python and the Java loader.
 
 Schema validation checks the document structure. It does

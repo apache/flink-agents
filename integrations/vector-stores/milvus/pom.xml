@@ -22,19 +22,19 @@ under the License.
 
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents-integrations-vector-stores</artifactId>
+        <artifactId>flink-agentic-streams-integrations-vector-stores</artifactId>
         <version>1.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>flink-agents-integrations-vector-stores-milvus</artifactId>
-    <name>Flink Agents : Integrations: Vector Stores: Milvus</name>
+    <artifactId>flink-agentic-streams-integrations-vector-stores-milvus</artifactId>
+    <name>Flink Agentic Streams : Integrations: Vector Stores: Milvus</name>
     <packaging>jar</packaging>
 
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

@@ -21,12 +21,12 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-dist</artifactId>
-    <name>Flink Agents : Dist</name>
+    <artifactId>flink-agentic-streams-dist</artifactId>
+    <name>Flink Agentic Streams : Dist</name>
     <packaging>pom</packaging>
 
     <properties>
@@ -68,97 +68,97 @@ under the License.
     <dependencies>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-plan</artifactId>
+            <artifactId>flink-agentic-streams-plan</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-runtime</artifactId>
+            <artifactId>flink-agentic-streams-runtime</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-common</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-common</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-ollama</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-openai</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-anthropic</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-anthropic</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-bedrock</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-bedrock</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-gemini</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-gemini</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-watsonx</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-watsonx</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-ollama</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-bedrock</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-bedrock</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-openai</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-elasticsearch</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-elasticsearch</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-milvus</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-milvus</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-opensearch</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-opensearch</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-pgvector</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-pgvector</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-s3vectors</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-s3vectors</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-mcp</artifactId>
+            <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
             <version>${project.version}</version>
         </dependency>
     </dependencies>
@@ -196,7 +196,7 @@ under the License.
                                 <exclude>META-INF/licenses/LICENSE.slf4j*</exclude>
                             </excludes>
                         </filter>
-                        <!-- fluss-client embeds an unrelocated RocksDB JNI build. Flink Agents only
+                        <!-- fluss-client embeds an unrelocated RocksDB JNI build. Flink Agentic Streams only
                              uses Fluss log tables, which never load it, while a copy in the
                              distribution jar shadows the RocksDB that Flink's state backend
                              ships in flink-dist for every job on the cluster. -->
@@ -211,7 +211,7 @@ under the License.
                 </configuration>
                 <executions>
                     <execution>
-                        <id>shade-flink-agents</id>
+                        <id>shade-flink-agentic-streams</id>
                         <phase>package</phase>
                         <goals>
                             <goal>shade</goal>

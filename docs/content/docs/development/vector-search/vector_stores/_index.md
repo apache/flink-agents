@@ -35,7 +35,7 @@ This page covers semantic search using vector stores. Additional query modes (ke
 Vector stores enable efficient storage, indexing, and retrieval of high-dimensional embedding vectors alongside their associated documents. They provide the foundation for semantic search capabilities in AI applications by allowing fast similarity searches across large document collections.
 
 ### Use Case
-In Flink Agents, vector stores are essential for:
+In Flink Agentic Streams, vector stores are essential for:
 - **Document Retrieval**: Finding relevant documents based on semantic similarity
 - **Knowledge Base Search**: Querying large collections of information using natural language
 - **Retrieval-Augmented Generation (RAG)**: Providing context to language models from vector-indexed knowledge
@@ -81,7 +81,7 @@ public static ResourceDescriptor vectorStore() {
             .addInitialArgument("host", "http://localhost:9200")
             .addInitialArgument("index", "my_documents")
             .addInitialArgument("vector_field", "content_vector")
-            .addInitialArgument("dims", 1536)
+            .addInitialArgument("dims", 768) // Match the embedding model's output dimension.
             .build();
 }
 ```
@@ -102,11 +102,10 @@ Vector stores use structured query objects for consistent interfaces:
 ```python
 # Create a semantic search query
 query = VectorStoreQuery(
-    query_text="What is Apache Flink Agents?",
+    query_text="What is Apache Flink Agentic Streams?",
     limit=3,
     collection_name="my_collection",        # optional: defaults to the store's collection
     filters={"category": "docs"},           # optional: unified equality filter
-    extra_args={"where_document": {...}},   # optional: backend-specific parameters
 )
 ```
 
@@ -117,14 +116,14 @@ query = VectorStoreQuery(
 ```java
 // Simple semantic-search query (defaults to default collection, no filter)
 VectorStoreQuery query = new VectorStoreQuery(
-        "What is Apache Flink Agents?", // query text
+        "What is Apache Flink Agentic Streams?", // query text
         3                                // limit
 );
 
 // Query with filters and explicit collection
 VectorStoreQuery filteredQuery = new VectorStoreQuery(
         VectorStoreQueryMode.SEMANTIC,
-        "What is Apache Flink Agents?",
+        "What is Apache Flink Agentic Streams?",
         3,
         "my_collection",
         Map.of("category", "docs"),      // unified equality filter
@@ -182,7 +181,7 @@ Creating and deleting collections requires an explicit name.
 * `delete_collection` / `deleteCollection`: Delete a collection by name.
 
 {{< hint info >}}
-Collection-level operations are only supported for vector stores that implement `CollectionManageableVectorStore`. Among the built-in providers, Chroma (Python), Mem0 (Python), Elasticsearch (Java), OpenSearch (Java), Milvus (Java), and pgvector (Java) implement this interface.
+Cross-language wrappers implement `CollectionManageableVectorStore` only when the underlying store does. Among the built-in providers, Chroma (Python), Mem0 (Python), Elasticsearch (Java), OpenSearch (Java), Milvus (Java), and pgvector (Java) implement this interface.
 {{< /hint >}}
 
 {{< tabs "Collection level operations" >}}
@@ -191,7 +190,9 @@ Collection-level operations are only supported for vector stores that implement 
 
 ```python
 # get the vector store from runner context
-vector_store: CollectionManageableVectorStore = ctx.get_resource("vector_store", ResourceType.VECTOR_STORE)
+vector_store: CollectionManageableVectorStore = ctx.get_resource(
+    "my_vector_store", ResourceType.VECTOR_STORE
+)
 
 # create a collection (no-op if it already exists)
 vector_store.create_collection_if_not_exists(
@@ -199,8 +200,8 @@ vector_store.create_collection_if_not_exists(
     metadata={"key1": "value1", "key2": "value2"},  # backend-specific, ignored if unsupported
 )
 
-# delete the collection
-vector_store.delete_collection("my_collection")
+# Optional cleanup after the examples below. This also deletes all documents.
+# vector_store.delete_collection("my_collection")
 ```
 
 {{< /tab >}}
@@ -211,15 +212,15 @@ vector_store.delete_collection("my_collection")
 // get the vector store from runner context
 CollectionManageableVectorStore vectorStore =
         (CollectionManageableVectorStore)
-                ctx.getResource("vector_store", ResourceType.VECTOR_STORE);
+                ctx.getResource("vectorStore", ResourceType.VECTOR_STORE);
 
 // create a collection (no-op if it already exists)
 vectorStore.createCollectionIfNotExists(
         "my_collection",
         Map.of("key1", "value1", "key2", "value2")); // backend-specific, ignored if unsupported
 
-// delete the collection
-vectorStore.deleteCollection("my_collection");
+// Optional cleanup after the examples below. This also deletes all documents.
+// vectorStore.deleteCollection("my_collection");
 ```
 
 {{< /tab >}}
@@ -240,6 +241,8 @@ To select documents by filter, omit `ids` in Python or pass `null` in Java.
 
 {{< hint info >}}
 If `collection_name` / `collection` is not specified, document-level operations apply to the default collection configured at vector-store initialization.
+Java's `getByFilters` and `deleteByFilters` always use the default collection.
+To filter documents in a named collection, pass the collection name to `get` or `delete` as shown below.
 
 Each `add` or `update` call sends only documents with missing embeddings to the configured embedding model in one batch.
 Split large writes into smaller calls to stay within the model's batch limits.
@@ -254,7 +257,9 @@ Passing `null` (Java) or `None` (Python) as the `limit` argument to `get()` lets
 
 ```python
 # get the vector store from runner context
-vector_store: CollectionManageableVectorStore = ctx.get_resource("vector_store", ResourceType.VECTOR_STORE)
+vector_store: CollectionManageableVectorStore = ctx.get_resource(
+    "my_vector_store", ResourceType.VECTOR_STORE
+)
 
 # ensure the collection exists (no-op if it already does)
 vector_store.create_collection_if_not_exists("my_collection")
@@ -277,12 +282,12 @@ docs = vector_store.get(filters={"key": "value1"}, collection_name="my_collectio
 # get up to 20 documents
 docs = vector_store.get(collection_name="my_collection", limit=20)
 
-# delete documents by IDs
-vector_store.delete(ids=["doc1", "doc2"], collection_name="my_collection")
-# delete documents matching a metadata filter
+# delete doc2 by ID, then doc1 by its metadata
+vector_store.delete(ids=["doc2"], collection_name="my_collection")
 vector_store.delete(filters={"key": "value1"}, collection_name="my_collection")
-# delete all documents
-vector_store.delete(collection_name="my_collection")
+
+# To delete all documents in the collection instead, omit both ids and filters.
+# vector_store.delete(collection_name="my_collection")
 ```
 
 {{< /tab >}}
@@ -300,7 +305,7 @@ BaseVectorStore vectorStore =
 
 // add documents to the collection (embeddings are auto-computed from `content`)
 List<Document> documents = List.of(
-        new Document("the first doc.",  Map.of("key", "value1"), "doc1"),
+        new Document("the first doc", Map.of("key", "value1"), "doc1"),
         new Document("the second doc", Map.of("key", "value2"), "doc2"));
 vectorStore.add(documents, "my_collection", Map.of());
 
@@ -310,21 +315,20 @@ vectorStore.update(
         "my_collection",
         Map.of());
 
-// get documents by IDs (convenience overloads avoid passing nulls)
-List<Document> docs = vectorStore.getByIds(List.of("doc1"), "my_collection");
-// get up to 100 matching documents from the default collection
-docs = vectorStore.getByFilters(Map.of("key", "value1"));
+// get a document by ID
+List<Document> docs = vectorStore.getByIds(List.of("doc2"), "my_collection");
 // get up to 20 matching documents
-docs = vectorStore.getByFilters(Map.of("key", "value1"), 20);
+Map<String, Object> filters = Map.of("key", "value1");
+docs = vectorStore.get(null, "my_collection", filters, 20, Map.of());
 // let the provider decide the limit
-docs = vectorStore.get(null, "my_collection", Map.of("key", "value1"), null, Map.of());
+docs = vectorStore.get(null, "my_collection", filters, null, Map.of());
 
-// delete documents by IDs
-vectorStore.deleteByIds(List.of("doc1", "doc2"), "my_collection");
-// delete documents matching a metadata filter
-vectorStore.deleteByFilters(Map.of("key", "value1"));
-// delete all documents in a collection
-vectorStore.delete(null, "my_collection", null, Map.of());
+// delete doc2 by ID, then doc1 by its metadata
+vectorStore.deleteByIds(List.of("doc2"), "my_collection");
+vectorStore.delete(null, "my_collection", filters, Map.of());
+
+// To delete all documents in the collection instead, omit both ids and filters.
+// vectorStore.delete(null, "my_collection", null, Map.of());
 ```
 
 {{< /tab >}}
@@ -434,12 +438,12 @@ public class MyAgent extends Agent {
                 .addInitialArgument("host", "http://localhost:9200")
                 .addInitialArgument("index", "my_documents")
                 .addInitialArgument("vector_field", "content_vector")
-                .addInitialArgument("dims", 1536)
+                .addInitialArgument("dims", 768)
                 .build();
     }
 
     @Action(EventType.InputEvent)
-    public static void searchDocuments(Event event, RunnerContext ctx) {
+    public static void searchDocuments(Event event, RunnerContext ctx) throws Exception {
         InputEvent inputEvent = InputEvent.fromEvent(event);
         // Option 1: Manual search via the vector store
         BaseVectorStore vectorStore = (BaseVectorStore) ctx.getResource("vectorStore", ResourceType.VECTOR_STORE);
@@ -474,7 +478,7 @@ The model decides when to search and supplies only the `query`.
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 agents_env.add_resource(
     "search_knowledge_base",
@@ -494,8 +498,8 @@ agents_env.add_resource(
 {{< tab "Java" >}}
 
 ```java
-import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.tools.VectorStoreSearchTool;
 
 agentsEnv.addResource(
         "search_knowledge_base",
@@ -542,7 +546,9 @@ For descriptor selection, registration, and runtime requirements, see
 
 To add a vector store, extend `BaseVectorStore`. For collection management,
 implement `CollectionManageableVectorStore` in Java or extend it in Python.
-Both APIs are stable.
+Each provider must extend `BaseVectorStoreConfiguration` to declare its options.
+The base configuration already declares the optional `embedding_model` reference.
+The examples below add an `index` option that defaults to `my_index`.
 
 ### BaseVectorStore
 
@@ -556,14 +562,25 @@ In Java, they are `queryEmbedding`, `addEmbedding`, and `updateEmbedding`.
 {{< tab "Python" >}}
 
 ```python
+from flink_agentic_streams.api.resource_option import ResourceOption
+from flink_agentic_streams.api.vector_stores.vector_store import (
+    BaseVectorStore,
+    BaseVectorStoreConfiguration,
+)
+
+
+class MyStoreConfiguration(BaseVectorStoreConfiguration):
+    RESOURCE_NAME = f"{__name__}.MyVectorStore"
+    INDEX = ResourceOption("index", str, "my_index")
+
+
 class MyVectorStore(BaseVectorStore):
-    # Add your custom configuration fields here
+    _store_configuration = MyStoreConfiguration
+    index: str
 
     @property
     def store_kwargs(self) -> Dict[str, Any]:
-        # Return vector store-specific configuration
-        # These parameters are merged with query-specific parameters
-        return {"index": "my_index", ...}
+        return {"index": self.index}
 
     @override
     def get(
@@ -678,22 +695,35 @@ class MyVectorStore(BaseVectorStore):
 
 {{< tab "Java" >}}
 
-The example below uses the descriptor constructor to validate `embedding_model`.
-To validate provider options too, extend `BaseVectorStoreConfiguration` and pass
-the parsed configuration to `super(config, resourceContext)` as Milvus does.
+Parse the descriptor arguments in the provider constructor and pass the
+configuration to the base store.
 
 ```java
-public class MyVectorStore extends BaseVectorStore {
+class MyStoreConfiguration extends BaseVectorStoreConfiguration {
+    public static final String RESOURCE_NAME = MyVectorStore.class.getName();
+    public static final ResourceOption<String> INDEX =
+            ResourceOption.builder("index", String.class).defaultValue("my_index").build();
 
-    public MyVectorStore(
-            ResourceDescriptor descriptor,
-            ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+    MyStoreConfiguration(Map<String, Object> arguments) {
+        super(arguments);
+    }
+}
+
+public class MyVectorStore extends BaseVectorStore {
+    private final String index;
+
+    public MyVectorStore(ResourceDescriptor descriptor, ResourceContext context) {
+        this(new MyStoreConfiguration(descriptor.getInitialArguments()), context);
+    }
+
+    private MyVectorStore(MyStoreConfiguration config, ResourceContext context) {
+        super(config, context);
+        this.index = config.get(MyStoreConfiguration.INDEX);
     }
 
     @Override
     public Map<String, Object> getStoreKwargs() {
-        return Map.of();
+        return Map.of("index", index);
     }
 
     /**
@@ -806,10 +836,7 @@ For vector stores that support collection-level management, additionally impleme
 {{< tab "Python" >}}
 
 ```python
-class MyVectorStore(CollectionManageableVectorStore):
-    # Add your custom configuration fields here
-
-    # implementation for `BaseVectorStore` methods (see above).
+class MyManagedVectorStore(MyVectorStore, CollectionManageableVectorStore):
 
     @override
     def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
@@ -841,11 +868,11 @@ class MyVectorStore(CollectionManageableVectorStore):
 {{< tab "Java" >}}
 
 ```java
-public class MyVectorStore extends BaseVectorStore
+public class MyManagedVectorStore extends MyVectorStore
         implements CollectionManageableVectorStore {
-    // Add your custom configuration fields here
-
-    // implementation for `BaseVectorStore` methods (see above).
+    public MyManagedVectorStore(ResourceDescriptor descriptor, ResourceContext context) {
+        super(descriptor, context);
+    }
 
     /**
      * Create the collection if it doesn't already exist; no-op otherwise.

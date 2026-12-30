@@ -22,7 +22,7 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-## How to configure Flink Agents
+## How to configure Flink Agentic Streams
 
 Set options through `AgentsExecutionEnvironment` or the `agent` section of a
 Flink YAML configuration file. Values set on the environment override values loaded
@@ -40,7 +40,7 @@ For dynamic keys, use `get_str` and `set_str` in Python or `getString` and `setS
 {{< tab "python" >}}
 
 ```python
-# Get Flink Agents execution environment
+# Get Flink Agentic Streams execution environment
 env = StreamExecutionEnvironment.get_execution_environment()
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 
@@ -60,7 +60,7 @@ tenant = config.get_str("tenant_id", "default")
 {{< tab "java" >}}
 
 ```java
-// Get Flink Agents execution environment
+// Get Flink Agentic Streams execution environment
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 
 // Get configuration object
@@ -80,12 +80,12 @@ String tenant = config.getString("tenant_id", "default");
 
 ### Setting via the Flink YAML configuration file
 
-Flink Agents reads its settings from the same configuration file used by Flink,
+Flink Agentic Streams reads its settings from the same configuration file used by Flink,
 with agent-specific keys prefixed by `agent.`.
 
 #### Format
 
-In `config.yaml`, nest Flink Agents settings under the `agent` key:
+In `config.yaml`, nest Flink Agentic Streams settings under the `agent` key:
 
 ```yaml
 agent:
@@ -117,7 +117,7 @@ Moving `agent.chat.async: false` before the `agent` block makes the final value 
 
 #### Loading Behavior
 
-When creating an `AgentsExecutionEnvironment` for a Flink job, Flink Agents loads
+When creating an `AgentsExecutionEnvironment` for a Flink job, Flink Agentic Streams loads
 the `agent` section from the configuration directory specified by `FLINK_CONF_DIR`.
 Set this environment variable before creating the environment:
 
@@ -160,13 +160,12 @@ loaded from the configuration file.
 
 See [Monitoring]({{< ref "docs/operations/monitoring" >}}) for Trace Log output and
 record selection, and [Memory Observability]({{< ref "docs/development/memory/memory_events" >}})
-for the agent-run begin event and custom Event listeners.
+for custom Event listeners and memory-event options.
 
 <span id="trace-log-options"></span>
 
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
-| `agent-run.begin-event` | false | boolean | Emit an `AgentRunBeginEvent` with a short-term memory value snapshot before running the Actions triggered by each input. Independent of `memory.generate-event`. |
 | `event-listeners` | none | `List<String>` | **Experimental.** Fully qualified Java `EventListener` class names. Each class must provide a public no-argument constructor. Python listener implementations are not supported. |
 | `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset or blank, file output uses `${java.io.tmpdir}/flink-agents`. |
 | `trace-log.output-type` | `SLF4J` | LoggerType | Trace Log destination: `SLF4J` uses the Trace Log logger; `FILE` writes one file per operator subtask. See [Output]({{< ref "docs/operations/monitoring#output" >}}) for logging configuration and file locations. |
@@ -174,20 +173,21 @@ for the agent-run begin event and custom Event listeners.
 | `trace-log.standard.max-array-elements` | 20 | int | Maximum elements retained in each attribute array at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
 | `trace-log.standard.max-depth` | 5 | int | Nesting depth at which attribute objects are summarized at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
 | `trace-log.standard.max-string-length` | 2000 | int | Maximum characters retained in each attribute string at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
-| `trace-log.targets` | `[{scope: EVENT_ONLY, level: STANDARD}]` | List of objects | Select Trace Log entities and their recording levels. Each target requires `scope` and may specify `level`; see [Trace log targets](#trace-log-targets). |
+| `trace-log.targets` | `[{scope: EVENT_ONLY, level: STANDARD}, {scope: {agent_run: "*"}, level: STANDARD}]` | List of objects | Select Trace Log entities and their recording levels. Each target requires `scope` and may specify `level`; see [Trace log targets](#trace-log-targets). |
 
 #### Trace log targets
 
 `trace-log.targets` is a list of target objects. Omitting the option records Events
-at `STANDARD`. An explicit list replaces this default; an empty list records nothing.
+and Agent Runs at `STANDARD`. An explicit list replaces this default; an empty list
+records nothing.
 
 Each target has the following fields:
 
 - `scope` (required): `EVENT_ONLY`, `ALL`, a category selector with exactly one of
-  `event`, `action`, `tool`, `llm`, `parser`, or `subagent`, or a generic selector with
-  `entityType` and optional `entityName`. Do not mix category and generic fields.
-  A category value of `"*"`, or a generic selector without `entityName`, selects the
-  whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.
+  `event`, `agent_run`, `action`, `tool`, `llm`, `model_router`, `parser`, or `subagent`, or a generic
+  selector with `entityType` and optional `entityName`. Do not mix category and generic
+  fields. A category value of `"*"`, or a generic selector without `entityName`, selects
+  the whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.
 - `level` (optional): `OFF`, `STANDARD`, or `VERBOSE`. An omitted level inherits
   from matching scopes; it does not automatically mean `STANDARD`. In YAML, quote
   `level: "OFF"` so Python does not interpret it as a boolean.
@@ -263,7 +263,7 @@ the built-in [parallel tool calls]({{< ref "docs/development/calling-llms/tool_u
 | --- | --- | --- | --- |
 | `async.batch.parallelism` | os cpu count | int | Maximum concurrent calls in a `ctx.gather(...)` or built-in tool-call batch. Values of `1` or less run calls sequentially. Available worker threads may further limit concurrency. |
 | `async.batch.timeout` | `-1 ms` (disabled) | duration | Overall timeout for a `ctx.gather(...)` batch. Zero or negative values disable it. A timeout does not guarantee that running calls stop. |
-| `job-identifier` | none | String | Stable job identifier used to scope Mem0 long-term memory. Keep an explicit value unchanged across restores. If unset, the initial Flink JobID is stored in operator state and reused when restoring a checkpoint or savepoint. |
+| `job-identifier` | none | String | Stable, non-empty job identifier used to scope Mem0 long-term memory. Keep an explicit value unchanged across restores. If unset, the initial Flink JobID is stored in operator state and reused when restoring a checkpoint or savepoint. |
 | `max-in-flight-input-records` | 100 | int | Maximum unfinished input records per Agent operator subtask, including records queued for a busy key. Must be positive. At the limit, the operator waits for an input record to finish before admitting another, applying backpressure upstream. See [Execution Requirements]({{< ref "docs/development/create-agent/actions#execution-requirements" >}}). |
 | `num-async-threads` | os cpu count * 2 | int | Controls the thread capacity for asynchronous execution per Agent operator subtask. Must be positive. Increasing this value may improve throughput for concurrent external calls, at the cost of higher resource usage and load on external services. Use `max-in-flight-input-records` to limit unfinished inputs and `async.batch.parallelism` to limit concurrent calls within a batch. |
 | `parallel-execution.enabled` | true | boolean | **Experimental.** Enable the parallel engine for eligible plans with only Java Actions when continuation-based execution is unavailable. `false` selects serial execution. Ignored by the continuation engine and plans containing Python Actions. On JDK 11–20, Java `ctx.chat` and internal sub-agent calls need this engine, and an internal child with a non-Java Action fails the job when the operator opens. See [Execution Requirements]({{< ref "docs/development/create-agent/actions#execution-requirements" >}}) for JDK and Python Resource requirements. |
@@ -295,8 +295,9 @@ Memory event configuration is **experimental**.
 An explicitly configured operation-specific switch overrides `memory.generate-event`.
 If neither is set, the effective default below applies. See
 [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}) for event
-payloads and subscription examples. The independent `agent-run.begin-event` switch
-is listed under [Observability](#observability).
+payloads and subscription examples. The independent
+`short-term-memory.snapshot-on-run-start` switch is listed under
+[Short-term memory](#short-term-memory).
 
 | Key | Raw default | Effective default | Type | Description |
 | --- | --- | --- | --- | --- |
@@ -309,13 +310,15 @@ is listed under [Observability](#observability).
 | `memory.generate-event.short-term-read` | unset | off | boolean | Emit Events describing short-term memory reads. |
 | `memory.generate-event.short-term-write` | unset | on | boolean | Emit Events describing short-term memory writes. |
 
-#### Short-term memory TTL
+#### Short-term memory
 
 See [Short-Term Memory TTL]({{< ref "docs/development/memory/sensory_and_short_term_memory#short-term-memory-2" >}})
-for TTL behavior and setup examples.
+for TTL behavior and setup examples, and [Memory Observability]({{< ref "docs/development/memory/memory_events" >}})
+for run-start snapshots.
 
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
+| `short-term-memory.snapshot-on-run-start` | false | boolean | **Experimental.** Attach a short-term memory value snapshot to `agent_run` started Trace Log records when `agent_run` is selected by `trace-log.targets`. Scanning short-term memory on each run start adds state-read overhead and refreshes TTL under `ON_READ_AND_WRITE`. |
 | `short-term-memory.state-ttl` | `0 ms` | duration | Short-term memory TTL. Non-positive values disable expiration. Positive values must be at least `1 ms` and are truncated to milliseconds. |
 | `short-term-memory.state-ttl.update-type` | `ON_READ_AND_WRITE` | TtlUpdate (Java) / ShortTermMemoryTtlUpdate (Python) | When TTL is enabled, refresh expiration on creation and writes (`ON_CREATE_AND_WRITE`), or also on reads (`ON_READ_AND_WRITE`). |
 | `short-term-memory.state-ttl.visibility` | `NEVER_RETURN_EXPIRED` | TtlVisibility (Java) / ShortTermMemoryTtlVisibility (Python) | When TTL is enabled, never return expired state (`NEVER_RETURN_EXPIRED`), or allow it until cleanup (`RETURN_EXPIRED_IF_NOT_CLEANED_UP`). |
@@ -396,7 +399,7 @@ When reusing checkpoints or savepoints with this store:
 - Keep the original cluster, database, table, and bucket layout. Do not change the
   bucket count, recreate the table, or switch to a replacement table. A replacement
   with the same name and bucket count may not be detected during recovery.
-- Preserve the append-only log table type and the schema used by Flink Agents,
+- Preserve the append-only log table type and the schema used by Flink Agentic Streams,
   including column types and order.
 - Log retention changes and manual truncation must preserve the records needed
   by every recovery point you intend to retain. See

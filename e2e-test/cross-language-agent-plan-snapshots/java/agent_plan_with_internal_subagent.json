@@ -5,9 +5,9 @@
       "name" : "chat_model_action",
       "exec" : {
         "func_type" : "JavaFunction",
-        "qualname" : "org.apache.flink.agents.plan.actions.ChatModelAction",
+        "qualname" : "org.apache.flink.agenticstreams.plan.actions.ChatModelAction",
         "method_name" : "processChatRequestOrToolResponse",
-        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+        "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
       },
       "trigger_conditions" : [ "_chat_request_event", "_tool_response_event" ],
       "config" : null
@@ -16,9 +16,9 @@
       "name" : "decision_model_action",
       "exec" : {
         "func_type" : "JavaFunction",
-        "qualname" : "org.apache.flink.agents.plan.actions.DecisionModelAction",
+        "qualname" : "org.apache.flink.agenticstreams.plan.actions.DecisionModelAction",
         "method_name" : "processDecisionRequest",
-        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+        "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
       },
       "trigger_conditions" : [ "_decision_request_event" ],
       "config" : null
@@ -27,9 +27,9 @@
       "name" : "tool_call_action",
       "exec" : {
         "func_type" : "JavaFunction",
-        "qualname" : "org.apache.flink.agents.plan.actions.ToolCallAction",
+        "qualname" : "org.apache.flink.agenticstreams.plan.actions.ToolCallAction",
         "method_name" : "processToolRequest",
-        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+        "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
       },
       "trigger_conditions" : [ "_tool_request_event" ],
       "config" : null
@@ -38,9 +38,9 @@
       "name" : "context_retrieval_action",
       "exec" : {
         "func_type" : "JavaFunction",
-        "qualname" : "org.apache.flink.agents.plan.actions.ContextRetrievalAction",
+        "qualname" : "org.apache.flink.agenticstreams.plan.actions.ContextRetrievalAction",
         "method_name" : "processContextRetrievalRequest",
-        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+        "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
       },
       "trigger_conditions" : [ "_context_retrieval_request_event" ],
       "config" : null
@@ -54,7 +54,7 @@
         "descriptor" : {
           "language" : "java",
           "target_module" : "",
-          "target_clazz" : "org.apache.flink.agents.runtime.subagent.InternalSubagentSetup",
+          "target_clazz" : "org.apache.flink.agenticstreams.runtime.subagent.InternalSubagentSetup",
           "arguments" : {
             "plan" : {
               "agent_name" : "Agent",
@@ -63,9 +63,9 @@
                   "name" : "chat_model_action",
                   "exec" : {
                     "func_type" : "JavaFunction",
-                    "qualname" : "org.apache.flink.agents.plan.actions.ChatModelAction",
+                    "qualname" : "org.apache.flink.agenticstreams.plan.actions.ChatModelAction",
                     "method_name" : "processChatRequestOrToolResponse",
-                    "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+                    "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
                   },
                   "trigger_conditions" : [ "_chat_request_event", "_tool_response_event" ],
                   "config" : null
@@ -74,9 +74,9 @@
                   "name" : "decision_model_action",
                   "exec" : {
                     "func_type" : "JavaFunction",
-                    "qualname" : "org.apache.flink.agents.plan.actions.DecisionModelAction",
+                    "qualname" : "org.apache.flink.agenticstreams.plan.actions.DecisionModelAction",
                     "method_name" : "processDecisionRequest",
-                    "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+                    "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
                   },
                   "trigger_conditions" : [ "_decision_request_event" ],
                   "config" : null
@@ -85,9 +85,9 @@
                   "name" : "tool_call_action",
                   "exec" : {
                     "func_type" : "JavaFunction",
-                    "qualname" : "org.apache.flink.agents.plan.actions.ToolCallAction",
+                    "qualname" : "org.apache.flink.agenticstreams.plan.actions.ToolCallAction",
                     "method_name" : "processToolRequest",
-                    "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+                    "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
                   },
                   "trigger_conditions" : [ "_tool_request_event" ],
                   "config" : null
@@ -96,9 +96,9 @@
                   "name" : "context_retrieval_action",
                   "exec" : {
                     "func_type" : "JavaFunction",
-                    "qualname" : "org.apache.flink.agents.plan.actions.ContextRetrievalAction",
+                    "qualname" : "org.apache.flink.agenticstreams.plan.actions.ContextRetrievalAction",
                     "method_name" : "processContextRetrievalRequest",
-                    "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+                    "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
                   },
                   "trigger_conditions" : [ "_context_retrieval_request_event" ],
                   "config" : null
@@ -107,9 +107,9 @@
                   "name" : "handle",
                   "exec" : {
                     "func_type" : "JavaFunction",
-                    "qualname" : "org.apache.flink.agents.plan.AgentPlanCrossLanguageTest",
+                    "qualname" : "org.apache.flink.agenticstreams.plan.AgentPlanCrossLanguageTest",
                     "method_name" : "handle",
-                    "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+                    "parameter_types" : [ "org.apache.flink.agenticstreams.api.Event", "org.apache.flink.agenticstreams.api.context.RunnerContext" ]
                   },
                   "trigger_conditions" : [ "_input_event" ],
                   "config" : null

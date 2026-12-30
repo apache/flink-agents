@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   comment:
-    if: github.repository == 'apache/flink-agents' && github.event.workflow_run.event == 'pull_request'
+    if: github.repository == 'apache/flink-agentic-streams' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       # Do not check out or execute PR code in this privileged workflow.

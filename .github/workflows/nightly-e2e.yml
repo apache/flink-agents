@@ -31,7 +31,7 @@ on:
     branches: [main]
     paths:
       - 'examples/**'
-      - 'python/flink_agents/examples/**'
+      - 'python/flink_agentic_streams/examples/**'
       - 'tools/install.sh'
       - 'e2e-test/test-scripts/test_submit_examples_to_flink.sh'
       - '.github/workflows/nightly-e2e.yml'

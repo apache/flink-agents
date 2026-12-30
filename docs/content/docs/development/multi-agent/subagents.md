@@ -159,8 +159,8 @@ When using the builder, the parameters are:
 ```python
 from pydantic import BaseModel
 
-from flink_agents.api.resource import ResourceType
-from flink_agents.api.subagent import InternalSubagentResourceDescriptorBuilder
+from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.subagent import InternalSubagentResourceDescriptorBuilder
 
 class ReviewRequest(BaseModel):
     code: str
@@ -179,8 +179,8 @@ parent.add_resource(
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.subagent.InternalSubagentResourceDescriptorBuilder;
 
 parent.addResource(
     "reviewer",
@@ -457,13 +457,13 @@ for recovery behavior.
 ```python
 from typing import Any
 
-from flink_agents.api.runner_context import RunnerContext
-from flink_agents.api.subagent import SubagentCall, SubagentResult
-from flink_agents.api.subagent import BaseDeferredSubagentSetup
+from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.subagent import SubagentCall, SubagentResult
+from flink_agentic_streams.api.subagent import BaseDeferredSubagentSetup
 
 
 def post_review(endpoint: str, prompt: Any, key: str) -> str:
-    """Your own call to the review service; not part of Flink Agents.
+    """Your own call to the review service; not part of Flink Agentic Streams.
 
     Keying the work lets the service treat a re-issued request as the same one.
     """
@@ -487,12 +487,12 @@ class RemoteReviewSetup(BaseDeferredSubagentSetup):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.subagent.SubagentCall;
-import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.subagent.SubagentCall;
+import org.apache.flink.agenticstreams.api.subagent.SubagentResult;
+import org.apache.flink.agenticstreams.api.subagent.BaseDeferredSubagentSetup;
 
 import java.util.concurrent.Callable;
 
@@ -623,7 +623,7 @@ def prepare(
     # Used during recovery of a pending call, instead of call().
     # Return the recovered outcome, or let an invocation failure propagate.
     def reconcile() -> SubagentResult:
-        # fetch_review_by_key is your own lookup; not part of Flink Agents.
+        # fetch_review_by_key is your own lookup; not part of Flink Agentic Streams.
         found = fetch_review_by_key(self.endpoint, key)
         if found is None:
             return SubagentResult.error("the review service has no record of this call")
@@ -646,7 +646,7 @@ return new SubagentCall() {
     @Override
     public Callable<SubagentResult> reconciler() {
         return () -> {
-            // fetchReviewByKey is your own lookup; not part of Flink Agents.
+            // fetchReviewByKey is your own lookup; not part of Flink Agentic Streams.
             String found = fetchReviewByKey(endpoint, key);
             if (found == null) {
                 return SubagentResult.error("the review service has no record of this call");
@@ -691,11 +691,11 @@ a `SubagentResult`. Report an expected task failure as a `FAILED` status.
 ```python
 from typing import Any
 
-from flink_agents.api.subagent import SubagentResult
-from flink_agents.api.subagent import BaseAsyncSubagentSetup, RunStatus
+from flink_agentic_streams.api.subagent import SubagentResult
+from flink_agentic_streams.api.subagent import BaseAsyncSubagentSetup, RunStatus
 
 # client(...) is your service client; task_id is how your service identifies tasks.
-# Neither is part of Flink Agents.
+# Neither is part of Flink Agentic Streams.
 
 
 class RemoteRunSetup(BaseAsyncSubagentSetup):
@@ -723,13 +723,13 @@ class RemoteRunSetup(BaseAsyncSubagentSetup):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.subagent.SubagentResult;
+import org.apache.flink.agenticstreams.api.subagent.BaseAsyncSubagentSetup;
 
 // client() is your service client; taskId(...) builds the service's task ID.
-// Neither is part of Flink Agents.
+// Neither is part of Flink Agentic Streams.
 public class RemoteRunSetup extends BaseAsyncSubagentSetup {
 
     private final String endpoint;
@@ -1301,7 +1301,7 @@ To include model-driven calls in
 [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}), configure
 [`trace-log.targets`]({{< ref "docs/operations/configuration#trace-log-targets" >}})
 with `scope: {subagent: "*"}` or `scope: ALL`. These records have
-`entityType: "subagent"`. The default configuration records only Events;
+`entityType: "subagent"`. The default targets record Events and Agent Runs;
 Trace Log selection does not affect metrics collection.
 
 ## Restrictions

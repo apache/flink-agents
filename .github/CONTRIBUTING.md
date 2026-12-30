@@ -19,16 +19,16 @@
 
 -->
 
-# How to contribute to Flink Agents
+# How to contribute to Flink Agentic Streams
 
-Thank you for your intention to contribute the Flink Agents project!
+Thank you for your intention to contribute the Flink Agentic Streams project!
 
 ## Report a bug
-1. Search in the [issues](https://github.com/apache/flink-agents/issues) to see if the bug has already been reported. If so, please add a comment to the existing issue instead of opening a new one.
+1. Search in the [issues](https://github.com/apache/flink-agentic-streams/issues) to see if the bug has already been reported. If so, please add a comment to the existing issue instead of opening a new one.
 2. If not, please open a new Bug Report issue.
 
 ## Propose or request a new feature
-1. Search in the [issues](https://github.com/apache/flink-agents/issues) to see if the feature has already been requested. If so, please add a comment to the existing issue instead of opening a new one.
+1. Search in the [issues](https://github.com/apache/flink-agentic-streams/issues) to see if the feature has already been requested. If so, please add a comment to the existing issue instead of opening a new one.
 2. If not, please open a new Feature Request.
 
 ## Code contribution
@@ -38,7 +38,7 @@ Thank you for your intention to contribute the Flink Agents project!
 
 ## Design discussions
 1. Minor design changes can be discussed directly in the issue.
-2. Significant design changes should be discussed as [ideas](https://github.com/apache/flink-agents/discussions/categories/ideas) with proper design docs. All issues for conducting the changes should link to the discussion thread.
+2. Significant design changes should be discussed as [ideas](https://github.com/apache/flink-agentic-streams/discussions/categories/ideas) with proper design docs. All issues for conducting the changes should link to the discussion thread.
 
 ## Testing
 
