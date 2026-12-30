@@ -20,13 +20,10 @@ package org.apache.flink.agenticstreams.api.embedding.model;
 
 import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
 import org.apache.flink.agenticstreams.api.annotation.Experimental;
-import org.apache.flink.agenticstreams.api.annotation.Internal;
 import org.apache.flink.agenticstreams.api.annotation.Stable;
 import org.apache.flink.agenticstreams.api.configuration.NonBlank;
 import org.apache.flink.agenticstreams.api.configuration.ResourceConfiguration;
 import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
-
-import javax.annotation.Nullable;
 
 import java.util.HashMap;
 import java.util.List;
@@ -78,28 +75,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         this.requestOptions = List.copyOf(requestOptions);
         // get() verifies the exact declaration, not just a matching key.
         this.requestOptions.forEach(this::get);
-    }
-
-    /** Parse the shared configuration, rejecting unknown parameters. */
-    static BaseEmbeddingModelSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        return new BaseEmbeddingModelSetupConfiguration(arguments);
-    }
-
-    /**
-     * Extracts and validates only the {@link #CONNECTION} option without modifying the arguments.
-     *
-     * <p>Descriptor-based setups parse provider options separately. For Python-backed setups, the
-     * Java wrapper must not reject a raw {@code model} value that Python overrides through {@code
-     * additional_kwargs}.
-     */
-    @Internal
-    public static BaseEmbeddingModelSetupConfiguration extractCommonConfiguration(
-            @Nullable Map<String, Object> arguments) {
-        Map<String, Object> common = new HashMap<>();
-        if (arguments != null && arguments.containsKey(CONNECTION.getKey())) {
-            common.put(CONNECTION.getKey(), arguments.get(CONNECTION.getKey()));
-        }
-        return fromArguments(common);
     }
 
     private static Map<String, Object> setupArguments(

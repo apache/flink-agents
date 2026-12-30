@@ -55,7 +55,16 @@ def test_callable_names_come_from_initialized_java_setup() -> None:
     java_setup.getModel.return_value = "resolved-model"
     java_setup.getToolNames.return_value = ["search", "load_skill", "_subagent_review"]
     java_setup.getConnectionName.return_value = "server"
-    wrapper = JavaChatModelSetup(java_setup, Mock(), tools=["stale"])
+    wrapper = JavaChatModelSetup(
+        java_setup,
+        Mock(),
+        tools=["stale"],
+        model="declared-model",
+        temperature=0.7,
+        additional_kwargs={"model": "override-model", "seed": 42},
+    )
+    assert wrapper.model == "resolved-model"
+    assert wrapper.additional_kwargs == {}
     assert wrapper.connection == "server"
     assert wrapper.get_tool_names() == ["search", "load_skill", "_subagent_review"]
 

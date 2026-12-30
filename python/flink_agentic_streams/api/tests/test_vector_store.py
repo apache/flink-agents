@@ -30,11 +30,13 @@ from flink_agentic_streams.api.embedding_models.embedding_model import (
 )
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     Document,
 )
 
 
 class _Store(BaseVectorStore):
+    _store_configuration = BaseVectorStoreConfiguration
     written: list[Document] | None = None
 
     @property
@@ -56,6 +58,12 @@ class _Store(BaseVectorStore):
 
     def _query_embedding(self, *args: Any, **kwargs: Any) -> list[Document]:
         raise NotImplementedError
+
+
+def test_store_requires_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(_Store, "_store_configuration")
+    with pytest.raises(TypeError, match="_store_configuration"):
+        _Store()
 
 
 @pytest.mark.parametrize("operation", ["add", "update"])

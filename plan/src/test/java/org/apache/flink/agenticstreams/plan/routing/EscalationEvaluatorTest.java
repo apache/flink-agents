@@ -24,7 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualitySignal;
@@ -119,7 +119,7 @@ class EscalationEvaluatorTest {
     }
 
     /** The answering candidate as the gate sees it: it has the lookup tool and no prompt. */
-    static final class ToolingSetup extends BaseChatModelSetup {
+    static final class ToolingSetup extends TestingChatSetup {
         ToolingSetup() {
             super(new ResourceDescriptor("fake", Map.of("connection", "test")), null);
         }

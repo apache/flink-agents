@@ -22,6 +22,7 @@ import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStore;
+import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStoreConfiguration;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import pemja.core.object.PyObject;
 
@@ -29,6 +30,7 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,7 +82,7 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
             PyObject vectorStore,
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        super(new WrapperConfiguration(descriptor), resourceContext);
         this.vectorStore = vectorStore;
         this.adapter = adapter;
     }
@@ -237,5 +239,14 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
         }
         closed = true;
         vectorStore.close();
+    }
+
+    private static final class WrapperConfiguration extends BaseVectorStoreConfiguration {
+        private WrapperConfiguration(ResourceDescriptor descriptor) {
+            super(
+                    Collections.singletonMap(
+                            EMBEDDING_MODEL.getKey(),
+                            descriptor.getInitialArguments().get(EMBEDDING_MODEL.getKey())));
+        }
     }
 }

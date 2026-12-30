@@ -130,7 +130,7 @@ class BaseEmbeddingModelSetupEmbeddingResultTest {
         when(context.getResource("text_connection", ResourceType.EMBEDDING_MODEL_CONNECTION))
                 .thenReturn(connection);
         BaseEmbeddingModelSetup setup =
-                new BaseEmbeddingModelSetup(
+                new TestingEmbeddingSetup(
                         new ResourceDescriptor(
                                 "test",
                                 Map.of("connection", "text_connection", "model", "text-model")),

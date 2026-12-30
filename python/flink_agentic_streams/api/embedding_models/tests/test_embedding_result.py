@@ -35,6 +35,9 @@ from flink_agentic_streams.api.embedding_models.embedding_model import (
 )
 from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.resource_context import ResourceContext
+from flink_agentic_streams.api.tests.model_configurations import (
+    EmbeddingSetupConfiguration,
+)
 
 
 class FakeEmbeddingModelConnection(BaseEmbeddingModelConnection):
@@ -54,6 +57,8 @@ class FakeEmbeddingModelConnection(BaseEmbeddingModelConnection):
 
 
 class FakeEmbeddingModelSetup(BaseEmbeddingModelSetup):
+    _setup_configuration = EmbeddingSetupConfiguration
+
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         return {"model": self.model, "dimension": 1}
@@ -68,7 +73,6 @@ def _make_setup(connection: BaseEmbeddingModelConnection) -> FakeEmbeddingModelS
     ctx = MagicMock(spec=ResourceContext)
     ctx.get_resource = get_resource
     setup = FakeEmbeddingModelSetup(
-        name="embedding",
         connection="mock-connection",
         model="mock-model",
         resource_context=ctx,

@@ -43,7 +43,7 @@ class _ProviderSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     DIMENSIONS: ClassVar[ResourceOption[int]] = ResourceOption(
         "dimensions", int, constraint=NumericRange.at_least(1)
     )
-    OPTIONS = ("model", "dimensions")
+    OPTIONS = (MODEL, DIMENSIONS)
 
 
 class _ProviderSetup(BaseEmbeddingModelSetup):
@@ -71,22 +71,35 @@ def test_setup_without_request_options_rejects_reserved_overrides() -> None:
 
 
 @pytest.mark.parametrize(
-    "key",
+    "option",
     [
-        "connection",
-        "additional_kwargs",
-        "resource_context",
-        "self",
-        "input",
-        "content",
-        "dimensons",
+        _ProviderSetupConfiguration.CONNECTION,
+        _ProviderSetupConfiguration.ADDITIONAL_KWARGS,
+        ResourceOption("resource_context", str),
+        ResourceOption("self", str),
+        ResourceOption("input", str),
+        ResourceOption("content", str),
     ],
 )
-def test_rejects_invalid_request_options_at_initialization(key: str) -> None:
+def test_rejects_reserved_request_options(option: ResourceOption[Any]) -> None:
     class InvalidConfiguration(_ProviderSetupConfiguration):
-        OPTIONS = ("model", key)
+        if option not in (
+            BaseEmbeddingModelSetupConfiguration.CONNECTION,
+            BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS,
+        ):
+            RESERVED = option
+        OPTIONS = (_ProviderSetupConfiguration.MODEL, option)
 
-    with pytest.raises(ValueError, match=key):
+    with pytest.raises(ValueError, match=option.get_key()):
+        InvalidConfiguration.from_arguments({"connection": "conn"})
+
+
+@pytest.mark.parametrize("key", ["dimensons", "dimensions"])
+def test_request_option_must_be_a_declared_instance(key: str) -> None:
+    class InvalidConfiguration(_ProviderSetupConfiguration):
+        OPTIONS = (_ProviderSetupConfiguration.MODEL, ResourceOption(key, int))
+
+    with pytest.raises(ValueError, match=f"Undeclared resource option: {key}"):
         InvalidConfiguration.from_arguments({"connection": "conn"})
 
 

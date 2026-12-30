@@ -263,13 +263,13 @@ class AzureOpenAISetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
     OPTIONS = (
-        "model",
-        "model_of_azure_deployment",
-        "temperature",
-        "max_completion_tokens",
-        EXTRA_HEADERS.get_key(),
-        EXTRA_QUERY.get_key(),
-        TIMEOUT.get_key(),
+        MODEL,
+        MODEL_OF_AZURE_DEPLOYMENT,
+        TEMPERATURE,
+        MAX_COMPLETION_TOKENS,
+        EXTRA_HEADERS,
+        EXTRA_QUERY,
+        TIMEOUT,
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -534,8 +534,8 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
         request = AzureOpenAISetupConfiguration.parse_parameters(
             {
                 key: kwargs.pop(key)
-                for key in AzureOpenAISetupConfiguration.OPTIONS
-                if key in kwargs
+                for option in AzureOpenAISetupConfiguration.OPTIONS
+                if (key := option.get_key()) in kwargs
             }
         )
         # Omit cleared HTTP options to inherit the connection defaults.

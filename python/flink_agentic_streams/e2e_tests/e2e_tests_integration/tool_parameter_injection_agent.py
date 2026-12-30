@@ -43,6 +43,7 @@ from flink_agentic_streams.api.events.chat_event import (
 from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEvent
 from flink_agentic_streams.api.resource import ResourceDescriptor
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools import InjectedArg
 from flink_agentic_streams.api.tools.tool import Tool as BaseTool
 
@@ -173,6 +174,8 @@ class MockToolChatConnection(BaseChatModelConnection):
 
 class MockToolChatModel(BaseChatModelSetup):
     """Mock chat model setup."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self):

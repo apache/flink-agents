@@ -44,6 +44,7 @@ from flink_agentic_streams.api.events.context_retrieval_event import (
     ContextRetrievalRequestEvent,
 )
 from flink_agentic_streams.api.runner_context import AsyncFuture, DurableFuture
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.api.trace import ExecutionReporter
 from flink_agentic_streams.api.vector_stores.vector_store import (
@@ -431,6 +432,8 @@ class _CountingConnection(BaseChatModelConnection):
 
 
 class _NativeSetup(BaseChatModelSetup):
+    _setup_configuration = ChatSetupConfiguration
+
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         return {}

@@ -47,6 +47,7 @@ from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEven
 from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 
 
 class RoutingInput(BaseModel):
@@ -99,6 +100,8 @@ class EchoConnection(BaseChatModelConnection):
 
 class EchoChatModel(BaseChatModelSetup):
     """Chat model setup passing its model name to the connection."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     def open(self) -> None:
         """Do nothing."""

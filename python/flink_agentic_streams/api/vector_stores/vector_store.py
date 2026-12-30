@@ -222,13 +222,16 @@ class BaseVectorStore(Resource, ABC):
         description=BaseVectorStoreConfiguration.EMBEDDING_MODEL.get_description(),
     )
 
-    _store_configuration: ClassVar[type[BaseVectorStoreConfiguration] | None] = None
+    _store_configuration: ClassVar[type[BaseVectorStoreConfiguration]]
 
     @model_validator(mode="before")
     @classmethod
     def _parse_store_options(cls, values: Any) -> Any:
-        config = cls._store_configuration
-        if config is None or not isinstance(values, Mapping):
+        config = getattr(cls, "_store_configuration", None)
+        if config is None:
+            msg = f"{cls.__name__} must declare _store_configuration."
+            raise TypeError(msg)
+        if not isinstance(values, Mapping):
             return values
         # Python callers may supply an already bound model instead of a resource name.
         key = config.EMBEDDING_MODEL.get_key()

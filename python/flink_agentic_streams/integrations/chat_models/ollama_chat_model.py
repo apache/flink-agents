@@ -497,14 +497,7 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    OPTIONS = (
-        "model",
-        "temperature",
-        "num_ctx",
-        "keep_alive",
-        "think",
-        "extract_reasoning",
-    )
+    OPTIONS = (MODEL, TEMPERATURE, NUM_CTX, KEEP_ALIVE, THINK, EXTRACT_REASONING)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate Ollama-specific options after parsing the setup."""

@@ -61,6 +61,7 @@ from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 from flink_agentic_streams.api.resource import ResourceDescriptor
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.trace_log import TraceLogLevel, TraceLogTarget
 
 # Include both the active environment and any source checkout already on PYTHONPATH
@@ -82,6 +83,8 @@ QUESTION = "what is in this picture?"
 
 class MediaSanitizationChatModel(BaseChatModelSetup):
     """Mock chat model that consumes a multimodal message and echoes its text."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     def open(self) -> None:
         """Do nothing: there is no real connection to resolve."""

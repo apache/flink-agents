@@ -30,6 +30,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.Resource;
@@ -56,9 +58,25 @@ class AgentPlanDeclareChatModelTest {
 
     private AgentPlan agentPlan;
 
+    private static final class MockConfiguration extends BaseChatModelSetupConfiguration {
+        public static final ResourceOption<String> ENDPOINT =
+                ResourceOption.builder("endpoint", String.class).build();
+        public static final ResourceOption<Integer> TOP_K =
+                ResourceOption.builder("topK", Integer.class).build();
+        public static final ResourceOption<Double> TOP_P =
+                ResourceOption.builder("topP", Double.class).build();
+
+        MockConfiguration(Map<String, Object> arguments) {
+            super(arguments, List.of(TOP_K, TOP_P));
+        }
+    }
+
     public static class MockChatModel extends BaseChatModelSetup {
         public MockChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-            super(descriptor, resourceContext);
+            super(
+                    descriptor,
+                    resourceContext,
+                    new MockConfiguration(configurationArguments(descriptor)));
         }
 
         @Override

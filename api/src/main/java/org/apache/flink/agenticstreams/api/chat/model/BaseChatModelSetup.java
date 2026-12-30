@@ -77,30 +77,6 @@ public abstract class BaseChatModelSetup extends Resource {
     private final List<SkillSourceSpec> skillsSources;
     private final BaseChatModelSetupConfiguration setupConfiguration;
 
-    // TODO: Remove this constructor and its model checks once all setups use parsed configurations.
-    @Internal
-    public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
-        Object value = descriptor.getInitialArguments().get("model");
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        this.model = (String) value;
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
-        }
-    }
-
-    // TODO: Remove both extractCommonConfiguration helpers and COMMON_OPTIONS once the legacy
-    // constructor and PythonChatModelSetup no longer need to parse just the shared options.
-    /** Parse shared options without interpreting the provider's model declaration. */
-    @Internal
-    protected static BaseChatModelSetupConfiguration extractCommonConfiguration(
-            ResourceDescriptor descriptor) {
-        return BaseChatModelSetupConfiguration.extractCommonConfiguration(
-                descriptor.getInitialArguments());
-    }
-
     /** Exclude the internal ReActAgent marker from strict provider option parsing. */
     @Experimental(since = ApiVersions.V1_0_0)
     protected static Map<String, Object> configurationArguments(ResourceDescriptor descriptor) {

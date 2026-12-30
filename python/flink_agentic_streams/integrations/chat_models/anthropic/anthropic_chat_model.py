@@ -410,14 +410,14 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
     OPTIONS = (
-        "model",
-        "max_tokens",
-        "effort",
-        "stop_sequences",
-        "strict_tools",
-        "extra_headers",
-        "extra_query",
-        "timeout",
+        MODEL,
+        MAX_TOKENS,
+        EFFORT,
+        STOP_SEQUENCES,
+        STRICT_TOOLS,
+        EXTRA_HEADERS,
+        EXTRA_QUERY,
+        TIMEOUT,
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:

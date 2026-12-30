@@ -23,7 +23,7 @@ import org.apache.flink.agenticstreams.api.InputEvent;
 import org.apache.flink.agenticstreams.api.OutputEvent;
 import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ToolResponseEvent;
@@ -80,7 +80,7 @@ public class FrameworkFaultBridgeTest {
     private Path projectRoot;
 
     /** Supplies model scope for directly emitted tool requests without a provider connection. */
-    public static class ToolRequestModel extends BaseChatModelSetup {
+    public static class ToolRequestModel extends TestingChatSetup {
         public ToolRequestModel(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }

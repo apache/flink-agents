@@ -26,7 +26,6 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
-import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 
 import javax.annotation.Nullable;
@@ -80,13 +79,6 @@ public abstract class BaseVectorStore extends Resource {
      * {@code null} when no embedding model is configured.
      */
     private @Nullable BaseEmbeddingModelSetup embeddingModel;
-
-    public BaseVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        this(
-                BaseVectorStoreConfiguration.extractCommonConfiguration(
-                        descriptor.getInitialArguments()),
-                resourceContext);
-    }
 
     /** Use the provider's parsed options and resolve the embedding model during {@link #open()}. */
     @Experimental(since = ApiVersions.V1_0_0)

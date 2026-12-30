@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.plan.resource.python;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetupConfiguration;
 import org.apache.flink.agenticstreams.api.chat.model.StructuredOutputStrategy;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
@@ -54,7 +55,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
             PyObject chatModelSetup,
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
-        super(descriptor, resourceContext, extractCommonConfiguration(descriptor));
+        super(descriptor, resourceContext, new WrapperConfiguration(descriptor));
         this.chatModelSetup = chatModelSetup;
         this.adapter = adapter;
     }
@@ -205,5 +206,29 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
         }
         closed = true;
         chatModelSetup.close();
+    }
+
+    private static final class WrapperConfiguration extends BaseChatModelSetupConfiguration {
+        private WrapperConfiguration(ResourceDescriptor descriptor) {
+            super(commonArguments(descriptor));
+        }
+
+        private static Map<String, Object> commonArguments(ResourceDescriptor descriptor) {
+            // The Python setup owns provider options and resolves the effective model.
+            Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
+            arguments
+                    .keySet()
+                    .retainAll(
+                            List.of(
+                                    CONNECTION.getKey(),
+                                    PROMPT.getKey(),
+                                    TOOLS.getKey(),
+                                    SUBAGENTS.getKey(),
+                                    SKILLS.getKey(),
+                                    ALLOWED_COMMANDS.getKey(),
+                                    ALLOWED_SCRIPT_DIRS.getKey(),
+                                    STRUCTURED_OUTPUT_STRATEGY.getKey()));
+            return arguments;
+        }
     }
 }

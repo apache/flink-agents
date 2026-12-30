@@ -28,6 +28,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.CustomRoutingExecutor;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
@@ -407,7 +408,7 @@ class ChatModelActionContextManagementTest {
      * A chat model that binds a prompt and prepares its request as a real one does, where the model
      * of the other tests is handed the messages of the action. It records what it sends.
      */
-    private static final class PromptModel extends BaseChatModelSetup {
+    private static final class PromptModel extends TestingChatSetup {
         List<ChatMessage> sent;
 
         PromptModel(Prompt prompt) {

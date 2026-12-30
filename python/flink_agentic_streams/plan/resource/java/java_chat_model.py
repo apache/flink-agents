@@ -25,9 +25,12 @@ from flink_agentic_streams.api.chat_message import ChatMessage
 from flink_agentic_streams.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     StructuredOutputStrategy,
 )
 from flink_agentic_streams.api.chat_result import ChatResult
+from flink_agentic_streams.api.configuration import NonBlank
+from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.plan.resource.java.conversions import (
     from_java_chat_message,
@@ -103,6 +106,12 @@ class JavaChatModelConnection(BaseChatModelConnection):
         return from_java_chat_result(j_response_message)
 
 
+class _JavaChatModelSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Only the Java setup selects the effective model and request parameters."""
+
+    MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
+
+
 class JavaChatModelSetup(BaseChatModelSetup):
     """Java-based implementation of ChatModelSetup that bridges Python and Java chat
     model functionality.
@@ -112,8 +121,7 @@ class JavaChatModelSetup(BaseChatModelSetup):
     implementation.
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="ignore")
-
+    _setup_configuration = _JavaChatModelSetupConfiguration
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
 
@@ -127,11 +135,27 @@ class JavaChatModelSetup(BaseChatModelSetup):
             j_resource_adapter: The Java resource adapter for method invocation
             **kwargs: Additional keyword arguments
         """
-        if "connection" not in kwargs:
-            kwargs["connection"] = j_resource.getConnectionName()
-        kwargs["model"] = j_resource.getModel()
-        super().__init__(**kwargs)
-
+        # Provider-specific arguments have already been parsed on the Java side.
+        common = {
+            key: kwargs[key]
+            for key in (
+                "resource_context",
+                "prompt",
+                "tools",
+                "subagents",
+                "allowed_commands",
+                "allowed_script_dirs",
+                "structured_output_strategy",
+            )
+            if key in kwargs
+        }
+        super().__init__(
+            connection=kwargs["connection"]
+            if "connection" in kwargs
+            else j_resource.getConnectionName(),
+            model=j_resource.getModel(),
+            **common,
+        )
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter
 

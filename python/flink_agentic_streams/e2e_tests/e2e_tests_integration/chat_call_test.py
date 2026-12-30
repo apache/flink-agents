@@ -48,6 +48,7 @@ from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEven
 from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools import InjectedArg
 from flink_agentic_streams.e2e_tests.e2e_tests_integration.internal_subagent_test import (
     InputKeySelector,
@@ -59,6 +60,8 @@ os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 class Model(BaseChatModelSetup):
     """Deterministic provider, with no external services."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     def open(self) -> None:
         """Resolve tools without opening an external connection."""

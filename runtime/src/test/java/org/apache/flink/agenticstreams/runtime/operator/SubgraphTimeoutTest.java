@@ -25,7 +25,7 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.AsyncFuture;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
@@ -80,7 +80,7 @@ public class SubgraphTimeoutTest {
         invocationId = null;
     }
 
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }

@@ -213,14 +213,7 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         )
     )
 
-    OPTIONS: ClassVar[tuple[str, ...]] = (
-        MODEL.get_key(),
-        ENCODING_FORMAT.get_key(),
-        DIMENSIONS.get_key(),
-        EXTRA_HEADERS.get_key(),
-        EXTRA_QUERY.get_key(),
-        TIMEOUT.get_key(),
-    )
+    OPTIONS = (MODEL, ENCODING_FORMAT, DIMENSIONS, EXTRA_HEADERS, EXTRA_QUERY, TIMEOUT)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate the effective parameters after applying OpenAI overrides.

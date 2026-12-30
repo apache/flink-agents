@@ -91,17 +91,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     private static final List<String> RESERVED_PARAMETERS =
             List.of("messages", TOOLS.getKey(), "output_schema");
 
-    private static final List<ResourceOption<?>> COMMON_OPTIONS =
-            List.of(
-                    CONNECTION,
-                    PROMPT,
-                    TOOLS,
-                    SUBAGENTS,
-                    SKILLS,
-                    ALLOWED_COMMANDS,
-                    ALLOWED_SCRIPT_DIRS,
-                    STRUCTURED_OUTPUT_STRATEGY);
-
     private final List<ResourceOption<?>> options;
 
     /** Parse all supplied arguments, rejecting keys not declared by the concrete configuration. */
@@ -199,26 +188,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
             }
         }
         return overrides;
-    }
-
-    /** Parse the shared configuration, rejecting unknown parameters. */
-    static BaseChatModelSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        return new BaseChatModelSetupConfiguration(arguments);
-    }
-
-    /**
-     * Parse only shared options, leaving provider-specific arguments to the provider. Provider
-     * arguments remain in the descriptor for the provider constructor.
-     */
-    static BaseChatModelSetupConfiguration extractCommonConfiguration(
-            Map<String, Object> arguments) {
-        Map<String, Object> common = new HashMap<>();
-        for (ResourceOption<?> option : COMMON_OPTIONS) {
-            if (arguments.containsKey(option.getKey())) {
-                common.put(option.getKey(), arguments.get(option.getKey()));
-            }
-        }
-        return fromArguments(common);
     }
 
     @SuppressWarnings("unchecked")

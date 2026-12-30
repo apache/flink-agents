@@ -31,6 +31,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.CustomRoutingExecutor;
 import org.apache.flink.agenticstreams.api.chat.model.routing.RoutingContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.RoutingDecision;
@@ -121,7 +122,7 @@ public class ChatModelActionRoutingTest {
      * {@link RuntimeException} is thrown. When the script is exhausted, returns a default assistant
      * reply.
      */
-    static class FakeChatModel extends BaseChatModelSetup {
+    static class FakeChatModel extends TestingChatSetup {
         private final Deque<Object> outcomes = new ArrayDeque<>();
         private final Deque<Object> nativeOutcomes = new ArrayDeque<>();
         int callCount;

@@ -546,7 +546,9 @@ For descriptor selection, registration, and runtime requirements, see
 
 To add a vector store, extend `BaseVectorStore`. For collection management,
 implement `CollectionManageableVectorStore` in Java or extend it in Python.
-Both APIs are stable.
+Each provider must extend `BaseVectorStoreConfiguration` to declare its options.
+The base configuration already declares the optional `embedding_model` reference.
+The examples below add an `index` option that defaults to `my_index`.
 
 ### BaseVectorStore
 
@@ -560,14 +562,25 @@ In Java, they are `queryEmbedding`, `addEmbedding`, and `updateEmbedding`.
 {{< tab "Python" >}}
 
 ```python
+from flink_agentic_streams.api.resource_option import ResourceOption
+from flink_agentic_streams.api.vector_stores.vector_store import (
+    BaseVectorStore,
+    BaseVectorStoreConfiguration,
+)
+
+
+class MyStoreConfiguration(BaseVectorStoreConfiguration):
+    RESOURCE_NAME = f"{__name__}.MyVectorStore"
+    INDEX = ResourceOption("index", str, "my_index")
+
+
 class MyVectorStore(BaseVectorStore):
-    # Add your custom configuration fields here
+    _store_configuration = MyStoreConfiguration
+    index: str
 
     @property
     def store_kwargs(self) -> Dict[str, Any]:
-        # Return vector store-specific configuration
-        # These parameters are merged with query-specific parameters
-        return {"index": "my_index"}
+        return {"index": self.index}
 
     @override
     def get(
@@ -682,22 +695,35 @@ class MyVectorStore(BaseVectorStore):
 
 {{< tab "Java" >}}
 
-The example below uses the descriptor constructor to validate `embedding_model`.
-To validate provider options too, extend `BaseVectorStoreConfiguration` and pass
-the parsed configuration to `super(config, resourceContext)` as Milvus does.
+Parse the descriptor arguments in the provider constructor and pass the
+configuration to the base store.
 
 ```java
-public class MyVectorStore extends BaseVectorStore {
+class MyStoreConfiguration extends BaseVectorStoreConfiguration {
+    public static final String RESOURCE_NAME = MyVectorStore.class.getName();
+    public static final ResourceOption<String> INDEX =
+            ResourceOption.builder("index", String.class).defaultValue("my_index").build();
 
-    public MyVectorStore(
-            ResourceDescriptor descriptor,
-            ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+    MyStoreConfiguration(Map<String, Object> arguments) {
+        super(arguments);
+    }
+}
+
+public class MyVectorStore extends BaseVectorStore {
+    private final String index;
+
+    public MyVectorStore(ResourceDescriptor descriptor, ResourceContext context) {
+        this(new MyStoreConfiguration(descriptor.getInitialArguments()), context);
+    }
+
+    private MyVectorStore(MyStoreConfiguration config, ResourceContext context) {
+        super(config, context);
+        this.index = config.get(MyStoreConfiguration.INDEX);
     }
 
     @Override
     public Map<String, Object> getStoreKwargs() {
-        return Map.of();
+        return Map.of("index", index);
     }
 
     /**
@@ -810,10 +836,7 @@ For vector stores that support collection-level management, additionally impleme
 {{< tab "Python" >}}
 
 ```python
-class MyVectorStore(CollectionManageableVectorStore):
-    # Add your custom configuration fields here
-
-    # implementation for `BaseVectorStore` methods (see above).
+class MyManagedVectorStore(MyVectorStore, CollectionManageableVectorStore):
 
     @override
     def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:
@@ -845,11 +868,11 @@ class MyVectorStore(CollectionManageableVectorStore):
 {{< tab "Java" >}}
 
 ```java
-public class MyVectorStore extends BaseVectorStore
+public class MyManagedVectorStore extends MyVectorStore
         implements CollectionManageableVectorStore {
-    // Add your custom configuration fields here
-
-    // implementation for `BaseVectorStore` methods (see above).
+    public MyManagedVectorStore(ResourceDescriptor descriptor, ResourceContext context) {
+        super(descriptor, context);
+    }
 
     /**
      * Create the collection if it doesn't already exist; no-op otherwise.

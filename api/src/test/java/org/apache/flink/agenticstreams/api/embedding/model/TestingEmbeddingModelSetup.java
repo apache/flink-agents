@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Returns fixed vectors for text inputs in vector store tests. */
-public final class TestingEmbeddingModelSetup extends BaseEmbeddingModelSetup {
+public final class TestingEmbeddingModelSetup extends TestingEmbeddingSetup {
     private final Map<String, float[]> vectors;
 
     public TestingEmbeddingModelSetup(Map<String, float[]> vectors) {
