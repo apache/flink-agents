@@ -114,7 +114,34 @@ class OpenAIChatCompletionsMultimodalLiveTest {
                 .isNotBlank();
     }
 
+    @Test
+    @DisplayName("Returned audio is accepted by its ID on the next turn")
+    void testReturnedAudioRoundTrip() {
+        OpenAICompletionsConnection connection = connection();
+        Map<String, Object> params = new HashMap<>();
+        params.put("model", env("OPENAI_AUDIO_MODEL", "gpt-4o-audio-preview"));
+        params.put("modalities", List.of("text", "audio"));
+        params.put("audio", Map.of("voice", "alloy", "format", "wav"));
+        ChatMessage question = ChatMessage.user(List.of(TextBlock.of("Say hello in three words.")));
+
+        ChatMessage reply = connection.chat(List.of(question), List.of(), params).getMessage();
+
+        assertThat(reply.getBlocks()).anyMatch(block -> block instanceof AudioBlock);
+        assertThat(reply.getText()).isNotBlank();
+        ChatMessage next = ChatMessage.user(List.of(TextBlock.of("Now say goodbye.")));
+        assertThat(connection.chat(List.of(question, reply, next), List.of(), params).getText())
+                .isNotBlank();
+    }
+
     private static String chat(String model, ContentBlock... blocks) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("model", model);
+        return connection()
+                .chat(List.of(ChatMessage.user(List.of(blocks))), List.of(), params)
+                .getText();
+    }
+
+    private static OpenAICompletionsConnection connection() {
         ResourceDescriptor.Builder descriptor =
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", API_KEY);
@@ -122,15 +149,8 @@ class OpenAIChatCompletionsMultimodalLiveTest {
         if (apiBaseUrl != null && !apiBaseUrl.isBlank()) {
             descriptor.addInitialArgument("api_base_url", apiBaseUrl);
         }
-        OpenAICompletionsConnection connection =
-                new OpenAICompletionsConnection(
-                        descriptor.build(),
-                        TestResourceContexts.fromGetResource((name, type) -> null));
-        Map<String, Object> params = new HashMap<>();
-        params.put("model", model);
-        return connection
-                .chat(List.of(ChatMessage.user(List.of(blocks))), List.of(), params)
-                .getText();
+        return new OpenAICompletionsConnection(
+                descriptor.build(), TestResourceContexts.fromGetResource((name, type) -> null));
     }
 
     private static String multimodalModel() {

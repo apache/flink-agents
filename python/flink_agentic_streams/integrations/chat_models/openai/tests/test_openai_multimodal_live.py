@@ -159,3 +159,24 @@ def test_unnamed_pdf() -> None:
         DocumentBlock.from_base64("application/pdf", _hello_pdf()),
     )
     assert answer.strip()
+
+
+def test_returned_audio_round_trip() -> None:
+    """Returned audio is accepted by its ID on the next turn."""
+    connection = OpenAIChatModelConnection(
+        api_key=os.environ["TEST_API_KEY"],
+        api_base_url=os.environ.get("TEST_API_BASE_URL"),
+    )
+    parameters = {
+        "model": AUDIO_MODEL,
+        "modalities": ["text", "audio"],
+        "audio": {"voice": "alloy", "format": "wav"},
+    }
+    question = ChatMessage.user("Say hello in three words.")
+
+    reply = connection.chat([question], **parameters).message
+
+    assert any(isinstance(block, AudioBlock) for block in reply.blocks)
+    assert reply.text
+    next_question = ChatMessage.user("Now say goodbye.")
+    assert connection.chat([question, reply, next_question], **parameters).text

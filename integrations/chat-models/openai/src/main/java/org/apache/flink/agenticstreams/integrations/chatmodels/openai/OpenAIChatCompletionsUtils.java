@@ -27,6 +27,7 @@ import com.openai.core.RequestOptions;
 import com.openai.core.Timeout;
 import com.openai.models.ResponseFormatJsonSchema;
 import com.openai.models.chat.completions.ChatCompletionAssistantMessageParam;
+import com.openai.models.chat.completions.ChatCompletionAudio;
 import com.openai.models.chat.completions.ChatCompletionContentPart;
 import com.openai.models.chat.completions.ChatCompletionContentPartImage;
 import com.openai.models.chat.completions.ChatCompletionContentPartInputAudio;
@@ -55,6 +56,7 @@ import org.apache.flink.agenticstreams.api.configuration.ResourceConfiguration;
 import org.apache.flink.agenticstreams.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -88,6 +90,12 @@ final class OpenAIChatCompletionsUtils {
 
     private static final ObjectMapper mapper = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
+    /** Block metadata of a returned audio: the ID that refers to it in later turns. */
+    static final String AUDIO_ID = "audio_id";
+
+    /** Block metadata of a returned audio: when its ID expires, in Unix seconds. */
+    static final String AUDIO_EXPIRES_AT = "audio_expires_at";
 
     private OpenAIChatCompletionsUtils() {}
 
@@ -215,8 +223,11 @@ final class OpenAIChatCompletionsUtils {
     /**
      * Convert a single Flink Agents ChatMessage to an OpenAI ChatCompletionMessageParam.
      *
-     * <p>Only user messages can carry media; a media block in any other role, or one the Chat
-     * Completions API has no content part for, throws {@link UnsupportedContentBlockException}.
+     * <p>Only user messages can carry media, apart from audio the model returned in an assistant
+     * message. That audio is sent back by its ID instead of the message text, as long as the ID has
+     * not expired; otherwise only the text, its transcript, is sent. Any other media block outside
+     * a user message, or one the Chat Completions API has no content part for, throws {@link
+     * UnsupportedContentBlockException}.
      */
     public static ChatCompletionMessageParam convertToOpenAIMessage(ChatMessage message) {
         MessageRole role = message.getRole();
@@ -234,7 +245,13 @@ final class OpenAIChatCompletionsUtils {
             case ASSISTANT:
                 ChatCompletionAssistantMessageParam.Builder assistantBuilder =
                         ChatCompletionAssistantMessageParam.builder();
-                if (!content.isEmpty()) {
+                Optional<String> audioId = liveAudioId(message);
+                if (audioId.isPresent()) {
+                    assistantBuilder.audio(
+                            ChatCompletionAssistantMessageParam.Audio.builder()
+                                    .id(audioId.get())
+                                    .build());
+                } else if (!content.isEmpty()) {
                     assistantBuilder.content(content);
                 }
                 List<ToolCallBlock> toolCalls = message.getToolCalls();
@@ -346,13 +363,60 @@ final class OpenAIChatCompletionsUtils {
                         ? ((ToolResultBlock) message.getBlocks().get(0)).getBlocks()
                         : message.getBlocks();
         for (ContentBlock block : blocks) {
-            if (block instanceof MediaBlock) {
+            if (block instanceof MediaBlock
+                    && !(message.getRole() == MessageRole.ASSISTANT && isReturnedAudio(block))) {
                 throw unsupported(
                         block,
                         "only user messages can carry media, not "
                                 + message.getRole().getValue()
                                 + " messages");
             }
+        }
+    }
+
+    /** Whether {@code block} is audio the model returned, which carries its audio ID. */
+    private static boolean isReturnedAudio(ContentBlock block) {
+        return block instanceof AudioBlock && block.getMetadata().get(AUDIO_ID) instanceof String;
+    }
+
+    /** The ID of the first returned audio in {@code message} whose ID has not expired. */
+    private static Optional<String> liveAudioId(ChatMessage message) {
+        long now = Instant.now().getEpochSecond();
+        for (ContentBlock block : message.getBlocks()) {
+            if (isReturnedAudio(block)) {
+                Object expiresAt = block.getMetadata().get(AUDIO_EXPIRES_AT);
+                if (!(expiresAt instanceof Number) || ((Number) expiresAt).longValue() > now) {
+                    return Optional.of((String) block.getMetadata().get(AUDIO_ID));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The audio format the request asks for in its {@code audio} parameter, or null. The response
+     * audio does not name its format, so the request's is the only record of it.
+     */
+    static String requestedAudioFormat(Map<String, Object> parameters) {
+        Object audio = parameters == null ? null : parameters.get("audio");
+        Object format = audio instanceof Map ? ((Map<?, ?>) audio).get("format") : null;
+        return format instanceof String ? (String) format : null;
+    }
+
+    /** The media type of returned audio in {@code format}. */
+    private static String audioMediaType(String format) {
+        if (format == null || format.isBlank()) {
+            return "application/octet-stream";
+        }
+        String name = format.trim().toLowerCase(Locale.ROOT);
+        switch (name) {
+            case "mp3":
+                return "audio/mpeg";
+            case "pcm16":
+                // Raw 16-bit little-endian samples at 24 kHz, without a header.
+                return "audio/pcm;rate=24000";
+            default:
+                return "audio/" + name;
         }
     }
 
@@ -391,10 +455,34 @@ final class OpenAIChatCompletionsUtils {
      * present, preserving prior Java behavior.
      */
     public static ChatMessage convertFromOpenAIMessage(ChatCompletionMessage message) {
+        return convertFromOpenAIMessage(message, null);
+    }
+
+    /**
+     * Convert an OpenAI {@link ChatCompletionMessage} to a Flink Agents {@link ChatMessage}, as
+     * {@link #convertFromOpenAIMessage(ChatCompletionMessage)} does.
+     *
+     * <p>Returned audio becomes an {@link AudioBlock} whose media type follows {@code audioFormat},
+     * the format the request asked for. Its ID and expiry are kept in the block metadata under
+     * {@value #AUDIO_ID} and {@value #AUDIO_EXPIRES_AT}. When the message has no text content, the
+     * audio transcript becomes a {@link TextBlock} before it.
+     *
+     * @param message the message the model returned
+     * @param audioFormat the {@code audio.format} of the request, or null
+     */
+    static ChatMessage convertFromOpenAIMessage(ChatCompletionMessage message, String audioFormat) {
         List<ContentBlock> blocks = new ArrayList<>();
-        message.content()
-                .filter(text -> !text.isEmpty())
-                .ifPresent(text -> blocks.add(new TextBlock(text)));
+        Optional<String> content = message.content().filter(text -> !text.isEmpty());
+        content.ifPresent(text -> blocks.add(new TextBlock(text)));
+        if (message.audio().isPresent()) {
+            ChatCompletionAudio audio = message.audio().get();
+            if (content.isEmpty()) {
+                audio.transcript()
+                        .filter(text -> !text.isEmpty())
+                        .ifPresent(text -> blocks.add(new TextBlock(text)));
+            }
+            blocks.add(convertAudio(audio, audioFormat));
+        }
         for (ChatCompletionMessageToolCall call : message.toolCalls().orElse(List.of())) {
             if (!call.isFunction()) {
                 throw new IllegalArgumentException("Unsupported OpenAI tool call type");
@@ -411,6 +499,18 @@ final class OpenAIChatCompletionsUtils {
         Map<String, Object> metadata = new LinkedHashMap<>();
         message.refusal().ifPresent(refusal -> metadata.put("refusal", refusal));
         return ChatMessage.assistant(blocks).withMetadata(metadata);
+    }
+
+    private static AudioBlock convertAudio(ChatCompletionAudio audio, String format) {
+        String data = audio.data().orElse("");
+        if (data.isEmpty()) {
+            throw new IllegalStateException("OpenAI returned audio without data.");
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        audio.id().ifPresent(id -> metadata.put(AUDIO_ID, id));
+        audio.expiresAt().ifPresent(expiresAt -> metadata.put(AUDIO_EXPIRES_AT, expiresAt));
+        return new AudioBlock(
+                audioMediaType(format), new Base64Source(data), null, null, null, metadata);
     }
 
     private static List<ChatCompletionMessageToolCall> convertAssistantToolCalls(

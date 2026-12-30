@@ -70,6 +70,7 @@ from flink_agentic_streams.integrations.chat_models.chat_model_utils import (
 from flink_agentic_streams.integrations.chat_models.openai.openai_utils import (
     convert_from_openai_message,
     convert_to_openai_messages,
+    requested_audio_format,
     resolve_openai_credentials,
 )
 
@@ -505,7 +506,9 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
 
         choice = response.choices[0]
         return ChatResult(
-            message=convert_from_openai_message(choice.message),
+            message=convert_from_openai_message(
+                choice.message, requested_audio_format(kwargs)
+            ),
             model=request.get("model"),
             response_id=response.id,
             usage=TokenUsage(

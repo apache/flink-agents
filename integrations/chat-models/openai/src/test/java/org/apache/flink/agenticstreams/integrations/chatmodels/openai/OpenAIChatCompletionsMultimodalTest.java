@@ -20,6 +20,8 @@ package org.apache.flink.agenticstreams.integrations.chatmodels.openai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.openai.core.ObjectMappers;
+import com.openai.models.chat.completions.ChatCompletionAudio;
+import com.openai.models.chat.completions.ChatCompletionMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.AudioBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.Base64Source;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
@@ -29,6 +31,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.DocumentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.messages.VideoBlock;
 import org.junit.jupiter.api.DisplayName;
@@ -36,7 +39,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -193,5 +200,162 @@ class OpenAIChatCompletionsMultimodalTest {
         assertThatThrownBy(() -> OpenAIChatCompletionsUtils.convertToOpenAIMessage(message))
                 .isInstanceOf(UnsupportedContentBlockException.class)
                 .hasMessageContaining("only user messages can carry media");
+    }
+
+    private static ChatCompletionMessage returnedAudio(String content, long expiresAt) {
+        return ChatCompletionMessage.builder()
+                .content(Optional.ofNullable(content))
+                .refusal(Optional.empty())
+                .audio(
+                        ChatCompletionAudio.builder()
+                                .id("audio-1")
+                                .data(BASE64)
+                                .expiresAt(expiresAt)
+                                .transcript("Hello there")
+                                .build())
+                .build();
+    }
+
+    private static AudioBlock audioBlock(ChatMessage message) {
+        return (AudioBlock) message.getBlocks().get(message.getBlocks().size() - 1);
+    }
+
+    @Test
+    @DisplayName("Returned audio becomes an audio block after its transcript")
+    void testReturnedAudioBecomesAudioBlock() {
+        ChatMessage message =
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                        returnedAudio(null, 1_700_000_000L), "wav");
+
+        assertThat(message.getBlocks()).hasSize(2);
+        assertThat(message.getText()).isEqualTo("Hello there");
+        AudioBlock audio = audioBlock(message);
+        assertThat(audio.getMediaType()).isEqualTo("audio/wav");
+        assertThat(((Base64Source) audio.getSource()).getData()).isEqualTo(BASE64);
+        assertThat(audio.getMetadata())
+                .containsExactly(
+                        Map.entry("audio_id", "audio-1"),
+                        Map.entry("audio_expires_at", 1_700_000_000L));
+    }
+
+    @Test
+    @DisplayName("Returned audio without data fails")
+    void testReturnedAudioWithoutDataFails() {
+        ChatCompletionMessage message =
+                ChatCompletionMessage.builder()
+                        .content(Optional.empty())
+                        .refusal(Optional.empty())
+                        .audio(
+                                ChatCompletionAudio.builder()
+                                        .id("audio-1")
+                                        .data("")
+                                        .expiresAt(0L)
+                                        .transcript("Hello there")
+                                        .build())
+                        .build();
+
+        assertThatThrownBy(
+                        () -> OpenAIChatCompletionsUtils.convertFromOpenAIMessage(message, "wav"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("audio without data");
+    }
+
+    @Test
+    @DisplayName("Text content is kept and the transcript is not added again")
+    void testReturnedAudioKeepsTextContent() {
+        ChatMessage message =
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                        returnedAudio("Hi", 1_700_000_000L), "wav");
+
+        assertThat(message.getBlocks()).hasSize(2);
+        assertThat(message.getText()).isEqualTo("Hi");
+    }
+
+    @Test
+    @DisplayName("The media type follows the requested audio format")
+    void testReturnedAudioMediaTypeFollowsRequestedFormat() {
+        Map<String, String> expected = new HashMap<>();
+        expected.put("mp3", "audio/mpeg");
+        expected.put("pcm16", "audio/pcm;rate=24000");
+        expected.put("flac", "audio/flac");
+        expected.put("opus", "audio/opus");
+        expected.put("aac", "audio/aac");
+        expected.put(null, "application/octet-stream");
+        expected.forEach(
+                (format, mediaType) ->
+                        assertThat(
+                                        audioBlock(
+                                                        OpenAIChatCompletionsUtils
+                                                                .convertFromOpenAIMessage(
+                                                                        returnedAudio(null, 0L),
+                                                                        format))
+                                                .getMediaType())
+                                .as(String.valueOf(format))
+                                .isEqualTo(mediaType));
+    }
+
+    @Test
+    @DisplayName("The requested audio format is read from the audio parameter")
+    void testRequestedAudioFormat() {
+        Map<String, Object> parameters = new HashMap<>();
+        assertThat(OpenAIChatCompletionsUtils.requestedAudioFormat(parameters)).isNull();
+        assertThat(OpenAIChatCompletionsUtils.requestedAudioFormat(null)).isNull();
+        parameters.put("audio", Map.of("voice", "alloy", "format", "mp3"));
+        assertThat(OpenAIChatCompletionsUtils.requestedAudioFormat(parameters)).isEqualTo("mp3");
+    }
+
+    @Test
+    @DisplayName("Returned audio is sent back by its ID until the ID expires")
+    void testReturnedAudioIsSentBackByIdUntilItExpires() {
+        long later = Instant.now().getEpochSecond() + 3600;
+        JsonNode live =
+                wire(
+                        OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                                returnedAudio(null, later), "wav"));
+        assertThat(live.at("/audio/id").asText()).isEqualTo("audio-1");
+        assertThat(live.has("content")).isFalse();
+
+        long earlier = Instant.now().getEpochSecond() - 1;
+        JsonNode expired =
+                wire(
+                        OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                                returnedAudio(null, earlier), "wav"));
+        assertThat(expired.has("audio")).isFalse();
+        assertThat(expired.get("content").asText()).isEqualTo("Hello there");
+
+        AudioBlock withoutExpiry =
+                new AudioBlock(
+                        "audio/wav",
+                        new Base64Source(BASE64),
+                        null,
+                        null,
+                        null,
+                        Map.of("audio_id", "audio-1"));
+        assertThat(
+                        wire(ChatMessage.assistant(
+                                        List.of(TextBlock.of("Hello there"), withoutExpiry)))
+                                .at("/audio/id")
+                                .asText())
+                .isEqualTo("audio-1");
+    }
+
+    @Test
+    @DisplayName("Audio outside user messages fails unless an assistant returned it")
+    void testOtherAudioOutsideUserMessagesFails() {
+        AudioBlock returned =
+                audioBlock(
+                        OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                                returnedAudio(null, 0L), "wav"));
+        List<ChatMessage> messages =
+                List.of(
+                        ChatMessage.assistant(List.of(AudioBlock.fromBase64("audio/wav", BASE64))),
+                        ChatMessage.tool(
+                                new ToolResultBlock(
+                                        "call-1", List.<DataContentBlock>of(returned), false)));
+        for (ChatMessage message : messages) {
+            assertThatThrownBy(() -> OpenAIChatCompletionsUtils.convertToOpenAIMessage(message))
+                    .isInstanceOf(UnsupportedContentBlockException.class)
+                    .hasMessageContaining("only user messages can carry media");
+        }
     }
 }

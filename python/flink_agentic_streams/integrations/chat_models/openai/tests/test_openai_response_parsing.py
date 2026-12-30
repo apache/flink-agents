@@ -15,6 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -283,3 +284,61 @@ def test_chat_omits_finish_reason_when_response_has_none() -> None:
     result = _chat(_connection(OMITTED, usage=USAGE))
 
     assert result.finish_reason is None
+
+
+def test_chat_round_trips_returned_audio() -> None:
+    """Returned audio comes back as a block and goes out again by its ID."""
+    expires_at = int(time.time()) + 3600
+    conn = OpenAIChatModelConnection(
+        api_key="test-key", api_base_url="http://localhost"
+    )
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.return_value = ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4o-audio-preview",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "audio": {
+                            "id": "audio-1",
+                            "data": "aGVsbG8=",
+                            "expires_at": expires_at,
+                            "transcript": "Hello there",
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    conn._client = mock_client
+    audio = {"voice": "alloy", "format": "mp3"}
+    parameters = {
+        "model": "gpt-4o-audio-preview",
+        "modalities": ["text", "audio"],
+        "audio": audio,
+    }
+    question = ChatMessage.of(role=MessageRole.USER, content="hi")
+
+    reply = conn.chat([question], **parameters).message
+
+    assert reply.text == "Hello there"
+    assert reply.blocks[1].media_type == "audio/mpeg"
+    assert reply.blocks[1].metadata == {
+        "audio_id": "audio-1",
+        "audio_expires_at": expires_at,
+    }
+    sent = mock_client.chat.completions.create.call_args.kwargs
+    assert sent["extra_body"]["audio"] == audio
+
+    again = ChatMessage.of(role=MessageRole.USER, content="again")
+    conn.chat([question, reply, again], **parameters)
+
+    replayed = mock_client.chat.completions.create.call_args.kwargs["messages"][1]
+    assert replayed == {"role": "assistant", "audio": {"id": "audio-1"}}

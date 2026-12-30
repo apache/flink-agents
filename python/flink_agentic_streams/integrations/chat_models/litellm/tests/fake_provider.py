@@ -68,6 +68,17 @@ def serve_endpoint() -> Iterator[tuple[str, list[dict]]]:
                 finish = "tool_calls"
             if request.get("response_format"):
                 message["content"] = '{"city":"Paris"}'
+            if self.path.startswith("/audio/"):
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "audio": {
+                        "id": "audio-1",
+                        "data": "aGVsbG8=",
+                        "expires_at": 4102444800,
+                        "transcript": "Paris",
+                    },
+                }
             data = {
                 "id": "chatcmpl-test",
                 "object": "chat.completion",

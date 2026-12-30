@@ -62,6 +62,7 @@ from flink_agentic_streams.integrations.chat_models.openai.openai_chat_model imp
 from flink_agentic_streams.integrations.chat_models.openai.openai_utils import (
     convert_from_openai_message,
     convert_to_openai_messages,
+    requested_audio_format,
 )
 
 logger = logging.getLogger(__name__)
@@ -566,7 +567,9 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
 
         choice = response.choices[0]
         return ChatResult(
-            message=convert_from_openai_message(choice.message),
+            message=convert_from_openai_message(
+                choice.message, requested_audio_format(kwargs)
+            ),
             model=model_of_azure_deployment,
             response_id=response.id,
             usage=TokenUsage(

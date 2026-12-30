@@ -23,6 +23,7 @@ import pytest
 
 from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import (
+    AudioBlock,
     ChatMessage,
     TextBlock,
     ToolResultBlock,
@@ -514,6 +515,21 @@ def test_usage_when_counts_are_missing_or_zero(endpoint, route, expected):
     conn.open()
     try:
         assert conn.chat([ChatMessage.user("hi")], model="primary").usage == expected
+    finally:
+        conn.close()
+
+
+def test_returned_audio_is_left_out(endpoint):
+    url, _ = endpoint
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[deployment(url, "primary", "gpt-4o-audio-preview", "audio")]
+    )
+    conn.open()
+    try:
+        message = conn.chat([ChatMessage.user("hi")], model="primary").message
+        assert not any(isinstance(block, AudioBlock) for block in message.blocks)
+        # The next turn still goes out, as requests here reject media.
+        conn.chat([ChatMessage.user("hi"), message], model="primary")
     finally:
         conn.close()
 

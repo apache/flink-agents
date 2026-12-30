@@ -101,9 +101,11 @@ request is sent.
 | [IBM watsonx.ai](#watsonx-ibm-watsonxai) | Not supported |
 
 **Media in responses.** Gemini returns media that the model generates as media blocks of the
-response message, and DashScope returns generated images for `task="image_generation"`. The other
-integrations do not return generated media. Only Gemini accepts media in an assistant message, so
-a conversation history that contains a response with media cannot be sent to another integration.
+response message, the Chat Completions integrations (OpenAI, Azure OpenAI and vLLM) return
+generated audio, and DashScope returns generated images for `task="image_generation"`. The other
+integrations do not return generated media. Gemini accepts media in an assistant message, and the
+Chat Completions integrations accept the audio they returned, so a conversation history that
+contains a response with media cannot be sent to another integration.
 
 The implementation language does not limit the Agent API you can use: see
 [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}})
@@ -1126,7 +1128,7 @@ LiteLLM tries the configured deployments within one durable call. Its `num_retri
 
 #### Requests and results
 
-Use `additional_kwargs` for generation settings. Per-call values take precedence. Flink executes tools and sends their results back through the same setup. Every backend should support the tools you bind. Leave `tools` unset in Router defaults and deployments so Flink can make tool-free finalization calls. Keep `drop_params` disabled when binding tools. The connection rejects streaming and media. Keep routing settings on the connection and avoid overriding messages, tools, model, streaming or schema settings through `extra_body`.
+Use `additional_kwargs` for generation settings. Per-call values take precedence. Flink executes tools and sends their results back through the same setup. Every backend should support the tools you bind. Leave `tools` unset in Router defaults and deployments so Flink can make tool-free finalization calls. Keep `drop_params` disabled when binding tools. The connection rejects streaming and media, and leaves out audio in a response. Keep routing settings on the connection and avoid overriding messages, tools, model, streaming or schema settings through `extra_body`.
 
 LiteLLM 1.114.0 returns the same token counts when a provider omits usage and when it reports two zeros. In both cases the connection returns `usage=None`. It preserves a zero count alongside a positive count.
 
@@ -1473,7 +1475,9 @@ The Chat Completions connections (OpenAI, Azure OpenAI and vLLM) send the media 
 Accepted audio MIME types are `audio/wav`, `audio/wave`, `audio/x-wav`, and
 `audio/vnd.wave` for WAV, and `audio/mpeg` and `audio/mp3` for MP3.
 
-A user message with only text blocks is still sent as a plain string. Media in system, assistant or tool messages, audio or documents given by URL, other audio types, and video raise `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python) before the request is sent. Whether a model accepts a given part depends on the model and the server.
+A user message with only text blocks is still sent as a plain string. Media in system, assistant or tool messages, apart from returned audio (see **Multimodal output** below), audio or documents given by URL, other audio types, and video raise `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python) before the request is sent. Whether a model accepts a given part depends on the model and the server.
+
+**Multimodal output.** When the request asks for audio, for example with `modalities: ["text", "audio"]` and `audio: {"voice": "alloy", "format": "wav"}` in `additional_kwargs`, the returned audio becomes an `AudioBlock` with a Base64 source. Its media type follows the requested format: `audio/wav`, `audio/mpeg` for `mp3`, `audio/flac`, `audio/opus`, `audio/aac`, or `audio/pcm;rate=24000` for `pcm16`. The block keeps the audio ID and when it expires, in Unix seconds, in its `metadata` under `audio_id` and `audio_expires_at`. When the response has no text, the audio transcript becomes a `TextBlock` before the audio. In an assistant message of the conversation history, the audio is sent back by its ID instead of the message text until the ID expires; after that only the text is sent.
 
 See [Provider Capabilities](#provider-capabilities) for other integrations.
 
