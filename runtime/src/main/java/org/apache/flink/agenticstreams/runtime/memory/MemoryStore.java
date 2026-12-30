@@ -19,33 +19,48 @@ package org.apache.flink.agenticstreams.runtime.memory;
 
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
 
-/** MemoryStore to put and get MemoryItems. */
+/**
+ * Stores Memory nodes by absolute path. An object node indexes its immediate children, while a
+ * value node holds a leaf. The empty path identifies the root index.
+ *
+ * <p>Root Actions have private views over keyed state. Actions within a subgraph invocation share
+ * its call-local store. The store owns the nodes and determines when a write needs a copy.
+ */
 public interface MemoryStore {
-
     /**
-     * Get a MemoryItem by key.
+     * Looks up a node without creating it. The returned node may belong to shared keyed state.
      *
-     * @param key the key of the MemoryItem
-     * @return the MemoryItem
+     * @param key absolute path to look up
+     * @return the visible node, or null if the path is absent
      */
     MemoryItem get(String key) throws Exception;
 
     /**
-     * Put a MemoryItem by key.
+     * Obtains a locally writable index after the entire write path has passed validation.
+     * Call-local stores already own their nodes. Stores that read shared nodes must detach the
+     * index before its first modification.
      *
-     * @param key the key of the MemoryItem
-     * @param value the MemoryItem
+     * @param key absolute path of the parent
+     * @param parent the object returned by {@link #get} for this path
+     * @return the parent to update and put back into this view
+     */
+    default MemoryItem writableParent(String key, MemoryItem parent) {
+        return parent;
+    }
+
+    /**
+     * Makes a node visible to subsequent reads in this view.
+     *
+     * @param key absolute path of the node
+     * @param value the object or value node to store
      */
     void put(String key, MemoryItem value) throws Exception;
 
     /**
-     * Check if a MemoryItem exists by key.
+     * Checks whether a node exists, including a leaf whose value is null.
      *
-     * @param key the key of the MemoryItem
-     * @return true if the MemoryItem exists, false otherwise
+     * @param key absolute path to check
+     * @return true if the node is visible in this view
      */
     boolean contains(String key) throws Exception;
-
-    /** Remove all the MemoryItem. */
-    void clear() throws Exception;
 }

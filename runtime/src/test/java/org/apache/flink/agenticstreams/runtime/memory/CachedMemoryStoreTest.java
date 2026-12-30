@@ -17,74 +17,67 @@
  */
 package org.apache.flink.agenticstreams.runtime.memory;
 
+import org.apache.flink.agenticstreams.api.context.MemoryObject;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CachedMemoryStoreTest {
 
     @Test
-    void testPutAndGet() throws Exception {
-        ForTestMemoryMapState<MemoryItem> store = new ForTestMemoryMapState<>();
-        CachedMemoryStore cachedStore = new CachedMemoryStore(store);
+    void readsLocalWritesAndFallsThroughToCommittedNodes() throws Exception {
+        var state = new ForTestMemoryMapState<MemoryItem>();
+        var original = new MemoryItem(1);
+        var other = new MemoryItem(2);
+        state.put("x", original);
+        state.put("y", other);
+        var view = new CachedMemoryStore(state);
+        var local = new MemoryItem(3);
+        view.put("x", local);
+        view.put("z", new MemoryItem());
 
-        MemoryItem v1 = new MemoryItem();
-        MemoryItem v2 = new MemoryItem(10);
-        cachedStore.put("k1", v1);
-        cachedStore.put("k2", v2);
-
-        assertThat(cachedStore.get("k1")).isEqualTo(v1);
-        assertThat(cachedStore.get("k2")).isEqualTo(v2);
+        assertThat(view.get("x")).isSameAs(local);
+        assertThat(state.get("x")).isSameAs(original);
+        assertThat(view.get("y")).isSameAs(other);
+        assertThat(view.contains("y")).isTrue();
+        assertThat(view.contains("z")).isTrue();
+        assertThat(state.contains("z")).isFalse();
+        assertThat(view.contains("missing")).isFalse();
     }
 
     @Test
-    void testPutToCache() throws Exception {
-        ForTestMemoryMapState<MemoryItem> store = new ForTestMemoryMapState<>();
-        MemoryItem v1 = new MemoryItem();
-        MemoryItem v2 = new MemoryItem();
-        store.put("k1", v1);
-        store.put("k2", v2);
+    void preparingWritesLeavesKeyedStateUntouchedUntilCommit() throws Exception {
+        var state = new ForTestMemoryMapState<MemoryItem>();
+        CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("user.name", "Alice"))).run();
+        var commit =
+                CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("user.city", "Paris")));
 
-        CachedMemoryStore cachedStore = new CachedMemoryStore(store);
+        assertThat(state.get("user").getSubKeys()).containsExactly("name");
+        assertThat(state.contains("user.city")).isFalse();
 
-        MemoryItem v11 = new MemoryItem();
-        cachedStore.put("k1", v11);
-
-        assertThat(cachedStore.get("k1")).isEqualTo(v11);
-        assertThat(cachedStore.get("k2")).isEqualTo(v2);
+        commit.run();
+        assertThat(state.get("user").getSubKeys()).containsExactlyInAnyOrder("name", "city");
+        assertThat(state.get("user.city").getValue()).isEqualTo("Paris");
     }
 
     @Test
-    void testContains() throws Exception {
-        ForTestMemoryMapState<MemoryItem> store = new ForTestMemoryMapState<>();
-        MemoryItem v1 = new MemoryItem();
-        store.put("k1", v1);
-
-        CachedMemoryStore cachedStore = new CachedMemoryStore(store);
-        assertThat(cachedStore.contains("k1")).isTrue();
-        assertThat(cachedStore.contains("k2")).isFalse();
-
-        MemoryItem v2 = new MemoryItem();
-        cachedStore.put("k2", v2);
-        assertThat(cachedStore.contains("k2")).isTrue();
-    }
-
-    @Test
-    void testPersistCache() throws Exception {
-        ForTestMemoryMapState<MemoryItem> store = new ForTestMemoryMapState<>();
-        MemoryItem v1 = new MemoryItem();
-        MemoryItem v2 = new MemoryItem(10);
-        store.put("k1", v1);
-        store.put("k2", v2);
-
-        CachedMemoryStore cachedStore = new CachedMemoryStore(store);
-        MemoryItem v11 = new MemoryItem();
-        cachedStore.put("k1", v11);
-
-        cachedStore.persistCache();
-
-        assertThat(store.get("k1")).isEqualTo(v11);
-        assertThat(store.get("k2")).isEqualTo(v2);
+    void readingEmptyMemoryDoesNotCreateTheRoot() throws Exception {
+        var state = new ForTestMemoryMapState<MemoryItem>();
+        var store = new CachedMemoryStore(state);
+        var memory =
+                new MemoryObjectImpl(
+                        MemoryObject.MemoryType.SHORT_TERM,
+                        store,
+                        MemoryObjectImpl.ROOT_KEY,
+                        new ArrayList<>());
+        assertThat(memory.isNestedObject()).isTrue();
+        assertThat(memory.getFields()).isEmpty();
+        assertThat(memory.get("missing")).isNull();
+        assertThat(store.contains(MemoryObjectImpl.ROOT_KEY)).isFalse();
     }
 }

@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.runtime.operator;
 
 import org.apache.flink.agenticstreams.api.configuration.DurationUtils;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlUpdate;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
@@ -102,9 +103,7 @@ class OperatorStateManagerShortTermMemoryTtlTest {
             operator.setCurrentKey("key");
             var state = operator.getOperatorStateManager().getShortTermMemState();
             harness.setStateTtlProcessingTime(0);
-            CachedMemoryStore store = new CachedMemoryStore(state);
-            memory(store).set("value", 1);
-            store.persistCache();
+            CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("value", 1))).run();
 
             // Simulate separate inputs. A read at 60 ms only extends the default TTL.
             harness.setStateTtlProcessingTime(60);
@@ -150,17 +149,17 @@ class OperatorStateManagerShortTermMemoryTtlTest {
                     (ActionExecutionOperator<?, ?>) harness.getOperator();
             operator.setCurrentKey("key");
             harness.setStateTtlProcessingTime(0);
-            CachedMemoryStore store =
-                    new CachedMemoryStore(
-                            operator.getOperatorStateManager().getShortTermMemState());
-            MemoryObject memory = memory(store);
-            memory.set("old", 1);
-            store.persistCache();
+            var state = operator.getOperatorStateManager().getShortTermMemState();
+            CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("old", 1))).run();
 
             harness.setStateTtlProcessingTime(60);
-            memory.set("fresh", 2);
-            memory.set("nullable", null);
-            store.persistCache();
+            CachedMemoryStore.prepare(
+                            state,
+                            List.of(
+                                    new MemoryUpdate("fresh", 2),
+                                    new MemoryUpdate("nullable", null)))
+                    .run();
+            MemoryObject memory = memory(new CachedMemoryStore(state));
 
             harness.setStateTtlProcessingTime(120);
             assertThat(memory.getFields()).containsOnly(entry("fresh", 2), entry("nullable", null));

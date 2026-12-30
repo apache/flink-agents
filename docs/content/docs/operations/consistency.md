@@ -199,28 +199,34 @@ To match saved records to the correct work, replay must preserve the following:
   prevent recovery from finding its saved completion.
 - **Keep saved values usable.** The application must still be able to read and use
   stored Events, Memory updates, and durable call outcomes, since recovery may
-  replay them without running the code that produced them.
+  replay them without running the code that produced them. Saved Memory updates
+  must include the operation type. Records that omit it cannot be replayed.
 
 ### Known limitations
 
 #### Shared Memory ordering
 
-The Action State Store saves each Action's Memory updates and output Events, but
-does not record and reproduce the original interleaving of asynchronous Actions.
-A completed Action can replay without the asynchronous waits that occurred during
-its original execution. Actions that share Sensory or Short-Term Memory must
-therefore not depend on those waits to establish their read/write order.
+An Action can read its own writes to Sensory and Short-Term Memory. When the
+Action finishes, the runtime validates its updates against the latest committed
+Memory before recording completion or sending output Events. The same rules apply
+when replaying a completed Action.
 
-If Actions A and B overwrite the same Memory value, applying A's saved update
-before B's can produce a different final value from applying B's before A's.
-Likewise, an unfinished Action may observe a different value if its reads occur
-in a different order relative to other Actions' replayed updates. Reusing saved
-Action completions alone does not guarantee the same result in these cases.
+- Writes to independent paths such as `user.name` and `user.city` preserve both
+  fields. Reading a missing field does not create it or change the field index.
+- When Actions write to the same value field, the last write in commit order wins.
+- A value cannot replace a nested object or have children. To replace a value
+  with an object, use `newObject(path, true)` in Java or
+  `new_object(path, overwrite=True)` in Python. Existing objects keep their children.
 
-Keep concurrent Actions' Memory accesses independent, or express required
-ordering through explicit Event dependencies: emit an Event after the preceding
-Action's update and use it to trigger the dependent Action. Do not rely on
-asynchronous call timing to order shared Memory access.
+If another Action commits a conflicting change while an Action is waiting, a
+write that succeeded locally can fail validation at commit. The task then fails
+without publishing that Action's pending Memory changes or output Events.
+Recovery also fails if saved updates conflict with the restored Memory structure.
+
+Concurrent Actions can read the same value before either commits. For example,
+two Actions that both read `0` and write back `1` leave the counter at `1`.
+The Action State Store does not reproduce the original timing of asynchronous
+calls. When order matters, use an Event from the first Action to trigger the next.
 
 #### External side effects
 

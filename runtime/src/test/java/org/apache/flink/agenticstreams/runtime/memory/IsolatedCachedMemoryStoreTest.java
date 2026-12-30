@@ -54,19 +54,17 @@ public class IsolatedCachedMemoryStoreTest {
     }
 
     /**
-     * {@link IsolatedCachedMemoryStore#persistCache()} is a no-op: the call's writes stay readable
-     * for the whole call and are never flushed to durable state.
+     * The store lives until the call ends. A new Action sees an earlier Action's writes, but must
+     * not record those writes as part of its own result.
      */
     @Test
-    void persistCacheRetainsWritesForTheWholeCall() throws Exception {
+    void actionsInTheSameCallShareWritesButHaveSeparateJournals() throws Exception {
         IsolatedCachedMemoryStore store = new IsolatedCachedMemoryStore();
-        MemoryObjectImpl child = newMemoryObject(store, new LinkedList<>());
-        child.set("c", 2);
-
-        store.persistCache();
-
-        assertThat(store.contains("c")).isTrue();
-        assertThat(child.get("c").getValue()).isEqualTo(2);
+        newMemoryObject(store, new LinkedList<>()).set("c", 2);
+        List<MemoryUpdate> updates = new LinkedList<>();
+        MemoryObject next = newMemoryObject(store, updates);
+        assertThat(next.get("c").getValue()).isEqualTo(2);
+        assertThat(updates).isEmpty();
     }
 
     /** {@link IsolatedCachedMemoryStore#clear()} drops the call's writes. */

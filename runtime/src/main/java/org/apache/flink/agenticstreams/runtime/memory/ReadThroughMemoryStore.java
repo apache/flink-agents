@@ -22,17 +22,17 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 
 /**
- * Call-local memory that reads copies of the caller's values. Writes and persistence remain local
- * to the call, including mutations of values and object field lists obtained through {@link #get}.
+ * Call-local memory that reads copies of the caller's values. Writes remain local to the call,
+ * including mutations of values and object field lists obtained through {@link #get}.
  */
 public final class ReadThroughMemoryStore extends IsolatedCachedMemoryStore {
-    private final CachedMemoryStore parent;
+    private final MemoryStore parent;
     private final TypeSerializer<MemoryObjectImpl.MemoryItem> serializer =
             TypeInformation.of(MemoryObjectImpl.MemoryItem.class)
                     .createSerializer(new SerializerConfigImpl());
     private boolean cleared;
 
-    public ReadThroughMemoryStore(CachedMemoryStore parent) {
+    public ReadThroughMemoryStore(MemoryStore parent) {
         this.parent = parent;
     }
 

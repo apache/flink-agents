@@ -87,6 +87,8 @@ import java.util.Vector;
 import java.util.stream.Collectors;
 
 import static org.apache.flink.agenticstreams.runtime.utils.TestEvents.occurrence;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -176,7 +178,7 @@ public class ActionStateSerdeTest {
 
         MemoryUpdate sensoryMemoryUpdate = new MemoryUpdate("sm.test.path", "sm test value");
         MemoryUpdate shortTermMemoryUpdate = new MemoryUpdate("stm.test.path", "stm test value");
-        MemoryUpdate objectCreationUpdate = new MemoryUpdate("stm.test.obj", null, true);
+        MemoryUpdate objectCreationUpdate = MemoryUpdate.newObject("stm.test.obj", false);
 
         // Create ActionState
         ActionState originalState = new ActionState(inputEvent);
@@ -209,24 +211,12 @@ public class ActionStateSerdeTest {
         assertEquals(reference, restoredAttachment);
         assertEquals(MemoryObject.MemoryType.SENSORY, ((MemoryRef) restoredAttachment).getType());
 
-        // Verify memoryUpdates
-        assertEquals(1, deserializedState.getSensoryMemoryUpdates().size());
-        MemoryUpdate deserializedSensoryMemoryUpdate =
-                deserializedState.getSensoryMemoryUpdates().get(0);
-        assertEquals("sm.test.path", deserializedSensoryMemoryUpdate.getPath());
-        assertEquals("sm test value", deserializedSensoryMemoryUpdate.getValue());
-        assertFalse(deserializedSensoryMemoryUpdate.isObjectCreation());
-        assertEquals(2, deserializedState.getShortTermMemoryUpdates().size());
-        MemoryUpdate deserializedShortTermMemoryUpdate =
-                deserializedState.getShortTermMemoryUpdates().get(0);
-        assertEquals("stm.test.path", deserializedShortTermMemoryUpdate.getPath());
-        assertEquals("stm test value", deserializedShortTermMemoryUpdate.getValue());
-        assertFalse(deserializedShortTermMemoryUpdate.isObjectCreation());
-        MemoryUpdate deserializedObjectCreationUpdate =
-                deserializedState.getShortTermMemoryUpdates().get(1);
-        assertEquals("stm.test.obj", deserializedObjectCreationUpdate.getPath());
-        assertNull(deserializedObjectCreationUpdate.getValue());
-        assertTrue(deserializedObjectCreationUpdate.isObjectCreation());
+        assertEquals(
+                originalState.getSensoryMemoryUpdates(),
+                deserializedState.getSensoryMemoryUpdates());
+        assertEquals(
+                originalState.getShortTermMemoryUpdates(),
+                deserializedState.getShortTermMemoryUpdates());
 
         // Verify outputEvents
         assertEquals(1, deserializedState.getOutputEvents().size());
@@ -238,26 +228,33 @@ public class ActionStateSerdeTest {
     }
 
     @Test
-    public void testLegacyRecordWithoutObjectCreationFieldDefaultsToFalse() throws Exception {
-        // Records written before the objectCreation field existed must keep their original
-        // replay semantics (value writes). Simulate a legacy record by stripping the field from
-        // the serialized JSON before deserializing.
-        ActionState originalState = new ActionState(occurrence(new InputEvent("legacy input")));
-        originalState.addShortTermMemoryUpdate(new MemoryUpdate("legacy.path", "legacy value"));
+    void preservesObjectOverwriteAndNullValueOperations() {
+        ActionState state = new ActionState(occurrence(new InputEvent("input")));
+        // The same path and null payload exercise all three operation kinds.
+        state.addShortTermMemoryUpdate(new MemoryUpdate("user", null));
+        state.addShortTermMemoryUpdate(MemoryUpdate.newObject("user", true));
+        state.addShortTermMemoryUpdate(MemoryUpdate.newObject("user", false));
 
-        ObjectMapper plainMapper = new ObjectMapper();
-        JsonNode root = plainMapper.readTree(ActionStateSerde.serialize(originalState));
-        for (JsonNode update : root.get("shortTermMemoryUpdates")) {
-            assertTrue(update.has("objectCreation"));
-            ((ObjectNode) update).remove("objectCreation");
-        }
-        byte[] legacyBytes = plainMapper.writeValueAsBytes(root);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        assertThat(restored.getShortTermMemoryUpdates())
+                .extracting(MemoryUpdate::getOperation)
+                .containsExactly(
+                        MemoryUpdate.Operation.SET_VALUE,
+                        MemoryUpdate.Operation.NEW_OBJECT_OVERWRITE,
+                        MemoryUpdate.Operation.NEW_OBJECT);
+    }
 
-        ActionState deserializedState = ActionStateSerde.deserialize(legacyBytes);
-        MemoryUpdate legacyUpdate = deserializedState.getShortTermMemoryUpdates().get(0);
-        assertEquals("legacy.path", legacyUpdate.getPath());
-        assertEquals("legacy value", legacyUpdate.getValue());
-        assertFalse(legacyUpdate.isObjectCreation());
+    @Test
+    void rejectsUpdatesWithoutAnOperation() throws Exception {
+        ActionState state = new ActionState(occurrence(new InputEvent("input")));
+        state.addShortTermMemoryUpdate(MemoryUpdate.newObject("user", true));
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode saved = mapper.readTree(ActionStateSerde.serialize(state));
+        ((ObjectNode) saved.get("shortTermMemoryUpdates").get(0)).remove("operation");
+        byte[] bytes = mapper.writeValueAsBytes(saved);
+
+        assertThatThrownBy(() -> ActionStateSerde.deserialize(bytes))
+                .hasRootCauseMessage("operation");
     }
 
     @Test

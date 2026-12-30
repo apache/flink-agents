@@ -20,12 +20,14 @@ package org.apache.flink.agenticstreams.runtime.operator;
 
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.configuration.DurationUtils;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.api.context.TimerMode;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlUpdate;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlVisibility;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agenticstreams.runtime.timer.TimerOperation;
 import org.apache.flink.agenticstreams.runtime.timer.TimerOperationSerializer;
@@ -48,6 +50,7 @@ import org.apache.flink.runtime.state.KeyedStateFunction;
 import org.apache.flink.runtime.state.OperatorStateBackend;
 import org.apache.flink.runtime.state.VoidNamespace;
 import org.apache.flink.runtime.state.VoidNamespaceSerializer;
+import org.apache.flink.util.function.ThrowingRunnable;
 
 import javax.annotation.Nullable;
 
@@ -391,6 +394,27 @@ class OperatorStateManager {
 
     MapState<String, MemoryObjectImpl.MemoryItem> getShortTermMemState() {
         return shortTermMemState;
+    }
+
+    /**
+     * Validates both journals against the current key before exposing a write to either state. For
+     * example, a conflict in Short-Term Memory must also discard the Action's pending Sensory
+     * Memory changes. Backend failures during the writes follow Flink's recovery rules.
+     *
+     * @return the two prepared writes to run in the same mailbox turn after output dispatch
+     */
+    ThrowingRunnable<Exception> prepareMemoryCommit(
+            List<MemoryUpdate> sensoryUpdates, List<MemoryUpdate> shortTermUpdates)
+            throws Exception {
+        if (sensoryUpdates.isEmpty() && shortTermUpdates.isEmpty()) {
+            return () -> {};
+        }
+        var sensory = CachedMemoryStore.prepare(sensoryMemState, sensoryUpdates);
+        var shortTerm = CachedMemoryStore.prepare(shortTermMemState, shortTermUpdates);
+        return () -> {
+            sensory.run();
+            shortTerm.run();
+        };
     }
 
     MapState<String, TimerOperation> getTimerRegistrations() {

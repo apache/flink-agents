@@ -26,79 +26,89 @@ import org.apache.flink.agenticstreams.api.annotation.Internal;
 import java.io.Serializable;
 import java.util.Objects;
 
+/**
+ * A write to Sensory or Short-Term Memory, identified by its absolute path.
+ *
+ * <p>An Action records its successful writes in order. At commit the runtime applies them to the
+ * current key's latest state. When an Action State Store is configured, the same sequence is saved
+ * with the completed Action for recovery.
+ */
 @JsonSerialize()
 @JsonDeserialize()
 @Internal
-public class MemoryUpdate implements Serializable {
+public final class MemoryUpdate implements Serializable {
     private static final long serialVersionUID = 1L;
+
+    /** The operation determines how to interpret a null payload and an existing target. */
+    public enum Operation {
+        /** Write a leaf, including an explicit null. An object at the target is a conflict. */
+        SET_VALUE,
+
+        /** Create an object or reuse an existing one. A value at the target is a conflict. */
+        NEW_OBJECT,
+
+        /** Also allow replacing a value at the target. Existing objects keep their children. */
+        NEW_OBJECT_OVERWRITE
+    }
 
     private final String path;
     private final Object value;
-    private final boolean objectCreation;
+    private final Operation operation;
 
     /**
-     * Creates a new MemoryUpdate instance describing a value write.
+     * Records a call to {@link MemoryObject#set(String, Object)}.
      *
-     * @param path the absolute path of the data in Short-Term Memory.
-     * @param value the new value to set at the specified path.
+     * @param path absolute path of the leaf
+     * @param value value to store, which may be null
      */
     public MemoryUpdate(String path, Object value) {
-        this(path, value, false);
+        this(path, value, Operation.SET_VALUE);
     }
 
     /**
-     * Creates a new MemoryUpdate instance.
+     * Records a call to {@link MemoryObject#newObject(String, boolean)}. Another Action may commit
+     * a value at this path between the call and commit, so the overwrite policy matters even when
+     * the path is initially absent.
      *
-     * @param path the absolute path of the data in Short-Term Memory.
-     * @param value the new value to set at the specified path; always null when {@code
-     *     objectCreation} is true.
-     * @param objectCreation true if this update records the creation of a nested object rather than
-     *     a value write. Absent in records written before this field existed, in which case Jackson
-     *     defaults it to false, preserving their original replay behavior.
+     * @param path absolute path of the object
+     * @param overwrite whether the object may replace a value at this path
+     * @return the object operation with the caller's overwrite policy
      */
+    public static MemoryUpdate newObject(String path, boolean overwrite) {
+        return new MemoryUpdate(
+                path, null, overwrite ? Operation.NEW_OBJECT_OVERWRITE : Operation.NEW_OBJECT);
+    }
+
     @JsonCreator
-    public MemoryUpdate(
+    private MemoryUpdate(
             @JsonProperty("path") String path,
             @JsonProperty("value") Object value,
-            @JsonProperty("objectCreation") boolean objectCreation) {
-        if (objectCreation && value != null) {
-            throw new IllegalArgumentException(
-                    "An object-creation update cannot carry a value, but got one for path '"
-                            + path
-                            + "': "
-                            + value);
-        }
-        this.path = path;
+            @JsonProperty("operation") Operation operation) {
+        this.path = Objects.requireNonNull(path, "path");
         this.value = value;
-        this.objectCreation = objectCreation;
+        this.operation = Objects.requireNonNull(operation, "operation");
+        if (operation != Operation.SET_VALUE && value != null) {
+            throw new IllegalArgumentException(
+                    "An object-creation update cannot carry a value: " + path);
+        }
     }
 
-    /**
-     * Gets the path of the memory update.
-     *
-     * @return the absolute path of the data in Short-Term Memory.
-     */
+    /** Returns the path from the root of the Memory in which the write occurred. */
     public String getPath() {
         return path;
     }
 
     /**
-     * Gets the value of the memory update.
-     *
-     * @return the new value to set at the specified path.
+     * Returns the leaf payload for {@link Operation#SET_VALUE} and null for object operations. The
+     * operation distinguishes an explicit null leaf from an empty object.
      */
     public Object getValue() {
         return value;
     }
 
-    /**
-     * Whether this update records the creation of a nested object (via {@code newObject}) rather
-     * than a value write. Replay must re-create the object instead of setting a null value.
-     *
-     * @return true if this update is a nested-object creation.
-     */
-    public boolean isObjectCreation() {
-        return objectCreation;
+    /** Returns the operation to apply at commit and on replay. */
+    public Operation getOperation() {
+        return operation;
     }
 
     @Override
@@ -106,26 +116,24 @@ public class MemoryUpdate implements Serializable {
         if (this == o) return true;
         if (!(o instanceof MemoryUpdate)) return false;
         MemoryUpdate that = (MemoryUpdate) o;
-        return objectCreation == that.objectCreation
-                && Objects.equals(path, that.path)
-                && Objects.equals(value, that.value);
+        return path.equals(that.path)
+                && Objects.equals(value, that.value)
+                && operation == that.operation;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(path, value, objectCreation);
+        return Objects.hash(path, value, operation);
     }
 
     @Override
     public String toString() {
-        return "MemoryUpdate{"
-                + "path='"
+        return "MemoryUpdate{path='"
                 + path
-                + '\''
-                + ", value="
+                + "', value="
                 + value
-                + ", objectCreation="
-                + objectCreation
+                + ", operation="
+                + operation
                 + '}';
     }
 }

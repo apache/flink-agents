@@ -19,7 +19,6 @@ package org.apache.flink.agenticstreams.runtime.memory;
 
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
@@ -31,8 +30,24 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Tests for {@link MemoryObject}. */
 public class MemoryObjectTest {
 
-    private MemoryObject memory;
-    private List<MemoryUpdate> memoryUpdates;
+    private final ForTestMemoryMapState<MemoryObjectImpl.MemoryItem> mapState =
+            new ForTestMemoryMapState<>();
+    private final List<MemoryUpdate> memoryUpdates = new ArrayList<>();
+    private final MemoryObject memory = view(memoryUpdates);
+
+    private MemoryObject view(List<MemoryUpdate> updates) {
+        return new MemoryObjectImpl(
+                MemoryObject.MemoryType.SHORT_TERM,
+                new CachedMemoryStore(mapState),
+                MemoryObjectImpl.ROOT_KEY,
+                updates);
+    }
+
+    /** A fresh view reads the committed nodes independently of the Action's local writes. */
+    private MemoryObject commit() throws Exception {
+        CachedMemoryStore.prepare(mapState, memoryUpdates).run();
+        return view(new ArrayList<>());
+    }
 
     /** Simple POJO example. */
     static class Person {
@@ -56,18 +71,6 @@ public class MemoryObjectTest {
         public int hashCode() {
             return Objects.hash(name, age);
         }
-    }
-
-    @BeforeEach
-    void setUp() throws Exception {
-        ForTestMemoryMapState<MemoryObjectImpl.MemoryItem> mapState = new ForTestMemoryMapState<>();
-        memoryUpdates = new LinkedList<>();
-        memory =
-                new MemoryObjectImpl(
-                        MemoryObject.MemoryType.SHORT_TERM,
-                        new CachedMemoryStore(mapState),
-                        MemoryObjectImpl.ROOT_KEY,
-                        memoryUpdates);
     }
 
     @Test
@@ -110,10 +113,29 @@ public class MemoryObjectTest {
     }
 
     @Test
-    public void testNewObject() throws Exception {
-        MemoryObject obj = memory.newObject("level1", false);
-        assertNotNull(obj);
-        assertTrue(obj.isNestedObject());
+    void emptyObjectAndNullLeafRemainDistinct() throws Exception {
+        assertTrue(memory.newObject("empty").isNestedObject());
+        memory.set("maybe", null);
+
+        MemoryObject committed = commit();
+        assertTrue(committed.get("empty").isNestedObject());
+        assertTrue(committed.get("empty").getFieldNames().isEmpty());
+        assertFalse(committed.get("maybe").isNestedObject());
+        assertNull(committed.get("maybe").getValue());
+        committed.set("empty.child", 1);
+        assertThrows(IllegalArgumentException.class, () -> committed.set("maybe.child", 1));
+    }
+
+    @Test
+    void creatingAnObjectPreservesChildrenFromAnotherCommit() throws Exception {
+        memory.newObject("user", true).set("name", "alice");
+        // The other Action commits a child while this Action still has its own view of user.
+        CachedMemoryStore.prepare(mapState, List.of(new MemoryUpdate("user.city", "Paris"))).run();
+
+        MemoryObject user = commit().get("user");
+        assertThat(user.getFieldNames()).containsExactlyInAnyOrder("name", "city");
+        assertThat(user.getFields())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("name", "alice", "city", "Paris"));
     }
 
     @Test
@@ -157,6 +179,7 @@ public class MemoryObjectTest {
         MemoryObject obj = memory.newObject("scalar", true);
         obj.set("k", "v");
         assertEquals("v", memory.get("scalar.k").getValue());
+        assertEquals("v", commit().get("scalar.k").getValue());
     }
 
     @Test
@@ -252,7 +275,7 @@ public class MemoryObjectTest {
         assertThat(memory.getFields())
                 .containsOnly(Map.entry("a", 1), Map.entry("o", "NestedObject"));
         assertThat(memoryUpdates)
-                .containsExactly(new MemoryUpdate("a", 1), new MemoryUpdate("o", null, true));
+                .containsExactly(new MemoryUpdate("a", 1), MemoryUpdate.newObject("o", false));
     }
 
     @Test
@@ -263,21 +286,23 @@ public class MemoryObjectTest {
     }
 
     @Test
-    void testMemoryUpdates() throws Exception {
+    void recordsAbsolutePathsInWriteOrder() throws Exception {
         memory.set("str", "hello");
-        memory = memory.newObject("str", true);
-        memory.set("test", 100);
-        memory = memory.newObject("new_str", false);
-        memory.set("int", 42);
-        memory.set("str", "world");
+        MemoryObject parent = memory.newObject("str", true);
+        parent.set("test", 100);
+        MemoryObject child = parent.newObject("new_str");
+        child.set("int", 42);
+        child.set("str", "world");
 
         assertThat(memoryUpdates)
-                .containsExactlyInAnyOrder(
+                .containsExactly(
                         new MemoryUpdate("str", "hello"),
-                        new MemoryUpdate("str", null, true),
+                        MemoryUpdate.newObject("str", true),
                         new MemoryUpdate("str.test", 100),
-                        new MemoryUpdate("str.new_str", null, true),
+                        MemoryUpdate.newObject("str.new_str", false),
                         new MemoryUpdate("str.new_str.int", 42),
                         new MemoryUpdate("str.new_str.str", "world"));
+        assertThat(commit().get("str.new_str").getFields())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("int", 42, "str", "world"));
     }
 }

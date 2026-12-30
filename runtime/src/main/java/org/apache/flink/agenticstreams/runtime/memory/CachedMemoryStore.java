@@ -17,32 +17,50 @@
  */
 package org.apache.flink.agenticstreams.runtime.memory;
 
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
+import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
 import org.apache.flink.api.common.state.MapState;
+import org.apache.flink.util.function.ThrowingRunnable;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
-public class CachedMemoryStore implements MemoryStore {
+/**
+ * An Action reads its local writes first and falls through to keyed state for other paths.
+ *
+ * <p>The Action retains its view across suspensions. At commit, the mailbox builds a fresh view so
+ * each write sees the effects of earlier commits, including changes to shared parent indexes.
+ */
+public final class CachedMemoryStore implements MemoryStore {
+    private final Map<String, MemoryItem> cache = new HashMap<>();
+    private final MapState<String, MemoryItem> store;
 
-    private final Map<String, MemoryObjectImpl.MemoryItem> cache;
-    private final MapState<String, MemoryObjectImpl.MemoryItem> store;
-
-    public CachedMemoryStore(MapState<String, MemoryObjectImpl.MemoryItem> store) {
+    public CachedMemoryStore(MapState<String, MemoryItem> store) {
         this.store = store;
-        this.cache = new HashMap<>();
     }
 
     @Override
-    public MemoryObjectImpl.MemoryItem get(String key) throws Exception {
+    public MemoryItem get(String key) throws Exception {
+        MemoryItem local = cache.get(key);
+        return local != null ? local : store.get(key);
+    }
+
+    @Override
+    public MemoryItem writableParent(String key, MemoryItem parent) {
         if (cache.containsKey(key)) {
-            return cache.get(key);
+            return parent;
         }
 
-        return store.get(key);
+        // Heap state can return a shared object. The first edit takes ownership of its index,
+        // and subsequent writes to siblings share the local copy.
+        MemoryItem copy = new MemoryItem();
+        copy.getSubKeys().addAll(parent.getSubKeys());
+        return copy;
     }
 
     @Override
-    public void put(String key, MemoryObjectImpl.MemoryItem value) throws Exception {
+    public void put(String key, MemoryItem value) {
         cache.put(key, value);
     }
 
@@ -51,15 +69,25 @@ public class CachedMemoryStore implements MemoryStore {
         return cache.containsKey(key) || store.contains(key);
     }
 
-    public void persistCache() throws Exception {
-        for (Map.Entry<String, MemoryObjectImpl.MemoryItem> entry : cache.entrySet()) {
-            store.put(entry.getKey(), entry.getValue());
+    /**
+     * Applies one Action's updates in a private view of the current key. A validation failure
+     * discards the whole view, including writes that preceded the conflict.
+     *
+     * <p>The caller runs the returned write in the same mailbox turn, after validating both
+     * memories and dispatching output. The key must remain bound throughout.
+     *
+     * @param store the current key's Sensory or Short-Term Memory
+     * @param updates operations in the order recorded by the Action
+     * @return the prepared write, or a no-op for an empty journal
+     * @throws Exception if a state read fails or a write conflicts with the committed tree
+     */
+    public static ThrowingRunnable<Exception> prepare(
+            MapState<String, MemoryItem> store, List<MemoryUpdate> updates) throws Exception {
+        if (updates.isEmpty()) {
+            return () -> {};
         }
-        cache.clear();
-    }
-
-    public void clear() throws Exception {
-        cache.clear();
-        store.clear();
+        CachedMemoryStore staged = new CachedMemoryStore(store);
+        MemoryObjectImpl.applyUpdates(staged, updates);
+        return () -> store.putAll(staged.cache);
     }
 }

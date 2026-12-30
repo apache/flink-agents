@@ -18,6 +18,7 @@
 package org.apache.flink.agenticstreams.runtime.memory;
 
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -33,8 +34,7 @@ class ReadThroughMemoryStoreTest {
         ForTestMemoryMapState<MemoryObjectImpl.MemoryItem> state = new ForTestMemoryMapState<>();
         CachedMemoryStore parentStore = new CachedMemoryStore(state);
         MemoryObject parent = memory(parentStore);
-        parent.set("counter", 0);
-        parentStore.persistCache();
+        CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("counter", 0))).run();
         parent.set("counter", 1);
         parent.set("request.tenant", "tenant");
 
@@ -44,7 +44,6 @@ class ReadThroughMemoryStoreTest {
         assertThat(child.get("request.tenant").getValue()).isEqualTo("tenant");
         child.set("counter", 9);
         child.set("request.internal", true);
-        childStore.persistCache();
 
         assertThat(child.get("counter").getValue()).isEqualTo(9);
         assertThat(parent.get("counter").getValue()).isEqualTo(1);
@@ -72,7 +71,6 @@ class ReadThroughMemoryStoreTest {
         Map<String, Object> copy = (Map<String, Object>) child.get("payload").getValue();
         ((List<String>) copy.get("items")).add("child");
         ((byte[]) copy.get("bytes"))[0] = 2;
-        childStore.persistCache();
         assertThat((List<String>) payload.get("items")).containsExactly("parent");
         assertThat((byte[]) payload.get("bytes")).containsExactly((byte) 1);
         assertThat(child.get("payload").getValue()).isSameAs(copy);
@@ -91,7 +89,6 @@ class ReadThroughMemoryStoreTest {
         assertThat(child.isExist("parent")).isFalse();
         assertThat(child.get("parent")).isNull();
         child.set("local", 2);
-        childStore.persistCache();
         assertThat(child.getFields()).containsOnlyKeys("local");
         assertThat(parent.getFields()).containsOnlyKeys("parent");
     }
