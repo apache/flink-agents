@@ -80,21 +80,6 @@ final class GeminiChatUtils {
 
     private GeminiChatUtils() {}
 
-    // Package-visible for testing. Walks ASSISTANT messages and records every tool call by its
-    // call ID, so a tool result can resolve the function name and the ID Gemini supplied.
-    static Map<String, ToolCallBlock> buildToolCallIdToCallMap(List<ChatMessage> messages) {
-        Map<String, ToolCallBlock> map = new HashMap<>();
-        for (ChatMessage message : messages) {
-            if (message.getRole() != MessageRole.ASSISTANT) {
-                continue;
-            }
-            for (ToolCallBlock call : message.getToolCalls()) {
-                map.put(call.getCallId(), call);
-            }
-        }
-        return map;
-    }
-
     static Content extractSystemInstruction(List<ChatMessage> messages) {
         Part[] parts =
                 messages.stream()
@@ -251,12 +236,20 @@ final class GeminiChatUtils {
      * belong in {@code systemInstruction}) and merging consecutive {@link MessageRole#TOOL}
      * messages into a single {@code user} turn whose {@code parts} hold all {@code
      * functionResponse} entries in order, as required by Gemini's parallel function calling API.
+     *
+     * <p>A tool result resolves its function name and the ID Gemini supplied against the tool calls
+     * that precede it. A call ID is unique only within one request, so the lookup is built while
+     * walking the history, the way tool-result truncation builds its own: it holds every call seen
+     * so far, and the latest preceding call wins an ID that two turns reuse. A later turn therefore
+     * cannot lend its name or ID to a result that came before it, while a result still finds its
+     * call across an intervening turn.
      */
     // Package-visible for unit testing of the conversation conversion.
-    static List<Content> convertToContents(
-            List<ChatMessage> messages, Map<String, ToolCallBlock> toolCalls) {
+    static List<Content> convertToContents(List<ChatMessage> messages) {
         List<Content> contents = new ArrayList<>();
         List<Part> pendingToolParts = new ArrayList<>();
+        // Every tool call so far, by call ID. A result follows its call.
+        Map<String, ToolCallBlock> toolCalls = new HashMap<>();
         for (ChatMessage message : messages) {
             if (message.getRole() == MessageRole.SYSTEM) {
                 continue;
@@ -264,6 +257,9 @@ final class GeminiChatUtils {
             if (message.getRole() == MessageRole.TOOL) {
                 pendingToolParts.add(convertToolResultToPart(message, toolCalls));
                 continue;
+            }
+            for (ToolCallBlock call : message.getToolCalls()) {
+                toolCalls.put(call.getCallId(), call);
             }
             if (!pendingToolParts.isEmpty()) {
                 contents.add(
@@ -289,8 +285,8 @@ final class GeminiChatUtils {
      * tool result can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become
      * the parts of its function response, in block order, and its text stays in the response's
      * {@code result}. A tool result carries the ID Gemini supplied for its call, and no ID where
-     * the call had none or has no matching call in the history. Other media in a tool result throws
-     * {@link UnsupportedContentBlockException}.
+     * the call had none or is not among {@code toolCalls}, the calls that precede it. Other media
+     * in a tool result throws {@link UnsupportedContentBlockException}.
      */
     // Package-visible for unit testing of the message conversion.
     static Content convertToContent(ChatMessage message, Map<String, ToolCallBlock> toolCalls) {

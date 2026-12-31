@@ -578,7 +578,8 @@ class GeminiMultimodalTest {
                                                 TextBlock.of("Map:"),
                                                 ImageBlock.fromUrl("image/png", URL)),
                                         false)));
-        Map<String, ToolCallBlock> calls = GeminiChatUtils.buildToolCallIdToCallMap(messages);
+        Map<String, ToolCallBlock> calls = new LinkedHashMap<>();
+        messages.get(0).getToolCalls().forEach(call -> calls.put(call.getCallId(), call));
 
         assertThat(json(GeminiChatUtils.convertToContent(messages.get(1), calls)))
                 .isEqualTo(functionResponseTurn("call-1", "weather", "Sunny", List.of()));
@@ -587,7 +588,7 @@ class GeminiMultimodalTest {
                         functionResponseTurn(
                                 "call-2", "map", "Map:", List.of(fileData(URL, "image/png"))));
 
-        List<Content> contents = GeminiChatUtils.convertToContents(messages, calls);
+        List<Content> contents = GeminiChatUtils.convertToContents(messages);
         assertThat(contents).hasSize(2);
         assertThat(contents.get(0).role()).hasValue("model");
         JsonNode mergedToolTurn = json(contents.get(1));

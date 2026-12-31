@@ -30,7 +30,6 @@ import com.google.genai.types.HttpRetryOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
-import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.configuration.ResourceConfiguration;
@@ -271,12 +270,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             throw new IllegalArgumentException("model is required for Gemini generateContent");
         }
 
-        // Gemini requires the function name in tool results, and matches a result to its call by
-        // ID. Recover both from the matching assistant tool call, found by the shared call ID.
-        Map<String, ToolCallBlock> toolCalls = GeminiChatUtils.buildToolCallIdToCallMap(messages);
-
         try {
-            List<Content> contents = GeminiChatUtils.convertToContents(messages, toolCalls);
+            // Gemini requires the function name in tool results, and matches a result to its call
+            // by ID. Both come from the calls that precede the result in the history.
+            List<Content> contents = GeminiChatUtils.convertToContents(messages);
 
             GenerateContentConfig config = buildConfig(messages, tools, arguments, outputSchema);
 
