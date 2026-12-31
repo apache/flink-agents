@@ -1899,7 +1899,7 @@ show_next_step(){
 }
 
 show_footer_links() {
-    local docs_url="https://nightlies.apache.org/flink/flink-agents-docs-latest/"
+    local docs_url="https://nightlies.apache.org/flink/flink-agentic-streams-docs-latest/"
     local issues_url="https://github.com/apache/flink-agents/issues"
     echo ""
     ui_info "Documentation: ${docs_url}"
