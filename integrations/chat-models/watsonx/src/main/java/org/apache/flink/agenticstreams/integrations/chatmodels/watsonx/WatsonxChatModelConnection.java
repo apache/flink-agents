@@ -405,9 +405,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             return new String[] {cleaned, null};
         }
         final String reasoning = String.join("\n\n", reasoningChunks);
-        cleaned =
-                stripUnicodeWhitespace(
-                        cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " "));
+        cleaned = cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " ").trim();
         return new String[] {cleaned, reasoning};
     }
 
