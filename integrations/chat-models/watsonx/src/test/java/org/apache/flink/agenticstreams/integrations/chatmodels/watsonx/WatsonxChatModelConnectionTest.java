@@ -958,6 +958,18 @@ class WatsonxChatModelConnectionTest {
     @ValueSource(strings = {"Answer", ""})
     @DisplayName("An empty reasoning section leaves no tags and no ReasoningBlock")
     void testChatRemovesEmptyReasoningSection(String answer) throws Exception {
+        assertEmptyReasoningSectionRemoved("<think></think>", answer);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u3000", "\u00a0", " \u2003\u0085"})
+    @DisplayName("A reasoning section of Unicode whitespace keeps the reply's indentation")
+    void testChatRemovesUnicodeWhitespaceReasoningSection(String whitespace) throws Exception {
+        assertEmptyReasoningSectionRemoved("<think>" + whitespace + "</think>", "    code");
+    }
+
+    private void assertEmptyReasoningSectionRemoved(String section, String answer)
+            throws Exception {
         HttpServer server = startServer();
         server.createContext(
                 "/ml/v1/text/chat",
@@ -966,7 +978,8 @@ class WatsonxChatModelConnectionTest {
                                 exchange,
                                 200,
                                 "{\"choices\": [{\"message\": {\"role\": \"assistant\","
-                                        + " \"content\": \"<think></think>"
+                                        + " \"content\": \""
+                                        + section
                                         + answer
                                         + "\"}, \"finish_reason\": \"stop\"}]}"));
         try {

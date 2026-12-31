@@ -388,7 +388,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             boolean found = false;
             int position = 0;
             while (matcher.find()) {
-                final String chunk = matcher.group(1).trim();
+                final String chunk = stripUnicodeWhitespace(matcher.group(1));
                 if (!chunk.isEmpty()) {
                     reasoningChunks.add(chunk);
                 }
@@ -405,8 +405,27 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             return new String[] {cleaned, null};
         }
         final String reasoning = String.join("\n\n", reasoningChunks);
-        cleaned = cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " ").trim();
+        cleaned =
+                stripUnicodeWhitespace(
+                        cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " "));
         return new String[] {cleaned, reasoning};
+    }
+
+    /** Strips leading and trailing Unicode whitespace, as Python's {@code str.strip()} does. */
+    private static String stripUnicodeWhitespace(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && isUnicodeWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && isUnicodeWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(start, end);
+    }
+
+    private static boolean isUnicodeWhitespace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u0085';
     }
 
     @VisibleForTesting
