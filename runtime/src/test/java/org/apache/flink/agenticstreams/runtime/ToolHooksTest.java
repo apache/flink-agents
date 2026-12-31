@@ -52,6 +52,7 @@ import org.apache.flink.agenticstreams.plan.tools.ToolCallContext;
 import org.apache.flink.agenticstreams.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
@@ -59,6 +60,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -566,6 +572,92 @@ public class ToolHooksTest {
                                     .await()
                                     .getText())
                     .isEqualTo("cached:tag");
+        }
+    }
+
+    private static <T> T onWorker(Callable<T> action) throws Exception {
+        ExecutorService worker =
+                Executors.newSingleThreadExecutor(
+                        runnable -> {
+                            Thread thread = new Thread(runnable, "worker");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        try {
+            return worker.submit(action).get(10, TimeUnit.SECONDS);
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    /** Regression: a worker's view is not cached, so it never shadows the init thread's. */
+    @Test
+    @Timeout(60)
+    void workerBuildsUncachedViewFromInitializedResources() throws Exception {
+        try (ResourceCache cache = open(new SearchAgent(), null)) {
+            cache.eagerMaterialize(ResourceType.HOOK);
+            cache.resolveResource("search", ResourceType.TOOL);
+
+            Resource fromWorker = onWorker(() -> cache.getResource("search", ResourceType.TOOL));
+            assertThat(fromWorker).isInstanceOf(HookedTool.class);
+            assertThat(((Tool) fromWorker).call(args("q")).getText()).isEqualTo("q!:tag");
+
+            Resource cached = cache.getResource("search", ResourceType.TOOL);
+            assertThat(cached).isInstanceOf(HookedTool.class).isNotSameAs(fromWorker);
+            assertThat(onWorker(() -> cache.getResource("search", ResourceType.TOOL)))
+                    .isSameAs(cached);
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    void workerViewFailsFastOnUninitializedHook() throws Exception {
+        try (ResourceCache cache = open(new SearchAgent(), null)) {
+            cache.resolveResource("search", ResourceType.TOOL);
+
+            assertThatThrownBy(() -> onWorker(() -> cache.getResource("search", ResourceType.TOOL)))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("resource 'prepare' of type HOOK")
+                    .hasMessageContaining("asynchronous thread");
+            assertThat(cache.getResource("search", ResourceType.TOOL))
+                    .isInstanceOf(HookedTool.class);
+        }
+    }
+
+    /**
+     * Regression: a worker may build a cold inherited subagent view, which keeps the child's
+     * context and hooks but is not cached.
+     */
+    @Test
+    @Timeout(60)
+    void workerBuildsColdInheritedSubagentView() throws Exception {
+        String target = SubagentConstants.TOOL_NAME_PREFIX + "reviewer";
+        Agent child =
+                new Agent()
+                        .addResource("all", ResourceType.HOOK, testHook("tagAll"))
+                        .addHooks(HookTarget.allTools(), ToolHookPoint.POST_CALL, List.of("all"));
+        try (ResourceCache parent = open(new Agent(), null);
+                ResourceCache nested = open(child, parent)) {
+            SubagentSetup setup = mock(SubagentSetup.class);
+            when(setup.getInputSchema()).thenReturn("{\"type\":\"object\"}");
+            when(setup.getDescription()).thenReturn("Reviews.");
+            parent.put("reviewer", ResourceType.AGENT, setup);
+            nested.eagerMaterialize(ResourceType.HOOK);
+
+            Resource fromWorker = onWorker(() -> nested.getResource(target, ResourceType.TOOL));
+            assertThat(fromWorker).isInstanceOf(AsyncHookedTool.class);
+            ToolMetadata metadata = ((Tool) fromWorker).getMetadata();
+            assertThat(metadata.getInputSchema()).isEqualTo("{\"type\":\"object\"}");
+            assertThat(metadata.getDescription()).startsWith("Reviews.");
+            assertThat(((Tool) fromWorker).getResourceContext())
+                    .isSameAs(nested.getResourceContext());
+
+            Resource cached = nested.getResource(target, ResourceType.TOOL);
+            assertThat(cached).isInstanceOf(AsyncHookedTool.class).isNotSameAs(fromWorker);
+            assertThat(onWorker(() -> nested.getResource(target, ResourceType.TOOL)))
+                    .isSameAs(cached);
         }
     }
 

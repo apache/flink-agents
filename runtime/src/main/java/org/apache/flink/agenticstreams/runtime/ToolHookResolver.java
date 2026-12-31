@@ -31,18 +31,31 @@ import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.plan.tools.HookedTool;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.UnaryOperator;
 
-/** Resolves and caches tool hook chains for one resource scope. */
+/**
+ * Resolves and caches tool hook chains for one resource scope.
+ *
+ * <p>Cached views are read without a lock. An initialization thread builds a missing view under the
+ * owning cache's init lock and caches it. Any other thread builds the view from already open
+ * resources, failing fast on a miss, and returns it without caching. Building a view has no side
+ * effects, so an uncached view behaves like the cached one. Uncached {@code agent:} views therefore
+ * read {@code SubagentSetup#getInputSchema()} and {@code getDescription()} from worker threads
+ * concurrently; implementations must keep them pure reads of state fixed at open.
+ *
+ * <p>A {@link ResourceCache#put} in an ancestor scope does not invalidate a view a child scope has
+ * already cached over the inherited tool.
+ */
 final class ToolHookResolver {
     private final ResourceCache cache;
     private final List<HookBinding> toolBindings;
-    private final Map<String, Tool> toolViews = new HashMap<>();
+    private final Map<String, Tool> toolViews = new ConcurrentHashMap<>();
 
     ToolHookResolver(ResourceCache cache, List<HookBinding> hookBindings) {
         this.cache = cache;
@@ -90,6 +103,20 @@ final class ToolHookResolver {
         if (view != null) {
             return view;
         }
+        if (!cache.canInitializeResources()) {
+            return build(name, false);
+        }
+        ReentrantLock initLock = cache.initLock();
+        initLock.lock();
+        try {
+            view = toolViews.get(name);
+            return view != null ? view : build(name, true);
+        } finally {
+            initLock.unlock();
+        }
+    }
+
+    private Resource build(String name, boolean cacheView) throws Exception {
         Resource resource = cache.resolveResource(name, ResourceType.TOOL);
         if (resource instanceof PythonTool) {
             // Custom Python tools expose only metadata here. Python runs their hooks.
@@ -127,11 +154,13 @@ final class ToolHookResolver {
                         .add(hookResource.forTool());
             }
         }
-        view =
+        Tool view =
                 delegate instanceof AsyncTool
                         ? new AsyncHookedTool(delegate, pre, post)
                         : new HookedTool(delegate, pre, post);
-        toolViews.put(name, view);
+        if (cacheView) {
+            toolViews.put(name, view);
+        }
         return view;
     }
 

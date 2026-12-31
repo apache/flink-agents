@@ -42,11 +42,13 @@ import org.apache.flink.util.TemporaryClassLoaderContext;
 import javax.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -61,12 +63,27 @@ import static org.apache.flink.util.Preconditions.checkState;
  *
  * <p>Async workers can reuse open resources. Only the operator thread or an action worker holding
  * the execution lock can initialize a resource, including its dependencies.
+ *
+ * <p>Threading: lookups of open resources, sub-agent executors and cached tool views take no lock.
+ * Initialization, {@link #put} and {@link #eagerMaterialize} run only on initialization threads
+ * (see {@link #canInitializeResources()}), under this cache's own reentrant init lock, and publish
+ * a resource only after it has opened. A non-initialization thread that misses a resource, even one
+ * being opened concurrently, fails fast instead of waiting, so only initialization threads ever
+ * wait on a cache lock. Locks are acquired in the order execution lock, then a child's init lock,
+ * then its ancestors' init locks, then the sub-agent executor map: a local resource's {@code
+ * open()} may resolve ancestor resources, while a name without a local provider falls back to the
+ * parent with no lock held. Nothing may acquire the execution lock or wait for the mailbox thread
+ * while holding an init lock. These guarantees cover only the Java cache locks; waits inside the
+ * Python bridge are unaffected. {@link #close()} takes no lock and must not run concurrently with
+ * use or initialization.
  */
 public class ResourceCache implements AutoCloseable {
 
     private final Map<ResourceType, Map<String, ResourceProvider>> resourceProviders;
     private final Map<ResourceType, Map<String, Resource>> cache = new ConcurrentHashMap<>();
-    private final Map<SubagentSetup, SubagentExecutor> subagentExecutors = new IdentityHashMap<>();
+    private final Map<SubagentSetup, SubagentExecutor> subagentExecutors =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+    private final ReentrantLock initLock = new ReentrantLock();
     private volatile PythonResourceAdapter pythonResourceAdapter;
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
@@ -221,11 +238,13 @@ public class ResourceCache implements AutoCloseable {
         this.scope = scope;
         this.interpreterManagerSupplier = interpreterManagerSupplier;
         // Defensive copy: the cache must not be affected by later mutations to the source map.
-        this.resourceProviders = new HashMap<>();
+        Map<ResourceType, Map<String, ResourceProvider>> providers = new HashMap<>();
         for (Map.Entry<ResourceType, Map<String, ResourceProvider>> entry :
                 resourceProviders.entrySet()) {
-            this.resourceProviders.put(entry.getKey(), new HashMap<>(entry.getValue()));
+            providers.put(
+                    entry.getKey(), Collections.unmodifiableMap(new HashMap<>(entry.getValue())));
         }
+        this.resourceProviders = Collections.unmodifiableMap(providers);
 
         this.toolHookResolver = new ToolHookResolver(this, hookBindings);
         this.resourceContext =
@@ -240,6 +259,22 @@ public class ResourceCache implements AutoCloseable {
     /** All Java and Python resource scopes share the operator's initialization policy. */
     public boolean canInitializeResources() {
         return isInitializationThread.getAsBoolean();
+    }
+
+    /** Serializes initialization and mutation of this cache; held only by init threads. */
+    ReentrantLock initLock() {
+        return initLock;
+    }
+
+    private void checkCanInitialize(String operation, String name, ResourceType type) {
+        checkState(
+                canInitializeResources(),
+                "Cannot %s resource '%s' of type %s in scope '%s' from an asynchronous thread. "
+                        + "Initialize it on the action thread before submitting asynchronous work.",
+                operation,
+                name,
+                type,
+                scope == null ? "root" : scope);
     }
 
     /** Convenience overload that uses the current thread's context class loader. */
@@ -362,12 +397,15 @@ public class ResourceCache implements AutoCloseable {
     /**
      * Resolves a resource by name and type, creating it from its provider if not cached.
      *
+     * <p>A hit takes no lock. A miss initializes the resource only on an initialization thread and
+     * otherwise fails fast with an {@link IllegalStateException}.
+     *
      * @param name the resource name
      * @param type the resource type
      * @return the resource instance
      * @throws Exception if the resource cannot be found or created
      */
-    public synchronized Resource getResource(String name, ResourceType type) throws Exception {
+    public Resource getResource(String name, ResourceType type) throws Exception {
         if (type != ResourceType.TOOL) {
             return resolveResource(name, type);
         }
@@ -390,30 +428,37 @@ public class ResourceCache implements AutoCloseable {
         }
 
         Map<String, ResourceProvider> providers = resourceProviders.get(type);
-        if (providers == null || !providers.containsKey(name)) {
+        ResourceProvider provider = providers == null ? null : providers.get(name);
+        if (provider == null) {
             if (parent != null && canInheritResource(name, type)) {
                 return parent.getResource(name, type);
             }
             throw new IllegalArgumentException("Resource not found: " + name + " of type " + type);
         }
-        checkState(
-                canInitializeResources(),
-                "Cannot initialize resource '%s' of type %s in scope '%s' from an asynchronous thread. "
-                        + "Initialize it on the action thread before submitting asynchronous work.",
-                name,
-                type,
-                scope == null ? "root" : scope);
-        Resource resource;
-        try (TemporaryClassLoaderContext ignored =
-                TemporaryClassLoaderContext.of(userClassLoader)) {
-            resource = initializeResource(providers.get(name));
+        checkCanInitialize("initialize", name, type);
+        initLock.lock();
+        try {
+            Map<String, Resource> current = cache.get(type);
+            Resource cached = current == null ? null : current.get(name);
+            if (cached != null) {
+                return cached;
+            }
+            Resource resource;
+            try (TemporaryClassLoaderContext ignored =
+                    TemporaryClassLoaderContext.of(userClassLoader)) {
+                resource = initializeResource(provider);
+            }
+            if (resource instanceof SubagentSetup) {
+                SubagentSetup setup = (SubagentSetup) resource;
+                subagentExecutors.put(setup, SubagentExecutor.create(setup, name));
+            }
+            // Published only after open() and executor registration, so lock-free hits never
+            // observe a half-initialized resource.
+            cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
+            return resource;
+        } finally {
+            initLock.unlock();
         }
-        if (resource instanceof SubagentSetup) {
-            SubagentSetup setup = (SubagentSetup) resource;
-            subagentExecutors.put(setup, SubagentExecutor.create(setup, name));
-        }
-        cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
-        return resource;
     }
 
     private Resource initializeResource(ResourceProvider provider) throws Exception {
@@ -437,7 +482,7 @@ public class ResourceCache implements AutoCloseable {
     }
 
     /** Resolves execution state for a setup materialized in this scope or an ancestor. */
-    public synchronized SubagentExecutor getSubagentExecutor(SubagentSetup setup) {
+    public SubagentExecutor getSubagentExecutor(SubagentSetup setup) {
         SubagentExecutor executor = subagentExecutors.get(setup);
         if (executor != null) {
             return executor;
@@ -450,17 +495,25 @@ public class ResourceCache implements AutoCloseable {
     }
 
     /**
-     * Puts a resource directly into the cache.
+     * Puts a resource directly into the cache. Must run on an initialization thread, and is
+     * serialized with initialization in this cache.
      *
      * @param name the resource name
      * @param type the resource type
      * @param resource the resource instance
+     * @throws IllegalStateException if called from a thread that cannot initialize resources
      */
     public void put(String name, ResourceType type, Resource resource) {
-        initializeHook(resource);
-        cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
-        if (type == ResourceType.TOOL) {
-            toolHookResolver.invalidate(name);
+        checkCanInitialize("register", name, type);
+        initLock.lock();
+        try {
+            initializeHook(resource);
+            cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
+            if (type == ResourceType.TOOL) {
+                toolHookResolver.invalidate(name);
+            }
+        } finally {
+            initLock.unlock();
         }
     }
 
@@ -510,9 +563,25 @@ public class ResourceCache implements AutoCloseable {
      * @param type the resource type to materialize.
      * @return the materialized resources, empty when the type has none.
      * @throws IllegalStateException if the type has Python-owned resources while the Python runtime
-     *     is unavailable, which leaves them unreachable for the whole job.
+     *     is unavailable, which leaves them unreachable for the whole job, or if called from a
+     *     thread that cannot initialize resources.
      */
-    public synchronized List<Resource> eagerMaterialize(ResourceType type) throws Exception {
+    public List<Resource> eagerMaterialize(ResourceType type) throws Exception {
+        checkState(
+                canInitializeResources(),
+                "Cannot materialize resources of type %s in scope '%s' from an asynchronous"
+                        + " thread.",
+                type,
+                scope == null ? "root" : scope);
+        initLock.lock();
+        try {
+            return eagerMaterializeLocked(type);
+        } finally {
+            initLock.unlock();
+        }
+    }
+
+    private List<Resource> eagerMaterializeLocked(ResourceType type) throws Exception {
         Map<String, ResourceProvider> providers = resourceProviders.get(type);
         List<Resource> materialized = new ArrayList<>();
         if (providers == null) {
