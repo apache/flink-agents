@@ -21,29 +21,36 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-runtime</artifactId>
-    <name>Flink Agents : Runtime</name>
+    <artifactId>flink-agentic-streams-runtime</artifactId>
+    <name>Flink Agentic Streams : Runtime</name>
 
     <dependencies>
         <!-- flink agents -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-api</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-plan</artifactId>
+            <artifactId>flink-agentic-streams-api</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-agentic-streams-plan</artifactId>
             <version>${project.version}</version>
         </dependency>
 
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-mcp</artifactId>
+            <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
@@ -107,10 +114,17 @@ under the License.
         </dependency>
         <!-- Test-scoped planner so the typed toTable terminals can be unit-tested headlessly
              (StreamTableEnvironment.create needs an ExecutorFactory); production gets the planner
-             from the cluster classpath. -->
+             from the cluster classpath. The loader keeps the planner's Scala classes off the test
+             classpath, as in the Flink distribution. -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-table-planner_2.12</artifactId>
+            <artifactId>flink-table-planner-loader</artifactId>
+            <version>${flink.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-table-runtime</artifactId>
             <version>${flink.version}</version>
             <scope>test</scope>
         </dependency>
@@ -261,7 +275,7 @@ under the License.
         <profile>
             <id>generate-migration-test-data</id>
             <properties>
-                <generate.classes>org.apache.flink.agents.runtime.operator.ActionExecutionOperatorMigrationTest</generate.classes>
+                <generate.classes>org.apache.flink.agenticstreams.runtime.operator.ActionExecutionOperatorMigrationTest</generate.classes>
             </properties>
             <build>
                 <plugins>
@@ -277,10 +291,11 @@ under the License.
                                 </goals>
                                 <configuration>
                                     <target>
-                                        <java classname="org.apache.flink.agents.runtime.migration.MigrationTestsSnapshotGenerator"
+                                        <java classname="org.apache.flink.agenticstreams.runtime.migration.MigrationTestsSnapshotGenerator"
                                               fork="true" failonerror="true" dir="${project.basedir}">
                                             <classpath refid="maven.test.classpath"/>
                                             <!-- Same flags as the surefire argLine in the root pom. -->
+                                            <jvmarg value="--add-opens=java.base/java.time=ALL-UNNAMED"/>
                                             <jvmarg value="--add-opens=java.base/java.util=ALL-UNNAMED"/>
                                             <jvmarg value="--add-opens=java.base/java.nio=ALL-UNNAMED"/>
                                             <jvmarg value="--add-exports=java.base/jdk.internal.vm=ALL-UNNAMED"/>

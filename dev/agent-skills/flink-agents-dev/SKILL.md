@@ -46,6 +46,10 @@ marks versions without YAML support. The unversioned
 published this skill. Never validate a released application against that schema
 unless the manifest maps the selected version to it.
 
+Match imports and fully qualified names in YAML to the target version. The 1.0
+examples use `org.apache.flink.agenticstreams` and `flink_agentic_streams`.
+For 0.x releases, use `org.apache.flink.agents` and `flink_agents` instead.
+
 Do not invent APIs, versions, or commands from memory.
 
 Before presenting code as runnable, resolve every nontrivial import, constructor,

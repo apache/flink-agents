@@ -37,7 +37,7 @@ Embedding models convert text and supported media into vectors that represent
 their meaning. Agents can compare these vectors to find similar content or
 retrieve relevant information.
 
-In Flink Agents, embedding models are essential for:
+In Flink Agentic Streams, embedding models are essential for:
 - **Semantic Search**: Finding relevant documents or information based on meaning rather than exact keyword matches
 - **Text Similarity**: Measuring how similar two pieces of text are in meaning
 - **Knowledge Retrieval**: Enabling agents to find and retrieve relevant context from large knowledge bases
@@ -128,7 +128,7 @@ for the options each provider supports.
 #### Pass provider-specific parameters
 
 Use `additional_kwargs` when the provider supports a request parameter that
-Flink Agents does not expose as a named setup option. For example, to include
+Flink Agentic Streams does not expose as a named setup option. For example, to include
 the OpenAI `user` field in embedding requests, add it to the setup descriptor.
 
 - **Python** — `additional_kwargs={"user": "indexer"}`
@@ -300,7 +300,7 @@ class MyEmbeddingConnection(BaseEmbeddingModelConnection):
 ```
 
 Import `EmbeddingContent` and `EmbeddingResult` from
-`flink_agents.api.embedding_models.embedding_model`.
+`flink_agentic_streams.api.embedding_models.embedding_model`.
 An input can be a string, a data content block, or a sequence containing either
 or both.
 
@@ -346,23 +346,24 @@ optional.
 
 {{< tab "Python" >}}
 
-List the option keys in `OPTIONS` and set `_setup_configuration` on the setup.
+Set `_setup_configuration` on the setup. List the declared `ResourceOption`
+instances in `OPTIONS`. The setup passes their values to the connection by key.
 Each key needs a matching setup field. The base class already defines `model`.
 
 ```python
-from flink_agents.api.configuration import NonBlank
-from flink_agents.api.embedding_models.embedding_model import (
+from flink_agentic_streams.api.configuration import NonBlank
+from flink_agentic_streams.api.embedding_models.embedding_model import (
     BaseEmbeddingModelSetup,
     BaseEmbeddingModelSetupConfiguration,
 )
-from flink_agents.api.resource_option import ResourceOption
+from flink_agentic_streams.api.resource_option import ResourceOption
 
 
 class MySetupConfig(BaseEmbeddingModelSetupConfiguration):
     RESOURCE_NAME = f"{__name__}.MyEmbeddingSetup"
     MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
     DIMENSIONS = ResourceOption("dimensions", int)
-    OPTIONS = ("model", "dimensions")
+    OPTIONS = (MODEL, DIMENSIONS)
 
 
 class MyEmbeddingSetup(BaseEmbeddingModelSetup):
@@ -378,12 +379,12 @@ Pass the declared options to the configuration constructor. Pass the parsed
 configuration to the setup's superclass and set `model` from that configuration.
 
 ```java
-import org.apache.flink.agents.api.configuration.NonBlank;
-import org.apache.flink.agents.api.configuration.ResourceOption;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.configuration.NonBlank;
+import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
+import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 
 import java.util.List;
 import java.util.Map;

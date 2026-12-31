@@ -25,7 +25,7 @@ under the License.
 # API Stability and Compatibility
 
 API stability tells you which interfaces you can rely on when upgrading Flink
-Agents.
+Agentic Streams.
 
 {{< hint info >}}
 API compatibility guarantees apply from version 1.0 onward.
@@ -46,14 +46,14 @@ The following are not covered:
 
 - Integration implementation class names and fully qualified class-path references.
 - Options interpreted entirely by third parties inside pass-through parameters
-  such as `additional_kwargs`. The pass-through parameter itself and Flink Agents'
+  such as `additional_kwargs`. The pass-through parameter itself and Flink Agentic Streams'
   handling rules remain covered.
 
 ## API stability levels
 
 | API marker | What it means for your application |
 | --- | --- |
-| `Stable` | You can upgrade Flink Agents without changing code or configuration that uses these APIs. Removal requires advance notice and a migration window. |
+| `Stable` | You can upgrade Flink Agentic Streams without changing code or configuration that uses these APIs. Removal requires advance notice and a migration window. |
 | `Experimental` | A public interface that is not yet stable. It may change or be removed in a minor or major release without a deprecation window. |
 | `Internal` | An internal implementation, not a supported user interface. No compatibility guarantee. |
 | `Deprecated` | A `Stable` interface scheduled for retirement. It retains its compatibility guarantees until removal; migrate according to its documentation and release notes. |
@@ -109,7 +109,7 @@ expectations:
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.stability import deprecated, experimental, stable
+from flink_agentic_streams.api.stability import deprecated, experimental, stable
 
 @stable(since="1.0.0")
 class Example:
@@ -130,8 +130,8 @@ class Example:
 {{< tab "Java" >}}
 
 ```java
-import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agenticstreams.api.annotation.Experimental;
+import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 @Stable(since = "1.0.0")
 public class Example {

@@ -1,0 +1,41 @@
+agents:
+  - name: yaml_test_agent
+    description: YAML-driven e2e agent — chat model with a function tool.
+
+    chat_model_connections:
+      - name: ollama_connection
+        clazz: ollama
+        type: java
+        host: http://localhost:11434
+        timeout: 240
+
+    chat_model_setups:
+      - name: inventory_chat_model
+        clazz: ollama
+        type: java
+        connection: ollama_connection
+        model: qwen3.5:2b
+        tools: [getStock]
+        think: false
+      - name: plain_chat_model
+        clazz: ollama
+        type: java
+        connection: ollama_connection
+        model: qwen3.5:2b
+        think: false
+
+    tools:
+      - name: getStock
+        type: java
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:getStock
+        parameter_types: [java.lang.String]
+
+    actions:
+      - name: process_input
+        type: java
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processInput
+        trigger_conditions: [input]
+      - name: process_chat_response
+        type: java
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processChatResponse
+        trigger_conditions: [chat_response]

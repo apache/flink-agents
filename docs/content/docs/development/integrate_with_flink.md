@@ -22,10 +22,10 @@ specific language governing permissions and limitations
 under the License.
 -->
 ## Overview
-Flink Agents is an Agentic AI framework based on Apache Flink. By integrating agents with Flink DataStream/Table, Flink Agents can leverage the powerful data processing ability of Flink.
+Flink Agentic Streams is an Agentic AI framework based on Apache Flink. By integrating agents with Flink DataStream/Table, Flink Agentic Streams can leverage the powerful data processing ability of Flink.
 ## From/To Flink DataStream API
 
-First of all, get the flink `StreamExecutionEnvironment` and flink-agents `AgentsExecutionEnvironment`.
+First of all, get the flink `StreamExecutionEnvironment` and Flink Agentic Streams `AgentsExecutionEnvironment`.
 
 {{< tabs "Prepare Agents Execution Environment for DataStream" >}}
 
@@ -128,11 +128,11 @@ Python APIs:
 - If neither is available, the call fails with a clear error instead of silently keying
   by the whole record.
 
-For complete, runnable examples, see {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/WorkflowSingleAgentExample.java" name="`WorkflowSingleAgentExample.java`" >}} (Java) and {{< gh_link file="python/flink_agents/examples/quickstart/workflow_single_agent_example.py" name="`workflow_single_agent_example.py`" >}} (Python).
+For complete, runnable examples, see {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/WorkflowSingleAgentExample.java" name="`WorkflowSingleAgentExample.java`" >}} (Java) and {{< gh_link file="python/flink_agentic_streams/examples/quickstart/workflow_single_agent_example.py" name="`workflow_single_agent_example.py`" >}} (Python).
 
 ## From/To Flink Table API
 
-First of all, get the flink `StreamExecutionEnvironment`, `StreamTableEnvironment`, and flink-agents `AgentsExecutionEnvironment`.
+First of all, get the flink `StreamExecutionEnvironment`, `StreamTableEnvironment`, and Flink Agentic Streams `AgentsExecutionEnvironment`.
 
 {{< tabs "Prepare Agents Execution Environment for Table" >}}
 
@@ -142,7 +142,7 @@ First of all, get the flink `StreamExecutionEnvironment`, `StreamTableEnvironmen
 env = StreamExecutionEnvironment.get_execution_environment()
 t_env = StreamTableEnvironment.create(stream_execution_environment=env)
 
-# Setup flink agents execution environment
+# Setup Flink Agentic Streams execution environment
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env, t_env=t_env)
 ```
 {{< /tab >}}
@@ -153,7 +153,7 @@ agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env, t_env
 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
 StreamTableEnvironment tableEnv = StreamTableEnvironment.create(env);
 
-// Setup flink agents execution environment
+// Setup Flink Agentic Streams execution environment
 AgentsExecutionEnvironment agentsEnv =
         AgentsExecutionEnvironment.getExecutionEnvironment(env, tableEnv);
 ```

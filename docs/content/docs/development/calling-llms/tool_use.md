@@ -49,12 +49,12 @@ They assume an Ollama connection has been registered using the
 [Programmatic API]({{< ref "docs/development/create-agent/resources#programmatic-api" >}}),
 with `ollamaChatModelConnection` as its registered name to match the references below.
 The notification helper is application code; the complete
-{{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="Python example" >}}
-and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="Java example" >}}
+{{< gh_link file="python/flink_agentic_streams/examples/quickstart/react_agent_example.py" name="Python example" >}}
+and {{< gh_link file="examples/src/main/java/org/apache/flink/agenticstreams/examples/ReActAgentExample.java" name="Java example" >}}
 show how to connect a tool to a ReAct Agent and a Flink job.
 
 {{< hint info >}}
-Flink Agents uses a Python function's docstring to describe the tool to the model.
+Flink Agentic Streams uses a Python function's docstring to describe the tool to the model.
 Describe its purpose, parameters, and return value accurately. In Java, use
 `@Tool(description = "...")` and `@ToolParam` to describe the function and name its parameters.
 {{< /hint >}}
@@ -185,7 +185,7 @@ agentsEnv
         .addResource(
                 "notifyShippingManager",
                 ResourceType.TOOL,
-                org.apache.flink.agents.api.tools.Tool.fromMethod(
+                org.apache.flink.agenticstreams.api.tools.Tool.fromMethod(
                         ReActAgentExample.class.getMethod(
                         "notifyShippingManager", String.class, String.class)));
 
@@ -212,6 +212,7 @@ ReActAgent reviewAnalysisReactAgent =
 
 Function tools validate arguments before execution. Unknown fields, incorrect types,
 and violated constraints produce a failed tool response without running the function.
+See [Reporting failures](#reporting-failures) for what the model is told.
 Validation uses the complete function signature, including injected parameters.
 Numeric strings and booleans are not converted to numbers.
 
@@ -285,9 +286,9 @@ with `agents_env.get_config().set_str("tenant_id", "tenant-a")` in Python or
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import InjectedArg
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import InjectedArg
 
 
 class OrderAgent(Agent):
@@ -335,8 +336,8 @@ Injected values can also come from memory when the value is attached to the curr
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import InjectedArg
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import InjectedArg
 
 
 @tool(
@@ -406,7 +407,7 @@ For example, allow up to four concurrent calls per batch:
 {{< tabs "Configure Tool Parallelism" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import AgentExecutionOptions
+from flink_agentic_streams.api.core_options import AgentExecutionOptions
 
 agents_env.get_config().set(AgentExecutionOptions.TOOL_CALL_ASYNC, True)
 agents_env.get_config().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4)
@@ -414,7 +415,7 @@ agents_env.get_config().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4)
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 
 agentsEnv.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, true);
 agentsEnv.getConfig().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 4);
@@ -464,10 +465,13 @@ To send images, audio, or other media to the model, return media blocks in a
 Return a `ToolResponse` when you want to choose the content sent to the model or
 attach additional data for your application:
 
-- `blocks` contains the response content in order. It accepts text and media
-  blocks; reasoning, tool calls, and nested tool results are not supported.
+- `blocks` contains the response content in order. The model receives exactly these
+  blocks, whether the call succeeded or failed. It accepts text and media blocks;
+  reasoning, tool calls, and nested tool results are not supported.
 - `metadata` holds application data, such as a record ID, that is not sent to the
   model. Use JSON-serializable values when the response needs to be persisted.
+- `error` (`error_message` in Python) is a diagnostic for your application. The call
+  failed exactly when it is set, and it is not sent to the model.
 
 For example, this tool returns a weather description for the model and a station
 ID for application code:
@@ -475,9 +479,9 @@ ID for application code:
 {{< tabs "tool-response" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import TextBlock
-from flink_agents.api.decorators import tool
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.chat_message import TextBlock
+from flink_agentic_streams.api.decorators import tool
+from flink_agentic_streams.api.tools import ToolResponse
 
 # Declare this method inside an Agent class.
 @tool
@@ -500,9 +504,9 @@ def get_weather(city: str) -> ToolResponse:
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.Tool;
-import org.apache.flink.agents.api.annotation.ToolParam;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.annotation.Tool;
+import org.apache.flink.agenticstreams.api.annotation.ToolParam;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 import java.util.Map;
 
@@ -515,9 +519,50 @@ public static ToolResponse getWeather(@ToolParam(name = "city") String city) {
 {{< /tab >}}
 {{< /tabs >}}
 
-Application code can read `metadata` without parsing the response text. Use
-`ToolResponse.error("reason")` to report an operation that could not be completed;
-the model receives the error description as the tool result.
+Application code can read `metadata` without parsing the response text.
+
+### Reporting failures
+
+Return `ToolResponse.error("reason")` to report an operation that could not be
+completed. The reason becomes both the text sent to the model and the diagnostic.
+To keep internal details from the model, set the two separately:
+
+{{< tabs "tool-response-error" >}}
+{{< tab "Python" >}}
+```python
+ToolResponse(
+    blocks=[TextBlock(text="Failed to retrieve customer information.")],
+    error_message="Database connection timed out after 30 seconds.",
+)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+ToolResponse.error("Database connection timed out after 30 seconds.")
+        .withBlocks(List.of(new TextBlock("Failed to retrieve customer information.")));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+When a function tool raises an exception instead, the model receives only a generic
+message that the tool failed, and the exception message is kept in `error`. Return a
+`ToolResponse` as shown above when the model needs the reason to correct its call.
+
+Arguments that do not match the tool's schema are an exception: the model is told which
+of its arguments to correct and what was expected, for example
+`Invalid tool arguments: /limit: expected type integer`. The framework omits errors
+for injected arguments. In Python, custom Pydantic validation messages for
+model-provided arguments may be sent to the model verbatim. You are responsible
+for keeping sensitive values and application details out of those messages.
+
+For failures specific to other kinds of tools, see
+[MCP]({{< ref "docs/development/calling-llms/mcp#mcp-tool-failures" >}}),
+[sub-agents]({{< ref "docs/development/multi-agent/subagents#how-failures-surface" >}}), and
+[hooks]({{< ref "docs/development/calling-llms/hooks#hook-execution" >}}).
+
+A failed response requires at least one block. Say in the text that the call failed,
+because not every model integration forwards the failure status separately, and prefer
+text over media, which some integrations reject.
 
 ### Representing media returned by tools
 
@@ -536,8 +581,8 @@ example, given PNG bytes in `image_bytes` / `imageBytes`:
 {{< tabs "tool-response-media" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.chat_message import ImageBlock, TextBlock
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.chat_message import ImageBlock, TextBlock
+from flink_agentic_streams.api.tools import ToolResponse
 
 response = ToolResponse(
     blocks=[
@@ -550,9 +595,9 @@ response = ToolResponse(
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 import java.util.List;
 import java.util.Map;
@@ -573,13 +618,15 @@ See [MCP]({{< ref "docs/development/calling-llms/mcp" >}}) for details.
 
 The built-in `tool_call_action` executes the tool calls requested by a
 `ToolRequestEvent` and emits a `ToolResponseEvent` containing the results.
-Each result retains its original tool call ID.
+Its `responses` list has exactly one `ToolResponse` per requested call, in the same
+order, including calls that fail before the tool runs. The framework sets the call ID
+and tool name on each response, so tools do not need to: read them with `call_id` and
+`tool_name` in Python, or `getCallId()` and `getToolName()` in Java.
 
 Tool return values are converted to responses as described in
 [Tool response content and metadata](#tool-response-content-and-metadata).
-A tool can return `ToolResponse.error("reason")` when it cannot perform the
-requested operation. Both this response and ordinary tool exceptions are reported
-as failed tool calls in `ToolResponseEvent`, allowing the model to handle the failure.
+A failed call is reported as a failed response, as described in
+[Reporting failures](#reporting-failures), so it does not affect the other calls.
 Cancellation, interruption, and framework faults propagate to the runtime instead
 of being returned to the model as tool failures.
 
@@ -608,9 +655,10 @@ def request_tool(event: Event, ctx: RunnerContext) -> None:
 @staticmethod
 def handle_tool_response(event: Event, ctx: RunnerContext) -> None:
     response = ToolResponseEvent.from_event(event)
+    result = response.responses[0]  # One response per call, in request order.
     ctx.send_event(OutputEvent(output={
         "item_id": response.user_context["item_id"],
-        "notified": response.success["notify"],
+        "notified": result.is_success(),
     }))
 ```
 {{< /tab >}}
@@ -630,9 +678,11 @@ public static void requestTool(Event event, RunnerContext ctx) {
 @Action("type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)")
 public static void handleToolResponse(Event event, RunnerContext ctx) {
     ToolResponseEvent response = ToolResponseEvent.fromEvent(event);
+    // One response per call, in request order.
+    ToolResponse result = response.getResponses().get(0);
     ctx.sendEvent(new OutputEvent(Map.of(
             "item_id", response.getUserContext().get("item_id"),
-            "notified", response.getSuccess().get("notify"))));
+            "notified", result.isSuccess())));
 }
 ```
 {{< /tab >}}
@@ -649,14 +699,9 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
   supply `model`, its `tools` list limits which tools the request can invoke.
   The model itself is not called. An unknown name or the name of a
   model router fails the job; a tool that is not in the list is reported as a failed call.
-- The response's `request_id` is the ID of the `ToolRequestEvent`, and its results are
-  keyed by the tool call IDs you chose.
+- The response's `request_id` is the ID of the `ToolRequestEvent`. Its results are in
+  request order and carry the tool call IDs you chose.
 - An Action that listens to every `ToolResponseEvent` also receives the responses of
   chat tool calls. The framework sets `chat_request_id` (`getChatRequestId()` in Java)
   on those to the ID of the `ChatRequestEvent`. Responses to direct requests do not have
   this attribute, which is what the condition above checks.
-
-When upgrading from a version that did not set `chat_request_id`, let pending chat
-tool calls finish before taking the savepoint used for the upgrade. Restored tool
-requests without this ID are treated as direct requests, so their responses cannot
-resume the original chat.

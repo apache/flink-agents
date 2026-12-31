@@ -46,9 +46,9 @@ Multiple setups can reference the same connection by name. The example uses
 {{< tabs "Register a rerank model" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import rerank_model_connection, rerank_model_setup
-from flink_agents.api.resource import ResourceDescriptor, ResourceName
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import rerank_model_connection, rerank_model_setup
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName
 
 
 class SearchAgent(Agent):
@@ -69,12 +69,12 @@ class SearchAgent(Agent):
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.RerankModelConnection;
-import org.apache.flink.agents.api.annotation.RerankModelSetup;
-import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.RerankModelConnection;
+import org.apache.flink.agenticstreams.api.annotation.RerankModelSetup;
+import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceName;
 
 public class SearchAgent extends Agent {
     @RerankModelConnection
@@ -127,9 +127,9 @@ Inside an Action, retrieve the model via `ResourceType.RERANK_MODEL` and call
 ```python
 from typing import cast
 
-from flink_agents.api.chat_message import ImageBlock, TextBlock, VideoBlock
-from flink_agents.api.rerank_models.rerank_model import BaseRerankModelSetup
-from flink_agents.api.resource import ResourceType
+from flink_agentic_streams.api.chat_message import ImageBlock, TextBlock, VideoBlock
+from flink_agentic_streams.api.rerank_models.rerank_model import BaseRerankModelSetup
+from flink_agentic_streams.api.resource import ResourceType
 
 ranker = cast(
     BaseRerankModelSetup,
@@ -152,14 +152,14 @@ top_hit = result.results[0]  # index, relevance_score, document
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.chat.messages.DataContentBlock;
-import org.apache.flink.agents.api.chat.messages.ImageBlock;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.chat.messages.VideoBlock;
-import org.apache.flink.agents.api.rerank.BaseRerankModelSetup;
-import org.apache.flink.agents.api.rerank.RerankHit;
-import org.apache.flink.agents.api.rerank.RerankResult;
-import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.VideoBlock;
+import org.apache.flink.agenticstreams.api.rerank.BaseRerankModelSetup;
+import org.apache.flink.agenticstreams.api.rerank.RerankHit;
+import org.apache.flink.agenticstreams.api.rerank.RerankResult;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
 
 import java.time.Duration;
 import java.util.List;

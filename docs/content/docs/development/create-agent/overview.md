@@ -30,7 +30,7 @@ An AI agent uses a language model to reason about a task, decide what to do next
 take actions toward a goal. It can use tools to interact with external systems and
 memory to retain context, adapting its next steps based on the results.
 
-Flink Agents provides an event-driven model for building and orchestrating these agents
+Flink Agentic Streams provides an event-driven model for building and orchestrating these agents
 on Apache Flink. **Actions** define the work to perform, **Events** carry data and connect
 steps, and **Resources** provide reusable capabilities such as models, tools, and prompts.
 You can explicitly define the workflow, let a model choose the next steps within it,

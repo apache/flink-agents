@@ -1,0 +1,33 @@
+agents:
+  - name: yaml_test_agent
+    description: YAML-driven e2e agent — chat model with a function tool.
+
+    chat_model_connections:
+      - name: ollama_connection
+        clazz: ollama
+        host: http://localhost:11434
+        timeout: 240.0
+
+    chat_model_setups:
+      - name: inventory_chat_model
+        clazz: ollama
+        connection: ollama_connection
+        model: qwen3.5:2b
+        tools: [get_stock]
+        think: false
+      - name: plain_chat_model
+        clazz: ollama
+        connection: ollama_connection
+        model: qwen3.5:2b
+        think: false
+
+    tools:
+      - name: get_stock
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.react_agent_tools:get_stock
+    actions:
+      - name: process_input
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.yaml_test_actions:process_input
+        trigger_conditions: [input]
+      - name: process_chat_response
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.yaml_test_actions:process_chat_response
+        trigger_conditions: [chat_response]

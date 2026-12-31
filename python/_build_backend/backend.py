@@ -20,7 +20,7 @@
 
 Wraps ``setuptools.build_meta`` and overrides ``build_wheel()`` to download
 JAR files before the standard setuptools build runs.  This ensures that
-``pip install flink-agents`` (from sdist) produces a wheel that already
+``pip install flink-agentic-streams`` (from sdist) produces a wheel that already
 contains the required JARs.
 """
 

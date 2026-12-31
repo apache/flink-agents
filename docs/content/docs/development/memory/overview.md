@@ -28,14 +28,14 @@ Memory is a system that remembers information about previous interactions. Memor
 It underpins long-horizon reasoning, continual adaptation, and effective interaction with complex
 environments.<sup>[1](https://arxiv.org/pdf/2512.13564)</sup>
 
-We propose a distributed memory system for flink-agents that mirrors human cognitive processes. The solution defines four memory types: Sensory Memory, Short-Term Memory, Long-Term Memory and Knowledge, based on their visibility, retention and derivation. Knowledge is not supported yet.
+We propose a distributed memory system for Flink Agentic Streams that mirrors human cognitive processes. The solution defines four memory types: Sensory Memory, Short-Term Memory, Long-Term Memory and Knowledge, based on their visibility, retention and derivation. Knowledge is not supported yet.
 
 ## Memory Types
 
-Flink Agents classifies memory types based on visibility, retention and derivation.
+Flink Agentic Streams classifies memory types based on visibility, retention and derivation.
 
 * **visibility**: The recall scope of the memory, i.e., whether it is visible across keys.
-  * In Flink Agents, inputs of the agent are partitioned by their keys. This corresponds to how data are partitioned by keys in Flink's Keyed DataStream.
+  * In Flink Agentic Streams, inputs of the agent are partitioned by their keys. This corresponds to how data are partitioned by keys in Flink's Keyed DataStream.
 * **retention**: How long the memory will be remembered, within a single run or across multiple runs.
   * An agent run refers to a complete execution of an agent to process an input event. Each record from upstream will trigger a new agent run.
 * **derivation**: Whether the retrieved information can be a derived version of the original one.

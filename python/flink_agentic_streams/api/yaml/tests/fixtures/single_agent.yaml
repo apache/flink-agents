@@ -1,0 +1,6 @@
+agents:
+  - name: incrementer
+    actions:
+      - name: increment
+        function: flink_agentic_streams.api.yaml.tests.fixtures.loader_targets:increment
+        trigger_conditions: [input]

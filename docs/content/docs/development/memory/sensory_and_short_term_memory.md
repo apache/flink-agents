@@ -25,7 +25,7 @@ under the License.
 ## Overview
 ### Sensory Memory
 
-Sensory memory is a temporary storage mechanism in Flink Agents designed for data that only needs to persist during a single agent run.
+Sensory memory is a temporary storage mechanism in Flink Agentic Streams designed for data that only needs to persist during a single agent run.
 
 Sensory memory is automatically cleared after an agent run finishes, which provides isolation between agent runs. It provides a convenient way to store intermediate results, tool call contexts, and other temporary data without the overhead of persistence across multiple runs.
 
@@ -214,7 +214,7 @@ age = (int) memory.get("user.age").getValue();
 
 `MemoryRef` is useful for passing data across multiple actions via memory. For large data, use a `MemoryRef` in events rather than the original data. It provides the following benefits:
 
-* **Reduce the event payload size**: The size of a `MemoryRef` is typically smaller than that of the original data. Events are widely used in Flink Agents for action orchestration, observability, and fault tolerance. Therefore, reducing event size can help avoid unnecessary overhead.
+* **Reduce the event payload size**: The size of a `MemoryRef` is typically smaller than that of the original data. Events are widely used in Flink Agentic Streams for action orchestration, observability, and fault tolerance. Therefore, reducing event size can help avoid unnecessary overhead.
 * **Avoid unnecessary data copy & SerDe**: Only a reference to the data needs to be copied and serialized between actions.
 
 {{< tabs "Memory Reference" >}}
@@ -299,7 +299,7 @@ Set `short-term-memory.state-ttl` to a positive duration such as `1 min` to enab
 With `ON_READ_AND_WRITE`, `getFieldNames()` (Java) and `get_field_names()` (Python) refresh the TTL of each live field they list.
 
 {{< hint warning >}}
-With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `agent-run.begin-event` introduces an additional source of reads: each input scans the key's short-term memory to produce the run-begin snapshot used by [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}), which may extend the lifetime of the scanned entries even though only value nodes are included in the event. Leave `agent-run.begin-event` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
+With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `short-term-memory.snapshot-on-run-start` (when `agent_run` is selected by `trace-log.targets`) introduces an additional source of reads: each run start scans the key's short-term memory to attach the snapshot used by [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}), which may extend the lifetime of the scanned entries even though only value nodes are included. Leave `short-term-memory.snapshot-on-run-start` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
 {{< /hint >}}
 
 {{< tabs "Short-Term Memory TTL Configuration" >}}
@@ -308,12 +308,12 @@ With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry'
 ```python
 from datetime import timedelta
 
-from flink_agents.api.memory.short_term_memory import (
+from flink_agentic_streams.api.memory.short_term_memory import (
     ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
     ShortTermMemoryTtlVisibility,
 )
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
 agents_config = agents_env.get_config()
@@ -333,9 +333,9 @@ agents_config.set(
 {{< tab "Java" >}}
 ```java
 import java.time.Duration;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
-import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlVisibility;
 
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 Configuration agentsConfig = agentsEnv.getConfig();

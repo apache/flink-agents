@@ -21,14 +21,14 @@ under the License.
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.apache.flink</groupId>
-        <artifactId>flink-agents</artifactId>
+        <artifactId>flink-agentic-streams</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
-    <artifactId>flink-agents-ide-support</artifactId>
-    <name>Flink Agents : IDE Support</name>
+    <artifactId>flink-agentic-streams-ide-support</artifactId>
+    <name>Flink Agentic Streams : IDE Support</name>
     <description>
-        This module contains no source code, is just for assembling flink-agents and flink dependencies
+        This module contains no source code, is just for assembling flink-agentic-streams and flink dependencies
         needed when run agent in IDE.
     </description>
 
@@ -42,101 +42,101 @@ under the License.
         <!-- Flink-Agents runtime dependencies -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-runtime</artifactId>
+            <artifactId>flink-agentic-streams-runtime</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <!-- Flink-Agents integration dependencies -->
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-ollama</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-openai</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-chat-models-anthropic</artifactId>
+            <artifactId>flink-agentic-streams-integrations-chat-models-anthropic</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-ollama</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-ollama</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-embedding-models-openai</artifactId>
+            <artifactId>flink-agentic-streams-integrations-embedding-models-openai</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-elasticsearch</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-elasticsearch</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-vector-stores-pgvector</artifactId>
+            <artifactId>flink-agentic-streams-integrations-vector-stores-pgvector</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-agents-integrations-mcp</artifactId>
+            <artifactId>flink-agentic-streams-integrations-mcp</artifactId>
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
                     <groupId>org.apache.flink</groupId>
-                    <artifactId>flink-agents-api</artifactId>
+                    <artifactId>flink-agentic-streams-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>

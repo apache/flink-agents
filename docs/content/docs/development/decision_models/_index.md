@@ -68,9 +68,9 @@ provider. Multiple setups can share a connection.
 {{< tabs "Register a decision model" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import decision_model_connection, decision_model_setup
-from flink_agents.api.resource import ResourceDescriptor, ResourceName
+from flink_agentic_streams.api.agents.agent import Agent
+from flink_agentic_streams.api.decorators import decision_model_connection, decision_model_setup
+from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceName
 
 
 class TicketAgent(Agent):
@@ -91,13 +91,13 @@ class TicketAgent(Agent):
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.DecisionModelConnection;
-import org.apache.flink.agents.api.annotation.DecisionModelSetup;
-import org.apache.flink.agents.api.decision.BaseDecisionModelSetup;
-import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agenticstreams.api.agents.Agent;
+import org.apache.flink.agenticstreams.api.annotation.DecisionModelConnection;
+import org.apache.flink.agenticstreams.api.annotation.DecisionModelSetup;
+import org.apache.flink.agenticstreams.api.decision.BaseDecisionModelSetup;
+import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceName;
 
 public class TicketAgent extends Agent {
     @DecisionModelConnection
@@ -313,6 +313,6 @@ Use `BaseDecisionModelSetup` to select the connection and model.
 <span id="run-the-review-analysis-example"></span>
 
 - Run the complete
-  {{< gh_link file="python/flink_agents/examples/decision_models/decision_review_analysis_example.py" name="review analysis example" >}}
+  {{< gh_link file="python/flink_agentic_streams/examples/decision_models/decision_review_analysis_example.py" name="review analysis example" >}}
   after [setting up PyFlink]({{< ref "docs/get-started/setup" >}}).
   It uses all three question types and handles responses in a separate Action.

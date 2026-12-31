@@ -24,7 +24,7 @@ under the License.
 
 # Security & Threat Model
 
-Apache Flink Agents executes application-defined agents that use model services,
+Apache Flink Agentic Streams executes application-defined agents that use model services,
 tools, skills, and external systems. This page describes the trust assumptions,
 security boundaries, and deployment responsibilities for Java, Python, and
 YAML-defined agents. When running on Flink, the
@@ -32,7 +32,7 @@ YAML-defined agents. When running on Flink, the
 
 ## Trust Assumptions
 
-Flink Agents assumes that **both the input data processed by the agent and the
+Flink Agentic Streams assumes that **both the input data processed by the agent and the
 model service it invokes are trusted**. Application developers and operators are
 also trusted to select the agent code, configuration, tools, skills, dependencies,
 and external services used by the application.
@@ -42,7 +42,7 @@ stream records, retrieved documents, memory, and tool responses. Data does not
 become trusted merely because it arrives through a trusted connector or is stored
 in an internal system. Applications incorporating external user content or other
 potentially adversarial material must evaluate and control that exposure.
-Flink Agents does not guarantee protection against prompt injection from
+Flink Agentic Streams does not guarantee protection against prompt injection from
 adversarial content.
 
 A trusted model service can still produce incorrect or unexpected output,
@@ -51,7 +51,7 @@ including unintended tool calls.
 ## Security Boundaries and Limitations
 
 Agent code and local tools execute with the permissions of the process running
-them. In a Flink deployment, local tools run on the TaskManager. Flink Agents
+them. In a Flink deployment, local tools run on the TaskManager. Flink Agentic Streams
 provides neither an operating-system sandbox nor security isolation between
 agents sharing that execution environment.
 
@@ -72,7 +72,7 @@ enforce those restrictions through the execution environment.
 
 The following table summarizes the framework's constraints and their limits.
 
-| Boundary | What Flink Agents enforces | What it does not provide |
+| Boundary | What Flink Agentic Streams enforces | What it does not provide |
 |----------|---------------------------|--------------------------|
 | Model tool access | Model-generated calls are restricted to tools and sub-agents enabled for that model. | Isolation of the operations performed by an enabled tool. |
 | Application-controlled permissions | Model-generated tool arguments cannot override application-controlled permission settings. | A guarantee that every operation permitted by those settings is appropriate for the application. |

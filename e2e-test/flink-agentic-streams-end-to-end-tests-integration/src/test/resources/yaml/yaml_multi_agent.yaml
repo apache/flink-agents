@@ -1,0 +1,46 @@
+agents:
+  - name: extractor_agent
+    description: Extract the order number from a customer request.
+    chat_model_setups:
+      - name: chat_model
+        clazz: ollama
+        type: java
+        connection: ollama_connection
+        model: qwen3.5:2b
+        think: false
+    actions:
+      - name: chat_request
+        type: java
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:chatRequest
+        trigger_conditions: [input]
+      - process_chat_response
+
+  - name: formatter_agent
+    description: Format the order number from the first agent.
+    chat_model_setups:
+      - name: chat_model
+        clazz: ollama
+        type: java
+        connection: ollama_connection
+        model: qwen3.5:2b
+        think: false
+    actions:
+      - name: format_request
+        type: java
+        function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:formatRequest
+        trigger_conditions: [input]
+      - process_chat_response
+
+# File-level shared resources reused by every agent above.
+chat_model_connections:
+  - name: ollama_connection
+    clazz: ollama
+    type: java
+    host: http://localhost:11434
+    timeout: 240
+
+actions:
+  - name: process_chat_response
+    type: java
+    function: org.apache.flink.agenticstreams.integration.test.yaml.YamlChatActions:processChatResponse
+    trigger_conditions: [chat_response]

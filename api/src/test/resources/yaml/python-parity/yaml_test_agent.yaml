@@ -23,11 +23,11 @@ agents:
 
     tools:
       - name: get_stock
-        function: flink_agents.e2e_tests.e2e_tests_integration.react_agent_tools:get_stock
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.react_agent_tools:get_stock
     actions:
       - name: process_input
-        function: flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions:process_input
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.yaml_test_actions:process_input
         trigger_conditions: [input]
       - name: process_chat_response
-        function: flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions:process_chat_response
+        function: flink_agentic_streams.e2e_tests.e2e_tests_integration.yaml_test_actions:process_chat_response
         trigger_conditions: [chat_response]

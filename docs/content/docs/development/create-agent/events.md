@@ -109,7 +109,7 @@ attachments.
 ```python
 from typing import ClassVar
 
-from flink_agents.api.events.event import Event
+from flink_agentic_streams.api.events.event import Event
 
 
 class ReviewReadyEvent(Event):
@@ -137,7 +137,7 @@ class ReviewReadyEvent(Event):
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.apache.flink.agents.api.Event;
+import org.apache.flink.agenticstreams.api.Event;
 
 import java.util.Collections;
 import java.util.Map;
@@ -230,11 +230,13 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
   their types. No payload reconstruction is needed.
 - **To or from Python Actions:** Events pass through JSON serialization. Flink runs on
   a Java runtime, so this also applies between two Python Actions.
-- **Replay from an ActionStateStore:** persisted Events are restored from JSON.
-  Application-defined payload objects may become `Map` values even in a Java-only Agent.
-  A Java Action's `OutputEvent.output` and `ChatResponseEvent.structured_output` keep
-  their original types, so with an ActionStateStore these values must be serializable by
-  Flink's Kryo serializer.
+- **Replay from an ActionStateStore:** attribute values that a Java Action sent keep their
+  original types, so with an ActionStateStore they must also be serializable by Flink's
+  Kryo serializer. Use mutable collections such as `ArrayList` and `HashMap` in your
+  payloads, including tool-call inputs. Recovery fails for `EnumMap`,
+  for views such as `List.subList()` and `Map.keySet()`, and for wrappers such as
+  `Collections.unmodifiableList()` or `Collections.synchronizedList()`. On Flink 1.20 it
+  also fails for `List.of()`, `Set.of()` and `Map.of()`. `transient` fields are not restored.
 
 ### Built-in Event attributes
 
@@ -245,9 +247,10 @@ on successful and failed `ChatResponseEvent` and `DecisionResponseEvent` payload
 Omitting any of these fields causes reconstruction to fail, even when the
 constructor would use the default limit of 3 or zero retries and wait time.
 
-If you pass previously serialized Java `ToolResponseEvent` payloads to
-`Event.fromJson` or `Event.from_json`, remove the legacy `timestamp` attribute.
-Both readers reject unknown attributes. The event's source timestamp is separate.
+`ToolResponseEvent.responses` is a list with one entry per requested call, in request
+order. Each entry has `call_id`, `tool_name`, `blocks`, `metadata`, and `error`, which is
+null when the call succeeded. The call ID and tool name must not be empty, and call IDs
+must be unique within the event.
 
 ### Restoring Typed Values
 
@@ -286,7 +289,7 @@ ReviewData review = new ObjectMapper().convertValue(
 
 ## Built-in Events and Actions
 
-Flink Agents provides built-in Actions for common operations such as calling chat
+Flink Agentic Streams provides built-in Actions for common operations such as calling chat
 models, executing tools, and retrieving context. These Actions are registered with
 your Agent by default, so you do not need to implement or register them yourself.
 
@@ -336,8 +339,8 @@ Use `withUserContext(...)` in Java or the `user_context` constructor argument in
 Python. The value is copied when attached to the event,
 including nested maps, lists, and arrays, so a later change to the object you passed in
 does not change the event. `user_context` follows the same rules as other Event
-attributes; see [Serialization and Typed Values](#json-serialization). JSON transfer or
-replay may change runtime types, and callers restore application types when needed.
+attributes; see [Serialization and Typed Values](#json-serialization). JSON transfer may
+change runtime types, and callers restore application types when needed.
 Copying the mutable input and restoring types are separate: attaching the context copies the
 structure and does not normalize values.
 

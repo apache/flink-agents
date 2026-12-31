@@ -25,7 +25,7 @@ under the License.
 A hook is a named function bound to a resource and a hook point. Its single
 parameter and return value must have the same declared context type.
 
-Flink Agents currently supports hooks before and after tool calls.
+Flink Agentic Streams currently supports hooks before and after tool calls.
 
 ## Tool Call Hooks
 
@@ -53,9 +53,9 @@ methods must be public. Common imports and Flink job setup are omitted.
 {{< tabs "Declare tool hooks" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.decorators import chat_model_setup, hook, tool
-from flink_agents.api.hooks import ToolHookContext
-from flink_agents.api.tools import ToolResponse
+from flink_agentic_streams.api.decorators import chat_model_setup, hook, tool
+from flink_agentic_streams.api.hooks import ToolHookContext
+from flink_agentic_streams.api.tools import ToolResponse
 
 
 class SearchAgent(Agent):
@@ -97,11 +97,11 @@ class SearchAgent(Agent):
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.annotation.ChatModelSetup;
-import org.apache.flink.agents.api.annotation.Hook;
-import org.apache.flink.agents.api.annotation.Tool;
-import org.apache.flink.agents.api.hooks.ToolHookContext;
-import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
+import org.apache.flink.agenticstreams.api.annotation.Hook;
+import org.apache.flink.agenticstreams.api.annotation.Tool;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
+import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 
 public class SearchAgent extends Agent {
     @Hook
@@ -157,7 +157,7 @@ a string argument named `query` and returns text.
 {{< tabs "Register tool hooks" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
+from flink_agentic_streams.api.hooks import Hook, HookTarget, ToolHookPoint
 
 agent.add_resource(
     "prepare", ResourceType.HOOK, Hook.from_callable(SearchAgent.prepare)
@@ -173,10 +173,10 @@ agent.add_hooks(target, hook_point=ToolHookPoint.POST_CALL, hooks=["format_resul
 
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.hooks.Hook;
-import org.apache.flink.agents.api.hooks.HookTarget;
-import org.apache.flink.agents.api.hooks.ToolHookContext;
-import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agenticstreams.api.hooks.Hook;
+import org.apache.flink.agenticstreams.api.hooks.HookTarget;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
+import org.apache.flink.agenticstreams.api.hooks.ToolHookPoint;
 
 var prepare = SearchAgent.class.getMethod("prepare", ToolHookContext.class);
 var format = SearchAgent.class.getMethod("formatResult", ToolHookContext.class);
@@ -204,10 +204,10 @@ add tools to a model or grant permission to call them.
 Patterns match the full tool resource name. For cross-language agents,
 choose expressions that match the same names in Java and Python.
 
-At startup, Flink Agents discovers MCP tools, then validates bindings.
+At startup, Flink Agentic Streams discovers MCP tools, then validates bindings.
 An unknown MCP server or a missing tool named explicitly in a binding
 causes startup to fail. A pattern may match no tools.
-Flink Agents resolves matching bindings when the agent retrieves a tool.
+Flink Agentic Streams resolves matching bindings when the agent retrieves a tool.
 
 #### Binding Hooks to MCP Tools
 
@@ -247,15 +247,21 @@ agent.addHooks(
   (Python) replace all arguments, including those injected before pre-hooks run.
 - Supplying a result in a pre-hook skips the remaining pre-hooks and the tool.
   Post-hooks still run. A pre-hook can reject a call before setting a result.
-  Rejection is final and stops the chain. The built-in tool action reports
-  the failure in `ToolResponseEvent`.
+  Rejection is final and stops the chain.
+- `reject_tool_call(reason)` (Python) and `rejectToolCall(reason)` (Java) send
+  the reason to the model, just like `ToolResponse.error(reason)`. Include only
+  information the model may see. If a hook throws an unexpected exception, the
+  model receives a generic failure message instead. See
+  [Reporting failures]({{< ref "docs/development/calling-llms/tool_use#reporting-failures" >}}).
+- The call ID and tool name of `ctx.result` / `getResult()` are not set yet inside
+  hooks. Read the tool name from the request.
 - Each post-hook receives an independent snapshot of the effective request
   and can only replace the result.
 - In Python, calling `tool.call()` directly returns a `ToolResponse` if a
   pre-hook supplies the result or any post-hook runs. Otherwise, it returns
   the tool's original value.
-- Python function tools with post-hooks convert ordinary exceptions to
-  `ToolResponse.error()` before running the hooks.
+- Function tools convert ordinary exceptions to a failed response before post-hooks
+  run.
 - During recovery, hooks are skipped when the saved result of the entire
   tool call is reused. Otherwise, hooks may run again. See
   [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})

@@ -10,7 +10,7 @@ Prioritize correctness, runtime behavior, API design, compatibility policy,
 regression risk, and missing tests. Findings should be concrete and tied to
 files, lines, and call paths.
 
-Flink Agents is beta. Breaking changes are acceptable when they remove unsafe
+Flink Agentic Streams is beta. Breaking changes are acceptable when they remove unsafe
 design, clarify contracts, or prevent old bug paths from remaining available.
 Do not keep an API, fallback, or mutable state channel only for compatibility
 when it conflicts with the new design.

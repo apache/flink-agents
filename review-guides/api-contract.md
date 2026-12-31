@@ -50,7 +50,7 @@ Run both lanes. A change verified in one language only is untested in the other.
 - Python, from `python/`: `uv sync --extra test`, then `uv pip install
   "apache-flink==$(mvn -q -N --batch-mode -f ../pom.xml help:evaluate
   -Dexpression=flink.version -DforceStdout)"`, then `uv run --no-sync pytest
-  flink_agents/api flink_agents/plan`. PyFlink is imported at module scope by
+  flink_agentic_streams/api flink_agentic_streams/plan`. PyFlink is imported at module scope by
   the event types but is declared in neither the base dependencies nor the
   `test` extra, so collection fails without it. Install it after the sync, not
   before, because `uv sync` removes it. Reading the version out of the root
@@ -68,7 +68,7 @@ Two more when the change reaches further:
   the last installed jar.
 - A new or changed config option: `mvn --batch-mode package -pl api -DskipTests`,
   then from `python/`, `uv run --no-sync python
-  flink_agents/api/tests/compatibility/check_java_python_config_options_parity.py`.
+  flink_agentic_streams/api/tests/compatibility/check_java_python_config_options_parity.py`.
   It loads the Java class out of `api/target/`, so an absent or stale jar is
   exactly what it reads.
 
@@ -76,5 +76,5 @@ Two more when the change reaches further:
 
 | Case | Pass it exercises | Review |
 |---|---|---|
-| A new public reconciler contract gave a recovering call two ways out, both of them throws: a terminal business exception, or a fallback exception that re-runs the call. The review asked what a partially succeeded call is supposed to do, and proposed reducing the contract to returning a result or throwing. | Whether a new public contract's semantics fit its users, not only the implementation behind it. | [#600](https://github.com/apache/flink-agents/pull/600#discussion_r3027614878) |
-| Renaming a persisted plan key left a deserializer fallback so plans written under the old name still loaded. The review argued the fallback was not worth keeping, since API compatibility is not guaranteed in the 0.x series and the formal stability commitment starts at 1.0. | Whether a compatibility path is justified under the beta policy. | [#756](https://github.com/apache/flink-agents/pull/756#discussion_r3392902728) |
+| A new public reconciler contract gave a recovering call two ways out, both of them throws: a terminal business exception, or a fallback exception that re-runs the call. The review asked what a partially succeeded call is supposed to do, and proposed reducing the contract to returning a result or throwing. | Whether a new public contract's semantics fit its users, not only the implementation behind it. | [#600](https://github.com/apache/flink-agentic-streams/pull/600#discussion_r3027614878) |
+| Renaming a persisted plan key left a deserializer fallback so plans written under the old name still loaded. The review argued the fallback was not worth keeping, since API compatibility is not guaranteed in the 0.x series and the formal stability commitment starts at 1.0. | Whether a compatibility path is justified under the beta policy. | [#756](https://github.com/apache/flink-agentic-streams/pull/756#discussion_r3392902728) |

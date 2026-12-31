@@ -2,7 +2,7 @@ agents:
   - name: tool_agent
     tools:
       - name: notify
-        function: org.apache.flink.agents.api.yaml.LoaderTargets:notify
+        function: org.apache.flink.agenticstreams.api.yaml.LoaderTargets:notify
         type: java
         parameter_types: [java.lang.String, java.lang.String]
     prompts:

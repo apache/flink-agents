@@ -28,7 +28,7 @@ under the License.
 ## Overview
 
 Chat models let an Agent send messages to a Large Language Model (LLM) and use its
-responses. In Flink Agents, you configure a model through two named Resources:
+responses. In Flink Agentic Streams, you configure a model through two named Resources:
 
 | Resource | Purpose | Typical settings |
 |---|---|---|
@@ -101,7 +101,7 @@ The selected model must support tool calling to use tools, skills, or sub-agents
 
 To integrate another model provider, extend the stable `BaseChatModelConnection`
 and `BaseChatModelSetup` classes. The setup defines the model configuration; the
-connection translates between Flink Agents and the provider API:
+connection translates between Flink Agentic Streams and the provider API:
 
 ```text
 Setup: model and provider-specific settings
@@ -195,49 +195,70 @@ for the available strategies.
 The setup defines provider-specific model settings, their defaults, and any
 validation required by the provider. For example, it can expose `temperature`,
 token limits, or reasoning options alongside the inherited common settings.
-Return these parameters from `model_kwargs` (Python) or `getParameters()` (Java);
-the base setup passes them to the connection's `chat` method as `**kwargs` or an
-argument map.
+Extend `BaseChatModelSetupConfiguration` and declare the options to send to
+the connection. The base setup exposes their effective values through
+`model_kwargs` in Python and `getParameters()` in Java. It also handles common
+Resource references and prompt preparation. Keep provider request construction
+and response conversion in the connection.
 
-The base setup already handles common Resource references and prompt preparation.
-Keep provider request construction and response conversion in the connection.
-
-{{< hint warning >}}
-The Java constructor `BaseChatModelSetup(ResourceDescriptor, ResourceContext)` used
-below is internal for now and is expected to be replaced before the 1.0 release.
-{{< /hint >}}
-
-The example below adds a configurable `temperature` and passes it with `model`:
+The following setup requires a model name and defaults the temperature to 0.7.
 
 {{< tabs "Custom BaseChatModelSetup" >}}
 {{< tab "Python" >}}
-```python
-class MyChatModelSetup(BaseChatModelSetup):
-    temperature: float = 0.7
+Set `_setup_configuration` on the setup. List the declared `ResourceOption`
+instances in `OPTIONS`. The setup passes their values to the connection by key.
 
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        return {"model": self.model, "temperature": self.temperature}
+```python
+from flink_agentic_streams.api.chat_models.chat_model import (
+    BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
+)
+from flink_agentic_streams.api.configuration import NonBlank
+from flink_agentic_streams.api.resource_option import ResourceOption
+
+
+class MyChatConfiguration(BaseChatModelSetupConfiguration):
+    RESOURCE_NAME = f"{__name__}.MyChatModelSetup"
+    MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
+    TEMPERATURE = ResourceOption("temperature", float, 0.7)
+    OPTIONS = (MODEL, TEMPERATURE)
+
+
+class MyChatModelSetup(BaseChatModelSetup):
+    _setup_configuration = MyChatConfiguration
+    temperature: float
 ```
 {{< /tab >}}
 {{< tab "Java" >}}
-```java
-public class MyChatModelSetup extends BaseChatModelSetup {
-    private final double temperature;
+Keep the public constructor that the framework calls. Use
+`configurationArguments(descriptor)` to exclude internal skill declarations
+from provider validation, and pass the parsed configuration to the base setup.
 
-    public MyChatModelSetup(
-            ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        Number configuredTemperature = descriptor.getArgument("temperature", 0.7);
-        this.temperature = configuredTemperature.doubleValue();
+```java
+class MyChatConfiguration extends BaseChatModelSetupConfiguration {
+    public static final String RESOURCE_NAME = MyChatModelSetup.class.getName();
+    public static final ResourceOption<String> MODEL =
+            ResourceOption.builder("model", String.class)
+                    .required()
+                    .constraint(new NonBlank())
+                    .build();
+    public static final ResourceOption<Double> TEMPERATURE =
+            ResourceOption.builder("temperature", Double.class).defaultValue(0.7).build();
+
+    MyChatConfiguration(Map<String, Object> arguments) {
+        super(arguments, List.of(MODEL, TEMPERATURE));
+    }
+}
+
+public class MyChatModelSetup extends BaseChatModelSetup {
+    public MyChatModelSetup(ResourceDescriptor descriptor, ResourceContext context) {
+        this(descriptor, context, new MyChatConfiguration(configurationArguments(descriptor)));
     }
 
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> params = new HashMap<>();
-        params.put("model", model);
-        params.put("temperature", temperature);
-        return params;
+    private MyChatModelSetup(
+            ResourceDescriptor descriptor, ResourceContext context, MyChatConfiguration config) {
+        super(descriptor, context, config);
+        this.model = config.get(MyChatConfiguration.MODEL);
     }
 }
 ```

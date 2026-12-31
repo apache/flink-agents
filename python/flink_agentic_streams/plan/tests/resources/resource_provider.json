@@ -1,0 +1,13 @@
+{
+    "name": "mock",
+    "type": "chat_model",
+    "descriptor": {
+        "target_module": "flink_agentic_streams.plan.tests.test_resource_provider",
+        "target_clazz": "MockChatModelImpl",
+        "arguments": {
+            "host": "8.8.8.8",
+            "desc": "mock chat model"
+        },
+        "language": "python"
+    }
+}

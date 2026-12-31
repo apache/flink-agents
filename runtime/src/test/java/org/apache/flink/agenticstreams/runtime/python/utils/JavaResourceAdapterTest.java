@@ -1,0 +1,394 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.flink.agenticstreams.runtime.python.utils;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agenticstreams.api.annotation.Tool;
+import org.apache.flink.agenticstreams.api.annotation.ToolParam;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
+import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.prompt.Prompt;
+import org.apache.flink.agenticstreams.api.resource.Resource;
+import org.apache.flink.agenticstreams.api.resource.ResourceContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
+import org.apache.flink.agenticstreams.api.tools.ToolParameterSource;
+import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+public class JavaResourceAdapterTest {
+
+    @Test
+    void withResourceContextRebindsChildContextAndReusesMatchingOrNullContext() throws Exception {
+        ResourceContext rootContext = mock(ResourceContext.class);
+        ResourceContext childContext = mock(ResourceContext.class);
+        Resource rootResource = mock(Resource.class);
+        Resource childResource = mock(Resource.class);
+        when(rootContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(rootResource);
+        when(childContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(childResource);
+
+        JavaResourceAdapter rootAdapter =
+                new JavaResourceAdapter(
+                        rootContext, Thread.currentThread().getContextClassLoader());
+
+        assertThat(rootAdapter.withResourceContext(null)).isSameAs(rootAdapter);
+        assertThat(rootAdapter.withResourceContext(rootContext)).isSameAs(rootAdapter);
+
+        JavaResourceAdapter childAdapter = rootAdapter.withResourceContext(childContext);
+        assertThat(childAdapter).isNotSameAs(rootAdapter);
+        assertThat(
+                        childAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(childResource);
+        assertThat(
+                        rootAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(rootResource);
+    }
+
+    @Test
+    void exposesSubagentToolMetadataWithoutPassingTheExecutableAcrossTheBridge() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        FunctionTool tool = mock(FunctionTool.class);
+        when(tool.getMetadata())
+                .thenReturn(
+                        new ToolMetadata("_subagent_child", "Delegate", "{\"type\":\"object\"}"));
+        when(context.getSubagentTool("child")).thenReturn(tool);
+        JavaResourceAdapter adapter = new JavaResourceAdapter(context, getClass().getClassLoader());
+        JsonNode metadata = new ObjectMapper().readTree(adapter.getSubagentToolMetadata("child"));
+        assertThat(metadata.get("name").asText()).isEqualTo("_subagent_child");
+        assertThat(metadata.get("description").asText()).isEqualTo("Delegate");
+        assertThat(metadata.get("inputSchema").asText()).isEqualTo("{\"type\":\"object\"}");
+    }
+
+    @Test
+    void restoresOrderedDataBlockBatches() {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+        Map<String, Object> text = Map.of("type", "text", "text", "caption");
+        Map<String, Object> image =
+                Map.of(
+                        "type",
+                        "image",
+                        "media_type",
+                        "image/png",
+                        "source",
+                        Map.of("type", "base64", "data", "aGk="));
+        List<DataContentBlock> blocks = adapter.fromPythonDataContentBlocks(List.of(text, image));
+        assertThat(blocks).hasSize(2);
+        assertThat(blocks.get(0)).isInstanceOf(TextBlock.class);
+        assertThat(((TextBlock) blocks.get(0)).getText()).isEqualTo("caption");
+        assertThat(blocks.get(1)).isEqualTo(ImageBlock.fromBase64("image/png", "aGk="));
+        assertThat(adapter.fromPythonDataContentBlocks(List.of(text))).hasSize(1);
+        assertThat(adapter.fromPythonDataContentBlocks(List.of())).isEmpty();
+    }
+
+    @Test
+    void buildsJavaChatResultFromPythonAssistantMessage() {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+        ChatResult response =
+                adapter.fromPythonChatResult(
+                        Map.of(
+                                "message",
+                                        Map.of(
+                                                "role",
+                                                "assistant",
+                                                "metadata",
+                                                Map.of("turn", 1),
+                                                "blocks",
+                                                List.of(
+                                                        Map.of(
+                                                                "type",
+                                                                "reasoning",
+                                                                "text",
+                                                                "private"),
+                                                        Map.of("type", "text", "text", "answer"),
+                                                        Map.of(
+                                                                "type",
+                                                                "tool_call",
+                                                                "call_id",
+                                                                "provider-id",
+                                                                "name",
+                                                                "tool",
+                                                                "input",
+                                                                Map.of("x", 1)),
+                                                        Map.of(
+                                                                "type",
+                                                                "image",
+                                                                "media_type",
+                                                                "image/png",
+                                                                "source",
+                                                                Map.of(
+                                                                        "type", "base64", "data",
+                                                                        "aGk=")))),
+                                "response_id", "response-id",
+                                "usage", Map.of("prompt_tokens", 0),
+                                "finish_reason", "tool_calls",
+                                "metadata", Map.of("opaque", List.of(1))));
+        assertThat(response.getText()).isEqualTo("answer");
+        assertThat(response.getMessage().getBlocks()).hasSize(4);
+        assertThat(response.getMessage().getBlocks().get(3)).isInstanceOf(ImageBlock.class);
+        assertThat(response.getToolCalls().get(0).getCallId()).isEqualTo("provider-id");
+        assertThat(response.getUsage().getPromptTokens()).isZero();
+        assertThat(response.getUsage().getCompletionTokens()).isNull();
+        assertThat(response.getMetadata()).isEqualTo(Map.of("opaque", List.of(1)));
+        assertThat(response.getResponseId()).isEqualTo("response-id");
+        assertThat(response.toMap()).containsKey("message").doesNotContainKeys("blocks", "role");
+    }
+
+    @Test
+    void buildsJavaChatMessageFromExtractedPythonFields() {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+        List<Map<String, Object>> toolCalls = List.of(Map.of("id", "call-1", "type", "function"));
+        Map<String, Object> extraArgs = Map.of("reasoning", "brief");
+
+        List<Map<String, Object>> blocks =
+                List.of(
+                        Map.of("type", "text", "text", "hello"),
+                        Map.of(
+                                "type",
+                                "image",
+                                "media_type",
+                                "image/png",
+                                "source",
+                                Map.of("type", "base64", "data", "aGk=")));
+        ChatMessage converted =
+                adapter.fromPythonChatMessage(
+                        Map.of("role", "user", "blocks", blocks, "metadata", extraArgs));
+
+        assertThat(converted.getRole()).isEqualTo(MessageRole.USER);
+        assertThat(converted.getText()).isEqualTo("hello");
+        assertThat(converted.getBlocks()).hasSize(2);
+        assertThat(converted.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
+        assertThat(converted.getToolCalls()).isEmpty();
+        assertThat(converted.getMetadata()).isEqualTo(extraArgs);
+    }
+
+    @Test
+    void getJavaToolMetadataHidesInjectedArgsAndReturnsAnnotatedDeclaration() throws Exception {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+
+        Map<String, String> metadata =
+                adapter.getJavaToolMetadata(
+                        JavaResourceAdapterTest.class.getName(),
+                        "queryOrder",
+                        List.of(
+                                String.class.getName(),
+                                String.class.getName(),
+                                String.class.getName()),
+                        List.of("request_id"));
+
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode schema = mapper.readTree(metadata.get("inputSchema"));
+        assertThat(schema.get("properties").has("order_id")).isTrue();
+        assertThat(schema.get("properties").has("tenant_id")).isFalse();
+        assertThat(schema.get("properties").has("request_id")).isFalse();
+
+        JsonNode injectedArgs = mapper.readTree(metadata.get("injectedArgs"));
+        assertThat(injectedArgs.get("tenant_id").get("source").asText()).isEqualTo("config");
+        assertThat(injectedArgs.get("tenant_id").get("key").asText()).isEqualTo("tenant.id");
+    }
+
+    @Test
+    void invokeJavaToolPreservesSuccessResponseForPythonCaller() throws Exception {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+
+        Map<String, Object> result =
+                adapter.invokeJavaTool(
+                        JavaResourceAdapterTest.class.getName(),
+                        "queryOrder",
+                        List.of(
+                                String.class.getName(),
+                                String.class.getName(),
+                                String.class.getName()),
+                        Map.of(
+                                "order_id",
+                                "order-1",
+                                "tenant_id",
+                                "tenant-1",
+                                "request_id",
+                                "request-1"),
+                        List.of("tenant_id"));
+
+        assertThat(result)
+                .containsEntry("__flink_agents_tool_result__", "response")
+                .containsEntry(
+                        "blocks",
+                        List.of(Map.of("type", "text", "text", "tenant-1:request-1:order-1")));
+        assertThat(result.get("error")).isNull();
+    }
+
+    @Test
+    void invokeJavaToolPreservesErrorResponseForPythonCaller() throws Exception {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+
+        Map<String, Object> result =
+                adapter.invokeJavaTool(
+                        JavaResourceAdapterTest.class.getName(),
+                        "failingTool",
+                        List.of(String.class.getName()),
+                        Map.of("value", "input"),
+                        List.of());
+
+        assertThat(result)
+                .containsEntry("__flink_agents_tool_result__", "response")
+                .containsEntry("error", "tool rejected input")
+                .containsEntry(
+                        "blocks",
+                        List.of(
+                                Map.of(
+                                        "type",
+                                        "text",
+                                        "text",
+                                        "Tool failingTool execution failed.")));
+        assertThat(result).doesNotContainKey("result");
+    }
+
+    @Tool(description = "Query order.")
+    public static String queryOrder(
+            @ToolParam(name = "order_id") String orderId,
+            @ToolParam(
+                            name = "tenant_id",
+                            injected = true,
+                            source = ToolParameterSource.CONFIG,
+                            key = "tenant.id")
+                    String tenantId,
+            @ToolParam(name = "request_id") String requestId) {
+        return tenantId + ":" + requestId + ":" + orderId;
+    }
+
+    @Tool(description = "Fail a tool call.")
+    public static String failingTool(@ToolParam(name = "value") String value) {
+        throw new IllegalStateException("tool rejected " + value);
+    }
+
+    @Test
+    void toolBridgePreservesTypedResultBlocks() throws Exception {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, Thread.currentThread().getContextClassLoader());
+        Map<String, Object> wire =
+                adapter.invokeJavaTool(
+                        JavaResourceAdapterTest.class.getName(),
+                        "mediaResultTool",
+                        List.of(),
+                        Map.of(),
+                        List.of());
+        org.apache.flink.agenticstreams.api.tools.ToolResponse restored =
+                org.apache.flink.agenticstreams.plan.resource.python.PythonToolResultConverter
+                        .fromBridgeResult(wire);
+        assertThat(restored.getBlocks()).hasSize(2);
+        assertThat((byte[]) restored.getMetadata().get("internal")).containsExactly((byte) 0xff);
+        assertThat(restored.withCall("id", "tool").toResultBlock().getMetadata()).isEmpty();
+        assertThat(restored.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
+        assertThat(restored.withCall("id", "tool").toResultBlock().getText()).isEqualTo("visible");
+    }
+
+    @Test
+    void formatPromptMessagesResolvesTheRoleInJava() {
+        // The context stays unstubbed on purpose: formatting must use the prompt
+        // the caller passes, not look it up again by name.
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+
+        List<Map<String, Object>> messages =
+                adapter.formatPromptMessages(
+                        Prompt.fromText("Can you please calculate the sum of {a} and {b}?"),
+                        "user",
+                        Map.of("a", "3", "b", "4"));
+
+        // Flattened for the bridge: the Python side validates these maps into
+        // ChatMessage without resolving a Java class by name.
+        assertThat(messages).hasSize(1);
+        assertThat(messages.get(0)).containsEntry("role", "user");
+        assertThat(messages.get(0).get("blocks").toString()).contains("sum of 3 and 4");
+    }
+
+    @Test
+    void formatPromptMessagesKeepsTheRolesOfAMessageTemplate() {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+        Prompt prompt =
+                Prompt.fromMessages(
+                        List.of(
+                                new ChatMessage(MessageRole.SYSTEM, "You are {role}"),
+                                new ChatMessage(MessageRole.USER, "Sum {a} and {b}")));
+
+        List<Map<String, Object>> messages =
+                adapter.formatPromptMessages(
+                        prompt, "user", Map.of("role", "a tutor", "a", "3", "b", "4"));
+
+        // A message template keeps its own roles; the argument role only applies
+        // to text templates.
+        assertThat(messages)
+                .extracting(message -> message.get("role"))
+                .containsExactly("system", "user");
+    }
+
+    @Test
+    void getToolMetadataFlattensTheInstanceTheCallerHolds() {
+        FunctionTool tool = mock(FunctionTool.class);
+        when(tool.getMetadata())
+                .thenReturn(new ToolMetadata("add", "Add two numbers", "{\"type\":\"object\"}"));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+
+        // Flattened for the bridge: the Python wrapper rebuilds its ToolMetadata from these
+        // strings, because a call on a non-main interpreter thread must not hand back Java
+        // objects.
+        assertThat(adapter.getToolMetadata(tool))
+                .containsEntry("name", "add")
+                .containsEntry("description", "Add two numbers")
+                .containsEntry("inputSchema", "{\"type\":\"object\"}");
+    }
+
+    @Tool(description = "Return explicit media content.")
+    public static org.apache.flink.agenticstreams.api.tools.ToolResponse mediaResultTool() {
+        return org.apache.flink.agenticstreams.api.tools.ToolResponse.success(
+                        List.of(
+                                new org.apache.flink.agenticstreams.api.chat.messages.TextBlock(
+                                        "visible"),
+                                ImageBlock.fromBase64("image/png", "aGk=")))
+                .withMetadata(Map.of("internal", new byte[] {(byte) 0xff}));
+    }
+}

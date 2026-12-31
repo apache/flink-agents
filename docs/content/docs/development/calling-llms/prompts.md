@@ -28,7 +28,7 @@ under the License.
 
 ## Overview
 
-Prompts are templates that define how your agents communicate with Large Language Models (LLMs). They provide structured instructions, context, and formatting guidelines that shape the LLM's responses. In Flink Agents, prompts are first-class resources that can be defined, reused, and referenced across agents and chat models.
+Prompts are templates that define how your agents communicate with Large Language Models (LLMs). They provide structured instructions, context, and formatting guidelines that shape the LLM's responses. In Flink Agentic Streams, prompts are first-class resources that can be defined, reused, and referenced across agents and chat models.
 
 To reuse a prompt by name, register it as a `PROMPT` Resource and reference that
 name from a chat model setup's `prompt` field. See
@@ -38,7 +38,7 @@ format the prompt itself.
 
 ## Prompt Types
 
-Flink Agents supports two types of prompts:
+Flink Agentic Streams supports two types of prompts:
 
 ### Local Prompt
 
@@ -242,8 +242,8 @@ def process_input(event: Event, ctx: RunnerContext) -> None:
 {{< tab "Java" >}}
 ```java
 @Prompt
-public static org.apache.flink.agents.api.prompt.Prompt reviewPrompt() {
-    return org.apache.flink.agents.api.prompt.Prompt.fromMessages(List.of(
+public static org.apache.flink.agenticstreams.api.prompt.Prompt reviewPrompt() {
+    return org.apache.flink.agenticstreams.api.prompt.Prompt.fromMessages(List.of(
             ChatMessage.system("Summarize the review in {language}.")));
 }
 

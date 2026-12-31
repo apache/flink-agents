@@ -29,7 +29,7 @@
       "name": "chat_model_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.chat_model_action",
+        "module": "flink_agentic_streams.plan.actions.chat_model_action",
         "qualname": "process_chat_request_or_tool_response"
       },
       "trigger_conditions": [
@@ -42,7 +42,7 @@
       "name": "tool_call_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.tool_call_action",
+        "module": "flink_agentic_streams.plan.actions.tool_call_action",
         "qualname": "process_tool_request"
       },
       "trigger_conditions": [
@@ -54,7 +54,7 @@
       "name": "context_retrieval_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.context_retrieval_action",
+        "module": "flink_agentic_streams.plan.actions.context_retrieval_action",
         "qualname": "process_context_retrieval_request"
       },
       "trigger_conditions": [
@@ -66,7 +66,7 @@
       "name": "decision_model_action",
       "exec": {
         "func_type": "PythonFunction",
-        "module": "flink_agents.plan.actions.decision_model_action",
+        "module": "flink_agentic_streams.plan.actions.decision_model_action",
         "qualname": "process_decision_request"
       },
       "trigger_conditions": [
@@ -80,12 +80,12 @@
       "audit": {
         "name": "audit",
         "type": "hook",
-        "module": "flink_agents.plan.hook",
+        "module": "flink_agentic_streams.plan.hook",
         "clazz": "Hook",
         "serialized": {
           "function": {
             "func_type": "PythonFunction",
-            "module": "flink_agents.plan.tests.test_agent_plan_cross_language",
+            "module": "flink_agentic_streams.plan.tests.test_agent_plan_cross_language",
             "qualname": "_audit"
           }
         },

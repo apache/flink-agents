@@ -24,13 +24,22 @@ specific language governing permissions and limitations
 under the License.
 -->
 
+{{< hint info >}}
+Starting with 1.0, the Python distribution is `flink-agentic-streams` and Maven
+artifact IDs start with `flink-agentic-streams-`. The 1.0 examples use
+`org.apache.flink.agenticstreams` in Java and `flink_agentic_streams` in Python.
+To run them before 1.0 is released, [build from source](#from-source) and use the
+JARs and Python wheel from the same build. The 0.x releases use `flink-agents`
+for distribution names and `org.apache.flink.agents` and `flink_agents` for imports.
+{{< /hint >}}
+
 ## Choose a Setup Path
 
 An Agent runs inside a Flink job, so what you install follows that job. Two job types
 exist: a Java Flink job and a PyFlink job. The job type is decided by how you submit the
 job, not by the language you wrote the Agent in.
 
-| Flink job | Submit with | Flink Agents JAR | Python environment |
+| Flink job | Submit with | Flink Agentic Streams JAR | Python environment |
 |---|---|---|---|
 | Java Flink job | `flink run -c <MainClass> job.jar` | You supply the distribution JAR yourself. | Needed only when the Agent runs a Python component. |
 | PyFlink job | `flink run -py job.py` | Registered for you from the installed `flink-agents` package. | Required. |
@@ -48,10 +57,10 @@ Two installation paths follow, and you pick one of them:
   environment for you.
 * **Manual installation** places each piece yourself. Use it when the script cannot run
   in your environment, when you want control over each step, or when you build Flink
-  Agents from source.
+  Agentic Streams from source.
 
 {{< hint warning >}}
-__NOTE:__ To run on a Flink cluster, Flink Agents requires a stable release of Flink version 1.20.3 or higher. We highly recommend using the **latest stable release of your chosen Flink minor version** (e.g., for minor version 2.2, use the latest 2.2.x release). Some features need a higher patch release, such as [Cross-language Async Requirements]({{< ref "docs/development/create-agent/actions#cross-language-async-requirements" >}}).
+__NOTE:__ To run on a Flink cluster, Flink Agentic Streams requires a stable release of Flink version 1.20.3 or higher. We highly recommend using the **latest stable release of your chosen Flink minor version** (e.g., for minor version 2.2, use the latest 2.2.x release). Some features need a higher patch release, such as [Cross-language Async Requirements]({{< ref "docs/development/create-agent/actions#cross-language-async-requirements" >}}).
 {{< /hint >}}
 
 ## Prerequisites
@@ -61,14 +70,14 @@ Both installation paths above require:
 * **Java 11+** on your `PATH`, using a JDK supported by your chosen Flink release. See [Java Versions](#java-versions) for feature-specific requirements.
 * **Python 3.10, 3.11, or 3.12** when using a PyFlink job, Python Actions or Resources, or another feature that uses Python, such as the Python MCP SDK. This includes Java Flink jobs that use those components.
 
-To build Flink Agents from source, you additionally need:
+To build Flink Agentic Streams from source, you additionally need:
 - Unix-like environment (Linux, macOS, Cygwin, or WSL)
 - Git
 - Maven 3
 
 ### Java Versions
 
-The Flink Agents Java baseline is JDK 11. The JDK must also be supported by the
+The Flink Agentic Streams Java baseline is JDK 11. The JDK must also be supported by the
 Flink release you deploy. Concurrency and integration requirements depend on the
 feature:
 
@@ -79,19 +88,19 @@ feature:
   and requires its Python dependencies. See [MCP SDK]({{< ref "docs/development/calling-llms/mcp#mcp-sdk" >}}).
 
 {{< hint info >}}
-**Note**: Python 3.12 requires Flink 2.1 or above and Flink Agents 0.3 or above.
+**Note**: Python 3.12 requires Flink 2.1 or above and Flink Agentic Streams 0.3 or above.
 {{< /hint >}}
 
 ## Quick install (recommended)
 
-The `install.sh` script downloads Apache Flink and copies the Flink Agents distribution JAR
+The `install.sh` script downloads Apache Flink and copies the Flink Agentic Streams distribution JAR
 into `$FLINK_HOME/lib`. When you enable PyFlink, it also creates a Python virtual environment
 and installs `flink-agents` and `apache-flink` into it.
 
 Run the following command from the directory where you want the virtual environment created:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/apache/flink-agents/main/tools/install.sh | bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/apache/flink-agentic-streams/main/tools/install.sh | bash -s -- \
   --flink-agents-version {{< stable_version >}}
 ```
 
@@ -101,7 +110,7 @@ PyFlink for a PyFlink job, and **No** for a Java-only setup. To run it without p
 `--enable-pyflink` when you also need the Python environment:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/apache/flink-agents/main/tools/install.sh | bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/apache/flink-agentic-streams/main/tools/install.sh | bash -s -- \
   --non-interactive --install-flink --flink-version <flink-version> --flink-agents-version {{< stable_version >}}
 ```
 
@@ -113,7 +122,7 @@ Run the script with `--dry-run` to print the plan without changing anything, and
 
 ### Install Apache Flink
 
-Before installing Flink Agents, you need to have Apache Flink installed.
+Before installing Flink Agentic Streams, you need to have Apache Flink installed.
 
 Download and extract Flink:
 
@@ -141,7 +150,7 @@ cp $FLINK_HOME/opt/flink-python-${FLINK_VERSION}.jar $FLINK_HOME/lib/
 Do this step for a PyFlink job, and for a Java Flink job whose Agent runs a Python
 component. Skip it when no Python component is involved.
 
-We recommend using a Python virtual environment to isolate Flink Agents dependencies from your system Python packages.
+We recommend using a Python virtual environment to isolate Flink Agentic Streams dependencies from your system Python packages.
 
 **Create a virtual environment:**
 
@@ -166,16 +175,16 @@ source venv/bin/activate
 deactivate
 ```
 
-### Install Flink Agents Package
+### Install Flink Agentic Streams Package
 
 Choose one of the following installation methods:
 
 #### From Official Release
 
-Install the stable Flink Agents {{< stable_version >}} release using pip:
+Install the stable Flink Agentic Streams {{< stable_version >}} release using pip:
 
 ```shell
-# Install Flink Agents and Flink Python package
+# Install Flink Agentic Streams and Flink Python package
 pip install flink-agents=={{< stable_version >}} apache-flink==${FLINK_VERSION}
 ```
 
@@ -199,7 +208,7 @@ Set both variables for compatibility with older pip versions. Since pip 26.2,
 **Clone the repository:**
 
 ```shell
-git clone --branch {{< branch >}} https://github.com/apache/flink-agents.git
+git clone --branch {{< branch >}} https://github.com/apache/flink-agentic-streams.git
 ```
 
 **Build and install:**
@@ -210,8 +219,8 @@ Run the build script to build both Java and Python components:
 # Install Flink Python package
 pip install apache-flink==${FLINK_VERSION}
 
-# Build Flink Agents
-cd flink-agents
+# Build Flink Agentic Streams
+cd flink-agentic-streams
 ./tools/build.sh
 ```
 
@@ -225,7 +234,7 @@ This script will:
 - Package the distribution JAR with all dependencies
 
 {{< hint info >}}
-**Note:** `tools/build.sh` installs the Python package into `python/.venv` in the repository, not into an activated virtual environment. To use your own environment, install the built wheel into it from the repository root with `pip install python/dist/flink_agents-*.whl`.
+**Note:** `tools/build.sh` installs the Python package into `python/.venv` in the repository, not into an activated virtual environment. To use your own environment, install the built wheel into it from the repository root with `pip install python/dist/flink_agentic_streams-*.whl`.
 {{< /hint >}}
 
 After building, the Java build leaves two distribution JARs in
@@ -234,7 +243,7 @@ the `-thin` suffix.
 
 The Python package bundles the JARs it needs, so a PyFlink job does not use those build
 outputs. See
-[Install Flink Agents Java Library](#install-flink-agents-java-library-java-flink-jobs)
+[Install Flink Agentic Streams Java Library](#install-flink-agentic-streams-java-library-java-flink-jobs)
 for the jobs that do.
 
 ### Build Environment Variables
@@ -278,16 +287,16 @@ export PYTHONPATH=$(python -c 'import sysconfig; print(sysconfig.get_paths()["pu
 
 ### Known Limitation: Successive Python Jobs on a Session Cluster
 
-Restart the session cluster before you submit another Flink Agents job that uses the Python
+Restart the session cluster before you submit another Flink Agentic Streams job that uses the Python
 runtime, including Java jobs whose Agents have Python components. For the local cluster,
 run `$FLINK_HOME/bin/stop-cluster.sh` and then `$FLINK_HOME/bin/start-cluster.sh`.
 
 Successive jobs on the same TaskManager have known Python import and cache limitations.
-When the Flink Agents distribution JAR is not in `$FLINK_HOME/lib`, a later job can also
+When the Flink Agentic Streams distribution JAR is not in `$FLINK_HOME/lib`, a later job can also
 fail to start with `NoSuchFieldException: loadedLibraryNames` or a `ClassCastException`
 on `pemja.core.object.PyObject`.
 
-### Install Flink Agents Java Library (Java Flink jobs)
+### Install Flink Agentic Streams Java Library (Java Flink jobs)
 
 {{< hint info >}}
 **Skip the manual JAR copy for PyFlink jobs.** When you call
@@ -302,13 +311,13 @@ install the Python package in the environment that submits the job. See
 {{< /hint >}}
 
 This step is for Java Flink jobs, including those that load YAML Agents or use Python
-components. Copy the Flink Agents distribution JAR to your Flink installation's `lib`
+components. Copy the Flink Agentic Streams distribution JAR to your Flink installation's `lib`
 directory:
 
-{{< tabs "Install Flink Agents Java Library" >}}
+{{< tabs "Install Flink Agentic Streams Java Library" >}}
 
 {{< tab "From Official Release" >}}
-Download the stable Flink Agents {{< stable_version >}} JAR from Maven Central into
+Download the stable Flink Agentic Streams {{< stable_version >}} JAR from Maven Central into
 Flink's `lib` directory:
 
 ```shell
@@ -343,14 +352,14 @@ cp dist/flink-${FLINK_VERSION%.*}/target/flink-agents-dist-flink-${FLINK_VERSION
 
 ## Developing with the Java API
 
-To develop a Java Flink job, add the Flink Agents artifacts to its compile classpath.
+To develop a Java Flink job, add the Flink Agentic Streams artifacts to its compile classpath.
 
 ### Maven Dependencies
 
 Add the following dependencies to your `pom.xml`:
 
 **Required**
-- **`flink-agents-api`** : Flink Agents API
+- **`flink-agents-api`** : Flink Agentic Streams API
 - **`flink-streaming-java`** and/or **`flink-table-api-java`** : Flink DataStream and/or Table API
 
 **Optional**
@@ -374,7 +383,7 @@ For execution in IDE, enable the feature `add dependencies with provided scope t
 </properties>
 
 <dependencies>
-    <!-- Flink Agents Core API -->
+    <!-- Flink Agentic Streams Core API -->
     <dependency>
         <groupId>org.apache.flink</groupId>
         <artifactId>flink-agents-api</artifactId>

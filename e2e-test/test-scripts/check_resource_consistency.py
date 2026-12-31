@@ -114,7 +114,7 @@ def get_python_resource_name_map(python_path: Path) -> dict:
             if str(p) not in sys.path:
                 sys.path.insert(0, str(p))
                 break
-        from flink_agents.api.resource import ResourceName
+        from flink_agentic_streams.api.resource import ResourceName
 
         python_map = {}
         for resource_name in [
@@ -301,7 +301,7 @@ def check_consistency(java_map: dict, python_map: dict) -> tuple[list[str], list
 
         for name, value in python_impls.items():
             if not _find_python_name_for_value(java_python_impls, value, name):
-                if value.startswith("flink_agents."):
+                if value.startswith("flink_agentic_streams."):
                     warnings.append(
                         f"Python have {resource_type}.{name}（Python), but Java ResourceName.{resource_type}.Python missing corresponding constant"
                     )
@@ -313,9 +313,9 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent.parent
     java_path = (
         root
-        / "api/src/main/java/org/apache/flink/agents/api/resource/ResourceName.java"
+        / "api/src/main/java/org/apache/flink/agenticstreams/api/resource/ResourceName.java"
     )
-    python_path = root / "python/flink_agents/api/resource.py"
+    python_path = root / "python/flink_agentic_streams/api/resource.py"
 
     type_path = java_path.with_name("ResourceType.java")
     for path in (java_path, type_path, python_path):

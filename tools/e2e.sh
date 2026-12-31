@@ -19,7 +19,7 @@
 DEFAULT_FLINK_VERSION="2.3"
 
 function require_jar {
-  local module="flink-agents-end-to-end-tests-$1"
+  local module="flink-agentic-streams-end-to-end-tests-$1"
   local classifier="${2:-}"
   local jars=("$project_root/e2e-test/$module/target/$module-"*"$classifier.jar")
   if [[ ${#jars[@]} -ne 1 || ! -s "${jars[0]}" ]]; then
@@ -93,12 +93,12 @@ function run_resource_cross_language_test_in_python {
       return 1
     fi
 
-    cd "$python_dir" && "${UV[@]}" run --no-sync pytest flink_agents/e2e_tests/e2e_tests_resource_cross_language -s --reruns 2 --reruns-delay 5
+    cd "$python_dir" && "${UV[@]}" run --no-sync pytest flink_agentic_streams/e2e_tests/e2e_tests_resource_cross_language -s --reruns 2 --reruns-delay 5
 }
 
 function run_yaml_alias_parity_check {
   cd "$python_dir" && "${UV[@]}" run --no-sync python \
-    flink_agents/plan/tests/compatibility/check_java_python_yaml_aliases_parity.py
+    flink_agentic_streams/plan/tests/compatibility/check_java_python_yaml_aliases_parity.py
 }
 
 function run_resource_consistency_check {
