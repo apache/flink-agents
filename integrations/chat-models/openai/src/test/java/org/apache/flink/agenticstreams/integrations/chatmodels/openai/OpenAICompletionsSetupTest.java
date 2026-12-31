@@ -382,9 +382,12 @@ class OpenAICompletionsSetupTest {
 
                 ChatMessage reply =
                         setup.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        Map.of(),
-                                        Map.of())
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .build())
                                 .getMessage();
 
                 assertThat(reply.getText()).isEqualTo("Hello there");
