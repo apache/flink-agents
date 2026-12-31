@@ -1361,7 +1361,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     submitDependentTaskForParallelEngine(
                             child, contexts.requireContinuationContext());
                 } else {
-                    stateManager.addActionTask(child);
+                    enqueueActionTask(child);
                 }
             }
         }
@@ -2052,6 +2052,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 child.getKey(),
                 continuation.getRecordIndex(),
                 continuation.getTaskIndex());
+        builtInMetrics.markActionTaskEnqueued(
+                child.getTraceContext(), child.isExecutionStartedNotified());
     }
 
     /**
@@ -2091,8 +2093,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             try {
                 // Pair the FIFO poll with the task index under the worker lock.
                 setCurrentKey(key);
-                ActionTask task = submittedTask == null ? pollNextActionTask() : submittedTask;
-                checkState(task != null, "Action task queue was empty.");
+                ActionTask task = takeTask();
                 execution =
                         new ActionExecution(
                                 task, contextKey, submittedTask == null ? taskIndex : null);
@@ -2108,6 +2109,18 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             } finally {
                 transferToMailbox();
             }
+        }
+
+        private ActionTask takeTask() throws Exception {
+            if (submittedTask != null) {
+                builtInMetrics.markActionTaskDequeued(
+                        submittedTask.getTraceContext(),
+                        submittedTask.isExecutionStartedNotified());
+                return submittedTask;
+            }
+            ActionTask task = pollNextActionTask();
+            checkState(task != null, "Action task queue was empty.");
+            return task;
         }
 
         private void prepareWorkerContext() {

@@ -19,14 +19,22 @@ package org.apache.flink.agenticstreams.runtime.operator;
 
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.InputEvent;
+import org.apache.flink.agenticstreams.api.OutputEvent;
+import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
+import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.api.subagent.InternalSubagentResourceDescriptorBuilder;
+import org.apache.flink.agenticstreams.api.subagent.SubagentFuture;
+import org.apache.flink.agenticstreams.api.subagent.SubagentResult;
+import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.JavaFunction;
 import org.apache.flink.agenticstreams.plan.actions.Action;
 import org.apache.flink.agenticstreams.runtime.async.ContinuationActionExecutor;
+import org.apache.flink.agenticstreams.runtime.lifecycle.TaskLifecycleListener;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -42,6 +50,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
@@ -138,6 +147,54 @@ class ActionExecutionOperatorParallelMetricsTest {
         }
     }
 
+    @Test
+    @Timeout(20)
+    void completedParallelSubgraphActionsTrackPendingAndSchedulingMetrics() throws Exception {
+        assumeThat(ContinuationActionExecutor.isContinuationSupported()).isFalse();
+
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
+                newHarness(SubgraphMetricsAgent.getAgentPlan())) {
+            testHarness.open();
+            ActionExecutionOperator<Long, Object> operator = operator(testHarness);
+            FlinkAgentsMetricGroupImpl metricGroup = metricGroup(operator);
+            AtomicLong childPendingOnCallerSuspend = new AtomicLong(-1L);
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionTransferred(ActionTask from, ActionTask to) {
+                            if ("subagentCaller".equals(from.getAction().getName())
+                                    && childPendingOnCallerSuspend.get() < 0L) {
+                                FlinkAgentsMetricGroupImpl childMetrics =
+                                        metricGroup.getSubGroup("action", "childEcho");
+                                childPendingOnCallerSuspend.set(
+                                        gauge(childMetrics, "numOfPendingActionTasks"));
+                            }
+                        }
+                    });
+
+            testHarness.processElement(new StreamRecord<>(0L));
+            operator.waitInFlightEventsFinished();
+
+            assertThat(testHarness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly("one,two");
+            assertThat(childPendingOnCallerSuspend.get())
+                    .as("submitted dependent subgraph tasks must be counted as pending")
+                    .isEqualTo(2L);
+
+            FlinkAgentsMetricGroupImpl callerMetrics =
+                    metricGroup.getSubGroup("action", "subagentCaller");
+            FlinkAgentsMetricGroupImpl childMetrics =
+                    metricGroup.getSubGroup("action", "childEcho");
+            assertThat(gauge(callerMetrics, "numOfPendingActionTasks")).isZero();
+            assertThat(callerMetrics.getHistogram("actionSchedulingLatencyMs").getCount())
+                    .isEqualTo(1L);
+            assertThat(gauge(childMetrics, "numOfPendingActionTasks")).isZero();
+            assertThat(childMetrics.getHistogram("actionSchedulingLatencyMs").getCount())
+                    .isEqualTo(2L);
+        }
+    }
+
     private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> newHarness(
             AgentPlan agentPlan) throws Exception {
         return new KeyedOneInputStreamOperatorTestHarness<>(
@@ -230,6 +287,43 @@ class ActionExecutionOperatorParallelMetricsTest {
                                 Collections.singletonList(InputEvent.EVENT_TYPE)));
             }
             return new AgentPlan(actions, new LinkedHashMap<>(), parallelConfig());
+        }
+    }
+
+    public static class SubgraphMetricsAgent {
+
+        public static void subagentCaller(Event event, RunnerContext context) throws Exception {
+            SubagentSetup child = (SubagentSetup) context.getResource("child", ResourceType.AGENT);
+            SubagentFuture first = child.submit(context, "one");
+            SubagentFuture second = child.submit(context, "two");
+            List<SubagentResult> results = first.combine(second).awaitAll();
+            Object firstOutput = ((List<?>) results.get(0).getResult()).get(0);
+            Object secondOutput = ((List<?>) results.get(1).getResult()).get(0);
+            context.sendEvent(new OutputEvent(firstOutput + "," + secondOutput));
+        }
+
+        public static void childEcho(Event event, RunnerContext context) {
+            context.sendEvent(new OutputEvent(InputEvent.fromEvent(event).getInput()));
+        }
+
+        private static AgentPlan getAgentPlan() throws Exception {
+            Agent child = new Agent();
+            child.addAction(
+                    new String[] {InputEvent.EVENT_TYPE},
+                    SubgraphMetricsAgent.class.getMethod(
+                            "childEcho", Event.class, RunnerContext.class));
+
+            Agent parent = new Agent();
+            parent.addResource(
+                    "child",
+                    ResourceType.AGENT,
+                    new InternalSubagentResourceDescriptorBuilder().agent(child).build());
+            parent.addAction(
+                    new String[] {InputEvent.EVENT_TYPE},
+                    SubgraphMetricsAgent.class.getMethod(
+                            "subagentCaller", Event.class, RunnerContext.class));
+
+            return new AgentPlan(parent, parallelConfig());
         }
     }
 }

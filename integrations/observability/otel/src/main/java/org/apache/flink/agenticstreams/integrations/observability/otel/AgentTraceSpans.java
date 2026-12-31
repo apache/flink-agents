@@ -356,38 +356,26 @@ public final class AgentTraceSpans {
                     attributes,
                     terminal.getContext().getEntityMetadata().get(LLMExecutionMetadataKeys.USAGE));
         }
-        boolean reused =
-                terminal != null && TraceRecord.Statuses.REUSED.equals(terminal.getStatus());
+        long startNanos;
+        long endNanos;
         if (terminal == null) {
             // A start with no terminal: crash, a best-effort write that dropped the terminal
             // record, or recovery discarding the transient pairing — indistinguishable here, so
             // the span keeps status UNSET and carries an explicit marker instead of ERROR.
-            attributes.put(FA_EXECUTION_INCOMPLETE, true);
-            diagnostics.add(
-                    new ConverterDiagnostic(
-                            ConverterDiagnostic.INCOMPLETE_EXECUTION,
-                            any.getExecutionId(),
-                            "Execution has a start record but no terminal record; exported as a"
-                                    + " zero-duration span with status UNSET.",
-                            null));
-        } else if (execution.start() == null && !reused) {
-            // A terminal with no start (reused executions are single-record by design).
-            attributes.put(FA_EXECUTION_INCOMPLETE, true);
-            diagnostics.add(
-                    new ConverterDiagnostic(
-                            ConverterDiagnostic.MISSING_START,
-                            any.getExecutionId(),
-                            "Execution has a terminal record but no start record; exported as a"
-                                    + " zero-duration span at the terminal timestamp.",
-                            null));
+            startNanos = epochNanos(execution.start().getTimestamp());
+            endNanos = startNanos;
+            markIncomplete(
+                    attributes,
+                    diagnostics,
+                    any.getExecutionId(),
+                    ConverterDiagnostic.INCOMPLETE_EXECUTION,
+                    "Execution has a start record but no terminal record; exported as a"
+                            + " zero-duration span with status UNSET.");
+        } else {
+            endNanos = epochNanos(terminal.getTimestamp());
+            startNanos = resolveStartNanos(execution, endNanos, attributes, diagnostics);
+            run.minEpochNanos = Math.min(run.minEpochNanos, startNanos);
         }
-
-        TraceRecord start = execution.start();
-        long startNanos =
-                start != null
-                        ? epochNanos(start.getTimestamp())
-                        : epochNanos(terminal.getTimestamp());
-        long endNanos = terminal != null ? epochNanos(terminal.getTimestamp()) : startNanos;
 
         String parentId = any.getParentExecutionId();
         SpanContext parent;
@@ -511,6 +499,70 @@ public final class AgentTraceSpans {
         }
     }
 
+    /**
+     * Resolves the start timestamp of a terminated execution, recording {@code MISSING_START} when
+     * the {@code started} record is absent (except for {@code reused} and {@code created -> failed}
+     * preparation failures without {@code durationMs}).
+     */
+    private static long resolveStartNanos(
+            ExecutionSpanBuilder execution,
+            long endNanos,
+            AttributesBuilder attributes,
+            List<ConverterDiagnostic> diagnostics) {
+        if (execution.started != null) {
+            return epochNanos(execution.started.getTimestamp());
+        }
+        TraceRecord terminal = execution.terminal;
+        if (TraceRecord.Statuses.REUSED.equals(terminal.getStatus())) {
+            return endNanos;
+        }
+        if (execution.created != null
+                && TraceRecord.Statuses.FAILED.equals(terminal.getStatus())
+                && terminal.getDurationMs() == null) {
+            // Preparation failed before starting (created -> failed with no durationMs).
+            return epochNanos(execution.created.getTimestamp());
+        }
+
+        Long estimated = estimatedStartNanos(endNanos, terminal.getDurationMs(), execution.created);
+        markIncomplete(
+                attributes,
+                diagnostics,
+                terminal.getContext().getExecutionId(),
+                ConverterDiagnostic.MISSING_START,
+                estimated != null
+                        ? "Execution has a terminal record but no started record; start timestamp"
+                                + " estimated from durationMs."
+                        : "Execution has a terminal record but no started record; exported as a"
+                                + " zero-duration span at the terminal timestamp.");
+        return estimated != null ? estimated : endNanos;
+    }
+
+    private static Long estimatedStartNanos(long endNanos, Double durationMs, TraceRecord created) {
+        if (durationMs == null) {
+            return null;
+        }
+        long durationNanos = Math.round(durationMs * 1_000_000.0d);
+        if (durationNanos > endNanos) {
+            return null;
+        }
+        long estimated = endNanos - durationNanos;
+        if (created == null) {
+            return estimated;
+        }
+        long createdNanos = epochNanos(created.getTimestamp());
+        return createdNanos <= endNanos ? Math.max(createdNanos, estimated) : estimated;
+    }
+
+    private static void markIncomplete(
+            AttributesBuilder attributes,
+            List<ConverterDiagnostic> diagnostics,
+            String executionId,
+            String code,
+            String message) {
+        attributes.put(FA_EXECUTION_INCOMPLETE, true);
+        diagnostics.add(new ConverterDiagnostic(code, executionId, message, null));
+    }
+
     private static long epochNanos(String isoTimestamp) {
         Instant instant = Instant.parse(isoTimestamp);
         return TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
@@ -548,9 +600,10 @@ public final class AgentTraceSpans {
         }
 
         /**
-         * Where the span starts: the started record, else the created record. A created record
-         * without a started one is a Tool that was queued but never reported starting, including
-         * one whose preparation failed; the created record is never a terminal.
+         * The non-terminal start boundary record: {@code started} when present, else {@code
+         * created}. A created record without a started one is a Tool that was queued but never
+         * reported starting, including one whose preparation failed; the created record is never a
+         * terminal.
          */
         TraceRecord start() {
             return started != null ? started : created;

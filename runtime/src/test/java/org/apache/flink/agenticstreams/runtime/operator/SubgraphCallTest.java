@@ -27,7 +27,9 @@ import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
+import org.apache.flink.agenticstreams.runtime.lifecycle.TaskLifecycleListener;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryScope;
+import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.subgraph.RoutingOnlyDefinition;
 import org.apache.flink.agenticstreams.runtime.subgraph.SubgraphDefinition;
 import org.apache.flink.agenticstreams.runtime.subgraph.SubgraphEvent;
@@ -41,8 +43,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -135,6 +139,61 @@ public class SubgraphCallTest {
 
     @Test
     void routesArbitraryGraphPrivatelyAndWaitsForAllBranches() throws Exception {
+        try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
+                newHarness(true)) {
+            harness.open();
+            harness.processElement(new StreamRecord<>("key"));
+            ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
+            assertThat(harness.getRecordOutput()).hasSize(1);
+            assertThat(harness.getRecordOutput().iterator().next().getValue()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void subgraphActionsTrackPendingAndSchedulingMetricsOnSerialEngine() throws Exception {
+        try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
+                newHarness(false)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            FlinkAgentsMetricGroupImpl metricGroup = metricGroup(operator);
+            AtomicLong secondPendingWhileFirstStarts = new AtomicLong(-1L);
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionStarted(ActionTask task) {
+                            if ("first".equals(task.getAction().getName())) {
+                                FlinkAgentsMetricGroupImpl secondMetrics =
+                                        metricGroup.getSubGroup("action", "second");
+                                secondPendingWhileFirstStarts.set(
+                                        gauge(secondMetrics, "numOfPendingActionTasks"));
+                            }
+                        }
+                    });
+
+            harness.processElement(new StreamRecord<>("key"));
+            operator.waitInFlightEventsFinished();
+
+            assertThat(harness.getRecordOutput()).hasSize(1);
+            assertThat(harness.getRecordOutput().iterator().next().getValue()).isEqualTo(2);
+            assertThat(secondPendingWhileFirstStarts.get())
+                    .as("sibling subgraph child must be counted as pending before it is dequeued")
+                    .isEqualTo(1L);
+
+            for (String name : List.of("caller", "first", "second", "third")) {
+                FlinkAgentsMetricGroupImpl actionMetrics = metricGroup.getSubGroup("action", name);
+                assertThat(gauge(actionMetrics, "numOfPendingActionTasks"))
+                        .as("pending gauge for %s must return to 0 after completion", name)
+                        .isZero();
+                assertThat(actionMetrics.getHistogram("actionSchedulingLatencyMs").getCount())
+                        .as("scheduling latency must be recorded for %s", name)
+                        .isEqualTo(1L);
+            }
+        }
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<String, String, Object> newHarness(
+            boolean includeLeakGuard) throws Exception {
         Agent agent = new Agent();
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
@@ -144,19 +203,25 @@ public class SubgraphCallTest {
                     new String[] {"unused"},
                     SubgraphCallTest.class.getMethod(name, Event.class, RunnerContext.class));
         }
-        agent.addAction(
-                new String[] {"start", "next", "result"},
-                SubgraphCallTest.class.getMethod("leaked", Event.class, RunnerContext.class));
-        try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
-                new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ActionExecutionOperatorFactory<>(new AgentPlan(agent), true),
-                        (KeySelector<String, String>) value -> value,
-                        TypeInformation.of(String.class))) {
-            harness.open();
-            harness.processElement(new StreamRecord<>("key"));
-            ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
-            assertThat(harness.getRecordOutput()).hasSize(1);
-            assertThat(harness.getRecordOutput().iterator().next().getValue()).isEqualTo(2);
+        if (includeLeakGuard) {
+            agent.addAction(
+                    new String[] {"start", "next", "result"},
+                    SubgraphCallTest.class.getMethod("leaked", Event.class, RunnerContext.class));
         }
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new ActionExecutionOperatorFactory<>(new AgentPlan(agent), true),
+                (KeySelector<String, String>) value -> value,
+                TypeInformation.of(String.class));
+    }
+
+    private static FlinkAgentsMetricGroupImpl metricGroup(ActionExecutionOperator<?, ?> operator)
+            throws Exception {
+        Field field = ActionExecutionOperator.class.getDeclaredField("metricGroup");
+        field.setAccessible(true);
+        return (FlinkAgentsMetricGroupImpl) field.get(operator);
+    }
+
+    private static long gauge(FlinkAgentsMetricGroupImpl metricGroup, String name) {
+        return ((Number) metricGroup.getGauge(name).getValue()).longValue();
     }
 }
