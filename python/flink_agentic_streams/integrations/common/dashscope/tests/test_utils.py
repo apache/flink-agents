@@ -176,7 +176,7 @@ def test_dashscope_connection_lifetime(
     if managed:
         options.update(
             base_url="https://explicit.example/api/v1",
-            workspace="ws-FA",
+            workspace="ws-fa",
             region="ap-southeast-1",
             max_retries="2",
         )
@@ -212,7 +212,7 @@ def test_dashscope_connection_lifetime(
                 "explicit.example" if managed else "default.example"
             )
             assert request.headers["X-DashScope-WorkSpace"] == (
-                "ws-FA" if managed else "ws-env"
+                "ws-fa" if managed else "ws-env"
             )
         assert len(requests_sent) == 2
         close_client = Mock(wraps=client.close)
@@ -243,7 +243,7 @@ def test_dashscope_retries_throttled_request(
     responses.append(
         httpx.Response(429, json={"code": "Throttling", "message": "Slow down"})
     )
-    connection = connection_type(api_key="test-key", workspace="ws-FA", max_retries=1)
+    connection = connection_type(api_key="test-key", workspace="ws-fa", max_retries=1)
     try:
         connection.open()
         _assert_successful_call(connection, responses)
@@ -270,7 +270,7 @@ def test_dashscope_native_http_retry_limit(
     monkeypatch.setattr("time.sleep", lambda _: None)
     send = Mock(side_effect=error)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
-    connection = connection_type(api_key="test-key", workspace="ws-FA", **options)
+    connection = connection_type(api_key="test-key", workspace="ws-fa", **options)
     try:
         connection.open()
         if isinstance(connection, DashScopeChatModelConnection):
