@@ -17,6 +17,7 @@
 ################################################################################
 """Shared resource lookup, overriding, and lifecycle ownership."""
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
@@ -31,6 +32,29 @@ def _provider(resource: Resource) -> Mock:
     provider = Mock(spec=ResourceProvider)
     provider.provide.return_value = resource
     return provider
+
+
+def test_worker_can_reuse_but_not_initialize_inherited_resources() -> None:
+    tool = Mock(spec=Resource)
+    provider = _provider(tool)
+    root = ResourceCache({ResourceType.TOOL: {"search": provider}})
+    child = ResourceCache({}, parent=root, scope="child#1")
+    lookup = child.get_resource_context().get_resource
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with pytest.raises(
+            RuntimeError,
+            match="resource 'search' of type TOOL in scope 'root'.*action thread",
+        ):
+            worker.submit(lookup, "search", ResourceType.TOOL).result(timeout=5)
+        provider.provide.assert_not_called()
+        assert root.get_resource("search", ResourceType.TOOL) is tool
+        assert (
+            worker.submit(lookup, "search", ResourceType.TOOL).result(timeout=5) is tool
+        )
+    provider.provide.assert_called_once()
+    tool.open.assert_called_once()
+    child.close()
+    root.close()
 
 
 def test_siblings_share_one_parent_instance_without_owning_it() -> None:
@@ -58,7 +82,8 @@ def test_child_override_and_dependency_lookup_use_child_scope() -> None:
     child_provider = _provider(child_resource)
     dependent_provider = _provider(dependent)
 
-    def build_dependent(*, resource_context, config) -> Resource:
+    def build_dependent(*, resource_context, config, java_resource_adapter) -> Resource:
+        assert java_resource_adapter is child.get_java_resource_adapter()
         assert (
             resource_context.get_resource("shared", ResourceType.TOOL) is child_resource
         )
@@ -75,6 +100,7 @@ def test_child_override_and_dependency_lookup_use_child_scope() -> None:
         },
         parent=root,
     )
+    child.set_java_resource_adapter(Mock())
     # Even an already cached parent instance must not hide a child's provider.
     assert root.get_resource("shared", ResourceType.TOOL) is root_resource
     assert child.get_resource("dependent", ResourceType.TOOL) is dependent
@@ -105,7 +131,8 @@ def test_shared_resource_dependencies_remain_in_the_root_scope() -> None:
     root_dependency, child_dependency, shared = [Mock(spec=Resource) for _ in range(3)]
     provider = _provider(shared)
 
-    def build_shared(*, resource_context, config) -> Resource:
+    def build_shared(*, resource_context, config, java_resource_adapter) -> Resource:
+        assert java_resource_adapter is root.get_java_resource_adapter()
         assert (
             resource_context.get_resource("dependency", ResourceType.TOOL)
             is root_dependency
@@ -124,6 +151,8 @@ def test_shared_resource_dependencies_remain_in_the_root_scope() -> None:
     child = ResourceCache(
         {ResourceType.TOOL: {"dependency": _provider(child_dependency)}}, parent=root
     )
+    root.set_java_resource_adapter(Mock())
+    child.set_java_resource_adapter(Mock())
     assert child.get_resource("shared", ResourceType.TOOL) is shared
     child_dependency.open.assert_not_called()
     root.close()

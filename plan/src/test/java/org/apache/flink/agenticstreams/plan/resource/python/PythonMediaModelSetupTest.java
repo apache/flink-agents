@@ -611,8 +611,7 @@ class PythonMediaModelSetupTest {
                         .build();
         PythonResourceProvider provider =
                 new PythonResourceProvider("poster", ResourceType.MEDIA_MODEL, setupDesc);
-        provider.setPythonResourceAdapter(adapter);
-        Resource provided = provider.provide(ctx);
+        Resource provided = provider.provide(ctx, adapter);
         assertThat(provided).isInstanceOf(BaseImageGenerationModelSetup.class);
         assertThat(provided).isInstanceOf(AsyncJobModel.class);
         assertThat(provided.getResourceContext()).isSameAs(ctx);
@@ -630,9 +629,8 @@ class PythonMediaModelSetupTest {
                         "custom",
                         ResourceType.MEDIA_MODEL,
                         new PythonResourceDescriptor("custom.media", "CustomSetup", Map.of()));
-        badProvider.setPythonResourceAdapter(adapter);
 
-        assertThatThrownBy(() -> badProvider.provide(badCtx))
+        assertThatThrownBy(() -> badProvider.provide(badCtx, adapter))
                 .isInstanceOf(IllegalStateException.class);
         verify(badCtx, never()).getResource(any(), any());
         verify(badPyResource).close();

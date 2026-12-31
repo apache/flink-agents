@@ -576,6 +576,18 @@ class GeminiMultimodalTest {
         assertThat(json(GeminiChatUtils.convertToContent(messages.get(2), names)))
                 .isEqualTo(
                         functionResponseTurn("map", "Map:", List.of(fileData(URL, "image/png"))));
+
+        List<Content> contents = GeminiChatUtils.convertToContents(messages, names);
+        assertThat(contents).hasSize(2);
+        assertThat(contents.get(0).role()).hasValue("model");
+        JsonNode mergedToolTurn = json(contents.get(1));
+        assertThat(mergedToolTurn.path("role").asText()).isEqualTo("user");
+        assertThat(mergedToolTurn.path("parts"))
+                .containsExactly(
+                        functionResponseTurn("weather", "Sunny", List.of()).path("parts").get(0),
+                        functionResponseTurn("map", "Map:", List.of(fileData(URL, "image/png")))
+                                .path("parts")
+                                .get(0));
     }
 
     @Test

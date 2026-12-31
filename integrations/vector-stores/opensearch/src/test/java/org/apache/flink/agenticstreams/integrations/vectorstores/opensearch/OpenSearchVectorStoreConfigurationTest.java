@@ -22,11 +22,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.flink.agenticstreams.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
+import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.yaml.YamlLoader;
 import org.apache.flink.agenticstreams.api.yaml.spec.DescriptorSpec;
 import org.junit.jupiter.api.AfterEach;
@@ -313,12 +315,170 @@ class OpenSearchVectorStoreConfigurationTest {
         Map<String, Object> args = new HashMap<>();
         args.put("k", null);
         args.put("ef_search", null);
-        store(basicAuth()).queryEmbedding(new float[] {1}, 5, null, null, args);
+        args.put("min_score", null);
+        var store = store(basicAuth());
+        store.queryEmbedding(new float[] {1}, 5, null, null, args);
         JsonNode body = MAPPER.readTree(requests.get(0).body);
         assertThat(body.path("size").asInt()).isEqualTo(5);
         JsonNode knn = body.at("/query/knn/embedding");
         assertThat(knn.path("k").asInt()).isEqualTo(5);
+        assertThat(knn.has("min_score")).isFalse();
         assertThat(knn.has("method_parameters")).isFalse();
+
+        Map<String, Object> kWithNullMinScore = new HashMap<>();
+        kWithNullMinScore.put("k", 10);
+        kWithNullMinScore.put("min_score", null);
+        store.queryEmbedding(new float[] {1}, 5, null, null, kWithNullMinScore);
+        JsonNode secondBody = MAPPER.readTree(requests.get(1).body);
+        assertThat(secondBody.path("size").asInt()).isEqualTo(5);
+        JsonNode secondKnn = secondBody.at("/query/knn/embedding");
+        assertThat(secondKnn.path("k").asInt()).isEqualTo(10);
+        assertThat(secondKnn.has("min_score")).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("validMinScores")
+    void queryWithMinScoreOmitsKAndUsesLimitAsSize(Object rawMinScore, float expectedMinScore)
+            throws Exception {
+        Map<String, Object> args = new HashMap<>();
+        args.put("k", null);
+        args.put("min_score", rawMinScore);
+        store(basicAuth()).queryEmbedding(new float[] {1}, 5, null, null, args);
+        JsonNode body = MAPPER.readTree(requests.get(0).body);
+        assertThat(body.path("size").asInt()).isEqualTo(5);
+        JsonNode knn = body.at("/query/knn/embedding");
+        assertThat(knn.has("k")).isFalse();
+        assertThat(knn.path("min_score").floatValue()).isEqualTo(expectedMinScore);
+    }
+
+    private static Stream<Arguments> validMinScores() {
+        return Stream.of(
+                arguments(0.75f, 0.75f),
+                arguments(0.75, 0.75f),
+                arguments(1, 1.0f),
+                arguments(1L, 1.0f),
+                arguments("0.75", 0.75f),
+                arguments(1.5, 1.5f));
+    }
+
+    @Test
+    void queryWithMinScorePreservesEfSearchAndFilters() throws Exception {
+        store(basicAuth())
+                .queryEmbedding(
+                        new float[] {1, 2},
+                        3,
+                        null,
+                        Map.of("src", "web"),
+                        Map.of(
+                                "min_score",
+                                0.8,
+                                "ef_search",
+                                64,
+                                "filter_query",
+                                "{\"term\":{\"tag\":\"v1\"}}"));
+        JsonNode body = MAPPER.readTree(requests.get(0).body);
+        assertThat(body.path("size").asInt()).isEqualTo(3);
+        JsonNode knn = body.at("/query/knn/embedding");
+        assertThat(knn.has("k")).isFalse();
+        assertThat(knn.path("min_score").floatValue()).isEqualTo(0.8f);
+        assertThat(knn.at("/method_parameters/ef_search").asInt()).isEqualTo(64);
+        assertThat(knn.at("/filter/bool/must")).hasSize(2);
+    }
+
+    @Test
+    void queryRejectsCombiningKAndMinScore() throws Exception {
+        var store = store(basicAuth());
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        () ->
+                                store.queryEmbedding(
+                                        new float[] {1},
+                                        5,
+                                        null,
+                                        null,
+                                        Map.of("k", 10, "min_score", 0.75)))
+                .withMessageContaining("k")
+                .withMessageContaining("min_score");
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        () ->
+                                store.queryEmbedding(
+                                        new float[] {1},
+                                        5,
+                                        null,
+                                        null,
+                                        Map.of("k", 0, "min_score", 0.75)))
+                .withMessageContaining("k");
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        () ->
+                                store.queryEmbedding(
+                                        new float[] {1},
+                                        5,
+                                        null,
+                                        null,
+                                        Map.of("k", 5, "min_score", 0)))
+                .withMessageContaining("min_score");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void highLevelVectorStoreQueryWithMinScoreOmitsK() throws Exception {
+        Map<String, Object> options = basicAuth("embedding_model", "emb");
+        options.put("endpoint", url(""));
+        options.put("index", "docs");
+        var builder =
+                ResourceDescriptor.Builder.newBuilder(
+                        OpenSearchVectorStoreConfiguration.RESOURCE_NAME);
+        options.forEach(builder::addInitialArgument);
+        ResourceContext ctx =
+                TestResourceContexts.fromGetResource(
+                        (name, type) ->
+                                new TestingEmbeddingModelSetup(
+                                        Map.of("find similar", new float[] {0.25f, 0.75f})));
+        var store = new OpenSearchVectorStore(builder.build(), ctx);
+        stores.add(store);
+        store.open();
+
+        store.query(new VectorStoreQuery("find similar", 4, null, Map.of("min_score", 0.85)));
+
+        JsonNode body = MAPPER.readTree(requests.get(0).body);
+        assertThat(body.path("size").asInt()).isEqualTo(4);
+        JsonNode knn = body.at("/query/knn/embedding");
+        assertThat(knn.has("k")).isFalse();
+        assertThat(knn.path("min_score").floatValue()).isEqualTo(0.85f);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidMinScores")
+    void queryRejectsInvalidMinScore(Object value) throws Exception {
+        var store = store(basicAuth());
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        () ->
+                                store.queryEmbedding(
+                                        new float[] {1}, 5, null, null, Map.of("min_score", value)))
+                .withMessageContaining("min_score")
+                .withMessageNotContaining("secret-value");
+        assertThat(requests).isEmpty();
+    }
+
+    private static Stream<Arguments> invalidMinScores() {
+        return Stream.of(
+                arguments(0),
+                arguments(0.0),
+                arguments(-0.0f),
+                arguments(-0.5),
+                arguments(1e-50),
+                arguments(1e40),
+                arguments(Float.NaN),
+                arguments(Double.NaN),
+                arguments(Double.POSITIVE_INFINITY),
+                arguments(Double.NEGATIVE_INFINITY),
+                arguments("NaN"),
+                arguments("Infinity"),
+                arguments("secret-value"),
+                arguments(true));
     }
 
     @ParameterizedTest

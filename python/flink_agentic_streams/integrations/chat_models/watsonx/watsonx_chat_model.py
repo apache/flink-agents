@@ -654,7 +654,7 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    OPTIONS = ("model", "temperature", "max_completion_tokens", "extract_reasoning")
+    OPTIONS = (MODEL, TEMPERATURE, MAX_COMPLETION_TOKENS, EXTRACT_REASONING)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate watsonx.ai request parameters."""

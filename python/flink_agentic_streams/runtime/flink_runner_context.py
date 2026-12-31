@@ -147,6 +147,11 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             self.__agent_plan.resource_providers,
             self.__agent_plan.config,
             hook_bindings=self.__agent_plan.hook_bindings,
+            can_initialize_resources=(
+                (lambda: j_runner_context.canInitializeResources())
+                if j_runner_context is not None
+                else None
+            ),
         )
         self.__resource_cache.set_java_resource_adapter(j_resource_adapter)
         # The operator is starting: MCP tools and prompts are discovered now, and
@@ -436,6 +441,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             scoped_plan.config,
             parent=self.__resource_cache,
             hook_bindings=scoped_plan.hook_bindings,
+            scope=scope,
         )
         cache.set_java_resource_adapter(j_resource_adapter)
         try:

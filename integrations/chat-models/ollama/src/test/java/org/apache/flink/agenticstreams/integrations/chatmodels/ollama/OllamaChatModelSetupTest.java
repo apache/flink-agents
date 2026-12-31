@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.integrations.chatmodels.ollama;
 
 import io.github.ollama4j.utils.Utils;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
@@ -106,7 +107,7 @@ class OllamaChatModelSetupTest {
         overrides.put("num_ctx", "4096");
         overrides.put("extract_reasoning", "false");
         overrides.put("extra", Map.of("b", 2));
-        setup.chat(messages, Map.of(), overrides);
+        setup.chat(ChatRequest.builder().messages(messages).modelParams(overrides).build());
 
         Map<String, Object> expected = new HashMap<>(initial);
         expected.putAll(overrides);
@@ -114,7 +115,8 @@ class OllamaChatModelSetupTest {
         expected.put("extract_reasoning", false);
         verify(connection).chat(messages, List.of(), expected);
         assertThat(overrides).containsEntry("num_ctx", "4096");
-        setup.chat(messages, List.of(), Map.of(), null);
+        setup.chat(
+                ChatRequest.builder().messages(messages).promptArgs(null).tools(List.of()).build());
         verify(connection).chat(messages, List.of(), initial);
     }
 
@@ -127,7 +129,15 @@ class OllamaChatModelSetupTest {
                         Map.of("temperature", -1),
                         Map.of("think", "invalid"),
                         Map.of("keep_alive", true))) {
-            assertThatThrownBy(() -> setup.chat(List.of(), List.of(), invalid, null))
+            assertThatThrownBy(
+                            () ->
+                                    setup.chat(
+                                            ChatRequest.builder()
+                                                    .messages(List.of())
+                                                    .promptArgs(null)
+                                                    .tools(List.of())
+                                                    .modelParams(invalid)
+                                                    .build()))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(invalid.keySet().iterator().next());
         }

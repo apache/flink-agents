@@ -125,11 +125,6 @@ public final class ModelRoutingExecutor {
             @Nullable String budgetReason)
             throws Exception {
         boolean budgetExhausted = budgetReason != null;
-        List<ChatMessage> invocationMessages = new ArrayList<>(messages);
-        if (budgetExhausted)
-            invocationMessages.add(
-                    ChatMessage.user(
-                            "Give your final answer now using the information already available. Do not call tools."));
         int numRetries = ChatModelInvoker.configuredRetries(ctx);
         long retryWaitMillis = ChatModelInvoker.configuredRetryWaitMillis(ctx);
 
@@ -181,7 +176,7 @@ public final class ModelRoutingExecutor {
                                 requestId,
                                 candidate,
                                 route.durableChatCallId(candidate),
-                                invocationMessages,
+                                messages,
                                 promptArgs,
                                 outputSchema,
                                 gated,

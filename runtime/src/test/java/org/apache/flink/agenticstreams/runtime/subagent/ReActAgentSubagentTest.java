@@ -32,7 +32,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
@@ -111,7 +111,7 @@ public class ReActAgentSubagentTest {
     // --- scripted chat model ---
 
     /** Materialized from a descriptor; the connection carries the script. */
-    public static class ScriptedModelSetup extends BaseChatModelSetup {
+    public static class ScriptedModelSetup extends TestingChatSetup {
 
         public ScriptedModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);

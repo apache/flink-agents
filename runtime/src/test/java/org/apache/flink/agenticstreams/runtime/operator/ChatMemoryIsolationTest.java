@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.agents.ReActLoopBudget;
 import org.apache.flink.agenticstreams.api.agents.ReActLoopBudgetOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
@@ -72,10 +73,10 @@ public class ChatMemoryIsolationTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+
             MODEL_CALLS.incrementAndGet();
-            return super.chat(messages, args, params);
+            return super.chat(request);
         }
     }
 

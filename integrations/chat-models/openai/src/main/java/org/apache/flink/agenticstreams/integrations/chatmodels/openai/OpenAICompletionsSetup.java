@@ -17,8 +17,6 @@
  */
 package org.apache.flink.agenticstreams.integrations.chatmodels.openai;
 
-import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
-import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -102,19 +100,10 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         this.model = configuration.model();
     }
 
-    /**
-     * Sends the request as {@link BaseChatModelSetup#chat(List, List, Map, Object)} does, adding
-     * the default {@code reasoning_effort} described on this class when the request needs it. The
-     * default is chosen for each request from its tools and from its model after {@code
-     * modelParams} is applied. {@link #chat(List, Map, Map)} sends through this method too.
-     */
+    /** Choose the reasoning default using the tools and model selected for this request. */
     @Override
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            List<Tool> tools,
-            Map<String, Object> modelParams,
-            Object outputSchema) {
-        Map<String, Object> overrides = modelParams == null ? Map.of() : modelParams;
+    protected Map<String, Object> resolveModelParams(
+            Map<String, Object> overrides, List<Tool> tools) {
         Object requestModel = overrides.getOrDefault("model", model);
         if (!tools.isEmpty()
                 && requestModel instanceof String
@@ -125,7 +114,7 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
             overrides = new HashMap<>(overrides);
             overrides.put(REASONING_EFFORT_KEY, NO_REASONING_EFFORT);
         }
-        return super.chat(messages, tools, overrides, outputSchema);
+        return super.resolveModelParams(overrides, tools);
     }
 
     boolean requiresNoReasoningForTools(String model) {

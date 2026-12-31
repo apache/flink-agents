@@ -18,7 +18,9 @@
 """Tests for retry behavior in chat_model_action."""
 
 import asyncio
+import pickle
 import time
+from concurrent.futures import CancelledError
 from datetime import timedelta
 from typing import Any, Callable, Sequence
 from unittest.mock import ANY, MagicMock, call
@@ -29,13 +31,17 @@ from pydantic import BaseModel
 from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agentic_streams.api.agents.agent import STRUCTURED_OUTPUT
-from flink_agentic_streams.api.agents.react_agent import OutputSchema
+from flink_agentic_streams.api.agents.types import OutputSchema
 from flink_agentic_streams.api.chat_message import (
     ChatMessage,
     ImageBlock,
     MessageRole,
     TextBlock,
     ToolCallBlock,
+)
+from flink_agentic_streams.api.chat_models.chat_model import (
+    BaseChatModelSetup,
+    NativeStructuredOutputSupport,
 )
 from flink_agentic_streams.api.chat_result import ChatResult, TokenUsage
 from flink_agentic_streams.api.core_options import (
@@ -50,7 +56,10 @@ from flink_agentic_streams.api.events.tool_event import (
     ToolResponseEvent,
 )
 from flink_agentic_streams.api.metric_group import Counter, MetricGroup
+from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.react_loop_budget import ReActLoopBudget
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
+from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
 from flink_agentic_streams.api.trace import (
     ExecutionEntityTypes,
@@ -158,6 +167,11 @@ class _StructuredResult(BaseModel):
     result: int
 
 
+def _stub_prompt_rendering(model: MagicMock) -> None:
+    """Return the application messages when a gate requests them."""
+    model.render_prompt.side_effect = lambda messages, args: messages
+
+
 def _create_mock_runner_context(
     chat_model: Any,
     max_retries: int = 3,
@@ -178,6 +192,7 @@ def _create_mock_runner_context(
     # every schema-carrying test down the native finalization path. Tests that want
     # that path override this after the helper returns.
     if isinstance(chat_model, MagicMock):
+        _stub_prompt_rendering(chat_model)
         chat_model.will_apply_native_structured_output = MagicMock(return_value=False)
 
     config = MagicMock()
@@ -284,8 +299,6 @@ class TestChatModelActionRetry:
         assert not events
 
     def test_provider_cancellation_propagates(self) -> None:
-        from concurrent.futures import CancelledError
-
         model = MagicMock()
         model.chat.side_effect = CancelledError("cancelled")
         ctx, events, _, _ = _create_mock_runner_context(model)
@@ -1090,7 +1103,7 @@ def _native_chat_model(
 ) -> MagicMock:
     """A chat model whose loop answer is prose and whose finalization is JSON.
 
-    Both calls go through ``chat``. The finalization is the one given ``tools``, and
+    Both calls go through ``chat``. Finalization carries the native schema, and
     each kind of call draws from its own response queue.
     """
     chat_model = MagicMock()
@@ -1102,7 +1115,9 @@ def _native_chat_model(
     )
 
     def dispatch(*args: Any, **kwargs: Any) -> Any:
-        target = chat_model.final_chat if "tools" in kwargs else chat_model.loop_chat
+        target = (
+            chat_model.final_chat if "output_schema" in kwargs else chat_model.loop_chat
+        )
         return target(*args, **kwargs)
 
     chat_model.chat = MagicMock(side_effect=dispatch)
@@ -1134,6 +1149,217 @@ def _run_chat(
     )
 
 
+class _SchemaSetup(BaseChatModelSetup):
+    """Use the production message preparation with a scripted connection."""
+
+    _setup_configuration = ChatSetupConfiguration
+
+    @property
+    def model_kwargs(self) -> dict[str, Any]:
+        return {"model": self.model}
+
+
+@pytest.mark.parametrize(
+    ("strategy", "support", "native"),
+    [
+        ("PROMPT", NativeStructuredOutputSupport.NATIVE_RECOMMENDED, False),
+        ("AUTO", NativeStructuredOutputSupport.INFEASIBLE, False),
+        ("AUTO", NativeStructuredOutputSupport.NATIVE_RECOMMENDED, True),
+        ("NATIVE", NativeStructuredOutputSupport.FEASIBLE, True),
+    ],
+)
+def test_schema_instruction_follows_configured_strategy(strategy, support, native):
+    model = _SchemaSetup(connection="c", model="m", structured_output_strategy=strategy)
+    connection = MagicMock()
+    connection.supports_native_structured_output.return_value = support
+    connection.chat.return_value = _assistant('{"result": 42}')
+    model._resolved_connection = connection
+    ctx, events, _, _ = _create_mock_runner_context(model, max_retries=0)
+    history = [ChatMessage.system("task"), ChatMessage.user("hi")]
+    schema = OutputSchema(output_schema=_StructuredResult)
+
+    asyncio.run(chat(uuid4(), "test-model", history, {}, schema, ctx))
+
+    assert events[0].structured_output == _StructuredResult(result=42)
+    assert connection.chat.call_count == (2 if native else 1)
+    messages = connection.chat.call_args_list[0].args[0]
+    assert len(history) == 2
+    assert [messages[0], messages[2]] == history
+    assert messages[1].role == MessageRole.SYSTEM
+    assert '"result"' in messages[1].text
+    assert ("every required field" in messages[1].text) is native
+    assert ("match the schema" in messages[1].text) is not native
+    if native:
+        assert "JSON format" not in messages[1].text
+
+
+@pytest.mark.parametrize("gated", [False, True])
+@pytest.mark.parametrize("closing", [False, True])
+def test_schema_precedes_examples_and_gate_sees_only_application_prompt(gated, closing):
+    prompt = Prompt.from_messages(
+        [
+            ChatMessage.system("task"),
+            ChatMessage.user("example {n}"),
+            ChatMessage.assistant("demo"),
+        ]
+    )
+    model = _SchemaSetup(connection="c", model="m", prompt=prompt)
+    model.skill_discovery_prompt = "skills"
+    tool = MagicMock(spec=Tool)
+    model.tools = [tool]
+    connection = MagicMock()
+    model._resolved_connection = connection
+    connection.supports_native_structured_output.return_value = (
+        NativeStructuredOutputSupport.INFEASIBLE
+    )
+    connection.chat.return_value = _assistant('{"result": 42}')
+    ctx, _, _, _ = _create_mock_runner_context(model, max_retries=0)
+    history = [ChatMessage.user("question")]
+    result = asyncio.run(
+        _chat_with_retries(
+            uuid4(),
+            "test-model",
+            history,
+            {"n": 1},
+            OutputSchema(output_schema=_StructuredResult),
+            ctx,
+            gated=gated,
+            final_turn=closing,
+        )
+    )
+
+    assert history == [ChatMessage.user("question")]
+    connection.chat.assert_called_once()
+    sent = [m.text for m in connection.chat.call_args.args[0]]
+    assert sent[0] == "task"
+    assert "match the schema" in sent[1]
+    if closing:
+        assert sent[2:-1] == ["example 1", "demo", "question"]
+        assert sent[-1].startswith("Give your final answer now")
+        assert connection.chat.call_args.kwargs["tools"] == []
+    else:
+        assert sent[2:] == ["skills", "example 1", "demo", "question"]
+        assert connection.chat.call_args.kwargs["tools"] == [tool]
+    if gated:
+        assert [m.text for m in result.sent_messages] == [
+            "task",
+            "example 1",
+            "demo",
+            "question",
+        ]
+
+
+@pytest.mark.parametrize("chat_async", [False, True])
+@pytest.mark.parametrize("closing", [False, True])
+def test_replay_skips_schema_rendering_and_provider(monkeypatch, chat_async, closing):
+    model = _budget_model()
+    model.inference.return_value = model.final_chat.return_value = _assistant(
+        '{"result": 42}'
+    )
+    schema = OutputSchema(output_schema=_StructuredResult)
+    request_id = uuid4()
+    journal = {}
+
+    def dispatch(fn: Callable, *args: Any, durable_id: str, **kwargs: Any) -> Any:
+        if durable_id not in journal:
+            journal[durable_id] = pickle.dumps(fn(*args, **kwargs))
+        return pickle.loads(journal[durable_id])
+
+    async def dispatch_async(*args: Any, **kwargs: Any) -> Any:
+        return dispatch(*args, **kwargs)
+
+    for replay in (False, True):
+        ctx, events, _, memory = _create_mock_runner_context(
+            model, chat_async=chat_async, max_retries=0
+        )
+        ctx.durable_execute.side_effect = dispatch
+        ctx.durable_execute_async.side_effect = dispatch_async
+        if closing:
+            budget_utils.save_budget_state(
+                memory, request_id, {"turns_left": 0, "mode": "SOFT"}
+            )
+        if replay:
+            render = MagicMock(side_effect=AssertionError("rendered during replay"))
+            monkeypatch.setattr(_StructuredResult, "model_json_schema", render)
+        _run_chat(ctx, schema, request_id)
+        assert events[0].structured_output == _StructuredResult(result=42)
+
+    render.assert_not_called()
+    assert list(journal) == ["chat:final" if closing else "chat"]
+    model.chat.assert_called_once()
+    assert "match the schema" in model.chat.call_args.kwargs["schema_instruction"]
+
+
+@pytest.mark.parametrize(
+    "failure", [InterruptedError, CancelledError, asyncio.CancelledError]
+)
+def test_schema_rendering_cancellation_propagates(monkeypatch, failure):
+    model = _budget_model()
+    ctx, events, _, _ = _create_mock_runner_context(model)
+    render = MagicMock(side_effect=failure("cancelled"))
+    monkeypatch.setattr(_StructuredResult, "model_json_schema", render)
+    with pytest.raises(failure):
+        _run_chat(ctx, OutputSchema(output_schema=_StructuredResult))
+    render.assert_called_once()
+    model.chat.assert_not_called()
+    assert events == []
+
+
+def test_schema_instruction_does_not_accumulate_across_tools_or_retries():
+    model = _SchemaSetup(connection="c", model="m")
+    connection = MagicMock()
+    model._resolved_connection = connection
+    connection.supports_native_structured_output.return_value = (
+        NativeStructuredOutputSupport.INFEASIBLE
+    )
+    connection.chat.side_effect = [
+        ChatResult(
+            message=ChatMessage.assistant(
+                [ToolCallBlock(call_id="a", name="lookup", input={})]
+            )
+        ),
+        _assistant("not JSON"),
+        _assistant('{"result": 42}'),
+    ]
+    ctx, events, _, _ = _create_mock_runner_context(
+        model, max_retries=1, retry_wait_interval_sec=0
+    )
+    user = ChatMessage.user("hi")
+    request = ChatRequestEvent(
+        "test-model",
+        [user],
+        output_schema=OutputSchema(output_schema=_StructuredResult),
+    )
+    asyncio.run(process_chat_request_or_tool_response(request, ctx))
+    batch = events[0]
+    reply = ToolResponseEvent(
+        request_id=batch.id,
+        responses=[
+            ToolResponse(call_id="a", tool_name="lookup", blocks=[TextBlock(text="42")])
+        ],
+        chat_request_id=batch.chat_request_id,
+    )
+    asyncio.run(process_chat_request_or_tool_response(reply, ctx))
+
+    assert events[1].structured_output == _StructuredResult(result=42)
+    assert events[1].retry_count == 1
+    initial, follow_up, retry = [c.args[0] for c in connection.chat.call_args_list]
+    schema = initial[0]
+    assert schema.role == MessageRole.SYSTEM
+    assert "match the schema" in schema.text
+    assert '"result"' in schema.text
+    assert initial == [schema, user]
+    assert follow_up[:2] == [schema, user]
+    assert [m.role for m in follow_up] == [
+        MessageRole.SYSTEM,
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+        MessageRole.TOOL,
+    ]
+    assert retry == follow_up
+    assert request.messages == [user]
+
+
 class TestNativeStructuredOutputFinalization:
     """The schema-carrying call issued once the loop settles on a final answer."""
 
@@ -1146,9 +1372,10 @@ class TestNativeStructuredOutputFinalization:
         _run_chat(ctx, schema)
 
         loop_call, final_call = chat_model.chat.call_args_list
-        assert "tools" not in loop_call.kwargs
+        assert loop_call.kwargs.get("tools") is None
         assert "output_schema" not in loop_call.kwargs
-        assert set(final_call.kwargs) == {"tools", "output_schema"}
+        assert set(final_call.kwargs) == {"prompt_args", "tools", "output_schema"}
+        assert final_call.kwargs["prompt_args"] is None
         assert final_call.kwargs["tools"] == []
         assert final_call.kwargs["output_schema"] is schema
         (sent_messages,) = final_call.args
@@ -1516,7 +1743,6 @@ def test_candidate_native_finalization_uses_attempt_identity():
 def _budget_model() -> MagicMock:
     """Distinguish ordinary and final requests through the public model API."""
     model = MagicMock()
-    model.prepare_request_messages.side_effect = lambda messages, args: messages
 
     def respond(messages: list[ChatMessage], **kwargs: Any) -> ChatResult:
         if messages and messages[-1].text.startswith("Give your final answer now"):
@@ -1609,6 +1835,11 @@ def test_turn_budget_closes_with_structured_conversion_and_retries(valid: bool) 
         assert "TURN_BUDGET_EXCEEDED" in events[1].error
     assert model.inference.call_count == 1
     assert model.final_chat.call_count == (1 if valid else 2)
+    for closing in model.final_chat.call_args_list:
+        assert closing.kwargs["tools"] == []
+        assert closing.kwargs["output_schema"] == schema
+        assert "every required field" in closing.kwargs["schema_instruction"]
+        assert "JSON format" not in closing.kwargs["schema_instruction"]
     (history,) = model.final_chat.call_args.args
     assert history[-2].role == MessageRole.TOOL
 
@@ -1704,7 +1935,8 @@ def test_restored_loop_keeps_start_time_and_includes_recovery(monkeypatch) -> No
 def test_final_answer_after_time_limit_is_accepted(mode, monkeypatch) -> None:
     now = 0
     monkeypatch.setattr(
-        "flink_agentic_streams.plan.actions.react_loop_budget_utils.time.time_ns", lambda: now
+        "flink_agentic_streams.plan.actions.react_loop_budget_utils.time.time_ns",
+        lambda: now,
     )
     model = _budget_model()
 
@@ -1943,7 +2175,7 @@ def test_soft_failure_retains_cause_and_budget_reason(failure_stage: str) -> Non
         )
         detail = "unsupported schema"
     elif failure_stage == "prepare":
-        model.prepare_request_messages.side_effect = ValueError("invalid prompt")
+        model.render_prompt.side_effect = ValueError("invalid prompt")
         detail = "invalid prompt"
     else:
         model.final_chat.side_effect = ValueError("provider failed")
@@ -1976,7 +2208,9 @@ def test_time_limit_allows_round_retries_and_conversion(soft, monkeypatch) -> No
         assert seconds == 0.1
         now += 100
 
-    monkeypatch.setattr("flink_agentic_streams.plan.actions.chat_model_action.time.sleep", sleep)
+    monkeypatch.setattr(
+        "flink_agentic_streams.plan.actions.chat_model_action.time.sleep", sleep
+    )
 
     def respond(*args: Any, **kwargs: Any) -> ChatResult:
         nonlocal calls

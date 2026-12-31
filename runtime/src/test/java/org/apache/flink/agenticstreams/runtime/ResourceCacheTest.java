@@ -26,7 +26,7 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.annotation.ChatModelSetup;
 import org.apache.flink.agenticstreams.api.annotation.Tool;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agenticstreams.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
@@ -62,14 +63,19 @@ import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import pemja.core.object.PyObject;
 
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,12 +85,98 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Tests for {@link ResourceCache}. */
 public class ResourceCacheTest {
+
+    @ParameterizedTest
+    @CsvSource({"true, root", "false, child#1"})
+    void workerCanReuseButNotInitializeResources(boolean inherited, String ownerScope)
+            throws Exception {
+        ResourceProvider provider = mock(ResourceProvider.class);
+        Resource tool = new TestTool("search");
+        when(provider.provide(any(), any())).thenReturn(tool);
+        Map<ResourceType, Map<String, ResourceProvider>> providers =
+                Map.of(ResourceType.TOOL, Map.of("search", provider));
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (ResourceCache root = new ResourceCache(inherited ? providers : Map.of());
+                ResourceCache child =
+                        new ResourceCache(
+                                inherited ? Map.of() : providers,
+                                List.of(),
+                                getClass().getClassLoader(),
+                                root,
+                                "child#1")) {
+            ResourceContext context = child.getResourceContext();
+            assertThatThrownBy(
+                            () ->
+                                    worker.submit(
+                                                    () ->
+                                                            context.getResource(
+                                                                    "search", ResourceType.TOOL))
+                                            .get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(
+                            "resource 'search' of type TOOL in scope '%s'", ownerScope)
+                    .hasMessageContaining("action thread");
+            verify(provider, never()).provide(any(), any());
+            assertThat(context.getResource("search", ResourceType.TOOL)).isSameAs(tool);
+            assertThat(
+                            worker.submit(() -> context.getResource("search", ResourceType.TOOL))
+                                    .get(5, TimeUnit.SECONDS))
+                    .isSameAs(tool);
+            verify(provider).provide(any(), any());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workerLookupFailureDoesNotDisableSkills(boolean inherited) throws Exception {
+        Path dir = Path.of("src/test/resources/skills").toAbsolutePath();
+        ResourceProvider provider =
+                JavaSerializableResourceProvider.createResourceProvider(
+                        Skills.SKILLS_CONFIG,
+                        ResourceType.SKILLS,
+                        Skills.fromLocalDir(dir.toString()));
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (ResourceCache root =
+                        new ResourceCache(
+                                Map.of(
+                                        ResourceType.SKILLS,
+                                        Map.of(Skills.SKILLS_CONFIG, provider)));
+                ResourceCache child =
+                        new ResourceCache(Map.of(), getClass().getClassLoader(), root)) {
+            ResourceContext context = (inherited ? child : root).getResourceContext();
+            List<String> names = List.of("github");
+            assertThatThrownBy(
+                            () ->
+                                    worker.submit(() -> context.getSkillDirs(names))
+                                            .get(5, TimeUnit.SECONDS))
+                    .hasRootCauseInstanceOf(IllegalStateException.class)
+                    .hasStackTraceContaining("action thread");
+
+            assertThat(context.getSkillDirs(names))
+                    .containsExactly(dir.resolve("github").toString());
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void unconfiguredSkillsReturnEmptyResults() throws Exception {
+        try (ResourceCache cache = new ResourceCache(Map.of())) {
+            ResourceContext context = cache.getResourceContext();
+            assertThat(context.getSkillDirs(List.of())).isEmpty();
+            assertThat(context.generateAvailableSkillsPrompt(List.of())).isEmpty();
+        }
+    }
 
     /** Test tool resource class. */
     public static class TestTool extends SerializableResource {
@@ -105,7 +197,7 @@ public class ResourceCacheTest {
     }
 
     /** Test chat model instantiated from a descriptor. */
-    public static class TestChatModel extends BaseChatModelSetup {
+    public static class TestChatModel extends TestingChatSetup {
         private ClassLoader openClassLoader;
 
         public TestChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -180,6 +272,11 @@ public class ResourceCacheTest {
         }
 
         @Override
+        public List<PyObject> getMcpResources(String serverName, ResourceType type) {
+            return List.of();
+        }
+
+        @Override
         public void close() {}
 
         @Override
@@ -216,11 +313,6 @@ public class ResourceCacheTest {
         @Override
         public VectorStoreQueryResult fromPythonVectorStoreQueryResult(
                 PyObject pythonVectorStoreQueryResult) {
-            return null;
-        }
-
-        @Override
-        public Object convertToPythonTool(org.apache.flink.agenticstreams.api.tools.Tool tool) {
             return null;
         }
 
@@ -489,7 +581,7 @@ public class ResourceCacheTest {
         RuntimeException closeFailure = new RuntimeException("close failed");
         Resource resource = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(org.mockito.ArgumentMatchers.any())).thenReturn(resource);
+        when(provider.provide(any(), any())).thenReturn(resource);
         doThrow(openFailure).when(resource).open();
         doAnswer(
                         invocation -> {
@@ -594,7 +686,7 @@ public class ResourceCacheTest {
         Resource ancestor = mock(Resource.class);
         Resource local = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(any(ResourceContext.class))).thenReturn(local);
+        when(provider.provide(any(ResourceContext.class), any())).thenReturn(local);
         ResourceCache parent = new ResourceCache(Map.of());
         parent.put("model", parentType, ancestor);
         ResourceCache child =
@@ -629,11 +721,14 @@ public class ResourceCacheTest {
     void inheritedResourcesRemainOwnedByTheirDeclaringScope() throws Exception {
         Resource router = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
-        when(provider.provide(any(ResourceContext.class))).thenReturn(router);
+        when(provider.provide(any(ResourceContext.class), any())).thenReturn(router);
         ResourceCache parent =
                 new ResourceCache(Map.of(ResourceType.MODEL_ROUTER, Map.of("model", provider)));
         ResourceCache child = new ResourceCache(Map.of(), getClass().getClassLoader(), parent);
         ResourceCache grandchild = new ResourceCache(Map.of(), getClass().getClassLoader(), child);
+        PythonResourceAdapter parentAdapter = new TestPythonResourceAdapter();
+        parent.bindPythonResourceAdapter(parentAdapter);
+        grandchild.bindPythonResourceAdapter(new TestPythonResourceAdapter());
         // An unrelated resource type does not shadow the inherited router.
         child.put("model", ResourceType.TOOL, mock(Resource.class));
 
@@ -641,7 +736,7 @@ public class ResourceCacheTest {
         verifyNoInteractions(provider, router);
         assertThat(grandchild.getResource("model", ResourceType.MODEL_ROUTER)).isSameAs(router);
         assertThat(parent.getResource("model", ResourceType.MODEL_ROUTER)).isSameAs(router);
-        verify(provider).provide(any(ResourceContext.class));
+        verify(provider).provide(parent.getResourceContext(), parentAdapter);
         verify(router).open();
         grandchild.close();
         child.close();
@@ -655,7 +750,7 @@ public class ResourceCacheTest {
         Resource inherited = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
         IllegalStateException failure = new IllegalStateException("local model failed");
-        when(provider.provide(any(ResourceContext.class))).thenThrow(failure);
+        when(provider.provide(any(ResourceContext.class), any())).thenThrow(failure);
         ResourceCache parent = new ResourceCache(Map.of());
         parent.put("model", ResourceType.CHAT_MODEL, inherited);
         ResourceCache child =

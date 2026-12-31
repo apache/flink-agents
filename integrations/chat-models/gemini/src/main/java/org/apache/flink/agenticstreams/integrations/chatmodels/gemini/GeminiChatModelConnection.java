@@ -29,7 +29,6 @@ import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
-import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
@@ -276,11 +275,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
         Map<String, String> toolCallIdToName = GeminiChatUtils.buildToolCallIdToNameMap(messages);
 
         try {
-            List<Content> contents =
-                    messages.stream()
-                            .filter(m -> m.getRole() != MessageRole.SYSTEM)
-                            .map(m -> GeminiChatUtils.convertToContent(m, toolCallIdToName))
-                            .collect(Collectors.toList());
+            List<Content> contents = GeminiChatUtils.convertToContents(messages, toolCallIdToName);
 
             GenerateContentConfig config = buildConfig(messages, tools, arguments, outputSchema);
 

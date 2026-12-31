@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ToolResponseEvent;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -46,7 +47,7 @@ public final class ChatFixtures {
     }
 
     public static BaseChatModelSetup modelWithCallables(String... names) {
-        return new BaseChatModelSetup(
+        return new TestingChatSetup(
                 new ResourceDescriptor("test", Map.of("connection", "test")), null) {
             @Override
             public List<String> getToolNames() {

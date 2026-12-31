@@ -19,56 +19,82 @@ on:
   schedule:
     - cron: '0 0 * * *' # Deploy every day
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Documentation branch to publish
+        type: choice
+        required: true
+        default: main
+        options:
+          - main
+          - release-0.4
+          - release-0.3
+          - release-0.2
+          - release-0.1
 
 jobs:
   build-documentation:
     if: github.repository == 'apache/flink-agentic-streams'
     name: "Build doc"
     runs-on: ubuntu-latest
+    env:
+      # Update when a release becomes stable, after its branch has been cut.
+      STABLE_BRANCH: release-0.4
+      DOCS_PREFIX: flink-agentic-streams-docs
+      LEGACY_PREFIX: flink-agents-docs
+      SITE_DIR: ${{ matrix.branch == 'main' && '.' || 'release' }}
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        branch:
-          - release-0.4
-          - release-0.3
-          - main
-          - release-0.2
-          - release-0.1
+        # Schedule only main and the stable release. Manual runs publish one branch.
+        branch: >-
+          ${{ github.event_name == 'schedule'
+              && fromJSON('["main", "stable"]')
+              || fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
 
     steps:
-      - uses: actions/checkout@v3
+      # Historical branches predate the current publishing tools and version list.
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.branch }}
+          ref: main
+
+      - name: Check out release documentation
+        if: matrix.branch != 'main'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch == 'stable' && env.STABLE_BRANCH || matrix.branch }}
+          path: ${{ env.SITE_DIR }}
 
       - name: Set documentation paths
         run: |
-          currentBranch=$(git branch --show-current)
+          currentBranch=$(git -C "${SITE_DIR}" branch --show-current)
           echo "flink_branch=${currentBranch}" >> "${GITHUB_ENV}"
-
-          # Keep 0.x branches and their aliases at their published URLs.
-          if [[ "${currentBranch}" == release-0.* ]]; then
-            echo "docs_prefix=flink-agents-docs" >> "${GITHUB_ENV}"
-          else
-            echo "docs_prefix=flink-agentic-streams-docs" >> "${GITHUB_ENV}"
-          fi
 
           if [ "${currentBranch}" = "main" ]; then
             echo "flink_alias=release-1.0" >> "${GITHUB_ENV}"
-          elif [ "${currentBranch}" = "release-0.4" ]; then
+          elif [ "${currentBranch}" = "${STABLE_BRANCH}" ]; then
             echo "flink_alias=latest" >> "${GITHUB_ENV}"
           fi
 
+      - name: Use the current version list and Nightlies URLs
+        if: matrix.branch != 'main'
+        run: python3 tools/ci/prepare_release_docs.py
+
       - name: Build documentation
         run: |
-          docker run --rm --volume "$PWD:/root/flink-agents" chesnay/flink-ci:java_8_11_17_21_maven_386 bash -c "cd /root/flink-agents && chmod +x ./tools/docs.sh && ./tools/docs.sh"
+          docker run --rm --volume "$PWD/$SITE_DIR:/root/flink-agents" chesnay/flink-ci:java_8_11_17_21_maven_386 bash -c "cd /root/flink-agents && chmod +x ./tools/docs.sh && ./tools/docs.sh"
+
+      - name: Generate redirects for legacy documentation URLs
+        if: startsWith(env.flink_branch, 'release-0.') || env.flink_alias == 'latest'
+        run: python3 tools/ci/generate_docs_redirects.py
 
       - name: Upload documentation
         uses: ./.github/actions/rsync-deployments
         with:
           switches: --archive --compress --delete
-          path: docs/target/
-          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.docs_prefix }}-${{ env.flink_branch }}/
+          path: ${{ env.SITE_DIR }}/docs/target/
+          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.DOCS_PREFIX }}-${{ env.flink_branch }}/
           remote_host: ${{ secrets.NIGHTLIES_RSYNC_HOST }}
           remote_port: ${{ secrets.NIGHTLIES_RSYNC_PORT }}
           remote_user: ${{ secrets.NIGHTLIES_RSYNC_USER }}
@@ -79,8 +105,33 @@ jobs:
         uses: ./.github/actions/rsync-deployments
         with:
           switches: --archive --compress --delete
-          path: docs/target/
-          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.docs_prefix }}-${{ env.flink_alias }}/
+          path: ${{ env.SITE_DIR }}/docs/target/
+          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.DOCS_PREFIX }}-${{ env.flink_alias }}/
+          remote_host: ${{ secrets.NIGHTLIES_RSYNC_HOST }}
+          remote_port: ${{ secrets.NIGHTLIES_RSYNC_PORT }}
+          remote_user: ${{ secrets.NIGHTLIES_RSYNC_USER }}
+          remote_key: ${{ secrets.NIGHTLIES_RSYNC_KEY }}
+
+      # Publish redirects last. Leave existing downloads and other non-HTML files in place.
+      - name: Upload legacy documentation redirects
+        if: startsWith(env.flink_branch, 'release-0.')
+        uses: ./.github/actions/rsync-deployments
+        with:
+          switches: --archive --compress
+          path: redirects/${{ env.flink_branch }}/
+          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.LEGACY_PREFIX }}-${{ env.flink_branch }}/
+          remote_host: ${{ secrets.NIGHTLIES_RSYNC_HOST }}
+          remote_port: ${{ secrets.NIGHTLIES_RSYNC_PORT }}
+          remote_user: ${{ secrets.NIGHTLIES_RSYNC_USER }}
+          remote_key: ${{ secrets.NIGHTLIES_RSYNC_KEY }}
+
+      - name: Upload legacy latest redirects
+        if: env.flink_alias == 'latest'
+        uses: ./.github/actions/rsync-deployments
+        with:
+          switches: --archive --compress
+          path: redirects/latest/
+          remote_path: ${{ secrets.NIGHTLIES_RSYNC_PATH }}/flink/${{ env.LEGACY_PREFIX }}-latest/
           remote_host: ${{ secrets.NIGHTLIES_RSYNC_HOST }}
           remote_port: ${{ secrets.NIGHTLIES_RSYNC_PORT }}
           remote_user: ${{ secrets.NIGHTLIES_RSYNC_USER }}

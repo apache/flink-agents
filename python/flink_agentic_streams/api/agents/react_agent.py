@@ -15,9 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import logging
 from collections.abc import Sequence
-from concurrent.futures import CancelledError
 from typing import TYPE_CHECKING, Annotated, cast
 
 from pydantic import (
@@ -30,15 +28,12 @@ from flink_agentic_streams.api.agents.agent import Agent
 from flink_agentic_streams.api.agents.types import (
     OutputSchema,
     render_output_schema,
-    render_row_type_json_schema,
 )
 from flink_agentic_streams.api.api_versions import V1_0_0
 from flink_agentic_streams.api.chat_message import (
     ChatMessage,
     MessageRole,
-    find_first_system_message,
 )
-from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agentic_streams.api.decorators import action
 from flink_agentic_streams.api.events.chat_event import ChatRequestEvent
 from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEvent
@@ -53,19 +48,13 @@ from flink_agentic_streams.api.stability import Experimental, internal, stable
 if TYPE_CHECKING:
     from flink_agentic_streams.api.events.chat_event import ChatResponseEvent
 
-_LOG = logging.getLogger(__name__)
-
 _DEFAULT_CHAT_MODEL = "_default_chat_model"
-_DEFAULT_SCHEMA_PROMPT = "_default_schema_prompt"
-_DEFAULT_NATIVE_SCHEMA_PROMPT = "_default_native_schema_prompt"
 _DEFAULT_USER_PROMPT = "_default_user_prompt"
-# Action config flag recording that the agent registered _DEFAULT_USER_PROMPT,
-# as output_schema does for _DEFAULT_SCHEMA_PROMPT. start_action looks up a
+# The flag records registration of _DEFAULT_USER_PROMPT. start_action looks up a
 # built-in prompt only when the running scope's own action config declares it,
 # keeping a sub-agent's prompts its own on a runtime whose child scope falls
 # back to the root agent's resources.
 _HAS_USER_PROMPT = "has_user_prompt"
-_OUTPUT_SCHEMA = "_output_schema"
 _SKILLS_ARGUMENT = "skills"
 _SKILLS_SOURCES_ARGUMENT = "skills_sources"
 _SKILLS_RESOURCE_NAME = "_react_agent_skills"
@@ -102,13 +91,6 @@ def _with_skills_sources(
             }
         }
     )
-
-
-# Kept byte-identical to the Java NATIVE_SCHEMA_PROMPT_PREFIX.
-_NATIVE_SCHEMA_PROMPT_PREFIX = (
-    "The final response must include the information for every required field of"
-    " the following schema. It does not need to be in JSON format. Schema: "
-)
 
 
 @stable(since=V1_0_0)
@@ -187,12 +169,8 @@ class ReActAgent(Agent):
             Prompt to instruct the llm, could include input and output example,
             task and so on.
         output_schema : Optional[Union[type[BaseModel], RowTypeInfo]] = None
-            The schema should be RowTypeInfo or subclass of BaseModel. When given,
-            the ReAct agent adds a system prompt describing it and parses the
-            response according to it. If the chat model applies the schema
-            natively, the prompt describes the schema's fields without requiring
-            JSON, and the schema is applied on the final conversion. Otherwise it
-            asks for a JSON response matching the schema.
+            The chat action applies this schema using the selected model's
+            structured output strategy.
         skills : Optional[Sequence[str] | Skills] = None
             Either the names of the skills to expose to the chat model, each
             matching the ``name`` of a ``SKILL.md`` available to the agent, or a
@@ -242,25 +220,14 @@ class ReActAgent(Agent):
             chat_model,
         )
 
-        if output_schema:
-            if isinstance(output_schema, type) and issubclass(output_schema, BaseModel):
-                json_schema = render_output_schema(
-                    output_schema, lambda model: model.model_json_schema()
-                )
-            elif isinstance(output_schema, RowTypeInfo):
-                json_schema = render_row_type_json_schema(output_schema) or str(
-                    output_schema
-                )
-            else:
+        if output_schema is not None and not isinstance(output_schema, RowTypeInfo):
+            if not isinstance(output_schema, type) or not issubclass(
+                output_schema, BaseModel
+            ):
                 err_msg = f"Output schema {output_schema.__class__} is not supported."
                 raise TypeError(err_msg)
-            schema_prompt = f"The final response should be json format, and match the schema {json_schema}."
-            self._resources[ResourceType.PROMPT][_DEFAULT_SCHEMA_PROMPT] = (
-                Prompt.from_text(text=schema_prompt)
-            )
-            self._resources[ResourceType.PROMPT][_DEFAULT_NATIVE_SCHEMA_PROMPT] = (
-                Prompt.from_text(text=f"{_NATIVE_SCHEMA_PROMPT_PREFIX}{json_schema}")
-            )
+            # Preserve validation at construction, before any model call.
+            render_output_schema(output_schema)
 
         if prompt:
             self._resources[ResourceType.PROMPT][_DEFAULT_USER_PROMPT] = prompt
@@ -270,7 +237,7 @@ class ReActAgent(Agent):
             trigger_conditions=[InputEvent.EVENT_TYPE],
             func=self.start_action,
             output_schema=OutputSchema(output_schema=output_schema)
-            if output_schema
+            if output_schema is not None
             else None,
             has_user_prompt=bool(prompt),
             **({"budget": budget} if budget is not None else {}),
@@ -329,20 +296,6 @@ class ReActAgent(Agent):
         budget = ctx.get_action_config_value(key="budget")
         output_schema = ctx.get_action_config_value(key="output_schema")
 
-        if output_schema is not None:
-            schema_prompt = _declared_prompt(ctx, _DEFAULT_SCHEMA_PROMPT)
-            # A plan built before the native prompt existed has none, and then adds
-            # no instruction on the native path.
-            instruction = (
-                ReActAgent._prompt_or_none(ctx, _DEFAULT_NATIVE_SCHEMA_PROMPT)
-                if ReActAgent._schema_applied_natively(output_schema, ctx)
-                else schema_prompt
-            )
-            if instruction is not None:
-                instruct = instruction.format_messages()
-                index = find_first_system_message(usr_msgs)
-                usr_msgs = usr_msgs[: index + 1] + instruct + usr_msgs[index + 1 :]
-
         ctx.send_event(
             ChatRequestEvent(
                 model=_DEFAULT_CHAT_MODEL,
@@ -351,39 +304,6 @@ class ReActAgent(Agent):
                 budget=budget,
             )
         )
-
-    @staticmethod
-    def _prompt_or_none(ctx: RunnerContext, name: str) -> Prompt | None:
-        try:
-            return cast("Prompt", ctx.get_resource(name, ResourceType.PROMPT))
-        except KeyError:
-            return None
-
-    @staticmethod
-    def _schema_applied_natively(
-        output_schema: OutputSchema | None, ctx: RunnerContext
-    ) -> bool:
-        """Whether the default chat model enforces ``output_schema`` through the
-        provider. If so, the loop is told the schema's fields without being asked
-        for JSON, and the schema is applied on the final conversion.
-
-        Any failure answers ``False`` and keeps the JSON instruction: the chat
-        model action asks the same question and reports the failure itself.
-        """
-        try:
-            chat_model = ctx.get_resource(_DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL)
-            return isinstance(
-                chat_model, BaseChatModelSetup
-            ) and chat_model.will_apply_native_structured_output(output_schema)
-        except (CancelledError, InterruptedError):
-            raise
-        except Exception:
-            _LOG.debug(
-                "Keeping the JSON schema instruction: the chat model could not answer "
-                "whether it applies the schema natively.",
-                exc_info=True,
-            )
-            return False
 
     @action(EventType.ChatResponseEvent)
     @staticmethod

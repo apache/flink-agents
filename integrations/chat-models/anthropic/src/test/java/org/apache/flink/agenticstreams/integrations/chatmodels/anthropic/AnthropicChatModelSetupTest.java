@@ -23,6 +23,7 @@ import com.anthropic.models.messages.OutputConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -180,10 +181,12 @@ class AnthropicChatModelSetupTest {
         assertThatThrownBy(
                         () ->
                                 setup.chat(
-                                        List.of(),
-                                        List.of(),
-                                        Collections.singletonMap(key, value),
-                                        null))
+                                        ChatRequest.builder()
+                                                .messages(List.of())
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .modelParams(Collections.singletonMap(key, value))
+                                                .build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key);
         verifyNoInteractions(connection);
@@ -240,12 +243,19 @@ class AnthropicChatModelSetupTest {
         overrides.put("max_tokens", "64");
         overrides.put("thinking", Map.of("type", "disabled"));
         overrides.put("effort", null);
-        setup.chat(messages, List.of(), overrides, null);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .modelParams(overrides)
+                        .build());
         Map<String, Object> expected = new HashMap<>(initial);
         expected.putAll(overrides);
         expected.put("max_tokens", 64L);
         verify(connection).chat(messages, List.of(), expected);
-        setup.chat(messages, List.of(), Map.of(), null);
+        setup.chat(
+                ChatRequest.builder().messages(messages).promptArgs(null).tools(List.of()).build());
         verify(connection).chat(messages, List.of(), initial);
     }
 

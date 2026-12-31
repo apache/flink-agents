@@ -58,36 +58,24 @@ class BaseEmbeddingModelSetupTest {
         IllegalArgumentException error =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> new TestSetup(Map.of("connection", "conn", "model", model)));
+                        () -> setup(Map.of("connection", "conn", "model", model)));
 
-        assertEquals("Embedding model setup model must not be blank.", error.getMessage());
+        assertEquals("model: value must not be blank", error.getMessage());
     }
 
     @Test
     @DisplayName("An omitted model is left unset rather than rejected")
     void testOmittedModelLeftUnset() {
-        assertNull(new TestSetup(Map.of("connection", "conn")).getModel());
+        assertNull(setup(Map.of("connection", "conn")).getModel());
     }
 
     @Test
     @DisplayName("A descriptor without arguments reports the missing connection")
     void testNullArgumentsReportMissingConnection() {
         IllegalArgumentException error =
-                assertThrows(IllegalArgumentException.class, () -> new TestSetup(null));
+                assertThrows(IllegalArgumentException.class, () -> setup(null));
 
         assertEquals("connection: required option is missing", error.getMessage());
-    }
-
-    @Test
-    @DisplayName("A descriptor setup keeps provider arguments for the provider constructor")
-    void testDescriptorSetupIgnoresProviderArguments() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        TestSetup setup =
-                new TestSetup(Map.of("connection", "conn", "provider_option", 1), context);
-
-        setup.open();
-
-        verify(context).getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION);
     }
 
     @ParameterizedTest
@@ -100,7 +88,7 @@ class BaseEmbeddingModelSetupTest {
         }
 
         IllegalArgumentException error =
-                assertThrows(IllegalArgumentException.class, () -> new TestSetup(arguments));
+                assertThrows(IllegalArgumentException.class, () -> setup(arguments));
 
         assertTrue(error.getMessage().contains("connection"), error.getMessage());
     }
@@ -110,12 +98,12 @@ class BaseEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("The legacy descriptor constructor still requires a string model")
+    @DisplayName("The setup configuration requires a string model")
     void testDescriptorRejectsNonStringModel() {
         IllegalArgumentException error =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> new TestSetup(Map.of("connection", "conn", "model", 1)));
+                        () -> setup(Map.of("connection", "conn", "model", 1)));
 
         assertEquals("model: expected a string", error.getMessage());
     }
@@ -127,7 +115,7 @@ class BaseEmbeddingModelSetupTest {
                 assertThrows(
                         IllegalArgumentException.class,
                         () ->
-                                BaseEmbeddingModelSetupConfiguration.fromArguments(
+                                new BaseEmbeddingModelSetupConfiguration(
                                         Map.of("connection", "conn", "dimensions", 256)));
 
         assertEquals("Unknown resource parameter: dimensions", error.getMessage());
@@ -140,7 +128,7 @@ class BaseEmbeddingModelSetupTest {
                 assertThrows(
                         IllegalArgumentException.class,
                         () ->
-                                BaseEmbeddingModelSetupConfiguration.fromArguments(
+                                new BaseEmbeddingModelSetupConfiguration(
                                         Map.of("connection", "conn", "model", "m")));
 
         assertEquals("Unknown resource parameter: model", error.getMessage());
@@ -164,8 +152,7 @@ class BaseEmbeddingModelSetupTest {
 
     @Test
     void configurationWithoutRequestOptionsRejectsReservedOverrides() {
-        var config =
-                BaseEmbeddingModelSetupConfiguration.fromArguments(Map.of("connection", "conn"));
+        var config = new BaseEmbeddingModelSetupConfiguration(Map.of("connection", "conn"));
         assertThatThrownBy(() -> config.parseParameters(Map.of("input", "other")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("input");
@@ -329,18 +316,8 @@ class BaseEmbeddingModelSetupTest {
         }
     }
 
-    private static class TestSetup extends BaseEmbeddingModelSetup {
-        TestSetup(Map<String, Object> arguments) {
-            this(arguments, null);
-        }
-
-        TestSetup(Map<String, Object> arguments, ResourceContext context) {
-            super(new ResourceDescriptor(TestSetup.class.getName(), arguments), context);
-        }
-
-        @Override
-        public Map<String, Object> getParameters() {
-            return Map.of();
-        }
+    private static TestingEmbeddingSetup setup(Map<String, Object> arguments) {
+        return new TestingEmbeddingSetup(
+                new ResourceDescriptor(TestingEmbeddingSetup.class.getName(), arguments), null);
     }
 }

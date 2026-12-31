@@ -77,30 +77,6 @@ public abstract class BaseChatModelSetup extends Resource {
     private final List<SkillSourceSpec> skillsSources;
     private final BaseChatModelSetupConfiguration setupConfiguration;
 
-    // TODO: Remove this constructor and its model checks once all setups use parsed configurations.
-    @Internal
-    public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
-        Object value = descriptor.getInitialArguments().get("model");
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        this.model = (String) value;
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
-        }
-    }
-
-    // TODO: Remove both extractCommonConfiguration helpers and COMMON_OPTIONS once the legacy
-    // constructor and PythonChatModelSetup no longer need to parse just the shared options.
-    /** Parse shared options without interpreting the provider's model declaration. */
-    @Internal
-    protected static BaseChatModelSetupConfiguration extractCommonConfiguration(
-            ResourceDescriptor descriptor) {
-        return BaseChatModelSetupConfiguration.extractCommonConfiguration(
-                descriptor.getInitialArguments());
-    }
-
     /** Exclude the internal ReActAgent marker from strict provider option parsing. */
     @Experimental(since = ApiVersions.V1_0_0)
     protected static Map<String, Object> configurationArguments(ResourceDescriptor descriptor) {
@@ -278,14 +254,18 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /**
-     * The setup's request-shaping step, shared by {@link #chat} and by the model-routing judge
-     * (which must route on exactly what the selected model will receive): renders the bound {@link
-     * Prompt} (if any) with the prompt args and prepends it to the non-empty conversation messages,
-     * then injects the skill-discovery prompt (if any). Returns the input unchanged when neither is
-     * configured.
+     * Render the bound prompt and include skill discovery for the routing judge. Schema
+     * instructions depend on the selected model and are added only when calling it.
      */
     @Internal
     public List<ChatMessage> prepareRequestMessages(
+            List<ChatMessage> messages, Map<String, Object> promptArgs) {
+        return injectSystemInstructions(renderPrompt(messages, promptArgs), null, true);
+    }
+
+    /** Render the application prompt before framework instructions are added. */
+    @Internal
+    public List<ChatMessage> renderPrompt(
             List<ChatMessage> messages, Map<String, Object> promptArgs) {
         // Format input messages if set prompt. Read via the accessor so subclasses that override
         // getPrompt() are honored — the same contract the routing layer inspects.
@@ -312,69 +292,60 @@ public abstract class BaseChatModelSetup extends Resource {
                     promptMessages.add(message);
                 }
             }
-            messages = promptMessages;
-        }
-
-        if (this.skillDiscoveryPrompt != null) {
-            // Right after the first system message, or at the head when there is none.
-            int idx = ChatMessage.findFirstSystemMessage(messages) + 1;
-            List<ChatMessage> mutated = new ArrayList<>(messages);
-            mutated.add(idx, new ChatMessage(MessageRole.SYSTEM, this.skillDiscoveryPrompt));
-            messages = mutated;
+            return promptMessages;
         }
         return messages;
     }
 
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            Map<String, Object> promptArgs,
-            Map<String, Object> modelParams) {
-        Preconditions.checkNotNull(
-                connection,
-                "Connection is not initialized. Ensure open() is called before chat().");
-        return chat(prepareRequestMessages(messages, promptArgs), tools, modelParams, null);
+    /**
+     * Insert request-only instructions after the first system message, or at the start. Keep the
+     * rendered application messages intact for quality checks. Tool-free closing turns omit skills.
+     */
+    private List<ChatMessage> injectSystemInstructions(
+            List<ChatMessage> rendered, @Nullable String schemaInstruction, boolean includeSkills) {
+        List<ChatMessage> request = new ArrayList<>(rendered);
+        int index = ChatMessage.findFirstSystemMessage(request) + 1;
+        if (schemaInstruction != null && !schemaInstruction.isEmpty()) {
+            request.add(index++, ChatMessage.system(schemaInstruction));
+        }
+        if (includeSkills && skillDiscoveryPrompt != null && !skillDiscoveryPrompt.isEmpty()) {
+            request.add(index, ChatMessage.system(skillDiscoveryPrompt));
+        }
+        return request;
     }
 
     /**
-     * Sends the messages and tools exactly as given: the bound prompt, the skill-discovery message
-     * and the bound tools are not added.
-     *
-     * <p>When {@code tools} is empty, the parameters sent to the connection omit {@code
-     * tool_choice}, {@code tool_choice_option} and {@code parallel_tool_calls}.
-     *
-     * <p>Pass overrides as a flat map. The setup validates supplied options before merging them. An
-     * explicit null replaces a nullable option for this call. The {@code additional_kwargs} map is
-     * accepted only at setup initialization.
-     *
-     * @param messages the messages to send
-     * @param tools the tools to bind to the request
-     * @param modelParams parameters for this call, merged over {@link #getParameters()}, may be
-     *     null
-     * @param outputSchema the schema the provider applies natively, or null for an unconstrained
-     *     request
-     * @return the connection's result for this request
-     * @throws NullPointerException if {@link #open()} has not bound the connection yet
+     * Render the bound prompt unless the request has null prompt arguments. Independently, use the
+     * setup's tools and skill discovery unless the request supplies explicit tools. Per-call model
+     * parameters override configured values.
      */
-    @Internal
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            List<Tool> tools,
-            @Nullable Map<String, Object> modelParams,
-            @Nullable Object outputSchema) {
+    public ChatResult chat(ChatRequest request) {
         Preconditions.checkNotNull(
                 connection,
                 "Connection is not initialized. Ensure open() is called before chat().");
+        List<ChatMessage> messages = request.getMessages();
+        if (request.getPromptArgs() != null) {
+            messages = renderPrompt(messages, request.getPromptArgs());
+        }
+        boolean bindTools = request.getTools() == null;
+        messages = injectSystemInstructions(messages, request.getSchemaInstruction(), bindTools);
+        List<Tool> selected = bindTools ? tools : request.getTools();
+        Map<String, Object> params = resolveModelParams(request.getModelParams(), selected);
+        if (request.getOutputSchema() == null) {
+            return connection.chat(messages, selected, params);
+        }
+        return connection.chat(messages, selected, params, request.getOutputSchema());
+    }
+
+    /** Validate overrides and omit tool-only parameters when the request has no tools. */
+    @Internal
+    protected Map<String, Object> resolveModelParams(
+            Map<String, Object> modelParams, List<Tool> selected) {
         Map<String, Object> params = getParameters();
-        if (modelParams != null && !modelParams.isEmpty()) {
+        if (!modelParams.isEmpty()) {
             params.putAll(setupConfiguration.parseParameters(modelParams));
         }
-        if (tools.isEmpty()) {
-            params = withoutToolOnlyParams(params);
-        }
-        if (outputSchema == null) {
-            return connection.chat(messages, tools, params);
-        }
-        return connection.chat(messages, tools, params, outputSchema);
+        return selected.isEmpty() ? withoutToolOnlyParams(params) : params;
     }
 
     private static Map<String, Object> withoutToolOnlyParams(Map<String, Object> params) {
@@ -385,24 +356,24 @@ public abstract class BaseChatModelSetup extends Resource {
 
     /**
      * Whether {@code outputSchema} should travel through the provider's native structured output on
-     * a call issued through {@link #chat(List, List, Map, Object)} with no tools, rather than be
-     * described to the model in the prompt.
+     * a call issued through {@link #chat(ChatRequest)} with no tools, rather than be described to
+     * the model in the prompt.
      *
      * <p>Framework-facing: public because the caller lives in another package. A user configures
      * the outcome through the {@link StructuredOutputStrategy} instead of calling this.
      *
      * <p>The connection is asked about a request carrying this schema, no tools, and the parameters
      * {@link #getParameters()} returns, without the tool-only parameters that a schema-carrying
-     * request with no tools omits. Per-call parameters passed to {@link #chat(List, List, Map,
-     * Object)} are not seen here, so a caller that adds parameters affecting feasibility must not
-     * rely on this answer.
+     * request with no tools omits. Per-call parameters passed to {@link #chat(ChatRequest)} are not
+     * seen here, so a caller that adds parameters affecting feasibility must not rely on this
+     * answer.
      *
      * <p>A true answer is not a promise that the call succeeds: a connection may still raise once
      * its native branch applies the schema, for example on a conflicting caller-supplied response
      * format.
      *
      * <p>A setup that binds no connection, such as one that overrides {@link #open()} and {@link
-     * #chat(List, Map, Map)} to answer by itself, overrides this method.
+     * #chat(ChatRequest)} to answer by itself, overrides this method.
      *
      * @param outputSchema the schema the call would carry, or null for an unconstrained call
      * @return true if the schema should be applied natively; false for a null schema

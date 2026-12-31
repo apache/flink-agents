@@ -20,10 +20,13 @@
 from typing import Any
 
 from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 
 
 class BudgetModelSetup(BaseChatModelSetup):
     """Exercise the Python setup with a Java connection and Java tools."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> dict[str, Any]:

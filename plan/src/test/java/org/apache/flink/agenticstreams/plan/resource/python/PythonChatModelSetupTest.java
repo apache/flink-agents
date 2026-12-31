@@ -19,6 +19,7 @@ package org.apache.flink.agenticstreams.plan.resource.python;
 
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -130,7 +131,13 @@ public class PythonChatModelSetupTest {
                 .thenReturn(pythonOutputMessage);
         when(mockAdapter.fromPythonChatResult(pythonOutputMessage)).thenReturn(outputMessage);
 
-        ChatResult result = pythonChatModelSetup.chat(messages, promptArgs, modelParams);
+        ChatResult result =
+                pythonChatModelSetup.chat(
+                        ChatRequest.builder()
+                                .messages(messages)
+                                .promptArgs(promptArgs)
+                                .modelParams(modelParams)
+                                .build());
 
         assertThat(result).isEqualTo(outputMessage);
 
@@ -158,6 +165,22 @@ public class PythonChatModelSetupTest {
         verify(pythonOutputMessage).close();
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"messages", "prompt_args", "tools", "output_schema", "schema_instruction"})
+    void rejectsModelParamsThatCollideWithPythonChatArguments(String key) {
+        ChatRequest request =
+                ChatRequest.builder()
+                        .messages(List.of(ChatMessage.user("hello")))
+                        .modelParams(Map.of(key, "override"))
+                        .build();
+
+        assertThatThrownBy(() -> pythonChatModelSetup.chat(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Model parameters cannot contain " + key);
+        verifyNoInteractions(mockAdapter);
+    }
+
     @Test
     void testChatWithNullChatModelSetupThrowsException() {
         PythonChatModelSetup setupWithNullModel =
@@ -168,7 +191,14 @@ public class PythonChatModelSetupTest {
         Map<String, Object> promptArgs = new HashMap<>();
         Map<String, Object> modelParams = new HashMap<>();
 
-        assertThatThrownBy(() -> setupWithNullModel.chat(messages, promptArgs, modelParams))
+        assertThatThrownBy(
+                        () ->
+                                setupWithNullModel.chat(
+                                        ChatRequest.builder()
+                                                .messages(messages)
+                                                .promptArgs(promptArgs)
+                                                .modelParams(modelParams)
+                                                .build()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ChatModelSetup is not initialized")
                 .hasMessageContaining("Cannot perform chat operation");
@@ -190,7 +220,17 @@ public class PythonChatModelSetupTest {
         when(mockAdapter.invoke("python_java_utils.get_model_name", mockChatModelSetup))
                 .thenReturn("effective");
         ResourceDescriptor descriptor =
-                new ResourceDescriptor("test", Map.of("connection", "server", "model", original));
+                new ResourceDescriptor(
+                        "test",
+                        Map.of(
+                                "connection",
+                                "server",
+                                "model",
+                                original,
+                                "temperature",
+                                0.3,
+                                "additional_kwargs",
+                                Map.of("seed", 1)));
         PythonChatModelSetup setup =
                 new PythonChatModelSetup(
                         mockAdapter, mockChatModelSetup, descriptor, mockGetResource);
@@ -279,21 +319,21 @@ public class PythonChatModelSetupTest {
         PyObject answer = mock(PyObject.class);
         ChatResult result = new ChatResult(ChatMessage.assistant("done"));
         when(mockAdapter.toPythonChatMessage(history)).thenReturn(converted);
-        when(mockAdapter.callMethod(
-                        mockChatModelSetup,
-                        "chat",
-                        Map.of(
-                                "messages",
-                                List.of(converted),
-                                "tools",
-                                List.of(),
-                                "temperature",
-                                0.2)))
-                .thenReturn(answer);
+        Map<String, Object> kwargs = new HashMap<>();
+        kwargs.put("messages", List.of(converted));
+        kwargs.put("tools", List.of());
+        kwargs.put("prompt_args", null);
+        kwargs.put("temperature", 0.2);
+        when(mockAdapter.callMethod(mockChatModelSetup, "chat", kwargs)).thenReturn(answer);
         when(mockAdapter.fromPythonChatResult(answer)).thenReturn(result);
         assertThat(
                         pythonChatModelSetup.chat(
-                                List.of(history), List.of(), Map.of("temperature", 0.2), null))
+                                ChatRequest.builder()
+                                        .messages(List.of(history))
+                                        .promptArgs(null)
+                                        .tools(List.of())
+                                        .modelParams(Map.of("temperature", 0.2))
+                                        .build()))
                 .isSameAs(result);
     }
 
@@ -305,7 +345,12 @@ public class PythonChatModelSetupTest {
         assertThatThrownBy(
                         () ->
                                 pythonChatModelSetup.chat(
-                                        messages, List.of(), Map.of(), Map.of("type", "object")))
+                                        ChatRequest.builder()
+                                                .messages(messages)
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .outputSchema(Map.of("type", "object"))
+                                                .build()))
                 .isInstanceOf(UnsupportedOperationException.class);
         verifyNoInteractions(mockAdapter);
     }

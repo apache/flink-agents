@@ -38,6 +38,30 @@ Then build the docs from source:
 $ ./build_docs.sh
 ```
 
+# Publish documentation
+
+[Build Documentation](https://github.com/apache/flink-agentic-streams/actions/workflows/docs.yml)
+publishes `main` and the current stable release daily. To rebuild a historical
+version, select **Run workflow**, keep **Use workflow from** set to `main`,
+and choose the release under **Documentation branch to publish**. Only the
+selected branch and its configured alias, if any, are published.
+
+For releases 0.1 through 0.4, the workflow publishes the site under
+`flink-agentic-streams-docs-release-0.x` and then publishes a redirect for each
+HTML page under `flink-agents-docs-release-0.x`. Browsers with JavaScript
+preserve the path, query string and fragment. Without JavaScript, a meta
+refresh opens the corresponding page.
+
+Each release build uses the `PreviousDocs` list from `main` for both **Pick
+Docs Version** and **All Versions**. Rebuild historical versions after adding
+a release to refresh their menus. This does not change their source branches.
+
+When a release becomes stable, update `STABLE_BRANCH` in
+[`.github/workflows/docs.yml`](../.github/workflows/docs.yml) on `main`.
+This switches both the daily build and `flink-agentic-streams-docs-latest` to
+that branch. Each stable build also refreshes the redirects from
+`flink-agents-docs-latest` to the new alias.
+
 # Contribute
 
 ## Markdown

@@ -20,7 +20,7 @@ package org.apache.flink.agenticstreams.runtime.subagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agenticstreams.api.agents.Agent;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -39,7 +39,7 @@ class InternalSubagentDescriptorTest {
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{\"question\":{\"type\":\"string\"}}}";
 
-    private static final class ChatSetup extends BaseChatModelSetup {
+    private static final class ChatSetup extends TestingChatSetup {
         ChatSetup(ResourceContext context) {
             super(
                     new ResourceDescriptor(

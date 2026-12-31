@@ -51,6 +51,31 @@ def test_no_model_skips_lookup(arguments: dict) -> None:
     resource.open.assert_not_called()
 
 
+def test_store_keeps_the_model_bound_in_the_java_scope() -> None:
+    resource = Mock()
+    adapter = Mock()
+    model = adapter.getVectorStoreEmbeddingModel.return_value
+    model.getConnectionName.return_value = "parent-connection"
+    model.getModel.return_value = "parent-model"
+    context = Mock(spec=ResourceContext)
+
+    store = JavaVectorStore(
+        resource,
+        adapter,
+        resource_context=context,
+        embedding_model="shared",
+        index="docs",
+    )
+    store.open()
+
+    adapter.getVectorStoreEmbeddingModel.assert_called_once_with(resource)
+    assert store.embedding_model.connection == "parent-connection"
+    assert store.embedding_model.model == "parent-model"
+    context.get_resource.assert_not_called()
+    model.open.assert_not_called()
+    resource.open.assert_not_called()
+
+
 def _provide_store(resource: Mock, *, manageable: bool) -> JavaVectorStore:
     adapter = Mock()
     adapter.getResource.return_value = resource
@@ -61,8 +86,7 @@ def _provide_store(resource: Mock, *, manageable: bool) -> JavaVectorStore:
         JavaResourceDescriptor(clazz="example.Store", index="backup"),
         ResourceType.VECTOR_STORE,
     )
-    provider.set_java_resource_adapter(adapter)
-    store = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+    store = provider.provide(Mock(spec=ResourceContext), AgentConfiguration(), adapter)
     assert isinstance(store, JavaVectorStore)
     return store
 

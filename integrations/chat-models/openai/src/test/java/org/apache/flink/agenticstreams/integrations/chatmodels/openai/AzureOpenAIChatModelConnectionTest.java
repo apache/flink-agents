@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -476,7 +477,13 @@ class AzureOpenAIChatModelConnectionTest {
             String route,
             String region) {
         requests.clear();
-        assertThatThrownBy(() -> setup.chat(userMessage(), Map.of(), overrides))
+        assertThatThrownBy(
+                        () ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(userMessage())
+                                                .modelParams(overrides)
+                                                .build()))
                 .isInstanceOf(InternalServerException.class);
         assertThat(requests).hasSize(1);
         URI uri = requests.get(0);

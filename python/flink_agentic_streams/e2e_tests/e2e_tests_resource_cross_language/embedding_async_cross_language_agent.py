@@ -42,8 +42,13 @@ from flink_agentic_streams.api.resource import (
     ResourceType,
 )
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import (
+    EmbeddingSetupConfiguration,
+)
 
-_JAVA_FIXTURES = "org.apache.flink.agenticstreams.resource.test.EmbeddingAsyncCrossLanguageTest"
+_JAVA_FIXTURES = (
+    "org.apache.flink.agenticstreams.resource.test.EmbeddingAsyncCrossLanguageTest"
+)
 
 
 class BarrierConnection(BaseEmbeddingModelConnection):
@@ -71,6 +76,8 @@ class BarrierConnection(BaseEmbeddingModelConnection):
 
 class BarrierSetup(BaseEmbeddingModelSetup):
     """Use normal resource lookup and parameter merging."""
+
+    _setup_configuration = EmbeddingSetupConfiguration
 
     @property
     def model_kwargs(self) -> dict[str, Any]:

@@ -24,6 +24,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.AudioBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -264,9 +265,13 @@ class OpenAICompletionsSetupTest {
                         withTool().build(),
                         setup ->
                                 setup.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        Map.of(),
-                                        Map.of("model", "gpt-6.2-sol")));
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .modelParams(Map.of("model", "gpt-6.2-sol"))
+                                                .build()));
 
         assertThat(body.path("model").asText()).isEqualTo("gpt-6.2-sol");
         assertThat(body.path("tools").size()).isEqualTo(1);
@@ -281,9 +286,13 @@ class OpenAICompletionsSetupTest {
                         withTool().addInitialArgument("model", "gpt-4o-mini").build(),
                         setup ->
                                 setup.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        Map.of(),
-                                        Map.of("model", "gpt-6-luna")));
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .modelParams(Map.of("model", "gpt-6-luna"))
+                                                .build()));
 
         assertThat(body.path("model").asText()).isEqualTo("gpt-6-luna");
         assertThat(body.path("reasoning_effort").asText()).isEqualTo("none");
@@ -297,9 +306,13 @@ class OpenAICompletionsSetupTest {
                         withTool().build(),
                         setup ->
                                 setup.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        Map.of(),
-                                        Map.of("reasoning_effort", "low")));
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .modelParams(Map.of("reasoning_effort", "low"))
+                                                .build()));
 
         assertThat(body.path("reasoning_effort").asText()).isEqualTo("low");
     }
@@ -311,9 +324,23 @@ class OpenAICompletionsSetupTest {
         JsonNode toolsGiven =
                 requestBody(
                         base().build(),
-                        setup -> setup.chat(hi, List.of(new StubTool("add")), null, null));
+                        setup ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(hi)
+                                                .promptArgs(null)
+                                                .tools(List.of(new StubTool("add")))
+                                                .build()));
         JsonNode noTools =
-                requestBody(withTool().build(), setup -> setup.chat(hi, List.of(), null, null));
+                requestBody(
+                        withTool().build(),
+                        setup ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(hi)
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .build()));
 
         assertThat(toolsGiven.path("tools").size()).isEqualTo(1);
         assertThat(toolsGiven.path("reasoning_effort").asText()).isEqualTo("none");
@@ -380,7 +407,9 @@ class OpenAICompletionsSetupTest {
                 setupDescriptor,
                 setup -> {
                     setup.chat(
-                            List.of(new ChatMessage(MessageRole.USER, "hi")), Map.of(), Map.of());
+                            ChatRequest.builder()
+                                    .messages(List.of(new ChatMessage(MessageRole.USER, "hi")))
+                                    .build());
                     return setup.getTools().size();
                 });
     }

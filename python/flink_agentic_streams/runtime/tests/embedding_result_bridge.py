@@ -28,6 +28,9 @@ from flink_agentic_streams.api.embedding_models.embedding_model import (
     EmbeddingTokenUsage,
 )
 from flink_agentic_streams.api.resource_context import ResourceContext
+from flink_agentic_streams.api.tests.model_configurations import (
+    EmbeddingSetupConfiguration,
+)
 from flink_agentic_streams.integrations.embedding_models.dashscope_embedding_model import (
     DashScopeEmbeddingModelSetup,
 )
@@ -63,6 +66,8 @@ class FixtureConnection(BaseEmbeddingModelConnection):
 class FixtureSetup(BaseEmbeddingModelSetup):
     """Provide defaults through the ordinary setup merge path."""
 
+    _setup_configuration = EmbeddingSetupConfiguration
+
     @property
     def model_kwargs(self) -> dict[str, Any]:
         return {"dimension": 1, "report_usage": True}
@@ -73,7 +78,9 @@ def create_model(setup: bool) -> BaseEmbeddingModelConnection | BaseEmbeddingMod
     connection = FixtureConnection(name="connection")
     if not setup:
         return connection
-    return FixtureSetup(name="setup", connection=connection, model="fixture")
+    model = FixtureSetup(connection="connection", model="fixture")
+    model.connection = connection
+    return model
 
 
 def check_java_model(resource: Any, adapter: Any, setup: bool) -> bool:

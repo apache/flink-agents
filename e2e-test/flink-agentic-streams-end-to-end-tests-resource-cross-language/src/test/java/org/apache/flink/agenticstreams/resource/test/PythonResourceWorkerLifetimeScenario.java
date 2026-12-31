@@ -83,12 +83,19 @@ public final class PythonResourceWorkerLifetimeScenario {
                         1,
                         executionLock::checkReentrant)) {
             Map<ResourceType, Map<String, ResourceProvider>> providers = createProviders();
-            ResourceCache resourceCache = new ResourceCache(providers);
+            AgentPlan plan = new AgentPlan(Map.of(), providers);
+            ResourceCache resourceCache =
+                    new ResourceCache(
+                            plan,
+                            PythonResourceWorkerLifetimeScenario.class.getClassLoader(),
+                            () -> interpreterManager,
+                            executionLock::isHeldByCurrentThread);
             try (PythonResourceScope scope =
                             new PythonResourceScope(
                                     interpreterManager,
-                                    new AgentPlan(Map.of(), providers),
-                                    resourceCache);
+                                    plan,
+                                    resourceCache,
+                                    executionLock::checkReentrant);
                     resourceCache) {
                 executeWorkerLifetimeScenario(
                         executionLock, interpreterManager, resourceCache, scope.adapter);

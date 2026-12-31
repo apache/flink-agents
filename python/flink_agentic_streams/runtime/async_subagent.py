@@ -22,7 +22,10 @@ from typing import Any
 
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.api.subagent import RunStatus, SubagentFuture, SubagentResult
-from flink_agentic_streams.runtime.async_future import SingleDurableFuture
+from flink_agentic_streams.runtime.async_future import (
+    SingleDurableFuture,
+    WorkerCancelled,
+)
 from flink_agentic_streams.runtime.subagent_executor import SubagentExecutor
 from flink_agentic_streams.runtime.subagent_handles import SubagentFutureImpl
 
@@ -44,19 +47,24 @@ class AsyncSubagentExecutor(SubagentExecutor):
                 ),
             ),
         )
-        closing = ctx.executor.closing
+        pool = ctx.executor
+        stop = threading.Event()
+
+        def wait_for_result() -> SubagentResult:
+            with pool.interrupt_on_shutdown(stop):
+                return self._await_until_terminal(
+                    session_id, call_id, stop, pool.closing
+                )
+
         delegate = ctx.durable_execute_async(
-            self._await_until_terminal,
-            session_id,
-            call_id,
-            closing,
-            durable_id=f"{session_id}#{call_id}#await",
+            wait_for_result, durable_id=f"{session_id}#{call_id}#await"
         )
 
         def cancel_remote() -> None:
-            # Finalizing a suspended gather cancels its unfinished handles.
-            # During shutdown their remote runs must survive for recovery.
-            if not closing.is_set():
+            # Remote cancellation is optional and may leave the run RUNNING.
+            stop.set()
+            # During shutdown the remote run must survive for recovery.
+            if not pool.closing.is_set():
                 self.setup.call_cancel_request(session_id, call_id)
 
         return SubagentFutureImpl(
@@ -70,18 +78,24 @@ class AsyncSubagentExecutor(SubagentExecutor):
         )
 
     def _await_until_terminal(
-        self, session_id: str, call_id: str, closing: threading.Event
+        self,
+        session_id: str,
+        call_id: str,
+        stop: threading.Event,
+        closing: threading.Event,
     ) -> SubagentResult:
-        while not closing.is_set():
+        while not stop.is_set():
             probe = self.setup.call_query_status(session_id, call_id)
-            if closing.is_set():
+            if stop.is_set():
                 break
             if probe.state == RunStatus.State.COMPLETED:
                 return self.setup.call_fetch_result(session_id, call_id)
             if probe.state == RunStatus.State.FAILED:
                 return SubagentResult.error(probe.error or "run failed")
-            closing.wait(self.setup.status_poll_interval.total_seconds())
+            stop.wait(self.setup.status_poll_interval.total_seconds())
 
         # An interrupt leaves the durable await pending for recovery.
         msg = f"Stopped waiting for sub-agent run {session_id}#{call_id}."
-        raise InterruptedError(msg)
+        if closing.is_set():
+            raise InterruptedError(msg)
+        raise WorkerCancelled(msg)

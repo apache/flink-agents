@@ -26,7 +26,8 @@ command to be rejected. Every ``command`` node's name is checked against the
 This lets the tool accept natural shell constructs like pipes, ``&&`` / ``||``
 chains and file-descriptor-only redirections while blocking common injection
 vectors (``$()``, backticks, file redirects, execution-changing environment
-assignments, control flow, etc.).
+assignments, control flow, line continuations inside a double-quoted string,
+parameter expansions with the ``@`` operator, etc.).
 """
 
 from __future__ import annotations
@@ -127,6 +128,20 @@ def _walk(
     if node.is_named and node.type not in _ALLOWED_NAMED:
         snippet = node.text.decode("utf-8", errors="replace")[:80]
         return f"Disallowed shell construct '{node.type}' in: {snippet!r}"
+    if node.type in ("string", "translated_string") and (
+        _contains_line_continuation(node.text)
+    ):
+        # Bash removes a backslash-newline pair inside a double-quoted string
+        # before parsing, but tree-sitter-bash keeps it as literal string
+        # content. A ``$(`` that follows the continuation is therefore not a
+        # ``command_substitution`` node here while bash still runs it.
+        # ``$"..."`` is a double-quoted string too: tree-sitter parses it as
+        # ``$`` + ``string`` in argument position and as ``translated_string``
+        # (which contains a ``string`` child) elsewhere.
+        return "Line continuation inside a double-quoted string is not allowed."
+    if node.type == "expansion" and _uses_expansion_operator(node):
+        snippet = node.text.decode("utf-8", errors="replace")[:80]
+        return f"Disallowed parameter expansion operator '@' in: {snippet!r}"
     if node.type == "variable_assignment" and (
         node.parent is None or node.parent.type != "command"
     ):
@@ -151,6 +166,21 @@ def _walk(
         if err is not None:
             return err
     return None
+
+
+def _contains_line_continuation(text: bytes) -> bool:
+    """Return whether double-quoted text holds a backslash-newline pair."""
+    return b"\\\n" in text or b"\\\r\n" in text
+
+
+def _uses_expansion_operator(node: Node) -> bool:
+    """Return whether a ``${...}`` expansion applies an ``@`` operator.
+
+    The operator is a direct unnamed ``@`` child of the ``expansion`` node
+    (``${var@P}``). An array subscript (``${arr[@]}``) nests its ``@`` under
+    ``subscript`` and is not matched.
+    """
+    return any(not child.is_named and child.type == "@" for child in node.children)
 
 
 def _is_fd_only_redirect(node: Node) -> bool:

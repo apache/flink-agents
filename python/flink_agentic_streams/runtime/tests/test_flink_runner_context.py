@@ -232,6 +232,40 @@ def _java_embedding_conn_provider(name: str) -> Any:
     )
 
 
+def test_worker_lookup_reports_the_declaring_scope() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from flink_agentic_streams.api.resource import ResourceType
+    from flink_agentic_streams.plan.agent_plan import AgentPlan
+
+    kind = ResourceType.EMBEDDING_MODEL_CONNECTION
+    child = AgentPlan(
+        actions={},
+        agent_name="child",
+        resource_providers={kind: {"conn": _java_embedding_conn_provider("conn")}},
+    )
+    runner = Mock()
+    runner.canInitializeResources.return_value = False
+    root = AgentPlan(actions={}, agent_name="root")
+    ctx = FlinkRunnerContext(runner, root.model_dump_json(), Mock(), Mock())
+    try:
+        cache = ctx.initialize_resource_scope(
+            "child#1", child.model_dump_json(), Mock()
+        )
+        lookup = cache.get_resource_context().get_resource
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            pytest.raises(
+                RuntimeError,
+                match="resource 'conn' of type EMBEDDING_MODEL_CONNECTION in scope 'child#1'",
+            ),
+        ):
+            worker.submit(lookup, "conn", kind).result(timeout=5)
+        runner.canInitializeResources.assert_called_once_with()
+    finally:
+        ctx.close()
+
+
 def test_subagent_java_resource_resolution_overrides_and_inherits() -> None:
     """Child actions resolve child-only and overridden Java resources, plus root ones."""
     from concurrent.futures import ThreadPoolExecutor

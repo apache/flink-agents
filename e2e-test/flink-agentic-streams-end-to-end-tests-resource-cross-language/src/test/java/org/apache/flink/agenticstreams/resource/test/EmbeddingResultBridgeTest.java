@@ -24,9 +24,9 @@ import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelConnection;
-import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agenticstreams.api.embedding.model.EmbeddingTokenUsage;
+import org.apache.flink.agenticstreams.api.embedding.model.TestingEmbeddingSetup;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceName;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -181,7 +181,7 @@ public class EmbeddingResultBridgeTest {
             interpreter.exec("from flink_agentic_streams.runtime import python_java_utils");
             interpreter.exec(
                     "from flink_agentic_streams.runtime.tests import embedding_result_bridge as bridge");
-            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager, null);
+            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager);
             PythonEmbeddingModelConnection connection =
                     new PythonEmbeddingModelConnection(
                             adapter,
@@ -359,7 +359,7 @@ public class EmbeddingResultBridgeTest {
     }
 
     /** Uses the production setup forwarding and parameter merge implementation. */
-    public static class FixtureSetup extends BaseEmbeddingModelSetup {
+    public static class FixtureSetup extends TestingEmbeddingSetup {
         public FixtureSetup() {
             super(
                     DESCRIPTOR,

@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Tests for how {@link BaseChatModelSetup} renders its bound prompt. */
 class BaseChatModelSetupPromptTest {
 
-    private static class StubChatSetup extends BaseChatModelSetup {
+    private static class StubChatSetup extends TestingChatSetup {
         StubChatSetup(ResourceDescriptor descriptor, Map<String, Resource> resources) {
             super(descriptor, TestResourceContexts.fromGetResource((n, t) -> resources.get(n)));
         }
@@ -74,7 +74,11 @@ class BaseChatModelSetupPromptTest {
                                 "X", Map.of("connection", "conn", "prompt", "prompt")),
                         resources);
         setup.open();
-        setup.chat(List.of(ChatMessage.user("hi")), Map.of("key", "value"), Map.of());
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(List.of(ChatMessage.user("hi")))
+                        .promptArgs(Map.of("key", "value"))
+                        .build());
         return connection.capturedMessages;
     }
 

@@ -369,7 +369,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         )
     )
 
-    OPTIONS = ("model", "api_type", "text_type", "dimension", "instruct")
+    OPTIONS = (MODEL, API_TYPE, TEXT_TYPE, DIMENSION, INSTRUCT)
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:

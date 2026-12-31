@@ -25,7 +25,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
@@ -36,10 +37,8 @@ import org.apache.flink.agenticstreams.api.tools.ToolMetadata;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.tools.ToolType;
-import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.tools.AsyncTool;
 import org.apache.flink.agenticstreams.runtime.ResourceCache;
-import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -70,20 +69,19 @@ class BaseChatModelSetupSubagentTest {
             new StubConnection(new ResourceDescriptor("X", Map.of()), null);
 
     private final ResourceContext resourceContext =
-            new ResourceContextImpl(
-                    (name, type) -> {
-                        Resource resource =
-                                type == ResourceType.AGENT
-                                        ? agentStore.getOrDefault(name, store.get(name))
-                                        : store.get(name);
-                        if (resource == null) {
-                            throw new IllegalArgumentException("No such resource: " + name);
-                        }
-                        return resource;
-                    },
-                    Thread.currentThread().getContextClassLoader(),
-                    () -> null,
-                    new AgentConfiguration()) {
+            new ResourceContext() {
+                @Override
+                public Resource getResource(String name, ResourceType type) {
+                    Resource resource =
+                            type == ResourceType.AGENT
+                                    ? agentStore.getOrDefault(name, store.get(name))
+                                    : store.get(name);
+                    if (resource == null) {
+                        throw new IllegalArgumentException("No such resource: " + name);
+                    }
+                    return resource;
+                }
+
                 @Override
                 public Tool getSubagentTool(String name) throws Exception {
                     return SubagentTool.of(name, getResource(name, ResourceType.AGENT), this);
@@ -100,7 +98,7 @@ class BaseChatModelSetupSubagentTest {
                 }
             };
 
-    private static class StubChatSetup extends BaseChatModelSetup {
+    private static class StubChatSetup extends TestingChatSetup {
         StubChatSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }
@@ -265,7 +263,7 @@ class BaseChatModelSetupSubagentTest {
                 setupWith(Map.of("tools", List.of("lookup"), "subagents", List.of("reviewer")));
 
         setup.open();
-        setup.chat(new ArrayList<>(), Map.of(), Map.of());
+        setup.chat(ChatRequest.builder().messages(new ArrayList<>()).build());
 
         assertThat(connection.capturedTools).hasSize(2);
         assertThat(connection.capturedTools.get(0).getMetadata().getName()).isEqualTo("lookup");
@@ -403,12 +401,14 @@ class BaseChatModelSetupSubagentTest {
         setup.open();
 
         setup.chat(
-                new ArrayList<>(
-                        List.of(
-                                new ChatMessage(MessageRole.SYSTEM, "You are helpful."),
-                                new ChatMessage(MessageRole.USER, "review it"))),
-                Map.of(),
-                Map.of());
+                ChatRequest.builder()
+                        .messages(
+                                new ArrayList<>(
+                                        List.of(
+                                                new ChatMessage(
+                                                        MessageRole.SYSTEM, "You are helpful."),
+                                                new ChatMessage(MessageRole.USER, "review it"))))
+                        .build());
 
         assertThat(connection.capturedMessages).hasSize(2);
         assertThat(connection.capturedMessages.get(0).getText()).isEqualTo("You are helpful.");
@@ -428,9 +428,11 @@ class BaseChatModelSetupSubagentTest {
         setup.open();
 
         setup.chat(
-                new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "review it"))),
-                Map.of(),
-                Map.of());
+                ChatRequest.builder()
+                        .messages(
+                                new ArrayList<>(
+                                        List.of(new ChatMessage(MessageRole.USER, "review it"))))
+                        .build());
 
         assertThat(connection.capturedMessages).hasSize(2);
         assertThat(connection.capturedMessages.get(0).getText()).startsWith("<available_skills>");
@@ -443,9 +445,9 @@ class BaseChatModelSetupSubagentTest {
         setup.open();
 
         setup.chat(
-                new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "hi"))),
-                Map.of(),
-                Map.of());
+                ChatRequest.builder()
+                        .messages(new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "hi"))))
+                        .build());
 
         assertThat(connection.capturedMessages).hasSize(1);
         assertThat(connection.capturedTools).isEmpty();

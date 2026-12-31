@@ -58,6 +58,7 @@ from flink_agentic_streams.plan.routing.model_router import (
 )
 from flink_agentic_streams.plan.tests.actions.test_chat_model_action_retry import (
     _create_mock_runner_context,
+    _stub_prompt_rendering,
 )
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
@@ -115,14 +116,14 @@ def _attach_router_reports(ctx: MagicMock) -> list[dict[str, Any]]:
     ctx.report_execution_started.side_effect = lambda eid, et, en, md=None: _record(
         "started", eid, et, en, md
     )
-    ctx.report_execution_started_at.side_effect = (
-        lambda eid, et, en, md, ts: _record("started", eid, et, en, md, timestamp=ts)
+    ctx.report_execution_started_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "started", eid, et, en, md, timestamp=ts
     )
     ctx.report_execution_succeeded.side_effect = lambda eid, et, en, md=None: _record(
         "success", eid, et, en, md
     )
-    ctx.report_execution_succeeded_at.side_effect = (
-        lambda eid, et, en, md, ts: _record("success", eid, et, en, md, timestamp=ts)
+    ctx.report_execution_succeeded_at.side_effect = lambda eid, et, en, md, ts: _record(
+        "success", eid, et, en, md, timestamp=ts
     )
     ctx.report_execution_failed.side_effect = (
         lambda eid, et, en, md, err, cat=None: _record(
@@ -201,7 +202,9 @@ def test_rule_selection_fallback_order_and_retry_exhaustion(chat_async):
         ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
         ModelRouterExecutionMetadataKeys.SOURCE_FALLBACK,
     ]
-    assert [m.get(ModelRouterExecutionMetadataKeys.FALLBACK_FROM) for m in successes] == [
+    assert [
+        m.get(ModelRouterExecutionMetadataKeys.FALLBACK_FROM) for m in successes
+    ] == [
         None,
         "big",
         "small",
@@ -724,9 +727,7 @@ def test_soft_fallback_tool_calls_fail_after_fallback_record(chat_async):
 
 
 @pytest.mark.parametrize("chat_async", [False, True])
-def test_soft_fallback_wraps_failure_and_prepares_closing_messages_once(
-    chat_async, monkeypatch
-):
+def test_soft_fallback_wraps_failure_and_closes_each_attempt_once(chat_async):
     ctx, events, models, memory = setup(fallback=True, retries=1, chat_async=chat_async)
     request_id = uuid4()
     other_id = str(uuid4())
@@ -737,15 +738,12 @@ def test_soft_fallback_wraps_failure_and_prepares_closing_messages_once(
         "_ROUTING_METADATA_CONTEXT",
         {str(request_id): {"router": "router"}, other_id: {"router": "other"}},
     )
-    closing = MagicMock(wraps=chat_model_action._closing_messages)
-    monkeypatch.setattr(chat_model_action, "_closing_messages", closing)
     for name, model in models.items():
-        model.prepare_request_messages.side_effect = lambda messages, args: messages
+        _stub_prompt_rendering(model)
         model.chat.side_effect = ValueError(f"{name} unavailable")
 
     run(ctx, request_id=request_id)
 
-    closing.assert_called_once()
     responses = [event for event in events if isinstance(event, ChatResponseEvent)]
     assert len(responses) == 1
     error = responses[0].error
@@ -754,7 +752,10 @@ def test_soft_fallback_wraps_failure_and_prepares_closing_messages_once(
     for name, model in models.items():
         assert f"{name} unavailable" in error
         assert model.chat.call_count == 2
+        assert model.render_prompt.call_count == 2
         for call in model.chat.call_args_list:
+            assert call.args[0][0].text == "write CODE"
+            assert call.args[0][-1].text.startswith("Give your final answer now")
             assert call.kwargs["tools"] == []
             assert (
                 sum(

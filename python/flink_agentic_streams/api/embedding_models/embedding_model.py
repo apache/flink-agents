@@ -24,7 +24,6 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -174,11 +173,15 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         {},
         description="Additional embedding parameters supplied at setup initialization.",
     )
-    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
-    """Non-reserved resource option keys exposed on the setup, including the model."""
+    OPTIONS: Annotated[
+        ClassVar[tuple[ResourceOption[Any], ...]], Experimental(since=V1_0_0)
+    ] = ()
+    """Request options exposed on the setup, including the model."""
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        keys = cls._option_keys(cls.OPTIONS)
+        _check_request_keys(keys)
         merged = dict(arguments)
         key = cls.ADDITIONAL_KWARGS.get_key()
         raw = merged.get(key, {})
@@ -187,12 +190,12 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
             raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
         _check_request_keys(raw)
         extras = dict(raw)
-        for name in cls.OPTIONS:
+        for name in keys:
             if name in extras:
                 merged[name] = extras.pop(name)
         merged[key] = extras
         # Only at initialization can a null model select the provider default.
-        if "model" in cls.OPTIONS and merged.get("model") is None:
+        if "model" in keys and merged.get("model") is None:
             merged.pop("model", None)
         return merged
 
@@ -201,7 +204,8 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
     def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Parse only the declared request options supplied for this call."""
         _check_request_keys(arguments)
-        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        keys = cls._option_keys(cls.OPTIONS)
+        named = {key: arguments[key] for key in keys if key in arguments}
         if not named:
             return dict(arguments)
         try:
@@ -226,18 +230,11 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
         if self.OPTIONS:
-            _check_request_keys(self.OPTIONS)
             arguments = self._apply_additional_kwargs(arguments)
         elif self.ADDITIONAL_KWARGS.get_key() in arguments:
             msg = "additional_kwargs is not supported by this embedding setup."
             raise ValueError(msg)
         super().__init__(arguments)
-        if self.OPTIONS:
-            declared = self._as_arguments()
-            for key in self.OPTIONS:
-                if key not in declared:
-                    msg = f"Undeclared resource option: {key}"
-                    raise ValueError(msg)
 
 
 @stable(since=V1_0_0)
@@ -264,35 +261,21 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         description=BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
-    # Provider setups that declare their parameters set this to their configuration;
-    # construction then parses and validates every argument through it.
-    _setup_configuration: ClassVar[
-        type[BaseEmbeddingModelSetupConfiguration] | None
-    ] = None
+    _setup_configuration: ClassVar[type[BaseEmbeddingModelSetupConfiguration]]
 
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        config = cls._setup_configuration
+        config = getattr(cls, "_setup_configuration", None)
         if config is None:
-            return values
+            msg = f"{cls.__name__} must declare _setup_configuration."
+            raise TypeError(msg)
         parsed = config._parse_resource_arguments(values)
-        for key in config.OPTIONS:
+        for key in config._option_keys(config.OPTIONS):
             if key not in cls.model_fields:
                 msg = f"Missing embedding setup field for request option: {key}"
                 raise ValueError(msg)
         return parsed
-
-    @field_validator("model")
-    @classmethod
-    def _validate_legacy_model(cls, value: str) -> str:
-        """Check setups that do not yet validate the model through a request option."""
-        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
-            return value
-        if not value.strip():
-            msg = "Embedding model setup model must not be blank."
-            raise ValueError(msg)
-        return value
 
     @classmethod
     @override
@@ -304,10 +287,8 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def model_kwargs(self) -> Dict[str, Any]:
         """Return a fresh flat map of request options and provider extras."""
         config = self._setup_configuration
-        if config is None:
-            raise NotImplementedError
         parameters = self.additional_kwargs.copy()
-        for key in config.OPTIONS:
+        for key in config._option_keys(config.OPTIONS):
             value = getattr(self, key)
             if value is not None:
                 parameters[key] = value
@@ -316,8 +297,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one request before provider-specific combination checks."""
         if overrides:
-            config = self._setup_configuration or BaseEmbeddingModelSetupConfiguration
-            overrides = config.parse_parameters(overrides)
+            overrides = self._setup_configuration.parse_parameters(overrides)
         return {**self.model_kwargs, **overrides}
 
     @override

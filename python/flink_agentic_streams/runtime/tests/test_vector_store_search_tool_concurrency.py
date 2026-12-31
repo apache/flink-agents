@@ -31,6 +31,7 @@ from flink_agentic_streams.api.resource import (
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     Document,
     VectorStoreQuery,
     VectorStoreQueryResult,
@@ -55,7 +56,9 @@ class _Lifecycle:
 class _CountingStore(BaseVectorStore):
     """Vector store whose slow ``open()`` widens the initialization window."""
 
-    lifecycle: Any
+    _store_configuration = BaseVectorStoreConfiguration
+
+    lifecycle: Any = None
 
     @property
     def store_kwargs(self) -> Dict[str, Any]:
@@ -95,13 +98,22 @@ class _FactoryProvider(ResourceProvider):
     factory: Callable[[ResourceContext], Resource]
 
     def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
+        self,
+        resource_context: ResourceContext,
+        config: AgentConfiguration,
+        java_resource_adapter: Any = None,
     ) -> Resource:
         return self.factory(resource_context)
 
 
 def test_concurrent_first_calls_open_vector_store_once() -> None:
     lifecycle = _Lifecycle()
+
+    def create_store(ctx: ResourceContext) -> _CountingStore:
+        store = _CountingStore(resource_context=ctx)
+        store.lifecycle = lifecycle
+        return store
+
     cache = ResourceCache(
         {
             ResourceType.TOOL: {
@@ -120,9 +132,7 @@ def test_concurrent_first_calls_open_vector_store_once() -> None:
                 "knowledge_base": _FactoryProvider(
                     name="knowledge_base",
                     type=ResourceType.VECTOR_STORE,
-                    factory=lambda ctx: _CountingStore(
-                        lifecycle=lifecycle, resource_context=ctx
-                    ),
+                    factory=create_store,
                 )
             },
         }

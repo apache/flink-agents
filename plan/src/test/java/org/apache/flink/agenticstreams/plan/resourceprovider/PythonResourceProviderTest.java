@@ -66,7 +66,6 @@ class PythonResourceProviderTest {
                         : new PythonResourceDescriptor(
                                 "example.module", "ExampleModel", argumentsFor(type));
         PythonResourceProvider provider = new PythonResourceProvider("model", type, descriptor);
-        provider.setPythonResourceAdapter(adapter);
         ResourceContext context = mock(ResourceContext.class);
         when(adapter.getResource("model", type.getValue())).thenReturn(pythonResource);
 
@@ -74,7 +73,7 @@ class PythonResourceProviderTest {
             when(adapter.invoke("python_java_utils.inspect_rerank_model", pythonResource))
                     .thenReturn(Map.of("connection", "test", "model", "ranker"));
         }
-        Resource resource = provider.provide(context);
+        Resource resource = provider.provide(context, adapter);
 
         verify(adapter).getResource("model", type.getValue());
         assertClosesPythonHandleOnce(resource, adapter, pythonResource);
@@ -92,12 +91,11 @@ class PythonResourceProviderTest {
                         "docs",
                         ResourceType.VECTOR_STORE,
                         new PythonResourceDescriptor("example", "Store", Map.of()));
-        provider.setPythonResourceAdapter(adapter);
         when(adapter.getResource("docs", ResourceType.VECTOR_STORE.getValue())).thenReturn(store);
         when(adapter.invoke("python_java_utils.supports_collection_management", store))
                 .thenReturn(manageable);
 
-        Resource resource = provider.provide(context);
+        Resource resource = provider.provide(context, adapter);
         assertThat(resource).isInstanceOf(BaseVectorStore.class);
         assertThat(resource instanceof CollectionManageableVectorStore).isEqualTo(manageable);
         assertClosesPythonHandleOnce(resource, adapter, store);
@@ -124,32 +122,15 @@ class PythonResourceProviderTest {
     }
 
     @Test
-    void unsupportedToolIdentifiesTheRegistrationAndMissingMapping() {
-        PythonResourceProvider provider =
-                new PythonResourceProvider(
-                        "lookup",
-                        ResourceType.TOOL,
-                        new PythonResourceDescriptor("example", "SearchTool", Map.of()));
-
-        Throwable failure = catchThrowable(() -> provider.provide(mock(ResourceContext.class)));
-
-        assertThat(failure)
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("Cannot load Python tool 'lookup' in Java")
-                .hasMessageContaining("No built-in Java tool matches 'example.SearchTool'")
-                .hasMessageContaining("FunctionTool");
-    }
-
-    @Test
     void closesPythonHandleWhenWrapperConstructionFails() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
-        PythonResourceProvider provider = createProviderWithInvalidWrapperArgument(adapter);
+        PythonResourceProvider provider = createProviderWithInvalidWrapperArgument();
         ResourceContext context = mock(ResourceContext.class);
         when(adapter.getResource(provider.getName(), provider.getType().getValue()))
                 .thenReturn(pythonResource);
 
-        Throwable failure = catchThrowable(() -> provider.provide(context));
+        Throwable failure = catchThrowable(() -> provider.provide(context, adapter));
 
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
@@ -162,13 +143,13 @@ class PythonResourceProviderTest {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
         RuntimeException closeFailure = new RuntimeException("close failed");
-        PythonResourceProvider provider = createProviderWithInvalidWrapperArgument(adapter);
+        PythonResourceProvider provider = createProviderWithInvalidWrapperArgument();
         ResourceContext context = mock(ResourceContext.class);
         when(adapter.getResource(provider.getName(), provider.getType().getValue()))
                 .thenReturn(pythonResource);
         doThrow(closeFailure).when(pythonResource).close();
 
-        Throwable failure = catchThrowable(() -> provider.provide(context));
+        Throwable failure = catchThrowable(() -> provider.provide(context, adapter));
 
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
@@ -177,16 +158,12 @@ class PythonResourceProviderTest {
         verify(pythonResource).close();
     }
 
-    private static PythonResourceProvider createProviderWithInvalidWrapperArgument(
-            PythonResourceAdapter adapter) {
+    private static PythonResourceProvider createProviderWithInvalidWrapperArgument() {
         ResourceDescriptor descriptor =
                 new PythonResourceDescriptor(
                         "example.module",
                         "ExampleModel",
                         Map.of("connection", "test", "structured_output_strategy", "invalid"));
-        PythonResourceProvider provider =
-                new PythonResourceProvider("model", ResourceType.CHAT_MODEL, descriptor);
-        provider.setPythonResourceAdapter(adapter);
-        return provider;
+        return new PythonResourceProvider("model", ResourceType.CHAT_MODEL, descriptor);
     }
 }

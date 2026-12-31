@@ -160,7 +160,7 @@ public class PythonActionExecutor implements AutoCloseable {
                                 scope,
                                 planJson,
                                 scopeAdapter);
-        return new PythonResourceAdapterImpl(cache, interpreterManager, scopeAdapter);
+        return new PythonResourceAdapterImpl(cache, interpreterManager);
     }
 
     /** Bind Java lookups to the root cache independently of the currently executing action. */
@@ -169,7 +169,7 @@ public class PythonActionExecutor implements AutoCloseable {
                 (PyObject)
                         interpreterManager.invokeOnOwner(
                                 "flink_runner_context.get_resource_cache", pythonRunnerContext);
-        return new PythonResourceAdapterImpl(cache, interpreterManager, javaResourceAdapter);
+        return new PythonResourceAdapterImpl(cache, interpreterManager);
     }
 
     /**

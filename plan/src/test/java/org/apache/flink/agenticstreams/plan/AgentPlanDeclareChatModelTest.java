@@ -30,6 +30,9 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.configuration.ResourceOption;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.Resource;
@@ -56,9 +59,25 @@ class AgentPlanDeclareChatModelTest {
 
     private AgentPlan agentPlan;
 
+    private static final class MockConfiguration extends BaseChatModelSetupConfiguration {
+        public static final ResourceOption<String> ENDPOINT =
+                ResourceOption.builder("endpoint", String.class).build();
+        public static final ResourceOption<Integer> TOP_K =
+                ResourceOption.builder("topK", Integer.class).build();
+        public static final ResourceOption<Double> TOP_P =
+                ResourceOption.builder("topP", Double.class).build();
+
+        MockConfiguration(Map<String, Object> arguments) {
+            super(arguments, List.of(TOP_K, TOP_P));
+        }
+    }
+
     public static class MockChatModel extends BaseChatModelSetup {
         public MockChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-            super(descriptor, resourceContext);
+            super(
+                    descriptor,
+                    resourceContext,
+                    new MockConfiguration(configurationArguments(descriptor)));
         }
 
         @Override
@@ -72,10 +91,9 @@ class AgentPlanDeclareChatModelTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages,
-                Map<String, Object> promptArgs,
-                Map<String, Object> modelParams) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             // Return a deterministic response based on prompt name to assert on.
             return ChatFixtures.response("ok:" + messages.get(0).getText());
         }
@@ -139,9 +157,9 @@ class AgentPlanDeclareChatModelTest {
         Prompt prompt = Prompt.fromText("Hello world");
         ChatResult reply =
                 model.chat(
-                        prompt.formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(prompt.formatMessages(MessageRole.USER, new HashMap<>()))
+                                .build());
 
         assertFalse(reply.getMessage().getBlocks().isEmpty());
         assertEquals("ok:Hello world", reply.getText());
@@ -167,9 +185,11 @@ class AgentPlanDeclareChatModelTest {
                                                 }));
         ChatResult reply =
                 model.chat(
-                        Prompt.fromText("Hi").formatMessages(MessageRole.USER, new HashMap<>()),
-                        Map.of(),
-                        Map.of());
+                        ChatRequest.builder()
+                                .messages(
+                                        Prompt.fromText("Hi")
+                                                .formatMessages(MessageRole.USER, new HashMap<>()))
+                                .build());
         assertEquals("ok:Hi", reply.getText());
     }
 

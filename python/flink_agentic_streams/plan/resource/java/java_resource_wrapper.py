@@ -23,11 +23,6 @@ from typing_extensions import override
 
 from flink_agentic_streams.api.chat_message import ChatMessage, MessageRole
 from flink_agentic_streams.api.prompts.prompt import Prompt
-from flink_agentic_streams.api.tools import ToolExecutionMetadataProvider, ToolResponse
-from flink_agentic_streams.api.tools._argument_binding import (
-    _BoundToolArguments,
-    _extract_dict_arguments,
-)
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata, ToolType
 
 
@@ -84,34 +79,6 @@ class CallableJavaTool(JavaTool):
         return _decode_java_tool_result(
             self.adapter.invokeToolInstance(self.j_tool, arguments)
         )
-
-
-class CallableJavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
-    """Preserve MCP arguments and trace metadata when calling through Java."""
-
-    execution_metadata: dict[str, Any] = Field(exclude=True)
-
-    @classmethod
-    @override
-    def tool_type(cls) -> ToolType:
-        return ToolType.MCP
-
-    @override
-    def _bind_arguments(
-        self, args: tuple, kwargs: Mapping[str, Any]
-    ) -> _BoundToolArguments:
-        return _BoundToolArguments.from_dict(args, kwargs)
-
-    @override
-    def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
-        arguments = _extract_dict_arguments(args, kwargs)
-        return self._invoke(arguments)
-
-    @override
-    def get_tool_execution_metadata(
-        self, parameters: Mapping[str, Any]
-    ) -> Mapping[str, Any]:
-        return dict(self.execution_metadata)
 
 
 class JavaPrompt(Prompt):

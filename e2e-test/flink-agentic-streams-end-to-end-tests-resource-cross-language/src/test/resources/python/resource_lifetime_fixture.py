@@ -18,12 +18,14 @@
 
 from typing import Any, Dict
 
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agentic_streams.api.resource import ResourceType
 
 
 class LifetimeChatModelSetup(BaseChatModelSetup):
     """Minimal resource used to exercise Pemja handle lifetime."""
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
@@ -43,6 +45,7 @@ class LifetimeChatModelSetup(BaseChatModelSetup):
 
 class LifetimeDependencySetup(BaseChatModelSetup):
     """Nested Python resource created while the outer resource is opening."""
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

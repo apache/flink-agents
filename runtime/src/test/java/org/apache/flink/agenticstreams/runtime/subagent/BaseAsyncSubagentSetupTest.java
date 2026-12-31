@@ -35,7 +35,6 @@ import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agenticstreams.runtime.operator.ActionExecutionOperatorFactory;
-import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.api.java.typeutils.TypeExtractor;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -50,6 +49,7 @@ import java.util.concurrent.CancellationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /**
  * The async-job base in pub/sub mode, exercised through the example {@link MockAsyncSubagentSetup}:
@@ -454,8 +454,8 @@ public class BaseAsyncSubagentSetupTest {
     /** Setup constructed like YAML-declared entries: through the descriptor constructor. */
     private static final class DescriptorAsyncSetup extends BaseAsyncSubagentSetup {
 
-        private DescriptorAsyncSetup(ResourceDescriptor descriptor, ResourceContext context) {
-            super(descriptor, context);
+        private DescriptorAsyncSetup(ResourceDescriptor descriptor) {
+            super(descriptor, mock(ResourceContext.class));
         }
 
         @Override
@@ -485,12 +485,7 @@ public class BaseAsyncSubagentSetupTest {
                 new DescriptorAsyncSetup(
                         new ResourceDescriptor(
                                 DescriptorAsyncSetup.class.getName(),
-                                Map.of("status_poll_interval", 123)),
-                        new ResourceContextImpl(
-                                (name, type) -> null,
-                                Thread.currentThread().getContextClassLoader(),
-                                () -> null,
-                                new AgentConfiguration()));
+                                Map.of("status_poll_interval", 123)));
 
         assertThat(setup.pollInterval()).isEqualTo(Duration.ofMillis(123));
     }
@@ -506,14 +501,7 @@ public class BaseAsyncSubagentSetupTest {
             descriptor =
                     mapper.readValue(
                             mapper.writeValueAsString(descriptor), ResourceDescriptor.class);
-            DescriptorAsyncSetup setup =
-                    new DescriptorAsyncSetup(
-                            descriptor,
-                            new ResourceContextImpl(
-                                    (name, type) -> null,
-                                    Thread.currentThread().getContextClassLoader(),
-                                    () -> null,
-                                    new AgentConfiguration()));
+            DescriptorAsyncSetup setup = new DescriptorAsyncSetup(descriptor);
             assertThat(setup.pollInterval()).isEqualTo(Duration.ofNanos(1_500_000));
         }
     }
@@ -525,15 +513,7 @@ public class BaseAsyncSubagentSetupTest {
                     new ResourceDescriptor(
                             DescriptorAsyncSetup.class.getName(),
                             Map.of("status_poll_interval", value));
-            assertThatThrownBy(
-                            () ->
-                                    new DescriptorAsyncSetup(
-                                            descriptor,
-                                            new ResourceContextImpl(
-                                                    (name, type) -> null,
-                                                    Thread.currentThread().getContextClassLoader(),
-                                                    () -> null,
-                                                    new AgentConfiguration())))
+            assertThatThrownBy(() -> new DescriptorAsyncSetup(descriptor))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("status_poll_interval");
         }
@@ -543,12 +523,7 @@ public class BaseAsyncSubagentSetupTest {
     void descriptorWithoutTheArgumentKeepsTheDefaultPollInterval() {
         DescriptorAsyncSetup setup =
                 new DescriptorAsyncSetup(
-                        new ResourceDescriptor(DescriptorAsyncSetup.class.getName(), Map.of()),
-                        new ResourceContextImpl(
-                                (name, type) -> null,
-                                Thread.currentThread().getContextClassLoader(),
-                                () -> null,
-                                new AgentConfiguration()));
+                        new ResourceDescriptor(DescriptorAsyncSetup.class.getName(), Map.of()));
 
         assertThat(setup.pollInterval()).isEqualTo(Duration.ofMillis(500));
     }

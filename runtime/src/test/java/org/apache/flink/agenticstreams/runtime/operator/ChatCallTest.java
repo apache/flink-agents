@@ -30,7 +30,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
@@ -109,7 +110,7 @@ public class ChatCallTest {
         tailGate = new CountDownLatch(1);
     }
 
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext ctx) {
             super(descriptor, ctx);
         }
@@ -123,8 +124,9 @@ public class ChatCallTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             MODEL_CALLS.incrementAndGet();
             String text = messages.get(0).getText();
             if ("fail".equals(text)) {

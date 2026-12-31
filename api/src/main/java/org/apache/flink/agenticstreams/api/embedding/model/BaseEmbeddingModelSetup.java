@@ -19,12 +19,12 @@
 package org.apache.flink.agenticstreams.api.embedding.model;
 
 import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
+import org.apache.flink.agenticstreams.api.annotation.Internal;
 import org.apache.flink.agenticstreams.api.annotation.Stable;
 import org.apache.flink.agenticstreams.api.chat.messages.DataContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
-import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.util.Preconditions;
 
@@ -52,23 +52,6 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
     private final String connectionName;
     @Nullable private BaseEmbeddingModelConnection connection;
 
-    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
-    // parsed configurations.
-    public BaseEmbeddingModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        this(
-                BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
-                        descriptor.getInitialArguments()),
-                resourceContext);
-        Object value = descriptor.getInitialArguments().get("model");
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        this.model = (String) value;
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
-        }
-    }
-
     /**
      * Initialize common setup state from an already parsed provider configuration. The provider
      * sets {@link #model} from its own model declaration.
@@ -93,6 +76,12 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
                 (BaseEmbeddingModelConnection)
                         resourceContext.getResource(
                                 connectionName, ResourceType.EMBEDDING_MODEL_CONNECTION);
+    }
+
+    /** Name of the connection used by this setup, including when wrapped by a vector store. */
+    @Internal
+    public String getConnectionName() {
+        return connectionName;
     }
 
     /** Returns a fresh, flat map of the setup's declared request options and provider extras. */

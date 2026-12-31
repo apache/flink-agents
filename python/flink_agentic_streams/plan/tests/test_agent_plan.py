@@ -57,14 +57,20 @@ from flink_agentic_streams.api.resource import (
     ResourceName,
     ResourceType,
 )
+from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.runner_context import RunnerContext
 from flink_agentic_streams.api.skills import Skills
+from flink_agentic_streams.api.tests.model_configurations import (
+    ChatSetupConfiguration,
+    EmbeddingSetupConfiguration,
+)
 from flink_agentic_streams.api.tools import InjectedArg
 from flink_agentic_streams.api.tools.function_tool import (
     FunctionTool as ApiFunctionTool,
 )
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     Document,
 )
 from flink_agentic_streams.plan.actions.action import Action
@@ -210,9 +216,7 @@ def test_action_inherited_from_parent_agent_class_is_rejected() -> None:
     assert "_BaseAgentWithInheritedAction" in str(exc.value)
 
 
-_JAVA_HANDLER_QUALNAME = (
-    "org.apache.flink.agenticstreams.runtime.operator.CrossLanguageActionRuntimeTest$Handlers"
-)
+_JAVA_HANDLER_QUALNAME = "org.apache.flink.agenticstreams.runtime.operator.CrossLanguageActionRuntimeTest$Handlers"
 
 
 class AgentWithCrossLanguageDescriptorAction(Agent):
@@ -294,7 +298,13 @@ class MyEvent(Event):
         super().__init__(type=MyEvent.EVENT_TYPE)
 
 
+class MockChatConfiguration(ChatSetupConfiguration):
+    HOST = ResourceOption("host", str, required=True)
+    DESC = ResourceOption("desc", str, required=True)
+
+
 class MockChatModelImpl(BaseChatModelSetup):
+    _setup_configuration = MockChatConfiguration
     host: str
     desc: str
 
@@ -327,12 +337,21 @@ class MockEmbeddingModelConnection(BaseEmbeddingModelConnection):
 
 
 class MockEmbeddingModelSetup(BaseEmbeddingModelSetup):
+    _setup_configuration = EmbeddingSetupConfiguration
+
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         return {"model": self.model}
 
 
+class MockStoreConfiguration(BaseVectorStoreConfiguration):
+    HOST = ResourceOption("host", str, required=True)
+    PORT = ResourceOption("port", int, required=True)
+    COLLECTION_NAME = ResourceOption("collection_name", str, required=True)
+
+
 class MockVectorStore(BaseVectorStore):
+    _store_configuration = MockStoreConfiguration
     host: str
     port: int
     collection_name: str
@@ -774,7 +793,10 @@ def test_python_mcp_server_is_carried_with_its_implementation() -> None:
 
     provider = plan.resource_providers[ResourceType.MCP_SERVER]["default_mcp"]
     assert isinstance(provider, PythonResourceProvider)
-    assert provider.descriptor.target_module == "flink_agentic_streams.integrations.mcp.mcp"
+    assert (
+        provider.descriptor.target_module
+        == "flink_agentic_streams.integrations.mcp.mcp"
+    )
     assert provider.descriptor.target_clazz == "MCPServer"
 
 

@@ -24,17 +24,18 @@ from concurrent.futures import CancelledError
 from typing import Any
 
 _MAX_CAUSE_DEPTH = 64
-_JAVA_FRAMEWORK_FAULT = "org.apache.flink.agenticstreams.plan.exceptions.UncapturableException"
+_JAVA_FRAMEWORK_FAULT = (
+    "org.apache.flink.agenticstreams.plan.exceptions.UncapturableException"
+)
 
 # InterruptedIOException also represents ordinary network timeouts, so it must
 # not classify an attempt as cancelled.
-_JAVA_CANCELLATION_CLASSES = frozenset(
-    {
-        "java.lang.InterruptedException",
-        "java.nio.channels.ClosedByInterruptException",
-        "java.util.concurrent.CancellationException",
-    }
+_JAVA_INTERRUPTION_CLASSES = frozenset(
+    {"java.lang.InterruptedException", "java.nio.channels.ClosedByInterruptException"}
 )
+_JAVA_CANCELLATION_CLASSES = _JAVA_INTERRUPTION_CLASSES | {
+    "java.util.concurrent.CancellationException"
+}
 
 
 class UncapturableException(RuntimeError):
@@ -134,16 +135,26 @@ def is_cancellation(exception: BaseException | None) -> bool:
     Ignore messages and implicit contexts: an unrelated failure raised while
     handling a cancellation is not itself a cancellation.
     """
+    return _cancellation_kind(exception) is not None
+
+
+def _cancellation_kind(exception: BaseException | None) -> str | None:
+    """Distinguish interruption so the Java runner can restore its interrupt flag."""
     current = exception
     for _ in range(_MAX_CAUSE_DEPTH):
         if current is None:
             break
-        if isinstance(
-            current, CancelledError | asyncio.CancelledError | InterruptedError
-        ):
-            return True
+        if isinstance(current, InterruptedError):
+            return "INTERRUPTED"
+        if isinstance(current, CancelledError | asyncio.CancelledError):
+            return "CANCELLED"
         current = current.__cause__
-    return find_java_exception(exception, _JAVA_CANCELLATION_CLASSES) is not None
+    java_error = find_java_exception(exception, _JAVA_CANCELLATION_CLASSES)
+    if java_error is None:
+        return None
+    if _java_throwable_matches(java_error, _JAVA_INTERRUPTION_CLASSES):
+        return "INTERRUPTED"
+    return "CANCELLED"
 
 
 def raise_if_framework_fault_or_cancellation(exception: BaseException | None) -> None:
@@ -168,7 +179,7 @@ def _trace(exception: BaseException) -> str:
 
 
 def capture_framework_fault(function: Callable, args: tuple) -> tuple:
-    """Encode marked faults before Pemja loses their class and cause.
+    """Encode marked faults and cancellation before Pemja loses their types.
 
     Successful values have an outer (True, value) tuple, so user data cannot be
     mistaken for a fault. Ordinary application exceptions keep Pemja's existing
@@ -176,8 +187,11 @@ def capture_framework_fault(function: Callable, args: tuple) -> tuple:
     """
     try:
         value = function(*args)
-    except Exception as error:
+    except (Exception, asyncio.CancelledError) as error:
         if not is_uncapturable(error):
+            kind = _cancellation_kind(error)
+            if kind is not None:
+                return False, kind, _message(error)
             raise
         java_error = find_java_exception(error, frozenset({_JAVA_FRAMEWORK_FAULT}))
         direct_java = (

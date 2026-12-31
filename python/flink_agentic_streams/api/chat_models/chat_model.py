@@ -18,6 +18,7 @@
 import re
 from abc import ABC, abstractmethod
 from enum import Enum
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence, Tuple, cast
 
 from pydantic import (
@@ -26,7 +27,6 @@ from pydantic import (
     PrivateAttr,
     TypeAdapter,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -54,6 +54,8 @@ from flink_agentic_streams.api.stability import (
     stable,
 )
 from flink_agentic_streams.api.tools.tool import Tool
+
+_EMPTY_PROMPT_ARGS: Mapping[str, Any] = MappingProxyType({})
 
 
 @experimental(since=V1_0_0)
@@ -354,7 +356,9 @@ class BaseChatModelConnection(Resource, ABC):
         messages : Sequence[ChatMessage]
             Input message sequence
         tools : Optional[List]
-            List of tools that can be called by the model
+            Tool definitions to send to the model. When the setup runs in Java,
+            these carry only metadata. Return tool calls in the response for the
+            framework to execute.
         output_schema : OutputSchema | None
             The schema the response should conform to, or ``None`` for an
             unconstrained response. This is framework-level execution metadata, and
@@ -498,11 +502,14 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         description="Additional model parameters supplied at setup initialization.",
     )
 
-    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
+    OPTIONS: Annotated[
+        ClassVar[tuple[ResourceOption[Any], ...]], Experimental(since=V1_0_0)
+    ] = ()
     """Overridable model options. The shared configuration has no provider options."""
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        keys = cls._option_keys(cls.OPTIONS)
         merged = dict(arguments)
         extras_key = cls.ADDITIONAL_KWARGS.get_key()
         if extras_key in merged:
@@ -515,13 +522,13 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                 raise ValueError(msg)
             _check_reserved_parameters(raw)
             extras = dict(raw)
-            for key in cls.OPTIONS:
+            for key in keys:
                 if key in extras:
                     merged[key] = extras.pop(key)
             merged[extras_key] = extras
 
         # Only the effective setup model can select its default with an explicit None.
-        if "model" in cls.OPTIONS and merged.get("model") is None:
+        if "model" in keys and merged.get("model") is None:
             model = getattr(cls, "MODEL", None)
             if model is not None and model.get_default_value() is not None:
                 merged.pop("model", None)
@@ -536,7 +543,8 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
             msg = f"{extras_key} is only allowed during setup initialization."
             raise ValueError(msg)
         _check_reserved_parameters(arguments)
-        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        keys = cls._option_keys(cls.OPTIONS)
+        named = {key: arguments[key] for key in keys if key in arguments}
         if not named:
             return dict(arguments)
         return {**arguments, **cls._parse_partial_arguments(named)}
@@ -572,24 +580,6 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                         hide_input=True,
                     ) from error
         super().__init__(normalized)
-
-    @staticmethod
-    def _common_arguments(arguments: Mapping[str, Any]) -> Dict[str, Any]:
-        # TODO: Remove this helper and the fallback in _parse_setup_options once all
-        # providers and cross-language wrappers supply a concrete setup configuration.
-        options = [
-            value
-            for value in vars(BaseChatModelSetupConfiguration).values()
-            if isinstance(value, ResourceOption)
-        ]
-        common = {
-            option.get_key(): arguments[option.get_key()]
-            for option in options
-            if option.get_key() in arguments
-        }
-        parsed = BaseChatModelSetupConfiguration.from_arguments(common)._as_arguments()
-        # Leave omitted fields to provider defaults and Pydantic.
-        return {key: parsed[key] for key in common}
 
 
 @stable(since=V1_0_0)
@@ -654,41 +644,25 @@ class BaseChatModelSetup(Resource):
         ),
     )
 
-    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
-
-    # TODO: Remove this validator once all setups parse model through a ResourceOption.
-    @field_validator("model")
-    @classmethod
-    def _validate_legacy_model(cls, model: str) -> str:
-        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
-            return model
-        if not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        return model
+    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration]]
 
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        if cls._setup_configuration is not None:
-            return cls._setup_configuration._parse_resource_arguments(
-                values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
-            )
-        if not isinstance(values, Mapping):
-            return values
-        return {
-            **values,
-            **BaseChatModelSetupConfiguration._common_arguments(values),
-        }
+        config = getattr(cls, "_setup_configuration", None)
+        if config is None:
+            msg = f"{cls.__name__} must declare _setup_configuration."
+            raise TypeError(msg)
+        return config._parse_resource_arguments(
+            values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
+        )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return a fresh, flat map of effective setup parameters for the connection."""
         config = self._setup_configuration
-        if config is None:
-            raise NotImplementedError
         parameters = self.additional_kwargs.copy()
-        for key in config.OPTIONS:
+        for key in config._option_keys(config.OPTIONS):
             value = getattr(self, key)
             if value is not None:
                 parameters[key] = value
@@ -786,8 +760,18 @@ class BaseChatModelSetup(Resource):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
     ) -> Sequence[ChatMessage]:
-        """Render the setup prompt and skill discovery for a chat request."""
-        # Apply prompt template
+        """Render the bound prompt and include skill discovery for the routing judge."""
+        return self.inject_framework_instructions(
+            self.render_prompt(messages, prompt_args)
+        )
+
+    @internal
+    def render_prompt(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+    ) -> Sequence[ChatMessage]:
+        """Render the application prompt before adding framework instructions."""
         if self.prompt is not None:
             str_prompt_args: Dict[str, str] = (
                 {k: str(v) for k, v in prompt_args.items()} if prompt_args else {}
@@ -801,46 +785,53 @@ class BaseChatModelSetup(Resource):
             for msg in messages:
                 if len(msg.blocks) > 0 or msg.role == MessageRole.ASSISTANT:
                     prompt_messages.append(msg)
-            messages = prompt_messages
-
-        if self.skill_discovery_prompt:
-            # Right after the first system message, or at the head when there
-            # is none.
-            index = find_first_system_message(messages) + 1
-            injected = [ChatMessage.system(self.skill_discovery_prompt)]
-            messages = list(messages[:index]) + injected + list(messages[index:])
+            return prompt_messages
         return messages
+
+    @internal
+    def inject_framework_instructions(
+        self,
+        rendered: Sequence[ChatMessage],
+        schema_instruction: str | None = None,
+        *,
+        include_skills: bool = True,
+    ) -> list[ChatMessage]:
+        """Insert schema then skills into a copy, keeping the prompt for checks."""
+        request = list(rendered)
+        index = find_first_system_message(request) + 1
+        skills = self.skill_discovery_prompt if include_skills else None
+        request[index:index] = [
+            ChatMessage.system(text) for text in (schema_instruction, skills) if text
+        ]
+        return request
 
     def chat(
         self,
         messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
+        prompt_args: Mapping[str, Any] | None = _EMPTY_PROMPT_ARGS,
         *,
         tools: Annotated[List[Tool] | None, Internal()] = None,
         output_schema: Annotated[OutputSchema | None, Internal()] = None,
+        schema_instruction: Annotated[str | None, Internal()] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Send a chat request to the connection.
 
-        Without ``tools``, the request is prepared from the setup: the bound prompt
-        is filled from ``prompt_args`` and put before the meaningful ``messages``,
-        the skill-discovery message is inserted, and the bound tools are attached.
-
-        With ``tools``, even an empty list, ``messages`` and ``tools`` are sent
-        exactly as given, without the bound prompt, the skill-discovery message or
-        the bound tools.
+        By default, render the bound prompt with no variables and bind the setup's
+        tools. Prompt rendering and tool selection can be controlled independently.
 
         When the resolved tool list is empty, the connection parameters omit
         ``tool_choice``, ``tool_choice_option`` and ``parallel_tool_calls``.
 
         Args:
             messages: The caller's messages.
-            prompt_args: Variables that fill the bound prompt template. Values are
-                stringified with ``str()``. Only used without ``tools``.
-            tools: The tools to bind, sent as given. ``None`` prepares the request
-                from the setup.
-            output_schema: The schema the provider applies natively, or ``None``
-                for an unconstrained request.
+            prompt_args: Variables for the bound prompt, stringified with ``str()``.
+                Pass ``None`` to skip rendering. An empty mapping still renders it.
+            tools: Use the setup's tools and skill discovery when ``None``. An explicit
+                list skips skill discovery. Use ``[]`` to disable tools.
+            output_schema: The schema the provider applies natively, if any.
+            schema_instruction: Request-only instruction placed after the first system
+                message or at the start, before skill discovery.
             **kwargs: Flat overrides for this call, validated before merging with
                 ``model_kwargs``. An explicit ``None`` overrides a nullable option.
                 Supply ``additional_kwargs`` only at setup initialization.
@@ -849,23 +840,17 @@ class BaseChatModelSetup(Resource):
             The connection's result for this request.
 
         Raises:
-            ValueError: If ``prompt_args`` is given together with ``tools``.
             TypeError: If ``open()`` has not resolved the connection yet.
         """
-        if tools is not None and prompt_args is not None:
-            msg = (
-                "prompt_args cannot be combined with tools: prompt arguments fill "
-                "the bound prompt of a prepared request, while a call given tools "
-                "sends its messages as given."
-            )
-            raise ValueError(msg)
-
+        if prompt_args is not None:
+            messages = self.render_prompt(messages, prompt_args)
+        messages = self.inject_framework_instructions(
+            messages, schema_instruction, include_skills=tools is None
+        )
         if tools is None:
-            messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
         if kwargs:
-            config = self._setup_configuration or BaseChatModelSetupConfiguration
-            kwargs = config.parse_parameters(kwargs)
+            kwargs = self._setup_configuration.parse_parameters(kwargs)
         merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)
         connection = self._get_connection()

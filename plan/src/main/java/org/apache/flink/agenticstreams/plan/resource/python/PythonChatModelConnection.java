@@ -27,30 +27,16 @@ import org.apache.flink.agenticstreams.api.tools.Tool;
 import pemja.core.object.PyObject;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Python-based implementation of ChatModelConnection that wraps a Python chat model object. This
- * class serves as a bridge between Java and Python chat model environments, but unlike {@link
- * PythonChatModelSetup}, it does not provide direct chat functionality in Java.
- */
+/** Forwards messages and model-facing tool metadata to a Python connection. */
 public class PythonChatModelConnection extends BaseChatModelConnection
         implements PythonResourceWrapper {
     private final PyObject chatModel;
     private final PythonResourceAdapter adapter;
     private boolean closed;
 
-    /**
-     * Creates a new PythonChatModelConnection.
-     *
-     * @param adapter The Python resource adapter (required by PythonResourceProvider's
-     *     reflection-based instantiation but not used directly in this implementation)
-     * @param chatModel The Python chat model object
-     * @param descriptor The resource descriptor
-     * @param getResource Function to retrieve resources by name and type
-     */
     public PythonChatModelConnection(
             PythonResourceAdapter adapter,
             PyObject chatModel,
@@ -80,22 +66,25 @@ public class PythonChatModelConnection extends BaseChatModelConnection
     @Override
     public ChatResult chat(
             List<ChatMessage> messages, List<Tool> tools, Map<String, Object> modelParams) {
-        Map<String, Object> kwargs = new HashMap<>(modelParams);
-
         try (PythonObjectScope scope = new PythonObjectScope()) {
             List<Object> pythonMessages = new ArrayList<>();
             for (ChatMessage message : messages) {
                 pythonMessages.add(scope.own(adapter.toPythonChatMessage(message)));
             }
-            kwargs.put("messages", pythonMessages);
-
-            List<Object> pythonTools = new ArrayList<>();
-            for (Tool tool : tools) {
-                pythonTools.add(scope.own(adapter.convertToPythonTool(tool)));
+            List<Map<String, String>> metadata = new ArrayList<>();
+            if (tools != null) {
+                for (Tool tool : tools) {
+                    metadata.add(PythonTool.toPythonMetadata(tool.getMetadata()));
+                }
             }
-            kwargs.put("tools", pythonTools);
-
-            Object pythonMessageResponse = scope.own(adapter.callMethod(chatModel, "chat", kwargs));
+            Object pythonMessageResponse =
+                    scope.own(
+                            adapter.invoke(
+                                    "python_java_utils.chat_with_java_tools",
+                                    chatModel,
+                                    pythonMessages,
+                                    metadata,
+                                    modelParams));
             return adapter.fromPythonChatResult(pythonMessageResponse);
         }
     }

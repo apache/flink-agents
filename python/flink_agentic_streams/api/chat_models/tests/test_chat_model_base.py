@@ -41,6 +41,7 @@ from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.skills import SkillSourceSpec
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool, ToolType
 
 
@@ -49,6 +50,8 @@ class _MinimalChatModelSetup(BaseChatModelSetup):
 
     Used to assert the `model` field is inherited from `BaseChatModelSetup`.
     """
+
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
@@ -59,26 +62,21 @@ class _MinimalChatModelSetup(BaseChatModelSetup):
 @pytest.mark.parametrize(
     ("overrides", "expected_model", "expected_tools"),
     [
-        ({}, "provider-model", ["provider-tool"]),
-        ({"model": "other"}, "other", ["provider-tool"]),
-        ({"tools": []}, "provider-model", []),
+        ({}, "default", []),
+        ({"model": "other"}, "other", []),
+        ({"tools": ["search"]}, "default", ["search"]),
     ],
 )
 def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
     overrides, expected_model, expected_tools
 ):
-    class ProviderSetup(_MinimalChatModelSetup):
-        model: str = "provider-model"
-        tools: List[str] = Field(default_factory=lambda: ["provider-tool"])
-        temperature: float = 0.5
-
     arguments = {
         "connection": "server",
         "structured_output_strategy": "auto",
         "temperature": 0.7,
         **overrides,
     }
-    setup = ProviderSetup(**arguments)
+    setup = _ProviderSetup(**arguments)
     assert setup.model == expected_model
     assert setup.tools == expected_tools
     assert setup.temperature == 0.7
@@ -89,12 +87,28 @@ def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
 class _ProviderConfiguration(BaseChatModelSetupConfiguration):
     MODEL = ResourceOption("model", str, "default")
     TEMPERATURE = ResourceOption("temperature", float, 0.5)
-    OPTIONS = ("model", "temperature")
+    OPTIONS = (MODEL, TEMPERATURE)
 
 
 class _ProviderSetup(BaseChatModelSetup):
     _setup_configuration = _ProviderConfiguration
     temperature: float
+
+
+def test_request_options_reject_string_keys():
+    class InvalidConfiguration(_ProviderConfiguration):
+        OPTIONS = ("temperature",)
+
+    with pytest.raises(TypeError, match="OPTIONS must contain ResourceOption"):
+        InvalidConfiguration.from_arguments({"connection": "server"})
+
+
+def test_request_options_must_reference_declared_instances():
+    class InvalidConfiguration(_ProviderConfiguration):
+        OPTIONS = (ResourceOption("temperature", float),)
+
+    with pytest.raises(ValueError, match="Undeclared resource option: temperature"):
+        InvalidConfiguration.from_arguments({"connection": "server"})
 
 
 def test_provider_configuration_parses_only_supplied_overrides():
@@ -176,7 +190,15 @@ def test_rejects_additional_kwargs_at_call_time(extras):
         setup.chat([], tools=[], additional_kwargs=extras)
 
 
-def test_custom_setup_validates_chat_overrides_without_configuration() -> None:
+def test_chat_setup_requires_configuration() -> None:
+    class MissingConfiguration(BaseChatModelSetup):
+        pass
+
+    with pytest.raises(TypeError, match="_setup_configuration"):
+        MissingConfiguration(connection="c", model="m")
+
+
+def test_custom_setup_validates_chat_overrides() -> None:
     setup = _MinimalChatModelSetup(connection="c", model="m")
     connection = MagicMock(spec=BaseChatModelConnection)
     setup._resolved_connection = connection
@@ -360,6 +382,8 @@ class _RecordingConnection(BaseChatModelConnection):
 
 class _RecordingChatModelSetup(BaseChatModelSetup):
     """Subclass that lets tests inject a connection without calling open()."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     setup_params: Dict[str, Any] = Field(default_factory=dict)
 
@@ -750,8 +774,8 @@ def _build_structured_setup(
         connection="c",
         model="m",
         structured_output_strategy=strategy,
-        setup_params=_SETUP_PARAMS,
     )
+    setup.setup_params = dict(_SETUP_PARAMS)
     connection = _StructuredRecordingConnection(support=support)
     setup._resolved_connection = connection
     return setup, connection
@@ -924,7 +948,7 @@ def test_chat_with_tools_sends_messages_and_tools_as_given(tool_count: int) -> N
     messages = [ChatMessage.of(MessageRole.USER, "hi")]
     schema = OutputSchema(output_schema=_Answer)
 
-    setup.chat(messages, tools=given, output_schema=schema)
+    setup.chat(messages, prompt_args=None, tools=given, output_schema=schema)
 
     assert connection.captured_messages == messages
     assert connection.captured_tools is not None
@@ -949,23 +973,33 @@ def test_chat_with_tools_merges_kwargs_over_model_kwargs() -> None:
     assert connection.captured_kwargs == _SETUP_PARAMS
 
 
-@pytest.mark.parametrize("prompt_args", [{}, {"k": "v"}], ids=["empty", "filled"])
-def test_chat_rejects_prompt_args_with_tools(prompt_args: Dict[str, Any]) -> None:
-    """Prompt arguments only fill the bound prompt of a prepared request, so a call
-    given tools refuses them instead of silently ignoring them, before looking up
-    the connection.
-    """
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("prompt_args", [None, {}, {"task": "review"}])
+def test_prompt_rendering_and_tool_binding_are_independent(prompt_args, explicit):
     setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
-    unopened = _RecordingChatModelSetup(connection="c", model="m")
+    setup.prompt = Prompt.from_text(text="Task: {task}")
+    setup.skill_discovery_prompt = "skills"
+    bound = _StubTool()
+    setup.tools = [bound]
+    messages = [ChatMessage.user("hi")]
+    setup.chat(
+        messages,
+        prompt_args,
+        tools=[] if explicit else None,
+        schema_instruction="schema",
+    )
+    expected = (
+        [] if prompt_args is None else ["Task: " + prompt_args.get("task", "{task}")]
+    )
+    expected.append("schema")
+    if not explicit:
+        expected.append("skills")
+    assert [m.text for m in connection.captured_messages] == [*expected, "hi"]
+    assert connection.captured_tools == ([] if explicit else [bound])
+    assert messages == [ChatMessage.user("hi")]
 
-    for target in (setup, unopened):
-        with pytest.raises(
-            ValueError, match="prompt_args cannot be combined with tools"
-        ):
-            target.chat([ChatMessage.of(MessageRole.USER, "hi")], prompt_args, tools=[])
-
-    assert connection.captured_messages == []
-    assert connection.captured_tools is None
+    setup.chat(messages, tools=[])
+    assert [m.text for m in connection.captured_messages] == ["Task: {task}", "hi"]
 
 
 @pytest.mark.parametrize("call_kwargs", [{}, {"tools": []}], ids=["prepared", "given"])
@@ -1103,6 +1137,26 @@ def test_chat_without_tools_sends_the_prepared_request_and_bound_tools(
     assert connection.captured_tools[0] is bound
     assert connection.captured_output_schema is output_schema
     assert connection.captured_kwargs == {"top_p": 1}
+
+
+def test_prepared_chat_inserts_instructions_before_user_only_prompt() -> None:
+    """Each call adds only its own instructions and leaves the rendered prompt intact."""
+    setup, connection = _build_structured_setup(StructuredOutputStrategy.AUTO)
+    setup.prompt = Prompt.from_messages([ChatMessage.user("Task: {task}")])
+    setup.skill_discovery_prompt = "skills"
+    rendered = setup.render_prompt([], {"task": "review"})
+    task = ChatMessage.user("Task: review")
+
+    setup.chat(rendered, prompt_args=None, schema_instruction="schema")
+    assert connection.captured_messages == [
+        ChatMessage.system("schema"),
+        ChatMessage.system("skills"),
+        task,
+    ]
+
+    setup.chat(rendered, prompt_args=None)
+    assert connection.captured_messages == [ChatMessage.system("skills"), task]
+    assert rendered == [task]
 
 
 def test_empty_tools_drop_tool_only_params_without_schema() -> None:

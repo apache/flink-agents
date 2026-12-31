@@ -346,7 +346,8 @@ optional.
 
 {{< tab "Python" >}}
 
-List the option keys in `OPTIONS` and set `_setup_configuration` on the setup.
+Set `_setup_configuration` on the setup. List the declared `ResourceOption`
+instances in `OPTIONS`. The setup passes their values to the connection by key.
 Each key needs a matching setup field. The base class already defines `model`.
 
 ```python
@@ -362,7 +363,7 @@ class MySetupConfig(BaseEmbeddingModelSetupConfiguration):
     RESOURCE_NAME = f"{__name__}.MyEmbeddingSetup"
     MODEL = ResourceOption("model", str, required=True, constraint=NonBlank())
     DIMENSIONS = ResourceOption("dimensions", int)
-    OPTIONS = ("model", "dimensions")
+    OPTIONS = (MODEL, DIMENSIONS)
 
 
 class MyEmbeddingSetup(BaseEmbeddingModelSetup):

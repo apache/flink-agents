@@ -33,7 +33,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
@@ -95,7 +95,7 @@ public class ToolParameterInjectionAgent extends Agent {
     }
 
     /** Mock chat model setup bound to queryOrder. */
-    public static class MockToolChatModel extends BaseChatModelSetup {
+    public static class MockToolChatModel extends TestingChatSetup {
         public MockToolChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }

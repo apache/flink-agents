@@ -48,7 +48,7 @@ def serialize_row(row: Row) -> dict[str, Any]:
 
 
 def _deserialize_row(data: dict[str, Any]) -> Row:
-    values = data["values"]
+    values = restore_rows(data["values"])
     value_types = data.get("value_types")
     if isinstance(value_types, dict):
         values = list(values)

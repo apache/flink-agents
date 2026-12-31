@@ -64,6 +64,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
@@ -202,8 +203,7 @@ class ReActLoopBudgetRecoveryTest {
     @ParameterizedTest
     @ValueSource(strings = {"SOFT", "HARD"})
     void admittedResultIsReplayedAfterDeadline(String mode) throws Exception {
-        when(model.chat(any(), any(), any()))
-                .thenReturn(new ChatResult(ChatMessage.assistant("ordinary")));
+        when(model.chat(any())).thenReturn(new ChatResult(ChatMessage.assistant("ordinary")));
         AtomicLong now = new AtomicLong(1500L);
         try (MockedStatic<ReActLoopBudgetUtils> mocked =
                 mockStatic(ReActLoopBudgetUtils.class, CALLS_REAL_METHODS)) {
@@ -217,7 +217,7 @@ class ReActLoopBudgetRecoveryTest {
             ActionState journal = ActionStateSerde.deserialize(persisted);
             RunnerContextImpl restored = context(journal, initial, false);
             run(restored);
-            verify(model, times(1)).chat(any(), any(), any());
+            verify(model, times(1)).chat(any());
             assertThat(ChatResponseEvent.fromEvent(events.get(0)).getResponse().getText())
                     .isEqualTo("ordinary");
             assertThat(journal.getCallResults())
@@ -234,14 +234,14 @@ class ReActLoopBudgetRecoveryTest {
 
     @Test
     void closingResultIsReplayedWithItsAdmission() throws Exception {
-        when(model.chat(any(), eq(List.of()), any(), any()))
+        when(model.chat(argThat(r -> r != null && List.of().equals(r.getTools()))))
                 .thenReturn(new ChatResult(ChatMessage.assistant("closing")));
         Map<String, Object> initial = state(true, "SOFT");
         assertThatThrownBy(() -> run(context(new ActionState(null), initial, true)))
                 .isInstanceOf(Crash.class);
         ActionState journal = ActionStateSerde.deserialize(persisted);
         run(context(journal, initial, false));
-        verify(model, times(1)).chat(any(), eq(List.of()), any(), any());
+        verify(model, times(1)).chat(argThat(r -> r != null && List.of().equals(r.getTools())));
         assertThat(ChatResponseEvent.fromEvent(events.get(0)).getResponse().getText())
                 .isEqualTo("closing");
         assertThat(journal.getCallResults())
@@ -259,12 +259,12 @@ class ReActLoopBudgetRecoveryTest {
                         new TokenUsage(3L, 2L),
                         null,
                         Map.of());
-        when(model.chat(any(), any(), any())).thenReturn(answer);
+        when(model.chat(any())).thenReturn(answer);
         assertThatThrownBy(() -> run(context(new ActionState(null), state(false, "HARD"), true)))
                 .isInstanceOf(Crash.class);
         chargedStates.clear();
         run(context(ActionStateSerde.deserialize(persisted), state(false, "HARD"), false));
-        verify(model, times(1)).chat(any(), any(), any());
+        verify(model, times(1)).chat(any());
         assertThat(events).hasSize(1);
         assertThat(chargedStates.get(chargedStates.size() - 1))
                 .containsEntry("turns_left", 1L)
@@ -275,7 +275,7 @@ class ReActLoopBudgetRecoveryTest {
     @ValueSource(ints = {1, 2, 3, 4})
     void routedRecoveryRebuildsJudgeAndTargetUsageOnce(int crashAt) throws Exception {
         BaseChatModelSetup judge = mock(BaseChatModelSetup.class);
-        when(judge.chat(any(), any(), any()))
+        when(judge.chat(any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant("target"),
@@ -284,7 +284,7 @@ class ReActLoopBudgetRecoveryTest {
                                 new TokenUsage(10L, 5L),
                                 null,
                                 Map.of()));
-        when(model.chat(any(), any(), any()))
+        when(model.chat(any()))
                 .thenReturn(
                         new ChatResult(
                                 ChatMessage.assistant("done"),
@@ -344,8 +344,8 @@ class ReActLoopBudgetRecoveryTest {
                 .when(recoveredMemory)
                 .set(anyString(), any());
         ChatModelAction.processChatRequestOrToolResponse(request, recovered);
-        verify(judge, times(1)).chat(any(), any(), any());
-        verify(model, times(1)).chat(any(), any(), any());
+        verify(judge, times(1)).chat(any());
+        verify(model, times(1)).chat(any());
         Map<?, ?> balance = balances.get(balances.size() - 1);
         assertThat(balance.get("turns_left")).isEqualTo(1L);
         assertThat(balance.get("tokens_left")).isEqualTo(3L);
@@ -376,8 +376,7 @@ class ReActLoopBudgetRecoveryTest {
     @ParameterizedTest
     @ValueSource(ints = {1, 2, 3})
     void firstActionRestoresStartBeforeAdmission(int crashAfter) throws Exception {
-        when(model.chat(any(), any(), any()))
-                .thenReturn(new ChatResult(ChatMessage.assistant("done")));
+        when(model.chat(any())).thenReturn(new ChatResult(ChatMessage.assistant("done")));
         ChatRequestEvent request =
                 new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
                         .withBudget(
@@ -417,7 +416,7 @@ class ReActLoopBudgetRecoveryTest {
             ChatResponseEvent response = (ChatResponseEvent) events.get(0);
             if (crashAfter == 1) assertThat(response.getError()).contains("TIME_BUDGET_EXCEEDED");
             else assertThat(response.getResponse().getText()).isEqualTo("done");
-            verify(model, times(crashAfter == 1 ? 0 : 1)).chat(any(), any(), any());
+            verify(model, times(crashAfter == 1 ? 0 : 1)).chat(any());
         }
     }
 
@@ -481,7 +480,7 @@ class ReActLoopBudgetRecoveryTest {
         assertThat(ContinuationActionExecutor.isContinuationSupported()).isTrue();
         executor = new ContinuationActionExecutor(1);
         AtomicReference<Thread> providerThread = new AtomicReference<>();
-        when(model.chat(any(), any(), any()))
+        when(model.chat(any()))
                 .thenAnswer(
                         inv -> {
                             providerThread.set(Thread.currentThread());
@@ -501,7 +500,7 @@ class ReActLoopBudgetRecoveryTest {
             now.set(2500L);
             ActionState journal = ActionStateSerde.deserialize(persisted);
             runAsync(asyncContext(journal, initial, false));
-            verify(model, times(1)).chat(any(), any(), any());
+            verify(model, times(1)).chat(any());
             assertThat(events).hasSize(1);
             assertThat(ChatResponseEvent.fromEvent(events.get(0)).getResponse().getText())
                     .isEqualTo("ordinary");

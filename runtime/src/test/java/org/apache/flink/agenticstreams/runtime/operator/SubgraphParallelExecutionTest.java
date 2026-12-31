@@ -25,7 +25,8 @@ import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.agents.AgentExecutionOptions;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
@@ -115,7 +116,7 @@ public class SubgraphParallelExecutionTest {
     }
 
     /** A model that answers synchronously, so no async-pool worker is needed beside the caller. */
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext ctx) {
             super(descriptor, ctx);
         }
@@ -129,8 +130,9 @@ public class SubgraphParallelExecutionTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             MODEL_CALLS.incrementAndGet();
             record("model");
             if (modelEntered != null) {

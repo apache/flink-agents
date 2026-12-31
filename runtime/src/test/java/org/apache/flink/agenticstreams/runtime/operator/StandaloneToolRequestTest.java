@@ -26,7 +26,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
@@ -87,7 +88,7 @@ public class StandaloneToolRequestTest {
     }
 
     /** Asks for the echo tool once for the prompt "tool", then answers from the conversation. */
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext ctx) {
             super(descriptor, ctx);
         }
@@ -101,8 +102,9 @@ public class StandaloneToolRequestTest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             MODEL_CALLS.incrementAndGet();
             MODEL_INPUTS.add(
                     messages.stream()

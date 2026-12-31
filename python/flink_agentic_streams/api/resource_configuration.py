@@ -175,6 +175,20 @@ class ResourceConfiguration:
         return cls(arguments)
 
     @classmethod
+    @cache
+    def _option_keys(cls, options: tuple[ResourceOption[Any], ...]) -> tuple[str, ...]:
+        """Resolve a subset of the options declared on this configuration."""
+        _, declared = _argument_model(cls)
+        for option in options:
+            if not isinstance(option, ResourceOption):
+                msg = f"{cls.__name__}.OPTIONS must contain ResourceOption instances."
+                raise TypeError(msg)
+            if option not in declared:
+                msg = f"Undeclared resource option: {option.get_key()}"
+                raise ValueError(msg)
+        return tuple(option.get_key() for option in options)
+
+    @classmethod
     def _parse_partial_arguments(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Validate only supplied options, without filling in any missing fields."""
         model, names = _argument_model(cls, allow_partial=True)

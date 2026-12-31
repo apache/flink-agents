@@ -18,55 +18,54 @@
 
 package org.apache.flink.agenticstreams.runtime.skill;
 
-import org.apache.flink.agenticstreams.api.resource.Resource;
+import org.apache.flink.agenticstreams.api.agents.Agent;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
+import org.apache.flink.agenticstreams.api.resource.ResourceName;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.skills.SkillSourceSpec;
 import org.apache.flink.agenticstreams.api.skills.Skills;
+import org.apache.flink.agenticstreams.api.tools.Tool;
 import org.apache.flink.agenticstreams.api.tools.ToolParameters;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.trace.ToolExecutionMetadataKeys;
-import org.apache.flink.agenticstreams.runtime.resource.ResourceContextImpl;
+import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.runtime.ResourceCache;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LoadSkillToolTest {
 
-    private static ResourceContextImpl contextWithResources(
-            BiFunction<String, ResourceType, Resource> getResource) {
-        return new ResourceContextImpl(
-                getResource,
-                Thread.currentThread().getContextClassLoader(),
-                () -> null,
-                new org.apache.flink.agenticstreams.plan.AgentConfiguration());
+    private ResourceCache cache;
+
+    @AfterEach
+    void closeCache() throws Exception {
+        if (cache != null) {
+            cache.close();
+        }
     }
 
-    private static ResourceContextImpl contextWithSkills() {
+    private LoadSkillTool openTool(Agent agent) throws Exception {
+        cache = new ResourceCache(new AgentPlan(agent).getResourceProviders());
+        return (LoadSkillTool) cache.getResource(Skills.LOAD_SKILL_TOOL, ResourceType.TOOL);
+    }
+
+    private LoadSkillTool toolWithSkills() throws Exception {
         Skills skills =
                 Skills.fromLocalDir(
                         Path.of("src/test/resources/skills").toAbsolutePath().toString());
-        Map<String, Resource> store = new HashMap<>();
-        store.put(Skills.SKILLS_CONFIG, skills);
-        return contextWithResources(
-                (name, type) -> {
-                    if (type == ResourceType.SKILLS) {
-                        return store.get(name);
-                    }
-                    return null;
-                });
-    }
-
-    private static LoadSkillTool tool(ResourceContextImpl ctx) {
-        return new LoadSkillTool(
-                new ResourceDescriptor(LoadSkillTool.class.getName(), Map.of()), ctx);
+        return openTool(new Agent().addResource("local", ResourceType.SKILLS, skills));
     }
 
     private static ToolParameters args(String name, String path) {
@@ -79,43 +78,30 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void initializationFailuresReturnErrorResponsesOnRepeatedCalls() throws Exception {
-        try (ResourceContextImpl ctx =
-                contextWithResources((name, type) -> Skills.fromPackage("missing", "skills"))) {
-            LoadSkillTool tool = tool(ctx);
-            for (int attempt = 0; attempt < 2; attempt++) {
-                ToolResponse response = tool.call(args("demo", null));
-                assertTrue(response.isError());
-                assertEquals(
-                        "Failed to initialize skill manager: Failed to load skills from package:missing/skills",
-                        response.getError());
-            }
-        }
+    void workerCanCallLoadSkillDirectlyAfterLookup() throws Exception {
+        Tool tool = toolWithSkills();
+        ToolResponse response =
+                CompletableFuture.supplyAsync(() -> tool.call(args("github", null)))
+                        .get(5, TimeUnit.SECONDS);
+        assertFalse(response.isError(), response.getError());
+        assertTrue(response.getText().contains("# Skill: github"));
     }
 
     @Test
-    void initializationErrorResponseRedactsUrlCredentials() throws Exception {
-        try (ResourceContextImpl ctx =
-                contextWithResources(
-                        (name, type) ->
-                                new Skills(
-                                        List.of(
-                                                new SkillSourceSpec(
-                                                        "url",
-                                                        Map.of(
-                                                                "url",
-                                                                "https://user:password@example.com/skills.zip?token=secret#part")))))) {
-            ToolResponse response = tool(ctx).call(args("demo", null));
-            assertTrue(response.isError());
-            assertEquals(
-                    "Failed to initialize skill manager: Failed to load skills from url:https://example.com/skills.zip",
-                    response.getError());
-        }
+    void openingLoadSkillReportsInvalidSourceWithoutCredentials() {
+        String url = "https://user:password@example.com/skills.zip?token=secret#part";
+        Skills skills = new Skills(List.of(new SkillSourceSpec("url", Map.of("url", url))));
+        Agent agent = new Agent().addResource("remote", ResourceType.SKILLS, skills);
+        IllegalStateException error =
+                assertThrows(IllegalStateException.class, () -> openTool(agent));
+        assertEquals(
+                "Failed to load skills from url:https://example.com/skills.zip",
+                error.getMessage());
     }
 
     @Test
-    void unknownSkillReturnsAvailableList() {
-        LoadSkillTool t = tool(contextWithSkills());
+    void unknownSkillReturnsAvailableList() throws Exception {
+        LoadSkillTool t = toolWithSkills();
         ToolResponse resp = t.call(args("does-not-exist", null));
         assertTrue(resp.isError());
         String out = resp.getError();
@@ -125,8 +111,8 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void defaultPathReturnsSkillContentEnvelope() {
-        LoadSkillTool t = tool(contextWithSkills());
+    void defaultPathReturnsSkillContentEnvelope() throws Exception {
+        LoadSkillTool t = toolWithSkills();
         ToolResponse resp = t.call(args("github", null));
         String out = resp.getText();
         assertTrue(out.startsWith("<skill_content name=\"github\">"));
@@ -136,8 +122,8 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void resourcePathReturnsRawContent() {
-        LoadSkillTool t = tool(contextWithSkills());
+    void resourcePathReturnsRawContent() throws Exception {
+        LoadSkillTool t = toolWithSkills();
         ToolResponse resp = t.call(args("nano-banana-pro", "scripts/generate_image.py"));
         String out = resp.getText();
         // The script file should be returned verbatim (not wrapped in <skill_content>).
@@ -146,9 +132,9 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void executionMetadataDescribesRequestedSkillResource() {
+    void executionMetadataDescribesRequestedSkillResource() throws Exception {
         Map<String, Object> metadata =
-                tool(contextWithSkills()).getToolExecutionMetadata(args("github", "README.md"));
+                toolWithSkills().getToolExecutionMetadata(args("github", "README.md"));
 
         assertEquals("github", metadata.get(ToolExecutionMetadataKeys.SKILL_NAME));
         assertEquals(true, metadata.get(ToolExecutionMetadataKeys.SKILL_REGISTERED));
@@ -156,42 +142,42 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void executionMetadataMarksUnknownSkillAsUnregistered() {
+    void executionMetadataMarksUnknownSkillAsUnregistered() throws Exception {
         Map<String, Object> metadata =
-                tool(contextWithSkills()).getToolExecutionMetadata(args("does-not-exist", null));
+                toolWithSkills().getToolExecutionMetadata(args("does-not-exist", null));
 
         assertEquals("does-not-exist", metadata.get(ToolExecutionMetadataKeys.SKILL_NAME));
         assertEquals(false, metadata.get(ToolExecutionMetadataKeys.SKILL_REGISTERED));
     }
 
     @Test
-    void executionMetadataNormalizesOmittedPathToSkillMd() {
+    void executionMetadataNormalizesOmittedPathToSkillMd() throws Exception {
         Map<String, Object> metadata =
-                tool(contextWithSkills()).getToolExecutionMetadata(args("github", null));
+                toolWithSkills().getToolExecutionMetadata(args("github", null));
 
         assertEquals("github", metadata.get(ToolExecutionMetadataKeys.SKILL_NAME));
         assertEquals("SKILL.md", metadata.get(ToolExecutionMetadataKeys.SKILL_RESOURCE_PATH));
     }
 
     @Test
-    void executionMetadataNormalizesExplicitNullPathToSkillMd() {
+    void executionMetadataNormalizesExplicitNullPathToSkillMd() throws Exception {
         Map<String, Object> parameters = new HashMap<>();
         parameters.put("name", "github");
         parameters.put("path", null);
 
         Map<String, Object> metadata =
-                tool(contextWithSkills()).getToolExecutionMetadata(new ToolParameters(parameters));
+                toolWithSkills().getToolExecutionMetadata(new ToolParameters(parameters));
 
         assertEquals("github", metadata.get(ToolExecutionMetadataKeys.SKILL_NAME));
         assertEquals("SKILL.md", metadata.get(ToolExecutionMetadataKeys.SKILL_RESOURCE_PATH));
     }
 
     @Test
-    void explicitNullPathLoadsSkillContentEnvelope() {
+    void explicitNullPathLoadsSkillContentEnvelope() throws Exception {
         Map<String, Object> parameters = new HashMap<>();
         parameters.put("name", "github");
         parameters.put("path", null);
-        LoadSkillTool t = tool(contextWithSkills());
+        LoadSkillTool t = toolWithSkills();
 
         ToolResponse resp = t.call(new ToolParameters(parameters));
 
@@ -200,8 +186,8 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void missingResourceReportsAvailable() {
-        LoadSkillTool t = tool(contextWithSkills());
+    void missingResourceReportsAvailable() throws Exception {
+        LoadSkillTool t = toolWithSkills();
         ToolResponse resp = t.call(args("nano-banana-pro", "no-such.txt"));
         assertTrue(resp.isError());
         String out = resp.getError();
@@ -210,11 +196,14 @@ class LoadSkillToolTest {
     }
 
     @Test
-    void noSkillsRegisteredReturnsFriendlyMessage() {
-        // Empty resource context — no _skills_config registered.
-        ResourceContextImpl ctx = contextWithResources((name, type) -> null);
-        LoadSkillTool t = tool(ctx);
-        ToolResponse resp = t.call(args("anything", null));
+    void noSkillsRegisteredReturnsFriendlyMessage() throws Exception {
+        Agent agent =
+                new Agent()
+                        .addResource(
+                                Skills.LOAD_SKILL_TOOL,
+                                ResourceType.TOOL,
+                                new ResourceDescriptor(ResourceName.Tool.LOAD_SKILL, Map.of()));
+        ToolResponse resp = openTool(agent).call(args("anything", null));
         assertTrue(resp.isError());
         assertEquals(
                 "Skill manager not available. No skills have been registered.", resp.getError());

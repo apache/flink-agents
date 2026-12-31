@@ -23,7 +23,7 @@ content is stable without any external LLM service.
 """
 
 import uuid
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Mapping, Sequence
 
 from pydantic import BaseModel
 from pyflink.datastream import KeySelector
@@ -56,7 +56,9 @@ from flink_agentic_streams.api.events.event import Event, InputEvent, OutputEven
 from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.resource import ResourceDescriptor, ResourceType
+from flink_agentic_streams.api.resource_option import ResourceOption
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 
 
 class MockChatModelInput(BaseModel):
@@ -169,41 +171,22 @@ class RowOutputConnection(BaseChatModelConnection):
 class MockChatModel(BaseChatModelSetup):
     """Mock chat model setup integrating prompt and tool."""
 
-    def open(self) -> None:
-        """Resolve the mock connection, prompt, and tools."""
-        super().open()
+    _setup_configuration = ChatSetupConfiguration
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return model kwargs."""
         return {}
 
-    def chat(
+    def render_prompt(
         self,
         messages: Sequence[ChatMessage],
-        prompt_args: Dict[str, Any] | None = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        """Execute chat conversation."""
-        server = self.resource_context.get_resource(
-            self.connection, ResourceType.CHAT_MODEL_CONNECTION
-        )
-
-        if self.prompt is not None:
-            if isinstance(self.prompt, str):
-                prompt = self.resource_context.get_resource(
-                    self.prompt, ResourceType.PROMPT
-                )
-            else:
-                prompt = self.prompt
-
-            if "sum" in messages[-1].text:
-                str_prompt_args = (
-                    {k: str(v) for k, v in prompt_args.items()} if prompt_args else {}
-                )
-                messages = prompt.format_messages(variables=str_prompt_args)
-
-        return server.chat(messages, tools=self._get_tools(), **kwargs)
+        prompt_args: Mapping[str, Any] | None = None,
+    ) -> Sequence[ChatMessage]:
+        """Replace the sum request with its formatted prompt and keep tool turns intact."""
+        if self.prompt is not None and messages and "sum" in messages[-1].text:
+            return super().render_prompt([], prompt_args)
+        return messages
 
 
 class BuiltInActionAgent(Agent):
@@ -286,8 +269,15 @@ class BuiltInActionAgent(Agent):
         )
 
 
+class MockChatConfiguration(ChatSetupConfiguration):
+    HOST = ResourceOption("host", str, required=True)
+    DESC = ResourceOption("desc", str, required=True)
+
+
 class GetResourceChatModel(BaseChatModelSetup):
     """Mock chat model setup carrying custom descriptor fields."""
+
+    _setup_configuration = MockChatConfiguration
 
     host: str
     desc: str

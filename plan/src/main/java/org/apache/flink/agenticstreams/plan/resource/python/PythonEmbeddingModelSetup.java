@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import pemja.core.object.PyObject;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -56,10 +57,7 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
         // Python validates the effective model, which can supersede the descriptor's raw value.
-        super(
-                BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
-                        descriptor.getInitialArguments()),
-                resourceContext);
+        super(new WrapperConfiguration(descriptor), resourceContext);
         this.embeddingModelSetup = embeddingModelSetup;
         this.adapter = adapter;
     }
@@ -104,5 +102,14 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
         }
         closed = true;
         embeddingModelSetup.close();
+    }
+
+    private static final class WrapperConfiguration extends BaseEmbeddingModelSetupConfiguration {
+        private WrapperConfiguration(ResourceDescriptor descriptor) {
+            super(
+                    Collections.singletonMap(
+                            CONNECTION.getKey(),
+                            descriptor.getInitialArguments().get(CONNECTION.getKey())));
+        }
     }
 }

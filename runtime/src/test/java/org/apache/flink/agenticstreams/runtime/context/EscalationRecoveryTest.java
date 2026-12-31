@@ -24,6 +24,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualitySignal;
@@ -280,12 +282,12 @@ class EscalationRecoveryTest {
 
         ActionState restored = ActionStateSerde.deserialize(persisted.get());
         assertThat(recordIds(restored)).containsExactly("route:router", "chat:router:small");
-        int rendersBefore = smallRenders.get();
+        assertThat(smallRenders).hasValue(1);
         renderFails.set(renderFailsOnRecovery);
         RunnerContextImpl replay = context(restored, async, Integer.MAX_VALUE, signal);
         runAction(restored.getTaskEvent(), replay);
 
-        assertThat(smallRenders).hasValue(rendersBefore);
+        assertThat(smallRenders).hasValue(1);
         assertThat(smallCalls).hasValue(1);
         assertThat(bigCalls).hasValue(1);
         assertThat(SeenSignal.SEEN).hasSize(1);
@@ -449,9 +451,8 @@ class EscalationRecoveryTest {
     }
 
     /**
-     * A fake setup that overrides only the three-argument {@code chat}. With {@code renders}, it
-     * binds a prompt: each rendering prepends a numbered system message, and fails while {@link
-     * #renderFails} is set.
+     * Each prompt rendering prepends a numbered system message and fails while {@link #renderFails}
+     * is set.
      */
     private BaseChatModelSetup chatModel(
             String text,
@@ -459,10 +460,10 @@ class EscalationRecoveryTest {
             long promptTokens,
             long completionTokens,
             AtomicInteger renders) {
-        return new BaseChatModelSetup(
+        return new TestingChatSetup(
                 new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
-            public List<ChatMessage> prepareRequestMessages(
+            public List<ChatMessage> renderPrompt(
                     List<ChatMessage> messages, Map<String, Object> promptArgs) {
                 if (renders == null) {
                     return messages;
@@ -489,12 +490,8 @@ class EscalationRecoveryTest {
             }
 
             @Override
-            public ChatResult chat(
-                    List<ChatMessage> messages,
-                    Map<String, Object> promptArgs,
-                    Map<String, Object> modelParams) {
+            public ChatResult chat(ChatRequest request) {
                 calls.incrementAndGet();
-                prepareRequestMessages(messages, promptArgs);
                 return new ChatResult(
                         new ChatMessage(MessageRole.ASSISTANT, text),
                         "fake-" + text,

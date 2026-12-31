@@ -409,3 +409,57 @@ def test_unified_event_serialization_roundtrip_with_row() -> None:
     assert parsed["type"] == "RoundTrip"
     assert parsed["attributes"]["a"] == 1
     assert parsed["attributes"]["row"]["type"] == "Row"
+
+
+def test_event_json_roundtrip_restores_nested_named_and_positional_rows() -> None:
+    """Nested Rows keep their Row type, field names, and tagged values across JSON."""
+    named = Row(
+        id=1,
+        total=Decimal("99.95"),
+        created=Instant(1700000000, 123),
+        address=Row(
+            city="Paris",
+            tax=Decimal("12.50"),
+            updated=Instant(1700000001, 456),
+        ),
+    )
+    restored_named = Event.from_json(InputEvent(input=named).model_dump_json())
+    assert isinstance(restored_named, InputEvent)
+    assert isinstance(restored_named.input, Row)
+    assert isinstance(restored_named.input.address, Row)
+    assert restored_named.input.address.city == "Paris"
+    assert restored_named.input.address.tax == Decimal("12.50")
+    assert restored_named.input.address.updated == Instant(1700000001, 456)
+    assert restored_named.input == named
+    assert Event.from_json(restored_named.model_dump_json()).input == named
+
+    positional = Row(1, Row("Paris", Decimal("12.50"), Instant(10, 500)))
+    restored_pos = Event.from_json(OutputEvent(output=positional).model_dump_json())
+    assert isinstance(restored_pos, OutputEvent)
+    assert isinstance(restored_pos.output[1], Row)
+    assert restored_pos.output == positional
+
+
+def test_event_json_roundtrip_restores_rows_nested_in_containers_and_multiple_levels() -> (
+    None
+):
+    """Rows inside lists/dicts of a Row and multi-level nested Rows all round-trip."""
+    payload = Row(
+        items=[
+            Row(sku="a", price=Decimal("1.25")),
+            Row(sku="b", price=Decimal("2.50")),
+        ],
+        by_key={"main": Row(ts=Instant(1, 2))},
+        deep=Row(level2=Row(level3=Row(value="ok"))),
+        empty=Row(),
+    )
+    event = Event(type="NestedRowEvent", attributes={"payload": payload})
+    restored = Event.from_json(event.model_dump_json())
+    got = restored.get_attr("payload")
+    assert isinstance(got, Row)
+    assert all(isinstance(item, Row) for item in got.items)
+    assert isinstance(got.by_key["main"], Row)
+    assert isinstance(got.deep.level2.level3, Row)
+    assert got.deep.level2.level3.value == "ok"
+    assert isinstance(got.empty, Row)
+    assert got == payload

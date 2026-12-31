@@ -52,7 +52,7 @@ class BaseChatModelSetupSkillsTest {
     private static final String BASH_TOOL = "bash";
 
     /** Stub chat model setup that exposes a configurable parameters map. */
-    private static class StubChatSetup extends BaseChatModelSetup {
+    private static class StubChatSetup extends TestingChatSetup {
         public StubChatSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }
@@ -189,7 +189,7 @@ class BaseChatModelSetupSkillsTest {
                 Arrays.asList(
                         new ChatMessage(MessageRole.SYSTEM, "you are an agent"),
                         new ChatMessage(MessageRole.USER, "hi"));
-        setup.chat(input, Map.of(), Map.of());
+        setup.chat(ChatRequest.builder().messages(input).build());
 
         // Expected: SYSTEM, SYSTEM(skill_prompt), USER
         assertEquals(3, connection.capturedMessages.size());

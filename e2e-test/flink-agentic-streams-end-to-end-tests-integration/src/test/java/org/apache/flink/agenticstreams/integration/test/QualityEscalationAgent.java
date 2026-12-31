@@ -34,7 +34,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Escalation;
 import org.apache.flink.agenticstreams.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agenticstreams.api.chat.model.routing.QualityContext;
@@ -223,7 +223,7 @@ public class QualityEscalationAgent extends Agent {
     }
 
     /** Chat model setup bound to a {@link ScriptedChatConnection}. */
-    public static class ScriptedChatModel extends BaseChatModelSetup {
+    public static class ScriptedChatModel extends TestingChatSetup {
         public ScriptedChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }

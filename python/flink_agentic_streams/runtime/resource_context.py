@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, List, cast
 
 from typing_extensions import override
@@ -39,6 +40,14 @@ if TYPE_CHECKING:
     from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 
+@dataclass(frozen=True)
+class MCPDiscoveryResult:
+    """Resources registered by one MCP server before scope-specific hooks apply."""
+
+    tools: list[Resource]
+    prompts: list[Resource]
+
+
 class ResourceContextImpl(ResourceContext):
     """Concrete ResourceContext backed by AgentPlan.
 
@@ -51,8 +60,23 @@ class ResourceContextImpl(ResourceContext):
     def __init__(self, resource_cache: ResourceCache) -> None:
         """Initialize with the backing AgentPlan."""
         self._resource_cache = resource_cache
+        self._mcp_resources: dict[str, MCPDiscoveryResult] = {}
         self._skill_manager: SkillManager | None = None
         self._skill_manager_initialized = False
+
+    def register_mcp_resources(
+        self, server_name: str, tools: list[Resource], prompts: list[Resource]
+    ) -> None:
+        """Share the registered instances before applying the caller's tool hooks."""
+        self._mcp_resources[server_name] = MCPDiscoveryResult(tools, prompts)
+
+    def get_mcp_resources(self, server_name: str) -> MCPDiscoveryResult:
+        """Return the discovery result for this server in this scope."""
+        result = self._mcp_resources.get(server_name)
+        if result is None:
+            msg = f"MCP server '{server_name}' has not been discovered"
+            raise RuntimeError(msg)
+        return result
 
     def get_resource(self, name: str, resource_type: ResourceType) -> Resource:
         """Get another resource declared in the same Agent."""
@@ -101,6 +125,7 @@ class ResourceContextImpl(ResourceContext):
         ``ResourceCache.close()`` on operator close (including Flink failover
         when the JVM stays up). Idempotent.
         """
+        self._mcp_resources.clear()
         if self._skill_manager is not None:
             try:
                 self._skill_manager.close()

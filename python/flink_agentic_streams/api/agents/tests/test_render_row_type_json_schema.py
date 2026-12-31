@@ -19,9 +19,13 @@
 import pytest
 from pyflink.common.typeinfo import RowTypeInfo, Types
 
-from flink_agentic_streams.api.agents.types import render_row_type_json_schema
+from flink_agentic_streams.api.agents.types import (
+    OutputSchema,
+    render_output_schema_text,
+    render_row_type_json_schema,
+)
 
-# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java OutputSchemaRendererTest.
 _MIXED_ROW_SCHEMA = (
     '{"type":"object","properties":{"name":{"type":"string"},'
     '"count":{"type":"integer"},"score":{"type":"number"},'
@@ -29,14 +33,14 @@ _MIXED_ROW_SCHEMA = (
     '"ok"],"additionalProperties":false}'
 )
 
-# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java OutputSchemaRendererTest.
 _UNNAMED_ROW_SCHEMA = (
     '{"type":"object","properties":{"f0":{"type":"string"},'
     '"f1":{"type":"integer"}},"required":["f0","f1"],'
     '"additionalProperties":false}'
 )
 
-# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java OutputSchemaRendererTest.
 _ESCAPED_ROW_SCHEMA = (
     '{"type":"object","properties":{"a\\"b":{"type":"string"},'
     '"c\\\\d":{"type":"string"},"e\\u000bf":{"type":"string"},'
@@ -57,6 +61,8 @@ def test_renders_flat_row_in_field_order() -> None:
     )
 
     assert render_row_type_json_schema(row) == _MIXED_ROW_SCHEMA
+    schema = OutputSchema(output_schema=row)
+    assert render_output_schema_text(schema) == _MIXED_ROW_SCHEMA
 
 
 def test_maps_numeric_types() -> None:
@@ -90,6 +96,7 @@ def test_returns_none_for_fields_without_json_type(field_type: object) -> None:
     row = RowTypeInfo([Types.STRING(), field_type], ["name", "other"])
 
     assert render_row_type_json_schema(row) is None
+    assert render_output_schema_text(OutputSchema(output_schema=row)) == str(row)
 
 
 def test_escapes_field_names_like_java() -> None:

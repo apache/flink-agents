@@ -23,6 +23,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.google.genai.types.GenerateContentConfig;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -198,13 +199,26 @@ class GeminiChatModelSetupTest {
                         base().build(),
                         TestResourceContexts.fromGetResource((name, type) -> connection));
         setup.open();
-        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of("temperature", 2.5), null))
+        assertThatThrownBy(
+                        () ->
+                                setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(List.of())
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .modelParams(Map.of("temperature", 2.5))
+                                                .build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("temperature");
         assertThatThrownBy(
                         () ->
                                 setup.chat(
-                                        List.of(), List.of(), Map.of("max_output_tokens", 0), null))
+                                        ChatRequest.builder()
+                                                .messages(List.of())
+                                                .promptArgs(null)
+                                                .tools(List.of())
+                                                .modelParams(Map.of("max_output_tokens", 0))
+                                                .build()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("max_output_tokens");
         verifyNoInteractions(connection);
@@ -246,7 +260,13 @@ class GeminiChatModelSetupTest {
                         TestResourceContexts.fromGetResource((name, type) -> connection));
         setup.open();
         var messages = List.of(ChatMessage.user("hello"));
-        setup.chat(messages, List.of(), Collections.singletonMap("max_output_tokens", null), null);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .modelParams(Collections.singletonMap("max_output_tokens", null))
+                        .build());
         Map<String, Object> expected = setup.getParameters();
         expected.put("max_output_tokens", null);
         verify(connection).chat(messages, List.of(), expected);
@@ -281,12 +301,19 @@ class GeminiChatModelSetupTest {
         args.put("temperature", null);
         args.put("max_output_tokens", "42");
         args.put("top_p", null);
-        setup.chat(messages, List.of(), args, null);
+        setup.chat(
+                ChatRequest.builder()
+                        .messages(messages)
+                        .promptArgs(null)
+                        .tools(List.of())
+                        .modelParams(args)
+                        .build());
         Map<String, Object> expected = setup.getParameters();
         expected.putAll(args);
         expected.put("max_output_tokens", 42L);
         verify(connection).chat(messages, List.of(), expected);
-        setup.chat(messages, List.of(), Map.of(), null);
+        setup.chat(
+                ChatRequest.builder().messages(messages).promptArgs(null).tools(List.of()).build());
         verify(connection).chat(messages, List.of(), initial);
     }
 

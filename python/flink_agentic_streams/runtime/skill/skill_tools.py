@@ -83,6 +83,11 @@ class LoadSkillTool(Tool, ToolExecutionMetadataProvider):
             **kwargs,
         )
 
+    @override
+    def open(self) -> None:
+        """Resolve skills on the action thread before a worker can call this tool."""
+        self._get_skill_manager()
+
     @classmethod
     def tool_type(cls) -> ToolType:
         """Return tool type of class."""

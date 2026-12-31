@@ -29,6 +29,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
@@ -115,12 +116,17 @@ class OpenAISetupRequestParametersTest {
                                 TestResourceContexts.fromGetResource((name, type) -> connection));
                 setup.open();
                 setup.chat(
-                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                        withTools
-                                ? List.of(new OpenAICompletionsSetupTest.StubTool("echo"))
-                                : List.of(),
-                        overrides,
-                        null);
+                        ChatRequest.builder()
+                                .messages(List.of(new ChatMessage(MessageRole.USER, "hi")))
+                                .promptArgs(null)
+                                .tools(
+                                        withTools
+                                                ? List.of(
+                                                        new OpenAICompletionsSetupTest.StubTool(
+                                                                "echo"))
+                                                : List.of())
+                                .modelParams(overrides)
+                                .build());
                 throw new AssertionError("Expected the test endpoint to reject the request");
             } catch (BadRequestException expected) {
                 return ObjectMappers.jsonMapper()
@@ -181,7 +187,15 @@ class OpenAISetupRequestParametersTest {
                                 "extra_headers", Map.of("X-Route", "call"),
                                 "extra_query", Map.of("q", "call"),
                                 "timeout", 0);
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), overrides, null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(overrides)
+                                                        .build()))
                         .isInstanceOf(BadRequestException.class);
                 assertThat(endpoint.headers().get("X-Route")).containsExactly("call");
                 assertThat(endpoint.headers().getFirst("X-Default")).isEqualTo("kept");
@@ -195,12 +209,27 @@ class OpenAISetupRequestParametersTest {
 
                 Map<String, Object> clear = new HashMap<>();
                 overrides.keySet().forEach(key -> clear.put(key, null));
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), clear, null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .modelParams(clear)
+                                                        .build()))
                         .isInstanceOf(BadRequestException.class);
                 assertThat(endpoint.headers().getFirst("X-Route")).isEqualTo("connection");
                 assertThat(endpoint.query()).isEqualTo("version=connection");
 
-                assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of(), null))
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                ChatRequest.builder()
+                                                        .messages(messages)
+                                                        .promptArgs(null)
+                                                        .tools(List.of())
+                                                        .build()))
                         .isInstanceOf(BadRequestException.class);
                 assertThat(endpoint.headers().getFirst("X-Route")).isEqualTo("setup");
                 assertThat(endpoint.query()).isEqualTo("version=setup");
@@ -293,10 +322,17 @@ class OpenAISetupRequestParametersTest {
                         assertThatThrownBy(
                                         () ->
                                                 setup.chat(
-                                                        List.of(ChatMessage.user("hi")),
-                                                        List.of(),
-                                                        Collections.singletonMap(key, value),
-                                                        null))
+                                                        ChatRequest.builder()
+                                                                .messages(
+                                                                        List.of(
+                                                                                ChatMessage.user(
+                                                                                        "hi")))
+                                                                .promptArgs(null)
+                                                                .tools(List.of())
+                                                                .modelParams(
+                                                                        Collections.singletonMap(
+                                                                                key, value))
+                                                                .build()))
                                 .isInstanceOf(IllegalArgumentException.class)
                                 .hasMessageContaining(key));
         verifyNoInteractions(connection);

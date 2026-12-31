@@ -34,7 +34,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.RunnerContext;
@@ -140,7 +140,7 @@ public class AsyncExecutionAgent {
     }
 
     /** Chat model setup bound to the timed tool. */
-    public static class ToolBatchChatModel extends BaseChatModelSetup {
+    public static class ToolBatchChatModel extends TestingChatSetup {
         public ToolBatchChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }
@@ -152,7 +152,7 @@ public class AsyncExecutionAgent {
     }
 
     /** Chat model setup for batch timeout e2e tests. */
-    public static class ToolBatchTimeoutChatModel extends BaseChatModelSetup {
+    public static class ToolBatchTimeoutChatModel extends TestingChatSetup {
         public ToolBatchTimeoutChatModel(
                 ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
@@ -345,7 +345,7 @@ public class AsyncExecutionAgent {
     }
 
     /** Chat model setup for max-parallelism in-flight e2e tests. */
-    public static class ToolBatchMaxParallelismChatModel extends BaseChatModelSetup {
+    public static class ToolBatchMaxParallelismChatModel extends TestingChatSetup {
         public ToolBatchMaxParallelismChatModel(
                 ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
@@ -461,7 +461,7 @@ public class AsyncExecutionAgent {
     }
 
     /** Chat model setup for the queued-slot batch timeout e2e test. */
-    public static class ToolBatchQueuedSlotChatModel extends BaseChatModelSetup {
+    public static class ToolBatchQueuedSlotChatModel extends TestingChatSetup {
         public ToolBatchQueuedSlotChatModel(
                 ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);

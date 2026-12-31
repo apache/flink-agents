@@ -15,6 +15,8 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+from collections.abc import Callable
+from threading import current_thread
 from typing import Any, Dict
 
 from flink_agentic_streams.api.hooks import HookBinding
@@ -26,15 +28,18 @@ from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook
 from flink_agentic_streams.plan.resource_provider import (
     JavaResourceProvider,
-    JavaSerializableResourceProvider,
     ResourceProvider,
 )
 from flink_agentic_streams.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
 from flink_agentic_streams.runtime.close_utils import failure_of, first_or_logged
+from flink_agentic_streams.runtime.java_resource_adapter import JavaResourceAdapterImpl
 from flink_agentic_streams.runtime.resource_context import ResourceContextImpl
 from flink_agentic_streams.runtime.subagent_executor import SubagentExecutor
 from flink_agentic_streams.runtime.tool_hook_resolver import ToolHookResolver
+
+# Internal sub-agents can be constructed locally even without a JVM bridge.
+_STANDALONE_ADAPTER = JavaResourceAdapterImpl(None)
 
 
 class ResourceCache:
@@ -44,8 +49,8 @@ class ResourceCache:
     and cached for subsequent lookups. Supports recursive dependency resolution — a
     resource can depend on other resources.
 
-    This class is designed for single-threaded access within Flink's mailbox
-    execution model.
+    Async workers may reuse open resources. Only the operator thread or an
+    action worker holding the execution lock can initialize a resource.
     """
 
     def __init__(
@@ -54,6 +59,8 @@ class ResourceCache:
         config: AgentConfiguration | None = None,
         parent: "ResourceCache | None" = None,
         hook_bindings: list[HookBinding] | None = None,
+        can_initialize_resources: Callable[[], bool] | None = None,
+        scope: str | None = None,
     ) -> None:
         """Create a ResourceCache from the given resource providers and config.
 
@@ -68,6 +75,11 @@ class ResourceCache:
             resolved there remain owned by that cache, including their lifecycle.
         hook_bindings : list[HookBinding] | None
             Hook bindings declared in this scope.
+        can_initialize_resources : Callable[[], bool] | None
+            Whether a non-owner thread may initialize resources. Child scopes
+            inherit the root cache's initialization policy.
+        scope : str | None
+            The owning sub-agent's scope, or None for the root agent.
         """
         self._resource_providers = resource_providers or {}
         self._config = (
@@ -78,6 +90,13 @@ class ResourceCache:
             else AgentConfiguration()
         )
         self._parent = parent
+        self._scope = scope
+        self._owner = parent._owner if parent is not None else current_thread()
+        self._can_initialize_resources = (
+            parent._can_initialize_resources
+            if parent is not None
+            else can_initialize_resources
+        )
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
         self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
@@ -102,10 +121,6 @@ class ResourceCache:
 
     def set_java_resource_adapter(self, j_resource_adapter: Any) -> None:
         """Set Java resource adapter for Java resource providers."""
-        from flink_agentic_streams.runtime.java_resource_adapter import (
-            JavaResourceAdapterImpl,
-        )
-
         self._j_resource_adapter = (
             JavaResourceAdapterImpl(j_resource_adapter)
             if j_resource_adapter is not None
@@ -214,19 +229,20 @@ class ResourceCache:
                 return self._parent.get_resource(name, type)
             msg = f"Resource not found: '{name}' of type {type}"
             raise KeyError(msg)
-        resource_provider = providers[name]
-        if isinstance(resource_provider, JavaSerializableResourceProvider):
-            resource_provider.set_java_resource_adapter(self._j_resource_adapter)
-        elif isinstance(resource_provider, JavaResourceProvider):
-            from flink_agentic_streams.runtime.java_resource_adapter import (
-                JavaResourceAdapterImpl,
+        if current_thread() is not self._owner and (
+            self._can_initialize_resources is None
+            or not self._can_initialize_resources()
+        ):
+            msg = (
+                f"Cannot initialize resource '{name}' of type {type.name} in scope "
+                f"'{self._scope or 'root'}' from an asynchronous thread. "
+                "Initialize it on the action thread before submitting asynchronous work."
             )
-
-            resource_provider.set_java_resource_adapter(
-                self._j_resource_adapter or JavaResourceAdapterImpl(None)
-            )
-        resource = resource_provider.provide(
-            resource_context=self._resource_context, config=self._config
+            raise RuntimeError(msg)
+        resource = providers[name].provide(
+            resource_context=self._resource_context,
+            config=self._config,
+            java_resource_adapter=self._j_resource_adapter or _STANDALONE_ADAPTER,
         )
         if isinstance(resource, FunctionTool) and isinstance(
             resource.func, JavaFunction

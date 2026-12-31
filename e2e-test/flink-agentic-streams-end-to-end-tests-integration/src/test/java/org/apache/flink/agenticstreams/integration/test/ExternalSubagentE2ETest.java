@@ -28,7 +28,8 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
-import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.context.AsyncFuture;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.Outcome;
@@ -443,7 +444,7 @@ public class ExternalSubagentE2ETest {
         ctx.sendEvent(new OutputEvent("done"));
     }
 
-    public static class Model extends BaseChatModelSetup {
+    public static class Model extends TestingChatSetup {
         public Model(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
         }
@@ -457,8 +458,8 @@ public class ExternalSubagentE2ETest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+
             return new ChatResult(
                     ChatMessage.assistant("chat-result"), null, null, null, null, Map.of());
         }
@@ -473,8 +474,9 @@ public class ExternalSubagentE2ETest {
         }
 
         @Override
-        public ChatResult chat(
-                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+        public ChatResult chat(ChatRequest request) {
+            List<ChatMessage> messages = request.getMessages();
+
             if (messages.size() == 1) {
                 return new ChatResult(
                         ChatMessage.assistant(

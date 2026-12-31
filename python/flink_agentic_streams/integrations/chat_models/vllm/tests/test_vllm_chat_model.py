@@ -204,6 +204,16 @@ def test_setup_carries_served_model_name() -> None:
     assert kwargs["max_completion_tokens"] == 512
 
 
+def test_compatible_setups_use_their_own_sampling_options() -> None:
+    overrides = {"top_p": "0"}
+    openai = OpenAIChatModelSetup(connection="conn", additional_kwargs=overrides)
+    assert openai.model_kwargs["top_p"] == 0.0
+    with pytest.raises(ValueError, match="top_p"):
+        VLLMChatModelSetup(
+            connection="conn", model="served", additional_kwargs=overrides
+        )
+
+
 def test_vllm_defaults_ignore_openai_environment(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "not-for-vllm")
     monkeypatch.setenv("OPENAI_API_BASE_URL", "http://elsewhere.example")

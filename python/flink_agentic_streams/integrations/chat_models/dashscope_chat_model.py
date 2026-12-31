@@ -806,7 +806,7 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
         description="Select transcription or image generation instead of chat.",
     )
 
-    OPTIONS = ("model", "temperature", "extract_reasoning", "api_type", "task")
+    OPTIONS = (MODEL, TEMPERATURE, EXTRACT_REASONING, API_TYPE, TASK)
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:

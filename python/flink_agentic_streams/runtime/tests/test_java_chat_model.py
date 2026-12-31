@@ -55,7 +55,16 @@ def test_callable_names_come_from_initialized_java_setup() -> None:
     java_setup.getModel.return_value = "resolved-model"
     java_setup.getToolNames.return_value = ["search", "load_skill", "_subagent_review"]
     java_setup.getConnectionName.return_value = "server"
-    wrapper = JavaChatModelSetup(java_setup, Mock(), tools=["stale"])
+    wrapper = JavaChatModelSetup(
+        java_setup,
+        Mock(),
+        tools=["stale"],
+        model="declared-model",
+        temperature=0.7,
+        additional_kwargs={"model": "override-model", "seed": 42},
+    )
+    assert wrapper.model == "resolved-model"
+    assert wrapper.additional_kwargs == {}
     assert wrapper.connection == "server"
     assert wrapper.get_tool_names() == ["search", "load_skill", "_subagent_review"]
 
@@ -253,12 +262,20 @@ def test_empty_tools_forwards_prepared_history_to_java() -> None:
     setup, resource, adapter = _java_chat_model_setup()
     history = ChatMessage.user("finish")
     answer = ChatMessage.assistant("done")
-    adapter.chatWithExplicitTools.return_value.toMap.return_value = {
+    adapter.chat.return_value.toMap.return_value = {
         "message": answer.model_dump(mode="json")
     }
-    assert setup.chat([history], tools=[], temperature=0.2).text == "done"
-    adapter.chatWithExplicitTools.assert_called_once_with(
-        resource, [adapter.fromPythonChatMessage.return_value], [], {"temperature": 0.2}
+    assert (
+        setup.chat([history], prompt_args=None, tools=[], temperature=0.2).text
+        == "done"
+    )
+    adapter.chat.assert_called_once_with(
+        resource,
+        [adapter.fromPythonChatMessage.return_value],
+        None,
+        {"temperature": 0.2},
+        bind_tools=False,
+        schema_instruction=None,
     )
 
 

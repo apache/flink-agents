@@ -25,9 +25,9 @@ import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.api.tools.MCPServerNameProvider;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
+import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
-import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agenticstreams.plan.subagent.SubagentConstants;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
@@ -47,6 +47,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static org.apache.flink.util.Preconditions.checkState;
@@ -58,9 +59,8 @@ import static org.apache.flink.util.Preconditions.checkState;
  * for subsequent lookups. Supports recursive dependency resolution — a resource can depend on other
  * resources.
  *
- * <p>Thread-safe: resource resolution can happen on async pool threads (e.g. when {@code
- * BaseChatModelSetup.chat()} resolves connection, prompt, and tools inside a {@code
- * durableExecuteAsync} callable).
+ * <p>Async workers can reuse open resources. Only the operator thread or an action worker holding
+ * the execution lock can initialize a resource, including its dependencies.
  */
 public class ResourceCache implements AutoCloseable {
 
@@ -74,6 +74,7 @@ public class ResourceCache implements AutoCloseable {
     private final ResourceCache parent;
     private final ToolHookResolver toolHookResolver;
     private final ClassLoader userClassLoader;
+    private final BooleanSupplier isInitializationThread;
 
     /**
      * Agent configuration that supplies the skill download/extraction limits. A sub-agent scope
@@ -144,7 +145,6 @@ public class ResourceCache implements AutoCloseable {
 
     /**
      * Root cache that also takes the agent configuration supplying the {@code SkillOptions} limits.
-     * Production code passes {@code agentPlan.getConfig()} from {@code ActionExecutionOperator}.
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
@@ -174,8 +174,46 @@ public class ResourceCache implements AutoCloseable {
             @Nullable String scope,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
+        this(
+                resourceProviders,
+                hookBindings,
+                classLoader,
+                parent,
+                scope,
+                interpreterManagerSupplier,
+                config,
+                parent == null ? ownerThreadCheck() : parent.isInitializationThread);
+    }
+
+    /** The root scope supplies the initialization check for all its children. */
+    public ResourceCache(
+            AgentPlan plan,
+            ClassLoader classLoader,
+            Supplier<PythonInterpreterManager> interpreterManagerSupplier,
+            BooleanSupplier isInitializationThread) {
+        this(
+                plan.getResourceProviders(),
+                plan.getHookBindings(),
+                classLoader,
+                null,
+                null,
+                interpreterManagerSupplier,
+                plan.getConfig(),
+                isInitializationThread);
+    }
+
+    private ResourceCache(
+            Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
+            List<HookBinding> hookBindings,
+            ClassLoader classLoader,
+            @Nullable ResourceCache parent,
+            @Nullable String scope,
+            Supplier<PythonInterpreterManager> interpreterManagerSupplier,
+            @Nullable ReadableConfiguration config,
+            BooleanSupplier isInitializationThread) {
         this.parent = parent;
         this.userClassLoader = classLoader;
+        this.isInitializationThread = isInitializationThread;
         this.config =
                 config != null
                         ? config
@@ -191,17 +229,17 @@ public class ResourceCache implements AutoCloseable {
 
         this.toolHookResolver = new ToolHookResolver(this, hookBindings);
         this.resourceContext =
-                new ResourceContextImpl(
-                        (name, type) -> {
-                            try {
-                                return this.getResource(name, type);
-                            } catch (Exception e) {
-                                throw new RuntimeException(e);
-                            }
-                        },
-                        classLoader,
-                        interpreterManagerSupplier,
-                        this.config);
+                new ResourceContextImpl(this, classLoader, interpreterManagerSupplier, this.config);
+    }
+
+    private static BooleanSupplier ownerThreadCheck() {
+        Thread owner = Thread.currentThread();
+        return () -> Thread.currentThread() == owner;
+    }
+
+    /** All Java and Python resource scopes share the operator's initialization policy. */
+    public boolean canInitializeResources() {
+        return isInitializationThread.getAsBoolean();
     }
 
     /** Convenience overload that uses the current thread's context class loader. */
@@ -358,6 +396,13 @@ public class ResourceCache implements AutoCloseable {
             }
             throw new IllegalArgumentException("Resource not found: " + name + " of type " + type);
         }
+        checkState(
+                canInitializeResources(),
+                "Cannot initialize resource '%s' of type %s in scope '%s' from an asynchronous thread. "
+                        + "Initialize it on the action thread before submitting asynchronous work.",
+                name,
+                type,
+                scope == null ? "root" : scope);
         Resource resource;
         try (TemporaryClassLoaderContext ignored =
                 TemporaryClassLoaderContext.of(userClassLoader)) {
@@ -373,11 +418,7 @@ public class ResourceCache implements AutoCloseable {
 
     private Resource initializeResource(ResourceProvider provider) throws Exception {
         PythonResourceAdapter adapter = pythonResourceAdapter;
-        if (adapter != null && provider instanceof PythonResourceProvider) {
-            ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
-        }
-
-        Resource resource = provider.provide(resourceContext);
+        Resource resource = provider.provide(resourceContext, adapter);
         try {
             initializeHook(resource);
             if (adapter != null && resource instanceof FunctionTool) {

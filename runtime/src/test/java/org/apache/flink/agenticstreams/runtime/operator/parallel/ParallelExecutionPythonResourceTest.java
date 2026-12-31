@@ -21,6 +21,7 @@ import org.apache.flink.agenticstreams.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.Resource;
 import org.apache.flink.agenticstreams.api.resource.ResourceContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
+import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonVectorStore;
 import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
@@ -121,7 +122,7 @@ class ParallelExecutionPythonResourceTest {
         try (PythonInterpreterManager interpreterManager =
                 new PythonInterpreterManager(ownerInterpreter, () -> actionInterpreter, 1)) {
             PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(null, interpreterManager, null);
+                    new PythonResourceAdapterImpl(null, interpreterManager);
             PythonVectorStore vectorStore =
                     new PythonVectorStore(
                             adapter,
@@ -216,11 +217,16 @@ class ParallelExecutionPythonResourceTest {
                                 () -> actionInterpreter,
                                 1,
                                 lock::checkReentrant);
-                ResourceCache resourceCache = new ResourceCache(providers)) {
+                ResourceCache resourceCache =
+                        new ResourceCache(
+                                new AgentPlan(Map.of(), providers),
+                                getClass().getClassLoader(),
+                                () -> interpreterManager,
+                                lock::isHeldByCurrentThread)) {
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(resourceCache.getResourceContext(), null);
             resourceCache.bindPythonResourceAdapter(
-                    new PythonResourceAdapterImpl(cacheHandle, interpreterManager, javaAdapter));
+                    new PythonResourceAdapterImpl(cacheHandle, interpreterManager));
             doAnswer(
                             invocation -> {
                                 assertThat(Thread.holdsLock(resourceCache)).isTrue();

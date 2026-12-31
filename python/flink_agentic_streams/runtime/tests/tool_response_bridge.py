@@ -16,7 +16,9 @@
 # limitations under the License.
 """Fixtures for the real Java/Python tool response bridge test."""
 
+import asyncio
 import json
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any, Sequence
 from unittest.mock import Mock
@@ -52,6 +54,7 @@ from flink_agentic_streams.api.tools.function_tool import (
 from flink_agentic_streams.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agentic_streams.api.vector_stores.vector_store import (
     BaseVectorStore,
+    BaseVectorStoreConfiguration,
     Document,
     VectorStoreQueryResult,
 )
@@ -61,46 +64,29 @@ from flink_agentic_streams.integrations.chat_models.openai.openai_chat_model imp
 from flink_agentic_streams.plan.actions.tool_result_utils import to_tool_response
 from flink_agentic_streams.plan.agent_plan import SKILLS_CONFIG, AgentPlan
 from flink_agentic_streams.plan.configuration import AgentConfiguration
+from flink_agentic_streams.plan.exceptions import UncapturableException
 from flink_agentic_streams.plan.function import JavaFunction
-from flink_agentic_streams.plan.resource.java.java_resource_wrapper import (
-    CallableJavaTool,
-)
+from flink_agentic_streams.plan.resource.java.java_resource_wrapper import JavaTool
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
 from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 
 class ToolConnection(BaseChatModelConnection):
-    """Exercise the tool list and the resource context in a single request."""
+    """Read the model-facing tool definitions sent by a Java setup."""
 
     def chat(self, messages: Sequence[ChatMessage], **kwargs: Any) -> ChatResult:
-        counter, label_tool = kwargs["tools"]
-        assert counter.name == "counter"
+        tools = kwargs["tools"]
+        assert all(type(tool) is JavaTool for tool in tools)
+        counter, label = tools
         assert counter.metadata.description == "Count calls"
         assert counter.metadata.args_schema == {}
-        assert {"j_tool", "adapter"}.isdisjoint(counter.model_dump())
-        resolved_counter = self.resource_context.get_resource(
-            "counter", ResourceType.TOOL
-        )
-        resolved_label = self.resource_context.get_resource(
-            "python_label", ResourceType.TOOL
-        )
-        assert isinstance(resolved_label, FunctionTool)
-        assert isinstance(label_tool, CallableJavaTool)
-        labels = []
-        for count_proxy, label_proxy in (
-            (counter, label_tool),
-            (resolved_counter, resolved_label),
-        ):
-            assert label_proxy.name == "python_label"
-            count = int(count_proxy.call().get_text())
-            # The Java FunctionTool calls back into this interpreter while chat is active.
-            response = label_proxy.call(count=count, tenant=messages[0].text)
-            labels.append(to_tool_response(response).get_text())
-        return ChatResult(message=ChatMessage.assistant(",".join(labels)))
+        assert set(label.metadata.args_schema["properties"]) == {"count", "tenant"}
+        names = ", ".join(tool.name for tool in tools)
+        return ChatResult(message=ChatMessage.assistant(names))
 
 
 def call_counter(runner: Any) -> str:
-    """Call the declared Java tool through the Python resource context."""
+    """Call the Java tool through the Python resource context."""
     context = runner.get_resource_cache().get_resource_context()
     return context.get_resource("counter", ResourceType.TOOL).call().get_text()
 
@@ -200,6 +186,28 @@ def check_java_plan(payload: str, adapter: Any) -> str:
         cache.close()
 
 
+class FailingTool(Tool):
+    """Expose Python failures through a Java caller's resource cache."""
+
+    metadata: ToolMetadata = ToolMetadata(
+        name="fail", description="Fail a request", args_schema={"type": "object"}
+    )
+
+    @classmethod
+    def tool_type(cls) -> ToolType:
+        return ToolType.FUNCTION
+
+    def call(self, *, failure: str) -> None:
+        error = {
+            "framework": UncapturableException,
+            "cancel": CancelledError,
+            "async_cancel": asyncio.CancelledError,
+            "interrupt": InterruptedError,
+            "ordinary": ValueError,
+        }[failure]
+        raise error(failure)
+
+
 class LookupTool(Tool):
     """A custom tool executed by the Python agent."""
 
@@ -221,23 +229,30 @@ def tag_query(ctx: ToolHookContext) -> ToolHookContext:
     return ctx
 
 
-def custom_tool_plan(model_class: str) -> str:
+def custom_tool_plan(model_class: str, connection_class: str, descriptor: bool) -> str:
     """Bind the same hook to a custom tool and a callable Python function."""
     agent = Agent()
+    metadata = ToolMetadata(
+        name="lookup",
+        description="Look up an item",
+        args_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    )
+    lookup = (
+        ResourceDescriptor(
+            clazz=f"{__name__}.LookupTool", metadata=metadata.model_dump()
+        )
+        if descriptor
+        else LookupTool(metadata=metadata)
+    )
+    agent.add_resource("lookup", ResourceType.TOOL, lookup)
     agent.add_resource(
-        "lookup",
-        ResourceType.TOOL,
-        LookupTool(
-            metadata=ToolMetadata(
-                name="lookup",
-                description="Look up an item",
-                args_schema={
-                    "type": "object",
-                    "properties": {"query": {"type": "string"}},
-                    "required": ["query"],
-                },
-            )
-        ),
+        "connection",
+        ResourceType.CHAT_MODEL_CONNECTION,
+        JavaResourceDescriptor(clazz=connection_class),
     )
     agent.add_resource("search", ResourceType.TOOL, Tool.from_callable(search))
     agent.add_resource("tag_query", ResourceType.HOOK, Hook.from_callable(tag_query))
@@ -254,23 +269,24 @@ def custom_tool_plan(model_class: str) -> str:
             clazz=model_class, connection="connection", tools=["lookup", "search"]
         ),
     )
-    payload = AgentPlan.from_agent(agent, AgentConfiguration()).model_dump_json(
+    return AgentPlan.from_agent(agent, AgentConfiguration()).model_dump_json(
         serialize_as_any=True
     )
-    plan = AgentPlan.model_validate_json(payload)
-    cache = ResourceCache(
-        plan.resource_providers, plan.config, hook_bindings=plan.hook_bindings
-    )
-    try:
-        lookup = cache.get_resource("lookup", ResourceType.TOOL)
-        assert lookup.call(query="flink") == "Found flink-hooked"
-    finally:
-        cache.close()
-    return payload
+
+
+def chat_with_lookup(runner: Any) -> str:
+    """Expose a registered tool and a per-request definition absent from the plan."""
+    cache = runner.get_resource_cache()
+    connection = cache.get_resource("connection", ResourceType.CHAT_MODEL_CONNECTION)
+    lookup = cache.get_resource("lookup", ResourceType.TOOL)
+    inline = LookupTool(metadata=lookup.metadata.model_copy(update={"name": "inline"}))
+    return connection.chat([ChatMessage.user("flink")], tools=[lookup, inline]).text
 
 
 class SearchStore(BaseVectorStore):
     """Check the query forwarded by the Java tool using the local embedding fixture."""
+
+    _store_configuration = BaseVectorStoreConfiguration
 
     @property
     def store_kwargs(self) -> dict[str, Any]:

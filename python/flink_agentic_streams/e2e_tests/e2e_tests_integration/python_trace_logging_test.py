@@ -56,6 +56,7 @@ from flink_agentic_streams.api.events.event_type import EventType
 from flink_agentic_streams.api.execution_environment import AgentsExecutionEnvironment
 from flink_agentic_streams.api.resource import ResourceDescriptor
 from flink_agentic_streams.api.runner_context import RunnerContext
+from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.trace import ExecutionEntityTypes, ExecutionReporters
 from flink_agentic_streams.api.trace_log import TraceLogTarget
 
@@ -184,6 +185,8 @@ class PythonAwaitExecutionReportingAgent(Agent):
 
 class TraceUsageChatModel(BaseChatModelSetup):
     """Return scripted token counters without an external service."""
+
+    _setup_configuration = ChatSetupConfiguration
 
     @override
     def open(self) -> None:
