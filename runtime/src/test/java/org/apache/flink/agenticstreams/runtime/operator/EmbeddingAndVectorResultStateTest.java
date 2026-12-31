@@ -38,7 +38,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -65,6 +67,9 @@ class EmbeddingAndVectorResultStateTest {
                         new EmbeddingResult<>(
                                 Collections.unmodifiableList(List.of(new float[] {1.0f, 2.0f})),
                                 null),
+                        new EmbeddingResult<>(Arrays.asList(new float[] {3.0f, 4.0f}), null),
+                        new EmbeddingResult<>(
+                                new LinkedList<>(List.of(new float[] {5.0f, 6.0f})), usage),
                         new EmbeddingResult<>(new float[] {0.5f, 1.5f}, usage))
                 .flatMap(
                         result ->
@@ -100,7 +105,7 @@ class EmbeddingAndVectorResultStateTest {
                 roundTripQueuedValue(rocksDb, restore, expected, EmbeddingResult.class);
         if (expected.getEmbeddings() instanceof List) {
             List<?> expectedVectors = (List<?>) expected.getEmbeddings();
-            assertThat(actual.getEmbeddings()).isInstanceOf(List.class);
+            assertThat(actual.getEmbeddings()).isInstanceOf(expected.getEmbeddings().getClass());
             List<?> actualVectors = (List<?>) actual.getEmbeddings();
             assertThat(actualVectors).hasSameSizeAs(expectedVectors);
             for (int i = 0; i < expectedVectors.size(); i++) {

@@ -24,7 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedList;
 import java.util.List;
+import java.util.Vector;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -112,11 +116,38 @@ class EmbeddingResultTest {
 
     @Test
     void copiesBatchListDefensively() {
-        java.util.List<float[]> source = new java.util.ArrayList<>();
+        List<float[]> source = new ArrayList<>();
         source.add(new float[] {1.0f});
         EmbeddingResult<List<float[]>> result = new EmbeddingResult<>(source, null);
         source.add(new float[] {2.0f});
         assertThat(result.getEmbeddings()).hasSize(1);
         assertThat(result.getEmbeddings().get(0)).containsExactly(1.0f);
+    }
+
+    @Test
+    void preservesInferredConcreteListSubtype() {
+        var linkedBatch = new LinkedList<>(List.of(new float[] {1.0f}));
+        var linkedResult = new EmbeddingResult<>(linkedBatch, null);
+        linkedBatch.add(new float[] {2.0f});
+        LinkedList<float[]> restoredLinked = linkedResult.getEmbeddings();
+        assertThat(restoredLinked).hasSize(1);
+        assertThat(restoredLinked.get(0)).containsExactly(1.0f);
+
+        var arrayBatch = new ArrayList<>(List.of(new float[] {3.0f}));
+        var arrayResult = new EmbeddingResult<>(arrayBatch, null);
+        ArrayList<float[]> restoredArray = arrayResult.getEmbeddings();
+        assertThat(restoredArray).hasSize(1);
+        assertThat(restoredArray.get(0)).containsExactly(3.0f);
+
+        var vectorBatch = new Vector<>(List.of(new float[] {5.0f}));
+        var vectorResult = new EmbeddingResult<>(vectorBatch, null);
+        Vector<float[]> restoredVector = vectorResult.getEmbeddings();
+        assertThat(restoredVector).hasSize(1);
+        assertThat(restoredVector.get(0)).containsExactly(5.0f);
+
+        var fixedBatch = Arrays.asList(new float[] {4.0f});
+        var fixedResult = new EmbeddingResult<>(fixedBatch, null);
+        assertThat(fixedResult.getEmbeddings()).isInstanceOf(ArrayList.class);
+        assertThat(fixedResult.getEmbeddings().get(0)).containsExactly(4.0f);
     }
 }

@@ -25,7 +25,9 @@ import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -47,14 +49,34 @@ public class EmbeddingResult<T> {
         if (embeddings instanceof List) {
             List<?> list = (List<?>) embeddings;
             list.forEach(EmbeddingResult::validateVector);
-            // Kryo restores lists by adding entries; keep a mutable copy so unmodifiable or
-            // immutable lists survive Flink keyed-state reads and checkpoint recovery.
-            this.embeddings = (T) new ArrayList<>(list);
+            this.embeddings = (T) copyForStateRestore(list);
         } else {
             validateVector(embeddings);
             this.embeddings = embeddings;
         }
         this.tokenUsage = tokenUsage;
+    }
+
+    private static List<?> copyForStateRestore(List<?> list) {
+        Class<?> clazz = list.getClass();
+        if (clazz == ArrayList.class) {
+            return new ArrayList<>(list);
+        }
+        if (clazz == LinkedList.class) {
+            return new LinkedList<>(list);
+        }
+        // Non-public java.util list wrappers (such as List.of, Collections.emptyList,
+        // Collections.unmodifiableList, Arrays.asList, and subList views) cannot be restored by
+        // Kryo's CollectionSerializer. Because their concrete classes are non-public, callers can
+        // only infer a supertype of ArrayList (such as List), so replacing them with ArrayList
+        // preserves the inferred type T while keeping Flink keyed state restorable. Public List
+        // subclasses are preserved as-is so callers inferring a concrete subtype never hit
+        // ClassCastException.
+        if (!Modifier.isPublic(clazz.getModifiers())
+                && "java.util".equals(clazz.getPackageName())) {
+            return new ArrayList<>(list);
+        }
+        return list;
     }
 
     private static void validateVector(Object vector) {
