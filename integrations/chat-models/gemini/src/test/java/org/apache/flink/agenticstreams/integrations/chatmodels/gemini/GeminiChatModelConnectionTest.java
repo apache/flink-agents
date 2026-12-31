@@ -790,6 +790,17 @@ class GeminiChatModelConnectionTest {
     }
 
     @Test
+    @DisplayName("A result without `name` metadata whose call appears only after it raises")
+    void testResultBeforeItsOnlyCallRaises() {
+        ChatMessage early = lookupResult("1", "sunny");
+        ChatMessage call = ChatMessage.assistant(List.of(providerCall("1", "weather")));
+
+        assertThatThrownBy(() -> GeminiChatUtils.convertToContents(List.of(early, call)))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Tool result has no matching tool call name: 1");
+    }
+
+    @Test
     @DisplayName("A synthetic id stays internal: the tool result is sent without an id")
     void testSyntheticIdNotEchoedOnToolResult() {
         FunctionCall fc = FunctionCall.builder().name("lookup").args(Map.of()).build();
