@@ -229,7 +229,7 @@ class ParallelExecutionPythonResourceTest {
                     new PythonResourceAdapterImpl(cacheHandle, interpreterManager));
             doAnswer(
                             invocation -> {
-                                assertThat(Thread.holdsLock(resourceCache)).isTrue();
+                                // Re-enters the cache's initialization lock held by this open.
                                 assertThat(
                                                 javaAdapter.getResource(
                                                         "connection", "chat_model_connection"))

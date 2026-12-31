@@ -38,6 +38,7 @@ import org.apache.flink.agenticstreams.api.resource.SerializableResource;
 import org.apache.flink.agenticstreams.api.skills.Skills;
 import org.apache.flink.agenticstreams.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agenticstreams.api.subagent.SubagentCall;
+import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
@@ -45,9 +46,11 @@ import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agenticstreams.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.agenticstreams.plan.tools.HookedTool;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.python.utils.PythonActionExecutor;
@@ -60,12 +63,17 @@ import org.apache.flink.agenticstreams.runtime.subagent.InternalSubagentSetup;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.apache.flink.util.TemporaryClassLoaderContext;
+import org.apache.flink.util.function.FunctionWithException;
+import org.apache.flink.util.function.ThrowingConsumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 import pemja.core.object.PyObject;
+
+import javax.annotation.Nullable;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
@@ -73,9 +81,14 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -815,22 +828,26 @@ public class ResourceCacheTest {
         RecordingResource surviving = new RecordingResource(ResourceType.CHAT_MODEL, null);
         cache.put("failing", ResourceType.TOOL, failing);
         cache.put("surviving", ResourceType.CHAT_MODEL, surviving);
-        // Stands in for the lazily-cached skill manager, so that resourceContext.close() running
-        // is observable rather than merely assumed from its position in the method.
-        SkillManager skillManager = mock(SkillManager.class);
-        setSkillManager(cache.getResourceContext(), skillManager);
+        // A real skill manager over a recorded repository, so that resourceContext.close()
+        // running is observable rather than merely assumed from its position in the method.
+        try (MockedConstruction<FileSystemSkillRepository> repos =
+                mockConstruction(FileSystemSkillRepository.class)) {
+            cache.put(Skills.SKILLS_CONFIG, ResourceType.SKILLS, Skills.fromLocalDir("unused"));
+            cache.getResourceContext().getSkillDirs(List.of());
+            assertThat(repos.constructed()).hasSize(1);
 
-        // The Error reaches the caller unchanged rather than wrapped in an Exception, and with
-        // nothing attached to it.
-        assertThatThrownBy(cache::close)
-                .isSameAs(failure)
-                .satisfies(thrown -> assertThat(thrown.getSuppressed()).isEmpty());
+            // The Error reaches the caller unchanged rather than wrapped in an Exception, and
+            // with nothing attached to it.
+            assertThatThrownBy(cache::close)
+                    .isSameAs(failure)
+                    .satisfies(thrown -> assertThat(thrown.getSuppressed()).isEmpty());
 
-        assertThat(failing.closed).isTrue();
-        assertThat(surviving.closed).isTrue();
-        // Neither the cache clear nor the resource context is skipped by the Error.
-        assertThat(cachedResources(cache)).isEmpty();
-        verify(skillManager).close();
+            assertThat(failing.closed).isTrue();
+            assertThat(surviving.closed).isTrue();
+            // Neither the cache clear nor the resource context is skipped by the Error.
+            assertThat(cachedResources(cache)).isEmpty();
+            verify(repos.constructed().get(0)).close();
+        }
     }
 
     /** The first failure is rethrown and any later one is attached as suppressed, never dropped. */
@@ -945,13 +962,6 @@ public class ResourceCacheTest {
         }
     }
 
-    private static void setSkillManager(ResourceContextImpl context, SkillManager skillManager)
-            throws Exception {
-        Field field = ResourceContextImpl.class.getDeclaredField("skillManager");
-        field.setAccessible(true);
-        field.set(context, skillManager);
-    }
-
     @SuppressWarnings("unchecked")
     private static Map<ResourceType, Map<String, Resource>> cachedResources(ResourceCache cache)
             throws Exception {
@@ -1031,5 +1041,640 @@ public class ResourceCacheTest {
                         cache.getSubagentExecutor((TestAgentSetup) materialized.get(0))
                                 .getSubagentName())
                 .isEqualTo("reviewer");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Concurrency. Every wait is bounded so a lock regression fails instead of hanging. Tests
+    // tagged "Regression" fail or time out on the monitor-based cache they replace.
+    // ---------------------------------------------------------------------------------------
+
+    private static final long WAIT_SECONDS = 10;
+
+    private static ExecutorService daemonThread(String name) {
+        return Executors.newSingleThreadExecutor(
+                runnable -> {
+                    Thread thread = new Thread(runnable, name);
+                    thread.setDaemon(true);
+                    return thread;
+                });
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertThat(latch.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("latch released").isTrue();
+    }
+
+    private static <T> T get(Future<T> future) throws Exception {
+        return future.get(WAIT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private static ResourceProvider provider(
+            String name,
+            ResourceType type,
+            FunctionWithException<ResourceContext, Resource, Exception> factory) {
+        return new ResourceProvider(name, type) {
+            @Override
+            public Resource provide(ResourceContext resourceContext) throws Exception {
+                return factory.apply(resourceContext);
+            }
+        };
+    }
+
+    private static ResourceProvider skillsProvider() throws Exception {
+        return JavaSerializableResourceProvider.createResourceProvider(
+                Skills.SKILLS_CONFIG,
+                ResourceType.SKILLS,
+                Skills.fromLocalDir(
+                        Path.of("src/test/resources/skills").toAbsolutePath().toString()));
+    }
+
+    /** A resource whose {@code open()} runs a test action against its resource context. */
+    private static final class OnOpen extends Resource {
+        private final ResourceContext context;
+        private final ThrowingConsumer<ResourceContext, Exception> action;
+
+        private OnOpen(
+                ResourceContext context, ThrowingConsumer<ResourceContext, Exception> action) {
+            this.context = context;
+            this.action = action;
+        }
+
+        @Override
+        public ResourceType getResourceType() {
+            return ResourceType.CHAT_MODEL;
+        }
+
+        @Override
+        public void open() throws Exception {
+            action.accept(context);
+        }
+    }
+
+    /** A resource whose {@code open()} signals entry and stays inside until released. */
+    private static final class GatedResource extends Resource {
+        private final CountDownLatch opening = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private volatile boolean opened;
+
+        @Override
+        public ResourceType getResourceType() {
+            return ResourceType.CHAT_MODEL;
+        }
+
+        @Override
+        public void open() throws Exception {
+            opening.countDown();
+            // Longer than any test-side wait, so the test's own timeout reports a regression.
+            if (!release.await(6 * WAIT_SECONDS, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Gated open was never released");
+            }
+            opened = true;
+        }
+    }
+
+    /**
+     * Runs {@code check} on a worker while the init thread is inside {@code gated.open()} for
+     * resource {@code b} of {@code cache}. The check must finish before the open is released.
+     */
+    private static <T> T whileOpening(
+            ResourceCache cache, GatedResource gated, ExecutorService init, Callable<T> check)
+            throws Exception {
+        ExecutorService worker = daemonThread("worker");
+        try {
+            Future<Resource> opening =
+                    init.submit(() -> cache.getResource("b", ResourceType.CHAT_MODEL));
+            await(gated.opening);
+            T result;
+            try {
+                result = get(worker.submit(check));
+            } finally {
+                gated.release.countDown();
+            }
+            assertThat(get(opening)).isSameAs(gated);
+            return result;
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    /**
+     * Seam between the context's skill-manager initialization and the cache: on the previous
+     * implementation {@code hasResource} ran while holding the context monitor and before taking
+     * the cache monitor, so parking the designated thread here reproduces the exact inversion.
+     */
+    private static final class InversionSeamCache extends ResourceCache {
+        private final CountDownLatch workerInContext = new CountDownLatch(1);
+        private final CountDownLatch releaseWorker = new CountDownLatch(1);
+        private volatile Thread gated;
+
+        private InversionSeamCache(
+                Map<ResourceType, Map<String, ResourceProvider>> providers,
+                @Nullable ResourceCache parent) {
+            super(providers, InversionSeamCache.class.getClassLoader(), parent);
+        }
+
+        @Override
+        public boolean hasResource(String name, ResourceType type) {
+            if (Thread.currentThread() == gated && Skills.SKILLS_CONFIG.equals(name)) {
+                gated = null;
+                workerInContext.countDown();
+                try {
+                    await(releaseWorker);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
+            return super.hasResource(name, type);
+        }
+    }
+
+    /** Regression: a worker's first skill use must not deadlock with a model opening skills. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(60)
+    void skillManagerFirstUseDoesNotDeadlockWithChatModelOpen(boolean inChild) throws Exception {
+        ExecutorService init = daemonThread("init");
+        ExecutorService worker = daemonThread("worker");
+        try {
+            AtomicReference<SkillManager> modelManager = new AtomicReference<>();
+            AtomicReference<InversionSeamCache> seamRef = new AtomicReference<>();
+            ResourceProvider model =
+                    provider(
+                            "model",
+                            ResourceType.CHAT_MODEL,
+                            context ->
+                                    new OnOpen(
+                                            context,
+                                            ctx -> {
+                                                InversionSeamCache seam = seamRef.get();
+                                                await(seam.workerInContext);
+                                                seam.releaseWorker.countDown();
+                                                ctx.generateAvailableSkillsPrompt(List.of());
+                                                modelManager.set(
+                                                        ((ResourceContextImpl) ctx)
+                                                                .getSkillManager());
+                                            }));
+            ResourceCache owner =
+                    get(
+                            init.submit(
+                                    () -> {
+                                        ResourceCache root;
+                                        InversionSeamCache seam;
+                                        if (inChild) {
+                                            root =
+                                                    new ResourceCache(
+                                                            Map.of(
+                                                                    ResourceType.SKILLS,
+                                                                    Map.of(
+                                                                            Skills.SKILLS_CONFIG,
+                                                                            skillsProvider())));
+                                            seam =
+                                                    new InversionSeamCache(
+                                                            Map.of(
+                                                                    ResourceType.CHAT_MODEL,
+                                                                    Map.of("model", model)),
+                                                            root);
+                                        } else {
+                                            seam =
+                                                    new InversionSeamCache(
+                                                            Map.of(
+                                                                    ResourceType.SKILLS,
+                                                                    Map.of(
+                                                                            Skills.SKILLS_CONFIG,
+                                                                            skillsProvider()),
+                                                                    ResourceType.CHAT_MODEL,
+                                                                    Map.of("model", model)),
+                                                            null);
+                                            root = seam;
+                                        }
+                                        root.getResource(Skills.SKILLS_CONFIG, ResourceType.SKILLS);
+                                        seamRef.set(seam);
+                                        return root;
+                                    }));
+            InversionSeamCache seam = seamRef.get();
+            ResourceContextImpl context = seam.getResourceContext();
+
+            Future<SkillManager> fromWorker =
+                    worker.submit(
+                            () -> {
+                                seam.gated = Thread.currentThread();
+                                context.getSkillDirs(List.of("github"));
+                                return context.getSkillManager();
+                            });
+            Future<Resource> opened =
+                    init.submit(() -> seam.getResource("model", ResourceType.CHAT_MODEL));
+
+            SkillManager manager = get(fromWorker);
+            get(opened);
+            assertThat(manager)
+                    .isNotNull()
+                    .isSameAs(modelManager.get())
+                    .isSameAs(owner.getResourceContext().getSkillManager());
+        } finally {
+            init.shutdownNow();
+            worker.shutdownNow();
+        }
+    }
+
+    /** Regression: a hit does not wait for another resource's open. */
+    @Test
+    @Timeout(60)
+    void hitDoesNotWaitForSlowOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            TestTool tool = new TestTool("a");
+            ResourceCache cache =
+                    get(
+                            init.submit(
+                                    () ->
+                                            new ResourceCache(
+                                                    Map.of(
+                                                            ResourceType.TOOL,
+                                                            Map.of(
+                                                                    "a",
+                                                                    provider(
+                                                                            "a",
+                                                                            ResourceType.TOOL,
+                                                                            ctx -> tool)),
+                                                            ResourceType.CHAT_MODEL,
+                                                            Map.of(
+                                                                    "b",
+                                                                    provider(
+                                                                            "b",
+                                                                            ResourceType.CHAT_MODEL,
+                                                                            ctx -> gated))))));
+            get(init.submit(() -> cache.getResource("a", ResourceType.TOOL)));
+
+            assertThat(
+                            whileOpening(
+                                    cache,
+                                    gated,
+                                    init,
+                                    () -> cache.getResource("a", ResourceType.TOOL)))
+                    .isSameAs(tool);
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    private static Map<ResourceType, Map<String, ResourceProvider>> agentAndGatedProviders(
+            @Nullable GatedResource gated) {
+        Map<ResourceType, Map<String, ResourceProvider>> providers = new HashMap<>();
+        providers.put(
+                ResourceType.AGENT,
+                Map.of(
+                        "reviewer",
+                        new JavaResourceProvider(
+                                "reviewer",
+                                ResourceType.AGENT,
+                                ResourceDescriptor.Builder.newBuilder(
+                                                TestAgentSetup.class.getName())
+                                        .build())));
+        if (gated != null) {
+            providers.put(
+                    ResourceType.CHAT_MODEL,
+                    Map.of("b", provider("b", ResourceType.CHAT_MODEL, ctx -> gated)));
+        }
+        return providers;
+    }
+
+    /** Regression: a local executor lookup does not wait for an open in the same cache. */
+    @Test
+    @Timeout(60)
+    void subagentExecutorLookupDoesNotWaitForSlowOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            ResourceCache cache =
+                    get(init.submit(() -> new ResourceCache(agentAndGatedProviders(gated))));
+            SubagentSetup setup =
+                    (SubagentSetup)
+                            get(
+                                    init.submit(
+                                            () ->
+                                                    cache.getResource(
+                                                            "reviewer", ResourceType.AGENT)));
+
+            assertThat(whileOpening(cache, gated, init, () -> cache.getSubagentExecutor(setup)))
+                    .isNotNull();
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    /** Regression: a child's lookup of a parent executor does not wait for the child's open. */
+    @Test
+    @Timeout(60)
+    void inheritedSubagentExecutorLookupDoesNotWaitForChildOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            ResourceCache root =
+                    get(init.submit(() -> new ResourceCache(agentAndGatedProviders(null))));
+            ResourceCache child =
+                    new ResourceCache(
+                            Map.of(
+                                    ResourceType.CHAT_MODEL,
+                                    Map.of(
+                                            "b",
+                                            provider("b", ResourceType.CHAT_MODEL, ctx -> gated))),
+                            getClass().getClassLoader(),
+                            root);
+            SubagentSetup setup =
+                    (SubagentSetup)
+                            get(
+                                    init.submit(
+                                            () ->
+                                                    root.getResource(
+                                                            "reviewer", ResourceType.AGENT)));
+
+            assertThat(whileOpening(child, gated, init, () -> child.getSubagentExecutor(setup)))
+                    .isSameAs(root.getSubagentExecutor(setup));
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    /** Regression: a cached hooked tool view does not wait for an open in the same cache. */
+    @Test
+    @Timeout(60)
+    void cachedToolViewDoesNotWaitForSlowOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            AgentPlan plan = new AgentPlan(new ToolHooksTest.SearchAgent());
+            Map<ResourceType, Map<String, ResourceProvider>> providers =
+                    new HashMap<>(plan.getResourceProviders());
+            providers.put(
+                    ResourceType.CHAT_MODEL,
+                    Map.of("b", provider("b", ResourceType.CHAT_MODEL, ctx -> gated)));
+            ResourceCache cache =
+                    get(
+                            init.submit(
+                                    () ->
+                                            new ResourceCache(
+                                                    providers,
+                                                    plan.getHookBindings(),
+                                                    getClass().getClassLoader(),
+                                                    (ResourceCache) null,
+                                                    null)));
+            Resource view = get(init.submit(() -> cache.getResource("search", ResourceType.TOOL)));
+            assertThat(view).isInstanceOf(HookedTool.class);
+
+            assertThat(
+                            whileOpening(
+                                    cache,
+                                    gated,
+                                    init,
+                                    () -> cache.getResource("search", ResourceType.TOOL)))
+                    .isSameAs(view);
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    void skillManagerHitDoesNotWaitForSlowOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            ResourceCache cache =
+                    get(
+                            init.submit(
+                                    () ->
+                                            new ResourceCache(
+                                                    Map.of(
+                                                            ResourceType.SKILLS,
+                                                            Map.of(
+                                                                    Skills.SKILLS_CONFIG,
+                                                                    skillsProvider()),
+                                                            ResourceType.CHAT_MODEL,
+                                                            Map.of(
+                                                                    "b",
+                                                                    provider(
+                                                                            "b",
+                                                                            ResourceType.CHAT_MODEL,
+                                                                            ctx -> gated))))));
+            ResourceContext context = cache.getResourceContext();
+            List<String> dirs = get(init.submit(() -> context.getSkillDirs(List.of("github"))));
+
+            assertThat(
+                            whileOpening(
+                                    cache,
+                                    gated,
+                                    init,
+                                    () -> context.getSkillDirs(List.of("github"))))
+                    .isEqualTo(dirs);
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    /** Regression: a worker missing a resource fails fast, even one that is being opened. */
+    @Test
+    @Timeout(60)
+    void nonInitMissFailsFastDuringSlowOpen() throws Exception {
+        ExecutorService init = daemonThread("init");
+        try {
+            GatedResource gated = new GatedResource();
+            AtomicInteger gatedProvided = new AtomicInteger();
+            AtomicInteger otherProvided = new AtomicInteger();
+            ResourceCache cache =
+                    get(
+                            init.submit(
+                                    () ->
+                                            new ResourceCache(
+                                                    Map.of(
+                                                            ResourceType.CHAT_MODEL,
+                                                            Map.of(
+                                                                    "b",
+                                                                    provider(
+                                                                            "b",
+                                                                            ResourceType.CHAT_MODEL,
+                                                                            ctx -> {
+                                                                                gatedProvided
+                                                                                        .incrementAndGet();
+                                                                                return gated;
+                                                                            }),
+                                                                    "c",
+                                                                    provider(
+                                                                            "c",
+                                                                            ResourceType.CHAT_MODEL,
+                                                                            ctx -> {
+                                                                                otherProvided
+                                                                                        .incrementAndGet();
+                                                                                return new TestPythonHandle();
+                                                                            }))))));
+
+            whileOpening(
+                    cache,
+                    gated,
+                    init,
+                    () -> {
+                        for (String name : List.of("b", "c")) {
+                            assertThatThrownBy(
+                                            () -> cache.getResource(name, ResourceType.CHAT_MODEL))
+                                    .isInstanceOf(IllegalStateException.class)
+                                    .hasMessageContaining("resource '%s' of type CHAT_MODEL", name)
+                                    .hasMessageContaining("asynchronous thread");
+                        }
+                        return null;
+                    });
+            assertThat(gatedProvided).hasValue(1);
+            assertThat(otherProvided).hasValue(0);
+        } finally {
+            init.shutdownNow();
+        }
+    }
+
+    /** Regression: {@code put} waits for an initialization in progress in the same cache. */
+    @Test
+    @Timeout(60)
+    void putIsSerializedWithInitialization() throws Exception {
+        ExecutorService first = daemonThread("init-a");
+        ExecutorService second = daemonThread("init-b");
+        try {
+            GatedResource gated = new GatedResource();
+            AgentPlan plan =
+                    new AgentPlan(
+                            Map.of(),
+                            Map.of(
+                                    ResourceType.CHAT_MODEL,
+                                    Map.of(
+                                            "b",
+                                            provider("b", ResourceType.CHAT_MODEL, ctx -> gated))));
+            ResourceCache cache =
+                    new ResourceCache(plan, getClass().getClassLoader(), () -> null, () -> true);
+            CountDownLatch contenderStarted = new CountDownLatch(1);
+
+            Future<Resource> opening =
+                    first.submit(() -> cache.getResource("b", ResourceType.CHAT_MODEL));
+            await(gated.opening);
+            Future<Boolean> openFinishedWhenPutReturned =
+                    second.submit(
+                            () -> {
+                                contenderStarted.countDown();
+                                cache.put("x", ResourceType.TOOL, new TestTool("x"));
+                                return gated.opened;
+                            });
+            await(contenderStarted);
+            gated.release.countDown();
+
+            assertThat(get(openFinishedWhenPutReturned)).isTrue();
+            assertThat(get(opening)).isSameAs(gated);
+        } finally {
+            first.shutdownNow();
+            second.shutdownNow();
+        }
+    }
+
+    /** Regression: only initialization threads may register resources. */
+    @Test
+    @Timeout(60)
+    void putFromNonInitThreadIsRejected() throws Exception {
+        ExecutorService worker = daemonThread("worker");
+        try {
+            ResourceCache cache = new ResourceCache(Map.of());
+            assertThatThrownBy(
+                            () ->
+                                    get(
+                                            worker.submit(
+                                                    () -> {
+                                                        cache.put(
+                                                                "x",
+                                                                ResourceType.TOOL,
+                                                                new TestTool("x"));
+                                                        return null;
+                                                    })))
+                    .cause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("resource 'x' of type TOOL");
+            assertThat(cache.hasResource("x", ResourceType.TOOL)).isFalse();
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    /**
+     * Sibling scopes keep separate init locks: an open in one sibling may wait for an open in the
+     * other, which itself resolves a parent resource.
+     */
+    @Test
+    @Timeout(60)
+    void siblingScopeOpensDoNotDeadlock() throws Exception {
+        ExecutorService mailbox = daemonThread("mailbox");
+        ExecutorService action = daemonThread("action");
+        try {
+            CountDownLatch xOpening = new CountDownLatch(1);
+            CountDownLatch yOpened = new CountDownLatch(1);
+            TestTool parentTool = new TestTool("p");
+            AgentPlan plan =
+                    new AgentPlan(
+                            Map.of(),
+                            Map.of(
+                                    ResourceType.TOOL,
+                                    Map.of(
+                                            "p",
+                                            provider("p", ResourceType.TOOL, ctx -> parentTool))));
+            ResourceCache root =
+                    new ResourceCache(plan, getClass().getClassLoader(), () -> null, () -> true);
+            ResourceCache first =
+                    new ResourceCache(
+                            Map.of(
+                                    ResourceType.CHAT_MODEL,
+                                    Map.of(
+                                            "x",
+                                            provider(
+                                                    "x",
+                                                    ResourceType.CHAT_MODEL,
+                                                    context ->
+                                                            new OnOpen(
+                                                                    context,
+                                                                    ctx -> {
+                                                                        xOpening.countDown();
+                                                                        await(yOpened);
+                                                                    })))),
+                            getClass().getClassLoader(),
+                            root);
+            ResourceCache second =
+                    new ResourceCache(
+                            Map.of(
+                                    ResourceType.CHAT_MODEL,
+                                    Map.of(
+                                            "y",
+                                            provider(
+                                                    "y",
+                                                    ResourceType.CHAT_MODEL,
+                                                    context ->
+                                                            new OnOpen(
+                                                                    context,
+                                                                    ctx -> {
+                                                                        assertThat(
+                                                                                        ctx
+                                                                                                .getResource(
+                                                                                                        "p",
+                                                                                                        ResourceType
+                                                                                                                .TOOL))
+                                                                                .isSameAs(
+                                                                                        parentTool);
+                                                                        yOpened.countDown();
+                                                                    })))),
+                            getClass().getClassLoader(),
+                            root);
+
+            Future<Resource> x =
+                    mailbox.submit(() -> first.getResource("x", ResourceType.CHAT_MODEL));
+            await(xOpening);
+            Future<Resource> y =
+                    action.submit(() -> second.getResource("y", ResourceType.CHAT_MODEL));
+
+            assertThat(get(y)).isInstanceOf(OnOpen.class);
+            assertThat(get(x)).isInstanceOf(OnOpen.class);
+        } finally {
+            mailbox.shutdownNow();
+            action.shutdownNow();
+        }
     }
 }
