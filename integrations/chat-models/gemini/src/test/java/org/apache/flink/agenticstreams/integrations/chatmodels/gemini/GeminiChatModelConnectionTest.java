@@ -631,6 +631,82 @@ class GeminiChatModelConnectionTest {
     }
 
     @Test
+    @DisplayName(
+            "chat sends two parallel calls to one function back in one user turn, each response"
+                    + " with the id Gemini gave its own call")
+    void testChatSendsParallelCallsToOneFunctionInOneTurnWithTheirIds() throws Exception {
+        JsonNode contents =
+                outgoingContents(
+                        List.of(
+                                ChatMessage.user("weather in Paris and Berlin?"),
+                                ChatMessage.assistant(
+                                        List.of(
+                                                lookupCall("call_b", "Paris"),
+                                                lookupCall("call_a", "Berlin"))),
+                                lookupResult("call_b", "18C"),
+                                lookupResult("call_a", "11C")));
+
+        assertThat(contents).hasSize(3);
+        JsonNode toolTurn = contents.get(2);
+        assertThat(toolTurn.path("role").asText()).isEqualTo("user");
+        JsonNode parts = toolTurn.path("parts");
+        assertThat(parts).hasSize(2);
+
+        JsonNode paris = parts.get(0).path("functionResponse");
+        assertThat(paris.path("name").asText()).isEqualTo("lookup");
+        assertThat(paris.path("id").asText()).isEqualTo("call_b");
+        assertThat(paris.path("response").path("result").asText()).isEqualTo("18C");
+
+        JsonNode berlin = parts.get(1).path("functionResponse");
+        assertThat(berlin.path("name").asText()).isEqualTo("lookup");
+        assertThat(berlin.path("id").asText()).isEqualTo("call_a");
+        assertThat(berlin.path("response").path("result").asText()).isEqualTo("11C");
+    }
+
+    /**
+     * The {@code contents} one {@code chat} request carried, captured from a loopback stub, so a
+     * test asserts what reaches Gemini rather than what the conversion returns on its own.
+     */
+    private static JsonNode outgoingContents(List<ChatMessage> messages) throws Exception {
+        AtomicReference<JsonNode> contents = new AtomicReference<>();
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/",
+                exchange -> {
+                    try {
+                        contents.set(mapper.readTree(exchange.getRequestBody()).path("contents"));
+                        byte[] body =
+                                ("{\"candidates\":[{\"content\":{\"role\":\"model\","
+                                                + "\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, body.length);
+                        exchange.getResponseBody().write(body);
+                    } finally {
+                        exchange.close();
+                    }
+                });
+        server.start();
+        try {
+            GeminiChatModelConnection connection =
+                    new GeminiChatModelConnection(
+                            descriptor(
+                                    "test-key",
+                                    "http://127.0.0.1:" + server.getAddress().getPort()),
+                            NOOP);
+            try {
+                connection.chat(messages, List.of(), Map.of("model", CAPABLE_MODEL));
+            } finally {
+                connection.close();
+            }
+        } finally {
+            server.stop(0);
+        }
+        return contents.get();
+    }
+
+    @Test
     @DisplayName("A synthetic id stays internal: the tool result is sent without an id")
     void testSyntheticIdNotEchoedOnToolResult() {
         FunctionCall fc = FunctionCall.builder().name("lookup").args(Map.of()).build();
