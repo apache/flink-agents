@@ -50,12 +50,17 @@ For releases 0.1 through 0.4, the workflow publishes the site under
 `flink-agentic-streams-docs-release-0.x` and then publishes a redirect for each
 HTML page under `flink-agents-docs-release-0.x`. Browsers with JavaScript
 preserve the path, query string and fragment. Without JavaScript, a meta
-refresh opens the corresponding page. The existing `flink-agents-docs-latest`
-alias stays in use while 0.4 is stable.
+refresh opens the corresponding page.
+
+Each release build uses the `PreviousDocs` list from `main` for both **Pick
+Docs Version** and **All Versions**. Rebuild historical versions after adding
+a release to refresh their menus. This does not change their source branches.
 
 When a release becomes stable, update `STABLE_BRANCH` in
 [`.github/workflows/docs.yml`](../.github/workflows/docs.yml) on `main`.
-This switches both the daily build and the `latest` alias to that branch.
+This switches both the daily build and `flink-agentic-streams-docs-latest` to
+that branch. Each stable build also refreshes the redirects from
+`flink-agents-docs-latest` to the new alias.
 
 # Contribute
 
