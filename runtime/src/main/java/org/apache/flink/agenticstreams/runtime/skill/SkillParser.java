@@ -18,10 +18,13 @@
 
 package org.apache.flink.agenticstreams.runtime.skill;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -36,9 +39,11 @@ import java.util.regex.Pattern;
  */
 public final class SkillParser {
 
-    private static final Pattern FRONTMATTER =
+    // Consume whole delimiter lines and any following blank lines, preserving body indentation.
+    private static final Pattern DELIMITER =
             Pattern.compile(
-                    "^---\\s*[\\r\\n]+(.*?)[\\r\\n]*---(?:\\s*[\\r\\n]+)?(.*)", Pattern.DOTALL);
+                    "(?:\\A|(?<=[\\r\\n]))---[ \\t]*(?:\\r\\n?|\\n|\\z)"
+                            + "(?:[ \\t]*(?:\\r\\n?|\\n))*+");
 
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
 
@@ -60,20 +65,32 @@ public final class SkillParser {
         if (markdown == null || markdown.isEmpty()) {
             return new ParsedMarkdown(Collections.emptyMap(), "");
         }
-        Matcher m = FRONTMATTER.matcher(markdown);
-        if (!m.matches()) {
+        Matcher delimiter = DELIMITER.matcher(markdown);
+        if (!delimiter.lookingAt()) {
             return new ParsedMarkdown(Collections.emptyMap(), markdown);
         }
-        String yaml = m.group(1).trim();
-        String body = m.group(2);
+        int start = delimiter.end();
+        if (!delimiter.find()) {
+            return new ParsedMarkdown(Collections.emptyMap(), markdown);
+        }
+        String yaml = markdown.substring(start, delimiter.start()).trim();
+        String body = markdown.substring(delimiter.end());
         if (yaml.isEmpty()) {
             return new ParsedMarkdown(Collections.emptyMap(), body);
         }
-        try {
+        try (JsonParser parser = YAML.createParser(yaml)) {
+            JsonToken first = parser.nextToken();
+            if (first == null || first == JsonToken.VALUE_NULL) {
+                return new ParsedMarkdown(Collections.emptyMap(), body);
+            }
+            if (first != JsonToken.START_OBJECT) {
+                throw new IllegalArgumentException(
+                        "Invalid YAML frontmatter syntax: expected a YAML mapping.");
+            }
             Map<String, Object> metadata =
-                    YAML.readValue(yaml, new TypeReference<Map<String, Object>>() {});
+                    YAML.readValue(parser, new TypeReference<Map<String, Object>>() {});
             return new ParsedMarkdown(metadata, body);
-        } catch (Exception e) {
+        } catch (IOException e) {
             throw new IllegalArgumentException(
                     "Invalid YAML frontmatter syntax: " + e.getMessage(), e);
         }
@@ -85,16 +102,16 @@ public final class SkillParser {
         Map<String, Object> metadata = parsed.metadata;
 
         Object name = metadata.get("name");
-        if (!(name instanceof String) || ((String) name).trim().isEmpty()) {
+        if (!(name instanceof String) || ((String) name).isBlank()) {
             throw new IllegalArgumentException(
                     "The SKILL.md must have a YAML frontmatter including 'name' field.");
         }
         Object description = metadata.get("description");
-        if (!(description instanceof String) || ((String) description).trim().isEmpty()) {
+        if (!(description instanceof String) || ((String) description).isBlank()) {
             throw new IllegalArgumentException(
                     "The SKILL.md must have a YAML frontmatter including 'description' field.");
         }
-        if (parsed.content == null || parsed.content.isEmpty()) {
+        if (parsed.content.isBlank()) {
             throw new IllegalArgumentException(
                     "The SKILL.md must have a markdown content after YAML frontmatter.");
         }
@@ -111,8 +128,8 @@ public final class SkillParser {
         }
 
         return new AgentSkill(
-                ((String) name).trim(),
-                ((String) description).trim(),
+                ((String) name).strip(),
+                ((String) description).strip(),
                 parsed.content,
                 license == null ? null : license.toString(),
                 compatibility == null ? null : compatibility.toString(),
