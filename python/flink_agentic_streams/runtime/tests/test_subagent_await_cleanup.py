@@ -371,3 +371,46 @@ def test_cancelling_queued_subagent_ends_in_progress_await(gather):
         blocker.result(timeout=5)
         _close_runner_context(ctx)
     assert calls == []
+
+
+def test_cancel_deferred_subagent_waiting_for_a_gather_slot() -> None:
+    from flink_agentic_streams.plan.configuration import AgentConfiguration
+    from flink_agentic_streams.runtime.tests.future_test_utils import RuntimeContext
+    from flink_agentic_streams.runtime.tests.test_flink_runner_context_reconcilable import (
+        _drain,
+    )
+
+    calls = []
+    release = Event()
+
+    class Setup(_DeferredSetup):
+        def prepare(self, ctx, prompt, session_id, call_id) -> SubagentCall:
+            def call() -> SubagentResult:
+                calls.append(prompt)
+                if prompt == "first":
+                    assert release.wait(timeout=5)
+                return SubagentResult.ok(prompt)
+
+            return SubagentCall(call)
+
+    ctx = RuntimeContext(config=AgentConfiguration({"async.batch.parallelism": 1}))
+    executor = SubagentExecutor.create(Setup(), "reviewer")
+    task = _FakeTask()
+    executor.on_action_prepared(task)
+    first = _run(executor.submit(ctx, "first", "s", "1"))
+    second = _run(executor.submit(ctx, "cancelled", "s", "2"))
+    waiter = ctx.gather(first, second).__await__()
+    try:
+        # Gather prepares both calls but only submits the first one.
+        next(waiter)
+        second.cancel()
+    finally:
+        release.set()
+    with pytest.raises(CancelledError):
+        _drain(waiter)
+    executor.on_action_finishing(task)
+    assert calls == ["first"]
+    assert [slot.status for slot in ctx._j_runner_context.call_results] == [
+        "SUCCEEDED",
+        "PENDING",
+    ]
