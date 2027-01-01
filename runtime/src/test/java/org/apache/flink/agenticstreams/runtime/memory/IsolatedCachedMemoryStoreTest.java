@@ -28,16 +28,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Tests for {@link IsolatedCachedMemoryStore}: an internal sub-agent's memory is self-contained and
- * ephemeral. It neither reads through to a caller's memory nor flushes its writes to durable state;
- * the end-to-end no-sharing guarantee is locked by {@code
- * InternalSubagentCallTest#subAgentDoesNotReadCallersPersistedMemory}.
+ * ephemeral.
  */
 public class IsolatedCachedMemoryStoreTest {
 
     private static final MemoryObject.MemoryType TYPE = MemoryObject.MemoryType.SHORT_TERM;
 
-    private static MemoryObjectImpl newMemoryObject(MemoryStore store, List<MemoryUpdate> updates)
-            throws Exception {
+    private static MemoryObjectImpl newMemoryObject(MemoryStore store, List<MemoryUpdate> updates) {
         return new MemoryObjectImpl(TYPE, store, MemoryObjectImpl.ROOT_KEY, updates);
     }
 
@@ -53,29 +50,13 @@ public class IsolatedCachedMemoryStoreTest {
         assertThat(child.isExist("never-written")).isFalse();
     }
 
-    /**
-     * The store lives until the call ends. A new Action sees an earlier Action's writes, but must
-     * not record those writes as part of its own result.
-     */
     @Test
-    void actionsInTheSameCallShareWritesButHaveSeparateJournals() throws Exception {
+    void actionsShareMemoryAndRecordTheirOwnWrites() throws Exception {
         IsolatedCachedMemoryStore store = new IsolatedCachedMemoryStore();
         newMemoryObject(store, new LinkedList<>()).set("c", 2);
         List<MemoryUpdate> updates = new LinkedList<>();
         MemoryObject next = newMemoryObject(store, updates);
         assertThat(next.get("c").getValue()).isEqualTo(2);
         assertThat(updates).isEmpty();
-    }
-
-    /** {@link IsolatedCachedMemoryStore#clear()} drops the call's writes. */
-    @Test
-    void clearEmptiesTheStore() throws Exception {
-        IsolatedCachedMemoryStore store = new IsolatedCachedMemoryStore();
-        MemoryObjectImpl child = newMemoryObject(store, new LinkedList<>());
-        child.set("c", 2);
-
-        store.clear();
-
-        assertThat(store.contains("c")).isFalse();
     }
 }

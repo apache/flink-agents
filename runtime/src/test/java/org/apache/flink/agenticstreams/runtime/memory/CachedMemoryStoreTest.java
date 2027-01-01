@@ -20,14 +20,21 @@ package org.apache.flink.agenticstreams.runtime.memory;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
+import org.apache.flink.api.common.state.StateTtlConfig;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CachedMemoryStoreTest {
+    private static final StateTtlConfig READ_TTL =
+            StateTtlConfig.newBuilder(Duration.ofMillis(100))
+                    .setUpdateType(StateTtlConfig.UpdateType.OnReadAndWrite)
+                    .build();
 
     @Test
     void readsLocalWritesAndFallsThroughToCommittedNodes() throws Exception {
@@ -51,11 +58,11 @@ class CachedMemoryStoreTest {
     }
 
     @Test
-    void preparingWritesLeavesKeyedStateUntouchedUntilCommit() throws Exception {
+    void pendingWritesRemainPrivateUntilCommit() throws Exception {
         var state = new ForTestMemoryMapState<MemoryItem>();
-        CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("user.name", "Alice"))).run();
-        var commit =
-                CachedMemoryStore.prepare(state, List.of(new MemoryUpdate("user.city", "Paris")));
+        var memory = new KeyedMemory(state);
+        memory.prepare(List.of(new MemoryUpdate("user.name", "Alice"))).run();
+        var commit = memory.prepare(List.of(new MemoryUpdate("user.city", "Paris")));
 
         assertThat(state.get("user").getSubKeys()).containsExactly("name");
         assertThat(state.contains("user.city")).isFalse();
@@ -63,6 +70,73 @@ class CachedMemoryStoreTest {
         commit.run();
         assertThat(state.get("user").getSubKeys()).containsExactlyInAnyOrder("name", "city");
         assertThat(state.get("user.city").getValue()).isEqualTo("Paris");
+    }
+
+    @Test
+    void localTypeChecksDoNotReadTheCommittedIndex() throws Exception {
+        CountingState state = new CountingState();
+        new KeyedMemory(state).prepare(List.of(new MemoryUpdate("user.seed", 1))).run();
+        var memory =
+                new MemoryObjectImpl(
+                        MemoryObject.MemoryType.SHORT_TERM,
+                        new CachedMemoryStore(state),
+                        MemoryObjectImpl.ROOT_KEY,
+                        new ArrayList<>());
+        memory.set("user.left", 2);
+        var user = memory.get("user");
+
+        int before = state.reads;
+        assertThat(user.isNestedObject()).isTrue();
+        assertThat(user.getValue()).isNull();
+        assertThat(state.reads).isEqualTo(before);
+        assertThat(user.getFieldNames()).containsExactlyInAnyOrder("seed", "left");
+    }
+
+    @Test
+    void fieldEnumerationKeepsTheRootAliveAcrossTtlIntervals() throws Exception {
+        AtomicLong time = new AtomicLong();
+        var state =
+                new ForTestMemoryMapState<MemoryItem>() {
+                    private long rootAccess;
+
+                    @Override
+                    public MemoryItem get(String key) {
+                        if (key.isEmpty()) {
+                            if (time.get() - rootAccess >= 100) {
+                                remove(key);
+                            }
+                            rootAccess = time.get();
+                        }
+                        return super.get(key);
+                    }
+                };
+        var memory = new KeyedMemory(state, READ_TTL, time::get);
+        memory.prepare(
+                        List.of(
+                                new MemoryUpdate("a", 1),
+                                new MemoryUpdate("b", 2),
+                                new MemoryUpdate("c", 3)))
+                .run();
+
+        // The consumer takes longer than a TTL interval to visit all three fields.
+        memory.newView().forEachField("", (name, item) -> time.addAndGet(60));
+        assertThat(state.get("")).isNotNull();
+    }
+
+    private static final class CountingState extends ForTestMemoryMapState<MemoryItem> {
+        int reads;
+
+        @Override
+        public MemoryItem get(String key) {
+            reads++;
+            return super.get(key);
+        }
+
+        @Override
+        public boolean contains(String key) {
+            reads++;
+            return super.contains(key);
+        }
     }
 
     @Test

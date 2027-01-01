@@ -17,46 +17,109 @@
  */
 package org.apache.flink.agenticstreams.runtime.memory;
 
-import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.state.MapState;
-import org.apache.flink.util.function.ThrowingRunnable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
- * An Action reads its local writes first and falls through to keyed state for other paths.
+ * One Action's private view of keyed Memory, retained across suspensions. The cache holds values
+ * written by the Action and the names it added to each object.
  *
- * <p>The Action retains its view across suspensions. At commit, the mailbox builds a fresh view so
- * each write sees the effects of earlier commits, including changes to shared parent indexes.
+ * <p>For example, writing {@code user.left} adds {@code left} to the local index for {@code user}.
+ * If another Action commits {@code user.right} during a wait, enumerating {@code user} combines the
+ * local names with the current committed index and sees both fields.
  */
 public final class CachedMemoryStore implements MemoryStore {
     private final Map<String, MemoryItem> cache = new HashMap<>();
-    private final MapState<String, MemoryItem> store;
+    private final KeyedMemory store;
 
+    /** Creates a view for tests with TTL disabled. */
+    @VisibleForTesting
     public CachedMemoryStore(MapState<String, MemoryItem> store) {
+        this(new KeyedMemory(store));
+    }
+
+    CachedMemoryStore(KeyedMemory store) {
         this.store = store;
     }
 
     @Override
     public MemoryItem get(String key) throws Exception {
         MemoryItem local = cache.get(key);
-        return local != null ? local : store.get(key);
+        if (local != null) {
+            return local;
+        }
+        return maskedByLocalValue(key) ? null : store.get(key);
     }
 
     @Override
-    public MemoryItem writableParent(String key, MemoryItem parent) {
-        if (cache.containsKey(key)) {
-            return parent;
-        }
+    public boolean contains(String key) throws Exception {
+        return cache.containsKey(key) || (!maskedByLocalValue(key) && store.contains(key));
+    }
 
-        // Heap state can return a shared object. The first edit takes ownership of its index,
-        // and subsequent writes to siblings share the local copy.
-        MemoryItem copy = new MemoryItem();
-        copy.getSubKeys().addAll(parent.getSubKeys());
-        return copy;
+    // A local value has no children, even if another Action has committed a subtree at
+    // the same path. The mailbox checks for this conflict when the Action commits.
+    private boolean maskedByLocalValue(String key) {
+        for (int i = key.indexOf('.'); i >= 0; i = key.indexOf('.', i + 1)) {
+            MemoryItem ancestor = cache.get(key.substring(0, i));
+            if (ancestor == null) {
+                // Every local write includes its complete path to the root.
+                return false;
+            }
+            if (ancestor.isValue()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public MemoryItem getWithChildIndex(String key) throws Exception {
+        MemoryItem local = cache.get(key);
+        if (local == null || local.isValue()) {
+            return get(key);
+        }
+        MemoryItem committed = store.get(key);
+        if (committed == null || committed.isValue() || committed.getSubKeys().isEmpty()) {
+            return local;
+        }
+        if (local.getSubKeys().isEmpty()) {
+            return committed;
+        }
+        // Keep the union private to this read so later enumerations see commits and expiry.
+        MemoryItem merged = new MemoryItem();
+        merged.getSubKeys().addAll(committed.getSubKeys());
+        merged.getSubKeys().addAll(local.getSubKeys());
+        return merged;
+    }
+
+    @Override
+    public List<String> getFieldNames(String key) throws Exception {
+        if (!store.checksAncestorLinks()) {
+            return MemoryStore.super.getFieldNames(key);
+        }
+        List<String> names = new ArrayList<>();
+        forEachField(key, (name, item) -> names.add(name));
+        return names;
+    }
+
+    @Override
+    public void forEachField(String key, BiConsumer<String, MemoryItem> consumer) throws Exception {
+        MemoryItem parent = getWithChildIndex(key);
+        if (parent != null) {
+            store.forEachChild(key, parent, cache, consumer);
+        }
+    }
+
+    @Override
+    public MemoryItem[] readPath(String[] keys) throws Exception {
+        return store.readPath(keys, cache);
     }
 
     @Override
@@ -65,29 +128,19 @@ public final class CachedMemoryStore implements MemoryStore {
     }
 
     @Override
-    public boolean contains(String key) throws Exception {
-        return cache.containsKey(key) || store.contains(key);
+    public boolean declareObject(String key, MemoryItem existing) {
+        // newObject records the object's presence for this Action. Its committed children
+        // can expire independently while the Action is suspended.
+        MemoryItem local = cache.get(key);
+        if (local != null && !local.isValue()) {
+            return false;
+        }
+        cache.put(key, new MemoryItem());
+        return true;
     }
 
-    /**
-     * Applies one Action's updates in a private view of the current key. A validation failure
-     * discards the whole view, including writes that preceded the conflict.
-     *
-     * <p>The caller runs the returned write in the same mailbox turn, after validating both
-     * memories and dispatching output. The key must remain bound throughout.
-     *
-     * @param store the current key's Sensory or Short-Term Memory
-     * @param updates operations in the order recorded by the Action
-     * @return the prepared write, or a no-op for an empty journal
-     * @throws Exception if a state read fails or a write conflicts with the committed tree
-     */
-    public static ThrowingRunnable<Exception> prepare(
-            MapState<String, MemoryItem> store, List<MemoryUpdate> updates) throws Exception {
-        if (updates.isEmpty()) {
-            return () -> {};
-        }
-        CachedMemoryStore staged = new CachedMemoryStore(store);
-        MemoryObjectImpl.applyUpdates(staged, updates);
-        return () -> store.putAll(staged.cache);
+    @Override
+    public void linkChild(String key, MemoryItem existing, String childName) {
+        cache.computeIfAbsent(key, ignored -> new MemoryItem()).getSubKeys().add(childName);
     }
 }

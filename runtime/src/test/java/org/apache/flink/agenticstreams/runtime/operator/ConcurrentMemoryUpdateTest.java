@@ -32,7 +32,7 @@ import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateUtil;
 import org.apache.flink.agenticstreams.runtime.actionstate.InMemoryActionStateStore;
-import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
+import org.apache.flink.agenticstreams.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agenticstreams.runtime.utils.RuntimeIdentity;
 import org.apache.flink.api.common.typeinfo.Types;
@@ -43,8 +43,6 @@ import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledForJreRange;
-import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -61,8 +59,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The first Action suspends until the second has accessed Memory. On the worker engine, the mailbox
- * still commits in dispatch order. Tests that depend on that order run on JDK 11-20.
+ * In the concurrent write tests, the first Action waits for the second to access Memory. With
+ * workers, the mailbox commits root Actions in dispatch order. With continuations, the second
+ * Action can commit before the first resumes.
  */
 @Timeout(30)
 public class ConcurrentMemoryUpdateTest {
@@ -91,6 +90,10 @@ public class ConcurrentMemoryUpdateTest {
         memory.set("user.pending", 2);
         assertThat(memory.get("user.pending").getValue()).isEqualTo(2);
         awaitSecond(ctx);
+        // Direct lookup and enumeration must agree on siblings committed during the wait.
+        boolean visible = memory.isExist("user.right");
+        assertThat(memory.get("user").getFieldNames().contains("right")).isEqualTo(visible);
+        assertThat(memory.get("user").getFields().containsKey("right")).isEqualTo(visible);
     }
 
     public static void reader(Event event, RunnerContext ctx) throws Exception {
@@ -98,6 +101,7 @@ public class ConcurrentMemoryUpdateTest {
             MemoryObject memory = ctx.getSensoryMemory();
             assertThat(memory.isExist("user.pending")).isFalse();
             ctx.sendEvent(new OutputEvent(memory.get("user").getFieldNames()));
+            memory.set("user.right", 3);
         } finally {
             secondAccess.countDown();
         }
@@ -106,7 +110,7 @@ public class ConcurrentMemoryUpdateTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void uncommittedFieldsArePrivate(boolean rocksDb) throws Exception {
-        // Both Actions start with the same committed parent in this run.
+        // Both Actions start with the same committed parent.
         try (var h =
                 harness(
                         rocksDb,
@@ -126,7 +130,9 @@ public class ConcurrentMemoryUpdateTest {
         MemoryObject memory = ctx.getShortTermMemory();
         memory.set((String) InputEvent.fromEvent(event).getInput(), 1);
         memory.set("counter", 1);
+        ctx.getSensoryMemory().set("counter", 1);
         awaitSecond(ctx);
+        ctx.sendEvent(new OutputEvent(1));
     }
 
     public static void readOnly(Event event, RunnerContext ctx) throws Exception {
@@ -150,10 +156,10 @@ public class ConcurrentMemoryUpdateTest {
         MemoryObject memory = ctx.getShortTermMemory();
         memory.set("user.right", 2);
         memory.set("counter", 2);
+        ctx.sendEvent(new OutputEvent(2));
         secondAccess.countDown();
     }
 
-    @EnabledForJreRange(max = JRE.JAVA_20)
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void commitAndReplayPreserveSiblingsAndTheLastValue(boolean rocksDb) throws Exception {
@@ -166,7 +172,7 @@ public class ConcurrentMemoryUpdateTest {
             h.open();
             snapshot = h.snapshot(1L, 1L);
             process(h, "user.left");
-            assertCommitted(shortTermMemory(h));
+            assertCommitted(h);
         }
         // The checkpoint precedes the writes. The journal contains both completed Actions.
         try {
@@ -179,7 +185,7 @@ public class ConcurrentMemoryUpdateTest {
                     h.initializeState(snapshot);
                     h.open();
                     process(h, "user.left");
-                    assertCommitted(shortTermMemory(h));
+                    assertCommitted(h);
                     assertThat(CALLS.get()).isEqualTo(2);
                 }
             }
@@ -188,19 +194,24 @@ public class ConcurrentMemoryUpdateTest {
         }
     }
 
-    private static void assertCommitted(MemoryObject memory) throws Exception {
+    private static void assertCommitted(
+            KeyedOneInputStreamOperatorTestHarness<Long, String, Object> h) throws Exception {
+        MemoryObject memory = shortTermMemory(h);
         assertThat(memory.get("user.left").getValue()).isEqualTo(1);
         assertThat(memory.get("user.right").getValue()).isEqualTo(2);
         assertThat(memory.get("user").getFields())
                 .containsExactlyInAnyOrderEntriesOf(Map.of("left", 1, "right", 2));
-        assertThat(memory.get("counter").getValue()).isEqualTo(2);
+        // Replay may skip the wait. Use the output order of this run to identify its last writer.
+        List<Object> outputs = h.extractOutputValues();
+        assertThat(outputs).containsExactlyInAnyOrder(1, 2);
+        assertThat(memory.get("counter").getValue()).isEqualTo(outputs.get(1));
     }
 
     private static MemoryObject pendingWrites(RunnerContext ctx) throws Exception {
         ctx.getSensoryMemory().set("partial", 1);
         MemoryObject memory = ctx.getShortTermMemory();
         memory.set("partial", 1);
-        ctx.sendEvent(new OutputEvent("second"));
+        ctx.sendEvent(new OutputEvent(2));
         return memory;
     }
 
@@ -220,7 +231,6 @@ public class ConcurrentMemoryUpdateTest {
         secondAccess.countDown();
     }
 
-    @EnabledForJreRange(max = JRE.JAVA_20)
     @ParameterizedTest
     @CsvSource({
         "false,user.left,setParent",
@@ -239,11 +249,26 @@ public class ConcurrentMemoryUpdateTest {
                     .hasRootCauseInstanceOf(IllegalArgumentException.class);
             var state = state(h);
             var committed = state.getShortTermMemState();
-            assertThat(committed.get(firstPath).getValue()).isEqualTo(1);
-            assertThat(committed.contains("user.left")).isEqualTo(firstPath.equals("user.left"));
-            assertThat(committed.contains("partial")).isFalse();
-            assertThat(state.getSensoryMemState().contains("partial")).isFalse();
-            assertThat(h.extractOutputValues()).isEmpty();
+            // Only the winner publishes output and its marker in both memories.
+            List<Object> outputs = h.extractOutputValues();
+            assertThat(outputs).hasSize(1);
+            assertThat(outputs.get(0)).isIn(1, 2);
+            boolean firstWon = outputs.get(0).equals(1);
+            for (var store : List.of(committed, state.getSensoryMemState())) {
+                assertThat(store.contains("counter")).isEqualTo(firstWon);
+                assertThat(store.contains("partial")).isEqualTo(!firstWon);
+            }
+            if (firstWon) {
+                assertThat(committed.get(firstPath).getValue()).isEqualTo(1);
+            } else if (second.equals("createObject")) {
+                assertThat(committed.get("user").isValue()).isFalse();
+            } else {
+                String path = second.equals("setChild") ? "user.left" : "user";
+                assertThat(committed.get(path).getValue()).isEqualTo(2);
+            }
+            assertThat(committed.contains("user.left"))
+                    .isEqualTo(
+                            firstWon ? firstPath.equals("user.left") : second.equals("setChild"));
             assertThat(journal.getKeyedActionStates().get(0L).values())
                     .filteredOn(ActionState::isCompleted)
                     .hasSize(1);
@@ -252,14 +277,25 @@ public class ConcurrentMemoryUpdateTest {
 
     public static void replace(Event event, RunnerContext ctx) throws Exception {
         ctx.getShortTermMemory().newObject("user", true).set("name", "Alice");
-        secondAccess.countDown();
+        if (ContinuationActionExecutor.isContinuationSupported()) {
+            awaitSecond(ctx);
+        } else {
+            secondAccess.countDown();
+        }
     }
 
-    @EnabledForJreRange(max = JRE.JAVA_20)
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void explicitOverwriteCanReplaceAConcurrentlyCommittedValue(boolean rocksDb) throws Exception {
-        try (var h = harness(rocksDb, true, null, input("first"), input("replace"))) {
+        // Both writes start against an empty tree. Arrange for the value to commit first.
+        boolean yields = ContinuationActionExecutor.isContinuationSupported();
+        try (var h =
+                harness(
+                        rocksDb,
+                        true,
+                        null,
+                        input(yields ? "replace" : "first"),
+                        input(yields ? "setParent" : "replace"))) {
             h.open();
             process(h, "user");
             assertThat(shortTermMemory(h).get("user").getFields())
@@ -304,7 +340,7 @@ public class ConcurrentMemoryUpdateTest {
             KeyedOneInputStreamOperatorTestHarness<Long, String, Object> h) {
         return new MemoryObjectImpl(
                 MemoryObject.MemoryType.SHORT_TERM,
-                new CachedMemoryStore(state(h).getShortTermMemState()),
+                state(h).createMemoryContext().getShortTermMemStore(),
                 MemoryObjectImpl.ROOT_KEY,
                 new ArrayList<>());
     }

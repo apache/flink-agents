@@ -835,16 +835,13 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return this.executionReportingContext;
     }
 
-    /** Returns a snapshot of the current Action's Sensory Memory operations in execution order. */
+    /** Returns a snapshot of the current Action's Sensory Memory writes in execution order. */
     public List<MemoryUpdate> getSensoryMemoryUpdates() {
         mailboxThreadChecker.run();
         return List.copyOf(memoryContext.getSensoryMemoryUpdates());
     }
 
-    /**
-     * Returns a snapshot of the current Action's Short-Term Memory operations in execution order.
-     * Reading the list leaves it available for both commit validation and durable recording.
-     */
+    /** Returns a snapshot of the current Action's Short-Term Memory writes in execution order. */
     public List<MemoryUpdate> getShortTermMemoryUpdates() {
         mailboxThreadChecker.run();
         return List.copyOf(memoryContext.getShortTermMemoryUpdates());

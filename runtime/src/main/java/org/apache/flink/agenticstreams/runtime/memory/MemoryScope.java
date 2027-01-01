@@ -18,10 +18,11 @@
 package org.apache.flink.agenticstreams.runtime.memory;
 
 /**
- * Sensory and Short-Term Memory shared by the Actions in one subgraph invocation.
+ * The sensory/short-term store pair one scoped run reads and writes through.
  *
- * <p>The scope owns both stores for the lifetime of the call. Each Action keeps its own journal of
- * writes and observations, including when a completed Action is replayed within the call.
+ * <p>Carrying the stores rather than a whole memory context keeps the per-action update and
+ * observation journal out of the scope: the journal belongs to whichever action is executing, while
+ * the stores are what a scope shares across its actions.
  */
 public final class MemoryScope {
     private final MemoryStore sensoryMemStore;
@@ -32,12 +33,15 @@ public final class MemoryScope {
         this.shortTermMemStore = shortTermMemStore;
     }
 
-    /** An internal sub-agent starts with empty stores that remain private to its invocation. */
+    /**
+     * Self-contained stores: nothing is seeded from a parent view and writes never reach the
+     * caller's keyed state. This is the internal sub-agent's policy.
+     */
     public static MemoryScope isolated() {
         return new MemoryScope(new IsolatedCachedMemoryStore(), new IsolatedCachedMemoryStore());
     }
 
-    /** A chat call reads copies of its caller's nodes and keeps its own writes local. */
+    /** Call-local stores with read-only access to the caller's memory. Used by chat graphs. */
     public static MemoryScope readThrough(
             MemoryStore sensoryMemStore, MemoryStore shortTermMemStore) {
         return new MemoryScope(

@@ -17,38 +17,38 @@
  */
 package org.apache.flink.agenticstreams.runtime.memory;
 
+import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
+
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Private Memory for one internal sub-agent invocation. Its Actions share a single view for the
- * lifetime of the call. A later Action in the call can read an earlier Action's writes, even though
- * each Action records its own updates for recovery.
- *
- * <p>An isolated call starts empty and cannot read or modify the caller's keyed state. Releasing
- * the call releases the view. {@link ReadThroughMemoryStore} also uses this local storage for
- * copies of nodes read from its caller.
+ * Ephemeral memory store backing one sub-agent call's isolated memory view. An internal sub-agent
+ * does not share memory with its caller: reads and writes stay within this store, so the caller's
+ * persisted memory is never visible to the child and the child's writes never reach the caller's
+ * keyed state.
  */
 public class IsolatedCachedMemoryStore implements MemoryStore {
-    private final Map<String, MemoryObjectImpl.MemoryItem> ownCache = new HashMap<>();
+    private final Map<String, MemoryItem> ownCache = new HashMap<>();
 
     @Override
-    public MemoryObjectImpl.MemoryItem get(String key) throws Exception {
+    public MemoryItem get(String key) throws Exception {
         // No read-through: an internal sub-agent sees only what its own call has written.
         return ownCache.get(key);
     }
 
     @Override
-    public void put(String key, MemoryObjectImpl.MemoryItem value) throws Exception {
+    public void put(String key, MemoryItem value) throws Exception {
         ownCache.put(key, value);
+    }
+
+    @Override
+    public void linkChild(String key, MemoryItem existing, String childName) {
+        ownCache.computeIfAbsent(key, ignored -> new MemoryItem()).getSubKeys().add(childName);
     }
 
     @Override
     public boolean contains(String key) throws Exception {
         return ownCache.containsKey(key);
-    }
-
-    public void clear() throws Exception {
-        ownCache.clear();
     }
 }

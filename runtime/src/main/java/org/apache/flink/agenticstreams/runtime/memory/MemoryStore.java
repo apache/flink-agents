@@ -19,48 +19,111 @@ package org.apache.flink.agenticstreams.runtime.memory;
 
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+
+import static org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.fullPath;
+
 /**
- * Stores Memory nodes by absolute path. An object node indexes its immediate children, while a
- * value node holds a leaf. The empty path identifies the root index.
+ * A view of a Memory tree. Each key is an absolute path, such as {@code user.city}. The empty path
+ * identifies the root. An object indexes its immediate children by name.
  *
- * <p>Root Actions have private views over keyed state. Actions within a subgraph invocation share
- * its call-local store. The store owns the nodes and determines when a write needs a copy.
+ * <p>For keyed Memory, each Action has a private execution view. At commit, {@link KeyedMemory}
+ * validates its writes in a separate view of the latest state. Actions in a subgraph with a {@link
+ * MemoryScope} share the stores for that invocation.
  */
 public interface MemoryStore {
     /**
-     * Looks up a node without creating it. The returned node may belong to shared keyed state.
-     *
-     * @param key absolute path to look up
-     * @return the visible node, or null if the path is absent
+     * Looks up a node for a type or value check. An object's child index may contain only local
+     * changes. Use {@link #getWithChildIndex} when copying an object with its child names.
      */
     MemoryItem get(String key) throws Exception;
 
     /**
-     * Obtains a locally writable index after the entire write path has passed validation.
-     * Call-local stores already own their nodes. Stores that read shared nodes must detach the
-     * index before its first modification.
-     *
-     * @param key absolute path of the parent
-     * @param parent the object returned by {@link #get} for this path
-     * @return the parent to update and put back into this view
+     * Returns the node with all child names indexed in this view. A name can outlive its child
+     * under TTL. Use {@link #getFieldNames} or {@link #forEachField} to enumerate visible fields.
      */
-    default MemoryItem writableParent(String key, MemoryItem parent) {
-        return parent;
+    default MemoryItem getWithChildIndex(String key) throws Exception {
+        return get(key);
     }
 
     /**
-     * Makes a node visible to subsequent reads in this view.
+     * Check if a MemoryItem exists by key.
      *
-     * @param key absolute path of the node
-     * @param value the object or value node to store
+     * @param key the key of the MemoryItem
+     * @return true if the MemoryItem exists, false otherwise
+     */
+    default boolean contains(String key) throws Exception {
+        return get(key) != null;
+    }
+
+    /** Returns the names of visible children without requiring a copy of each child's value. */
+    default List<String> getFieldNames(String key) throws Exception {
+        List<String> names = new ArrayList<>();
+        MemoryItem parent = getWithChildIndex(key);
+        if (parent != null) {
+            for (String name : parent.getSubKeys()) {
+                if (contains(fullPath(key, name))) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    /** Visits each visible child with its value or object node. */
+    default void forEachField(String key, BiConsumer<String, MemoryItem> consumer)
+            throws Exception {
+        MemoryItem parent = getWithChildIndex(key);
+        if (parent != null) {
+            for (String name : parent.getSubKeys()) {
+                MemoryItem child = get(fullPath(key, name));
+                if (child != null) {
+                    consumer.accept(name, child);
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves the nodes needed to validate a write. For {@code user.city}, the keys are {@code
+     * ""}, {@code "user"} and {@code "user.city"}. The result has one entry per key in the same
+     * order, with {@code null} for each missing node.
+     */
+    default MemoryItem[] readPath(String[] keys) throws Exception {
+        MemoryItem[] nodes = new MemoryItem[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            nodes[i] = get(keys[i]);
+        }
+        return nodes;
+    }
+
+    /**
+     * Put a MemoryItem by key.
+     *
+     * @param key the key of the MemoryItem
+     * @param value the MemoryItem
      */
     void put(String key, MemoryItem value) throws Exception;
 
     /**
-     * Checks whether a node exists, including a leaf whose value is null.
-     *
-     * @param key absolute path to check
-     * @return true if the node is visible in this view
+     * Declares an object after type validation. Returns true if the caller must link the object
+     * into its ancestor indexes. An Action can declare a committed object locally to keep it
+     * visible if the stored entry expires during a wait.
      */
-    boolean contains(String key) throws Exception;
+    default boolean declareObject(String key, MemoryItem existing) throws Exception {
+        if (existing != null && !existing.isValue()) {
+            return false;
+        }
+        put(key, new MemoryItem());
+        return true;
+    }
+
+    /**
+     * Adds an immediate child to the object at {@code key}, creating the object if absent. {@code
+     * existing} is the parent returned by {@link #readPath}, or null. It may belong to shared keyed
+     * state, so the store must make the change in an index it owns.
+     */
+    void linkChild(String key, MemoryItem existing, String childName);
 }

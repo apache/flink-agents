@@ -211,6 +211,7 @@ public class ActionStateSerdeTest {
         assertEquals(reference, restoredAttachment);
         assertEquals(MemoryObject.MemoryType.SENSORY, ((MemoryRef) restoredAttachment).getType());
 
+        // Verify memoryUpdates
         assertEquals(
                 originalState.getSensoryMemoryUpdates(),
                 deserializedState.getSensoryMemoryUpdates());

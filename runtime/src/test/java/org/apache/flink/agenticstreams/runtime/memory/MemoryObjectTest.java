@@ -32,20 +32,21 @@ public class MemoryObjectTest {
 
     private final ForTestMemoryMapState<MemoryObjectImpl.MemoryItem> mapState =
             new ForTestMemoryMapState<>();
+    private final KeyedMemory keyedMemory = new KeyedMemory(mapState);
     private final List<MemoryUpdate> memoryUpdates = new ArrayList<>();
     private final MemoryObject memory = view(memoryUpdates);
 
     private MemoryObject view(List<MemoryUpdate> updates) {
         return new MemoryObjectImpl(
                 MemoryObject.MemoryType.SHORT_TERM,
-                new CachedMemoryStore(mapState),
+                keyedMemory.newView(),
                 MemoryObjectImpl.ROOT_KEY,
                 updates);
     }
 
-    /** A fresh view reads the committed nodes independently of the Action's local writes. */
+    /** Returns a fresh view so assertions read the committed state. */
     private MemoryObject commit() throws Exception {
-        CachedMemoryStore.prepare(mapState, memoryUpdates).run();
+        keyedMemory.prepare(memoryUpdates).run();
         return view(new ArrayList<>());
     }
 
@@ -127,10 +128,36 @@ public class MemoryObjectTest {
     }
 
     @Test
+    void localWritesAndCommittedSiblingsShareOneView() throws Exception {
+        keyedMemory.prepare(List.of(new MemoryUpdate("user.seed", 0))).run();
+        memory.set("user.left", 1);
+        keyedMemory.prepare(List.of(new MemoryUpdate("user.right", 2))).run();
+
+        assertEquals(2, memory.get("user.right").getValue());
+        assertThat(memory.get("user").getFieldNames())
+                .containsExactlyInAnyOrder("seed", "left", "right");
+        assertThat(memory.get("user").getFields())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("seed", 0, "left", 1, "right", 2));
+        assertFalse(mapState.contains("user.left"));
+    }
+
+    @Test
+    void localValueHidesConcurrentlyCommittedDescendantsUntilValidation() throws Exception {
+        memory.set("user", 42);
+        keyedMemory.prepare(List.of(new MemoryUpdate("user.address.city", "Paris"))).run();
+
+        assertEquals(42, memory.get("user").getValue());
+        assertFalse(memory.isExist("user.address"));
+        assertNull(memory.get("user.address.city"));
+        assertThrows(IllegalArgumentException.class, this::commit);
+        assertEquals("Paris", view(new ArrayList<>()).get("user.address.city").getValue());
+    }
+
+    @Test
     void creatingAnObjectPreservesChildrenFromAnotherCommit() throws Exception {
         memory.newObject("user", true).set("name", "alice");
         // The other Action commits a child while this Action still has its own view of user.
-        CachedMemoryStore.prepare(mapState, List.of(new MemoryUpdate("user.city", "Paris"))).run();
+        keyedMemory.prepare(List.of(new MemoryUpdate("user.city", "Paris"))).run();
 
         MemoryObject user = commit().get("user");
         assertThat(user.getFieldNames()).containsExactlyInAnyOrder("name", "city");

@@ -1110,8 +1110,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             jobIdentifier,
                             threadCheck,
                             bootstrapDispatcher,
-                            stateManager.getSensoryMemState(),
-                            stateManager.getShortTermMemState(),
+                            stateManager::createMemoryContext,
                             pythonBridge.getPythonRunnerContext(),
                             ltm,
                             ActionExecutionOperator.this::createExecutionReportingContext);
@@ -1128,8 +1127,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         durableExecManager.maybeGetActionState(
                                 task.getKey(), sequenceNumber, task.action, task.event);
                 if (state != null && state.isCompleted()) {
-                    // Saved Memory operations take their place in mailbox commit order,
-                    // even when the Action body is skipped.
+                    // Keep the saved writes until this Action's turn to commit. Earlier
+                    // commits in this run may change the paths that these writes target.
                     replayState = state;
                     LOG.debug(
                             "Skipping already completed action: {} for key: {}",
@@ -1158,11 +1157,11 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
 
         /**
-         * A yielded Action keeps its private view across suspensions. Only a finished Action
-         * prepares a Memory commit, before recording completion or dispatching its output.
+         * A suspended Action keeps its Memory context and can dispatch subgraph bootstraps.
          *
-         * <p>Preparation and publication run in the same mailbox turn. Dispatch output before
-         * writing keyed Memory and applying timer operations, including on replay.
+         * <p>The mailbox validates keyed Memory writes before recording a new completion or reusing
+         * a saved one. In the same turn it dispatches the Action's output, publishes the prepared
+         * writes and applies timer operations.
          */
         private void commit() throws Exception {
             ThrowingRunnable<Exception> commitMemory;
@@ -1193,8 +1192,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
 
         /**
-         * Root Actions validate live or saved operations against keyed state. Subgraph Actions with
-         * a private scope share their invocation's stores for the lifetime of the call.
+         * Actions with a Memory scope write directly to the stores shared by their invocation. All
+         * other Actions prepare their live or saved writes against the current keyed state.
          */
         private ThrowingRunnable<Exception> prepareMemory() throws Exception {
             RunnerContextImpl context = task.getRunnerContext();

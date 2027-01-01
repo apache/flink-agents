@@ -199,17 +199,19 @@ To match saved records to the correct work, replay must preserve the following:
   prevent recovery from finding its saved completion.
 - **Keep saved values usable.** The application must still be able to read and use
   stored Events, Memory updates, and durable call outcomes, since recovery may
-  replay them without running the code that produced them. Saved Memory updates
-  must include the operation type. Records that omit it cannot be replayed.
+  replay them without running the code that produced them.
 
 ### Known limitations
 
 #### Shared Memory ordering
 
-An Action can read its own writes to Sensory and Short-Term Memory. When the
-Action finishes, the runtime validates its updates against the latest committed
-Memory before recording completion or sending output Events. The same rules apply
-when replaying a completed Action.
+Actions in the same chat or internal sub-agent call share Memory for the duration
+of that call. Their writes are immediately visible to each other.
+
+The following rules apply to Sensory and Short-Term Memory backed by Flink
+keyed state. Each Action can read its own pending writes. At commit, the runtime
+validates them against the latest state before recording completion or sending
+output Events. The same validation applies to saved writes during replay.
 
 - Writes to independent paths such as `user.name` and `user.city` preserve both
   fields. Reading a missing field does not create it or change the field index.
@@ -221,12 +223,17 @@ when replaying a completed Action.
 If another Action commits a conflicting change while an Action is waiting, a
 write that succeeded locally can fail validation at commit. The task then fails
 without publishing that Action's pending Memory changes or output Events.
-Recovery also fails if saved updates conflict with the restored Memory structure.
+Concurrent Actions can also read the same value before either commits. For
+example, two Actions that both read `0` and write back `1` leave the counter at `1`.
 
-Concurrent Actions can read the same value before either commits. For example,
-two Actions that both read `0` and write back `1` leave the counter at `1`.
-The Action State Store does not reproduce the original timing of asynchronous
-calls. When order matters, use an Event from the first Action to trigger the next.
+Replaying a completed Action skips its asynchronous waits. The order of commits
+during recovery can therefore differ from the original order. Writes to the
+same field can leave a different final value. If reversing two writes would
+violate the tree structure, a run that succeeded can fail on every restore
+from the same checkpoint with the same saved completions.
+
+Keep concurrent Memory accesses independent. When order matters, use an Event
+from the first Action to trigger the next.
 
 #### External side effects
 

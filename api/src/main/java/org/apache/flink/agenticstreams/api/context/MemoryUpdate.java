@@ -29,9 +29,10 @@ import java.util.Objects;
 /**
  * A write to Sensory or Short-Term Memory, identified by its absolute path.
  *
- * <p>An Action records its successful writes in order. At commit the runtime applies them to the
- * current key's latest state. When an Action State Store is configured, the same sequence is saved
- * with the completed Action for recovery.
+ * <p>An Action records its successful writes in order. For keyed Memory, the runtime applies these
+ * writes to the latest state at commit. Actions in a private subgraph scope write directly to the
+ * call's stores. The Action State Store, when configured, saves the ordered writes with the
+ * completed Action for recovery.
  */
 @JsonSerialize()
 @JsonDeserialize()
@@ -56,10 +57,10 @@ public final class MemoryUpdate implements Serializable {
     private final Operation operation;
 
     /**
-     * Records a call to {@link MemoryObject#set(String, Object)}.
+     * Creates a new MemoryUpdate instance describing a value write.
      *
-     * @param path absolute path of the leaf
-     * @param value value to store, which may be null
+     * @param path the absolute path of the data in Sensory or Short-Term Memory.
+     * @param value the new value to set at the specified path.
      */
     public MemoryUpdate(String path, Object value) {
         this(path, value, Operation.SET_VALUE);
@@ -93,7 +94,11 @@ public final class MemoryUpdate implements Serializable {
         }
     }
 
-    /** Returns the path from the root of the Memory in which the write occurred. */
+    /**
+     * Gets the path of the memory update.
+     *
+     * @return the absolute path of the data in Sensory or Short-Term Memory.
+     */
     public String getPath() {
         return path;
     }

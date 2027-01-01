@@ -296,7 +296,8 @@ Set `short-term-memory.state-ttl` to a positive duration such as `1 min` to enab
 - `short-term-memory.state-ttl.update-type`: controls whether TTL is refreshed on create/write (`ON_CREATE_AND_WRITE`) or on read/write (`ON_READ_AND_WRITE`, the default).
 - `short-term-memory.state-ttl.visibility`: controls whether expired memory is never returned or may be returned if it has not been cleaned up yet.
 
-With `ON_READ_AND_WRITE`, `getFieldNames()` (Java) and `get_field_names()` (Python) refresh the TTL of each live field they list.
+With `ON_READ_AND_WRITE`, reading a live field from keyed state also refreshes its ancestor indexes. For example, reading `user.city` keeps `user` reachable without extending the lifetime of `user.zip`.
+Enumerating fields with `getFieldNames()` (Java) or `get_field_names()` (Python) refreshes the TTL of each live field read from keyed state.
 
 {{< hint warning >}}
 With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `short-term-memory.snapshot-on-run-start` (when `agent_run` is selected by `trace-log.targets`) introduces an additional source of reads: each run start scans the key's short-term memory to attach the snapshot used by [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}), which may extend the lifetime of the scanned entries even though only value nodes are included. Leave `short-term-memory.snapshot-on-run-start` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
