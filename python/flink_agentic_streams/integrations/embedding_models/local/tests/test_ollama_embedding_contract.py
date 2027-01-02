@@ -42,6 +42,7 @@ from flink_agentic_streams.integrations.embedding_models.local.ollama_embedding_
 )
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.resource_provider import PythonResourceProvider
+from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 HOST = "http://ollama.example:11434"
 
@@ -445,3 +446,77 @@ def test_setup_configuration_resource_names() -> None:
         == ResourceName.EmbeddingModel.OLLAMA_SETUP
     )
     assert OllamaEmbeddingModelSetup.resource_type() == ResourceType.EMBEDDING_MODEL
+
+
+def test_connection_close_before_client_init_is_noop() -> None:
+    """Closing before the client is lazily created does not allocate one."""
+    conn = OllamaEmbeddingModelConnection(host=HOST)
+    with patch.object(ollama_embedding_model, "Client") as client_cls:
+        conn.close()
+    client_cls.assert_not_called()
+    assert conn._OllamaEmbeddingModelConnection__client is None
+
+
+def test_connection_close_releases_client_and_is_idempotent() -> None:
+    """close() closes the underlying httpx.Client, clears it, and can repeat."""
+    conn = OllamaEmbeddingModelConnection(host=HOST)
+    client = conn.client
+    assert not client._client.is_closed
+
+    conn.close()
+    assert client._client.is_closed
+    assert conn._OllamaEmbeddingModelConnection__client is None
+
+    conn.close()
+    assert conn._OllamaEmbeddingModelConnection__client is None
+
+    reopened = conn.client
+    assert reopened is not client
+    assert not reopened._client.is_closed
+    conn.close()
+    assert reopened._client.is_closed
+    assert conn._OllamaEmbeddingModelConnection__client is None
+
+
+def test_connection_close_clears_client_even_if_sdk_close_raises() -> None:
+    """A failure in underlying client close() propagates while still clearing __client."""
+    conn = OllamaEmbeddingModelConnection(host=HOST)
+    mock_http = MagicMock()
+    mock_http.close.side_effect = RuntimeError("transport close failed")
+    mock_client = MagicMock(spec=["_client"])
+    mock_client._client = mock_http
+    conn._OllamaEmbeddingModelConnection__client = mock_client
+
+    with pytest.raises(RuntimeError, match="transport close failed"):
+        conn.close()
+
+    mock_http.close.assert_called_once_with()
+    assert conn._OllamaEmbeddingModelConnection__client is None
+    conn.close()
+    mock_http.close.assert_called_once_with()
+
+
+def test_resource_cache_close_closes_ollama_embedding_connection() -> None:
+    """ResourceCache.close() closes the Ollama embedding client on operator shutdown."""
+    descriptor = ResourceDescriptor(
+        clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+        host=HOST,
+    )
+    provider = PythonResourceProvider.get(
+        "ollama_embed_conn", descriptor, ResourceType.EMBEDDING_MODEL_CONNECTION
+    )
+    cache = ResourceCache(
+        {ResourceType.EMBEDDING_MODEL_CONNECTION: {"ollama_embed_conn": provider}}
+    )
+    conn = cache.get_resource(
+        "ollama_embed_conn", ResourceType.EMBEDDING_MODEL_CONNECTION
+    )
+    assert isinstance(conn, OllamaEmbeddingModelConnection)
+
+    client = conn.client
+    assert not client._client.is_closed
+
+    cache.close()
+
+    assert client._client.is_closed
+    assert conn._OllamaEmbeddingModelConnection__client is None

@@ -17,7 +17,7 @@
 #################################################################################
 import json
 import os
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from ollama import ChatResponse as OllamaResponse
@@ -29,7 +29,12 @@ from flink_agentic_streams.api.chat_message import (
     MessageRole,
     ReasoningBlock,
 )
-from flink_agentic_streams.api.resource import Resource, ResourceType
+from flink_agentic_streams.api.resource import (
+    Resource,
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.e2e_tests.test_utils import require_ollama_model
 from flink_agentic_streams.integrations.chat_models.ollama_chat_model import (
@@ -37,7 +42,9 @@ from flink_agentic_streams.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelSetup,
 )
 from flink_agentic_streams.plan.function import PythonFunction
+from flink_agentic_streams.plan.resource_provider import PythonResourceProvider
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
+from flink_agentic_streams.runtime.resource_cache import ResourceCache
 
 test_model = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 
@@ -248,3 +255,80 @@ def test_ollama_chat_with_extract_reasoning() -> None:
     assert "philosophical perspectives" in reasoning.text
     assert "Hitchhiker's Guide to the Galaxy" in reasoning.text
     assert response.finish_reason == "stop"
+
+
+def test_connection_close_before_client_init_is_noop() -> None:
+    """Closing before the client is lazily created does not allocate one."""
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
+    with patch(
+        "flink_agentic_streams.integrations.chat_models.ollama_chat_model.Client"
+    ) as client_cls:
+        conn.close()
+    client_cls.assert_not_called()
+    assert conn._OllamaChatModelConnection__client is None
+
+
+def test_connection_close_releases_client_and_is_idempotent() -> None:
+    """close() closes the underlying httpx.Client, clears it, and can repeat."""
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
+    client = conn.client
+    assert not client._client.is_closed
+
+    conn.close()
+    assert client._client.is_closed
+    assert conn._OllamaChatModelConnection__client is None
+
+    # A second close() is a no-op and does not raise.
+    conn.close()
+    assert conn._OllamaChatModelConnection__client is None
+
+    # Accessing client after close() constructs a fresh open SDK client.
+    reopened = conn.client
+    assert reopened is not client
+    assert not reopened._client.is_closed
+    conn.close()
+    assert reopened._client.is_closed
+    assert conn._OllamaChatModelConnection__client is None
+
+
+def test_connection_close_clears_client_even_if_sdk_close_raises() -> None:
+    """A failure in underlying client close() propagates while still clearing __client."""
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
+    mock_http = MagicMock()
+    mock_http.close.side_effect = RuntimeError("transport close failed")
+    mock_client = MagicMock(spec=["_client"])
+    mock_client._client = mock_http
+    conn._OllamaChatModelConnection__client = mock_client
+
+    with pytest.raises(RuntimeError, match="transport close failed"):
+        conn.close()
+
+    mock_http.close.assert_called_once_with()
+    assert conn._OllamaChatModelConnection__client is None
+    # Subsequent close() does not invoke the already-failed client again.
+    conn.close()
+    mock_http.close.assert_called_once_with()
+
+
+def test_resource_cache_close_closes_ollama_chat_connection() -> None:
+    """ResourceCache.close() closes the Ollama chat client on operator shutdown."""
+    descriptor = ResourceDescriptor(
+        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+        host="http://localhost:11434",
+    )
+    provider = PythonResourceProvider.get(
+        "ollama_chat_conn", descriptor, ResourceType.CHAT_MODEL_CONNECTION
+    )
+    cache = ResourceCache(
+        {ResourceType.CHAT_MODEL_CONNECTION: {"ollama_chat_conn": provider}}
+    )
+    conn = cache.get_resource("ollama_chat_conn", ResourceType.CHAT_MODEL_CONNECTION)
+    assert isinstance(conn, OllamaChatModelConnection)
+
+    client = conn.client
+    assert not client._client.is_closed
+
+    cache.close()
+
+    assert client._client.is_closed
+    assert conn._OllamaChatModelConnection__client is None
