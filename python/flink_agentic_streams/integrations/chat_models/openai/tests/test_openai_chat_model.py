@@ -17,14 +17,22 @@
 #################################################################################
 import math
 import os
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
 import httpx2
 import pytest
+from openai import APIStatusError, OpenAI
+from openai.types.chat import ChatCompletion
 from pydantic import ValidationError
 
-from flink_agentic_streams.api.chat_message import ChatMessage, MessageRole
+from flink_agentic_streams.api.chat_message import (
+    ChatMessage,
+    MessageRole,
+    UnsupportedContentBlockError,
+    VideoBlock,
+)
 from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.resource_context import ResourceContext
 from flink_agentic_streams.integrations.chat_models.openai.openai_chat_model import (
@@ -240,3 +248,179 @@ def test_missing_api_key_fails_after_checking_fallbacks(monkeypatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with patch("openai.api_key", None), pytest.raises(ValueError, match="api_key"):
         OpenAIChatModelConnection()
+
+
+def _fake_completion(content: str = "ok") -> ChatCompletion:
+    return ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4o",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": content},
+                }
+            ],
+        }
+    )
+
+
+def _record_real_clients(
+    monkeypatch,
+    *,
+    create_side_effect: Any = None,
+) -> list[OpenAI]:
+    """Patch OpenAI with a factory returning real SDK clients whose create is stubbed."""
+    created: list[OpenAI] = []
+
+    def factory(**kwargs: Any) -> OpenAI:
+        client = OpenAI(**kwargs)
+        create = MagicMock(
+            return_value=_fake_completion(),
+            side_effect=create_side_effect,
+        )
+        client.chat.completions.create = create
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(
+        "flink_agentic_streams.integrations.chat_models.openai.openai_chat_model.OpenAI",
+        factory,
+    )
+    return created
+
+
+def test_chat_closes_per_call_client_when_reuse_client_disabled(monkeypatch) -> None:
+    created = _record_real_clients(monkeypatch)
+    conn = OpenAIChatModelConnection(
+        api_key="fake", api_base_url="http://localhost", reuse_client=False
+    )
+
+    try:
+        first = conn.chat([ChatMessage.user("hi")], model="gpt-4o")
+        second = conn.chat([ChatMessage.user("again")], model="gpt-4o")
+
+        assert first.text == "ok"
+        assert second.text == "ok"
+        assert len(created) == 2
+        assert created[0] is not created[1]
+        assert all(client._client.is_closed for client in created)
+        assert conn._client is None
+    finally:
+        for client in created:
+            client.close()
+
+
+def test_chat_closes_per_call_client_on_request_error(monkeypatch) -> None:
+    created = _record_real_clients(
+        monkeypatch, create_side_effect=RuntimeError("provider failure")
+    )
+    conn = OpenAIChatModelConnection(
+        api_key="fake", api_base_url="http://localhost", reuse_client=False
+    )
+
+    try:
+        with pytest.raises(RuntimeError, match="provider failure"):
+            conn.chat([ChatMessage.user("hi")], model="gpt-4o")
+
+        assert len(created) == 1
+        assert created[0]._client.is_closed
+        assert conn._client is None
+    finally:
+        for client in created:
+            client.close()
+
+
+def test_chat_skips_client_creation_when_message_conversion_fails(monkeypatch) -> None:
+    created = _record_real_clients(monkeypatch)
+    conn = OpenAIChatModelConnection(
+        api_key="fake", api_base_url="http://localhost", reuse_client=False
+    )
+    bad_message = ChatMessage.user(
+        [VideoBlock.from_url("video/mp4", "https://example.com/clip.mp4")]
+    )
+
+    try:
+        with pytest.raises(UnsupportedContentBlockError):
+            conn.chat([bad_message], model="gpt-4o")
+
+        assert created == []
+    finally:
+        for client in created:
+            client.close()
+
+
+@pytest.mark.parametrize("http_module", [httpx, httpx2], ids=["httpx", "httpx2"])
+def test_chat_preserves_custom_http_client_when_reuse_client_disabled(
+    http_module,
+) -> None:
+    calls = 0
+
+    def handler(_request: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            return http_module.Response(
+                500, json={"error": {"message": "server error"}}
+            )
+        return http_module.Response(
+            200,
+            json={
+                "id": f"chatcmpl-{calls}",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": f"ok-{calls}"},
+                    }
+                ],
+            },
+        )
+
+    http_client = http_module.Client(transport=http_module.MockTransport(handler))
+    conn = OpenAIChatModelConnection(
+        api_key="fake",
+        api_base_url="http://localhost",
+        max_retries=0,
+        reuse_client=False,
+        http_client=http_client,
+    )
+
+    try:
+        assert conn.chat([ChatMessage.user("one")], model="gpt-4o").text == "ok-1"
+        assert not http_client.is_closed
+        assert conn.chat([ChatMessage.user("two")], model="gpt-4o").text == "ok-2"
+        assert not http_client.is_closed
+        with pytest.raises(APIStatusError):
+            conn.chat([ChatMessage.user("three")], model="gpt-4o")
+        assert not http_client.is_closed
+    finally:
+        http_client.close()
+
+
+def test_chat_reuses_client_until_connection_close(monkeypatch) -> None:
+    created = _record_real_clients(monkeypatch)
+    conn = OpenAIChatModelConnection(
+        api_key="fake", api_base_url="http://localhost", reuse_client=True
+    )
+
+    try:
+        conn.chat([ChatMessage.user("one")], model="gpt-4o")
+        conn.chat([ChatMessage.user("two")], model="gpt-4o")
+
+        assert len(created) == 1
+        assert conn._client is created[0]
+        assert not created[0]._client.is_closed
+
+        conn.close()
+        assert created[0]._client.is_closed
+        assert conn._client is None
+    finally:
+        for client in created:
+            client.close()
