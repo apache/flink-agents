@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.DocumentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.messages.VideoBlock;
@@ -32,10 +33,16 @@ import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.bedrockruntime.model.AudioFormat;
+import software.amazon.awssdk.services.bedrockruntime.model.ConversationRole;
+import software.amazon.awssdk.services.bedrockruntime.model.ConverseOutput;
+import software.amazon.awssdk.services.bedrockruntime.model.ConverseResponse;
 import software.amazon.awssdk.services.bedrockruntime.model.DocumentFormat;
 import software.amazon.awssdk.services.bedrockruntime.model.ImageFormat;
+import software.amazon.awssdk.services.bedrockruntime.model.ImageSource;
 import software.amazon.awssdk.services.bedrockruntime.model.Message;
+import software.amazon.awssdk.services.bedrockruntime.model.S3Location;
 import software.amazon.awssdk.services.bedrockruntime.model.VideoFormat;
 
 import java.nio.charset.StandardCharsets;
@@ -177,26 +184,136 @@ class BedrockMultimodalTest {
     }
 
     @Test
-    @DisplayName("Media in assistant messages and tool results fails explicitly")
+    @DisplayName("Media in tool results and media other than images in assistant messages fail")
     void testMediaOutsideUserMessagesFails() {
-        ChatMessage assistant =
-                ChatMessage.assistant(
-                        List.of(TextBlock.of("see"), ImageBlock.fromUrl("image/png", S3)));
         ChatMessage tool =
                 ChatMessage.tool(
                         new ToolResultBlock(
                                 "call-1",
                                 List.of(TextBlock.of("see"), ImageBlock.fromUrl("image/png", S3)),
                                 false));
+        assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(tool)))
+                .isInstanceOf(UnsupportedContentBlockException.class)
+                .hasMessageContaining("only user messages can carry media, not tool messages");
 
-        for (ChatMessage message : List.of(assistant, tool)) {
-            assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(message)))
+        for (ContentBlock media :
+                List.of(
+                        DocumentBlock.fromBase64("application/pdf", BASE64),
+                        VideoBlock.fromBase64("video/mp4", BASE64),
+                        AudioBlock.fromBase64("audio/mpeg", BASE64))) {
+            ChatMessage assistant = ChatMessage.assistant(List.of(TextBlock.of("see"), media));
+            assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(assistant)))
                     .isInstanceOf(UnsupportedContentBlockException.class)
                     .hasMessageContaining(
-                            "only user messages can carry media, not "
-                                    + message.getRole().getValue()
-                                    + " messages");
+                            "only user messages can carry media, not assistant messages");
         }
+    }
+
+    @Test
+    @DisplayName("Images in a response become image blocks, in content order")
+    void testResponseImagesBecomeImageBlocks() {
+        ChatMessage message =
+                BedrockChatUtils.convertResponse(
+                        response(
+                                software.amazon.awssdk.services.bedrockruntime.model.ContentBlock
+                                        .fromText("Here it is"),
+                                image(ImageFormat.PNG, ImageSource.fromBytes(bytes(HELLO))),
+                                image(
+                                        ImageFormat.JPEG,
+                                        ImageSource.fromS3Location(
+                                                S3Location.builder().uri(S3).build()))));
+
+        assertThat(message.getBlocks())
+                .containsExactly(
+                        TextBlock.of("Here it is"),
+                        ImageBlock.fromBase64("image/png", BASE64),
+                        ImageBlock.fromUrl("image/jpeg", S3));
+        assertThat(message.getText()).isEqualTo("Here it is");
+    }
+
+    @Test
+    @DisplayName("A response image is left out when the response is sent back")
+    void testResponseImageIsLeftOutWhenSentBack() {
+        var text =
+                software.amazon.awssdk.services.bedrockruntime.model.ContentBlock.fromText("Done");
+        var generated = image(ImageFormat.PNG, ImageSource.fromBytes(bytes(HELLO)));
+        ChatMessage message = BedrockChatUtils.convertResponse(response(text, generated));
+        message = ChatMessage.fromMap(message.toMap());
+
+        List<Message> messages =
+                BedrockChatUtils.mergeMessages(
+                        List.of(
+                                ChatMessage.user("Draw a cat"),
+                                message,
+                                ChatMessage.user("Now make it blue")));
+
+        assertThat(messages).hasSize(3);
+        assertThat(messages.get(1).role()).isEqualTo(ConversationRole.ASSISTANT);
+        assertThat(messages.get(1).content()).containsExactly(text);
+    }
+
+    @Test
+    @DisplayName("An assistant image next to a tool call is left out, and the tool call is sent")
+    void testAssistantImageNextToToolCallIsLeftOut() {
+        ChatMessage assistant =
+                ChatMessage.assistant(
+                        List.of(
+                                ImageBlock.fromBase64("image/png", BASE64),
+                                new ToolCallBlock("call-1", "lookup", Map.of("q", "cat"))));
+
+        List<Message> messages = BedrockChatUtils.mergeMessages(List.of(assistant));
+
+        assertThat(messages.get(0).content()).hasSize(1);
+        assertThat(messages.get(0).content().get(0).toolUse().toolUseId()).isEqualTo("call-1");
+        assertThat(messages.get(0).content().get(0).toolUse().name()).isEqualTo("lookup");
+    }
+
+    @Test
+    @DisplayName("An assistant message with nothing but images fails before any request")
+    void testImageOnlyAssistantMessageFails() {
+        ChatMessage assistant =
+                ChatMessage.assistant(List.of(ImageBlock.fromBase64("image/png", BASE64)));
+
+        assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(assistant)))
+                .isInstanceOf(UnsupportedContentBlockException.class)
+                .hasMessageContaining(
+                        "only user messages can carry images, and this assistant message has"
+                                + " nothing else to send");
+    }
+
+    @Test
+    @DisplayName("A response image without data fails")
+    void testResponseImageWithoutDataFails() {
+        var empty = image(ImageFormat.PNG, ImageSource.builder().build());
+
+        assertThatThrownBy(() -> BedrockChatUtils.convertResponse(response(empty)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Bedrock returned an image without data.");
+    }
+
+    private static SdkBytes bytes(byte[] data) {
+        return SdkBytes.fromByteArray(data);
+    }
+
+    private static software.amazon.awssdk.services.bedrockruntime.model.ContentBlock image(
+            ImageFormat format, ImageSource source) {
+        return software.amazon.awssdk.services.bedrockruntime.model.ContentBlock.fromImage(
+                software.amazon.awssdk.services.bedrockruntime.model.ImageBlock.builder()
+                        .format(format)
+                        .source(source)
+                        .build());
+    }
+
+    private static ConverseResponse response(
+            software.amazon.awssdk.services.bedrockruntime.model.ContentBlock... content) {
+        return ConverseResponse.builder()
+                .output(
+                        ConverseOutput.fromMessage(
+                                Message.builder()
+                                        .role(ConversationRole.ASSISTANT)
+                                        .content(content)
+                                        .build()))
+                .build();
     }
 
     @Test
