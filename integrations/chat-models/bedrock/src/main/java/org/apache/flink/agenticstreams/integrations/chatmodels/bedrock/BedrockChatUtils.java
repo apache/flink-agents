@@ -130,11 +130,12 @@ final class BedrockChatUtils {
     private BedrockChatUtils() {}
 
     /**
-     * Converts a message to a Converse message. A user message can carry media: image, document,
-     * video and audio blocks become the matching Converse blocks, from Base64 data or an {@code
-     * s3://} URI. An assistant message can carry images, so that a response with generated images
-     * can be sent back. Other URLs, media types without a Converse format, other media in an
-     * assistant message, and media in a tool result throw {@link UnsupportedContentBlockException}.
+     * Converts a message to a Converse message. Only user messages can carry media: image,
+     * document, video and audio blocks become the matching Converse blocks, from Base64 data or an
+     * {@code s3://} URI. Images in an assistant message, such as those a response returned, are
+     * left out, and the rest of the message is sent. Other URLs, media types without a Converse
+     * format, an assistant message with nothing but images, other media in an assistant message,
+     * and media in a tool result throw {@link UnsupportedContentBlockException}.
      */
     private static Message toBedrockMessage(ChatMessage message) {
         if (message.getRole() == MessageRole.TOOL) {
@@ -145,12 +146,18 @@ final class BedrockChatUtils {
         }
         List<ContentBlock> blocks = new ArrayList<>();
         int documents = 0;
+        MediaBlock leftOutImage = null;
         for (org.apache.flink.agenticstreams.api.chat.messages.ContentBlock block :
                 message.getBlocks()) {
             if (block instanceof MediaBlock) {
-                if (message.getRole() != MessageRole.USER && !"image".equals(block.getType())) {
-                    throw UnsupportedContentBlockException.forBlock(
-                            PROVIDER, block, "assistant messages can carry images only");
+                if (message.getRole() == MessageRole.ASSISTANT && "image".equals(block.getType())) {
+                    if (leftOutImage == null) {
+                        leftOutImage = (MediaBlock) block;
+                    }
+                    continue;
+                }
+                if (message.getRole() != MessageRole.USER) {
+                    throw mediaOutsideUserMessage(message, block);
                 }
                 if ("document".equals(block.getType())) {
                     documents++;
@@ -175,6 +182,13 @@ final class BedrockChatUtils {
             } else {
                 throw new IllegalArgumentException("Bedrock cannot send block " + block.getType());
             }
+        }
+        if (blocks.isEmpty() && leftOutImage != null) {
+            throw UnsupportedContentBlockException.forBlock(
+                    PROVIDER,
+                    leftOutImage,
+                    "only user messages can carry images, and this assistant message has"
+                            + " nothing else to send");
         }
         return Message.builder()
                 .role(

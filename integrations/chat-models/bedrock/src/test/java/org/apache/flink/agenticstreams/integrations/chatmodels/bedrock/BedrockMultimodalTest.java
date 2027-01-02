@@ -25,6 +25,7 @@ import org.apache.flink.agenticstreams.api.chat.messages.ContentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.DocumentBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ImageBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.TextBlock;
+import org.apache.flink.agenticstreams.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agenticstreams.api.chat.messages.VideoBlock;
@@ -203,7 +204,8 @@ class BedrockMultimodalTest {
             ChatMessage assistant = ChatMessage.assistant(List.of(TextBlock.of("see"), media));
             assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(assistant)))
                     .isInstanceOf(UnsupportedContentBlockException.class)
-                    .hasMessageContaining("assistant messages can carry images only");
+                    .hasMessageContaining(
+                            "only user messages can carry media, not assistant messages");
         }
     }
 
@@ -230,8 +232,8 @@ class BedrockMultimodalTest {
     }
 
     @Test
-    @DisplayName("A response with an image is sent back as an assistant message with that image")
-    void testResponseImageIsSentBack() {
+    @DisplayName("A response image is left out when the response is sent back")
+    void testResponseImageIsLeftOutWhenSentBack() {
         var text =
                 software.amazon.awssdk.services.bedrockruntime.model.ContentBlock.fromText("Done");
         var generated = image(ImageFormat.PNG, ImageSource.fromBytes(bytes(HELLO)));
@@ -247,7 +249,36 @@ class BedrockMultimodalTest {
 
         assertThat(messages).hasSize(3);
         assertThat(messages.get(1).role()).isEqualTo(ConversationRole.ASSISTANT);
-        assertThat(messages.get(1).content()).containsExactly(text, generated);
+        assertThat(messages.get(1).content()).containsExactly(text);
+    }
+
+    @Test
+    @DisplayName("An assistant image next to a tool call is left out, and the tool call is sent")
+    void testAssistantImageNextToToolCallIsLeftOut() {
+        ChatMessage assistant =
+                ChatMessage.assistant(
+                        List.of(
+                                ImageBlock.fromBase64("image/png", BASE64),
+                                new ToolCallBlock("call-1", "lookup", Map.of("q", "cat"))));
+
+        List<Message> messages = BedrockChatUtils.mergeMessages(List.of(assistant));
+
+        assertThat(messages.get(0).content()).hasSize(1);
+        assertThat(messages.get(0).content().get(0).toolUse().toolUseId()).isEqualTo("call-1");
+        assertThat(messages.get(0).content().get(0).toolUse().name()).isEqualTo("lookup");
+    }
+
+    @Test
+    @DisplayName("An assistant message with nothing but images fails before any request")
+    void testImageOnlyAssistantMessageFails() {
+        ChatMessage assistant =
+                ChatMessage.assistant(List.of(ImageBlock.fromBase64("image/png", BASE64)));
+
+        assertThatThrownBy(() -> BedrockChatUtils.mergeMessages(List.of(assistant)))
+                .isInstanceOf(UnsupportedContentBlockException.class)
+                .hasMessageContaining(
+                        "only user messages can carry images, and this assistant message has"
+                                + " nothing else to send");
     }
 
     @Test
