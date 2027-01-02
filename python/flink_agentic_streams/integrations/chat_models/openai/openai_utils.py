@@ -17,11 +17,13 @@
 #################################################################################
 import json
 import os
+import time
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Sequence, Tuple
 
 import openai
 from openai.types.chat import (
+    ChatCompletionAudio,
     ChatCompletionContentPartParam,
     ChatCompletionMessage,
     ChatCompletionMessageParam,
@@ -151,12 +153,63 @@ def _user_content(message: ChatMessage) -> str | List[ChatCompletionContentPartP
     return [_to_content_part(block) for block in message.blocks]
 
 
+# Block metadata of a returned audio: the ID that refers to it in later turns, and
+# when that ID expires, in Unix seconds.
+_AUDIO_ID = "audio_id"
+_AUDIO_EXPIRES_AT = "audio_expires_at"
+
+
+def _is_returned_audio(block: ContentBlock) -> bool:
+    return isinstance(block, AudioBlock) and isinstance(
+        block.metadata.get(_AUDIO_ID), str
+    )
+
+
+def _live_audio_id(message: ChatMessage) -> str | None:
+    """Return the ID of the first returned audio whose ID has not expired."""
+    now = int(time.time())
+    for block in message.blocks:
+        if _is_returned_audio(block):
+            expires_at = block.metadata.get(_AUDIO_EXPIRES_AT)
+            known = isinstance(expires_at, int | float) and not isinstance(
+                expires_at, bool
+            )
+            if not known or expires_at > now:
+                return block.metadata[_AUDIO_ID]
+    return None
+
+
+def requested_audio_format(parameters: Mapping[str, Any] | None) -> str | None:
+    """Return the format the request's ``audio`` parameter asks for, or None.
+
+    The response audio does not name its format, so the request's is the only
+    record of it.
+    """
+    audio = (parameters or {}).get("audio")
+    audio_format = audio.get("format") if isinstance(audio, Mapping) else None
+    return audio_format if isinstance(audio_format, str) else None
+
+
+def _audio_media_type(audio_format: str | None) -> str:
+    if audio_format is None or not audio_format.strip():
+        return "application/octet-stream"
+    name = audio_format.strip().lower()
+    if name == "mp3":
+        return "audio/mpeg"
+    if name == "pcm16":
+        # Raw 16-bit little-endian samples at 24 kHz, without a header.
+        return "audio/pcm;rate=24000"
+    return f"audio/{name}"
+
+
 def _require_text_only(message: ChatMessage) -> None:
     blocks = (
         message.blocks[0].blocks if message.role == MessageRole.TOOL else message.blocks
     )
     for block in blocks:
-        if isinstance(block, MediaBlock):
+        if isinstance(block, MediaBlock) and not (
+            message.role == MessageRole.ASSISTANT and _is_returned_audio(block)
+        ):
             reason = (
                 f"only user messages can carry media, not {message.role.value} messages"
             )
@@ -183,7 +236,10 @@ def convert_to_openai_message(message: ChatMessage) -> ChatCompletionMessagePara
     metadata are not forwarded as message fields, except for an assistant refusal.
     Tool messages use the call ID and content from their ToolResultBlock.
 
-    Only user messages can carry media. A media block in any other role, or
+    Only user messages can carry media, apart from audio the model returned in
+    an assistant message. That audio is sent back by its ID instead of the
+    message text, as long as the ID has not expired; otherwise only the text,
+    its transcript, is sent. Any other media block outside a user message, or
     one the Chat Completions API has no content part for, raises
     UnsupportedContentBlockError.
     """
@@ -209,12 +265,16 @@ def convert_to_openai_message(message: ChatMessage) -> ChatCompletionMessagePara
     # Handle ASSISTANT role messages
 
     elif role == MessageRole.ASSISTANT:
-        # Assistant messages may have empty content when tool_calls are present
-        content = message.text if message.text or not message.tool_calls else None
-        assistant_message: ChatCompletionAssistantMessageParam = {
-            "role": "assistant",
-            "content": content,
-        }
+        audio_id = _live_audio_id(message)
+        if audio_id is not None:
+            assistant_message: ChatCompletionAssistantMessageParam = {
+                "role": "assistant",
+                "audio": {"id": audio_id},
+            }
+        else:
+            # Assistant messages may have empty content when tool_calls are present
+            content = message.text if message.text or not message.tool_calls else None
+            assistant_message = {"role": "assistant", "content": content}
         if message.tool_calls:
             openai_tool_calls = [
                 _convert_to_openai_tool_call(tool_call)
@@ -256,11 +316,40 @@ def _parse_tool_arguments(arguments: str | None) -> Dict[str, Any]:
     return json.loads(arguments)
 
 
-def convert_from_openai_message(message: ChatCompletionMessage) -> ChatMessage:
-    """Convert generated text and tool calls, retaining refusal metadata."""
+def _convert_audio(audio: ChatCompletionAudio, audio_format: str | None) -> AudioBlock:
+    if not audio.data:
+        msg = "OpenAI returned audio without data."
+        raise ValueError(msg)
+    metadata = {}
+    if audio.id is not None:
+        metadata[_AUDIO_ID] = audio.id
+    if audio.expires_at is not None:
+        metadata[_AUDIO_EXPIRES_AT] = audio.expires_at
+    return AudioBlock(
+        media_type=_audio_media_type(audio_format),
+        source=Base64Source(data=audio.data),
+        metadata=metadata,
+    )
+
+
+def convert_from_openai_message(
+    message: ChatCompletionMessage, audio_format: str | None = None
+) -> ChatMessage:
+    """Convert generated text, audio and tool calls, retaining refusal metadata.
+
+    Returned audio becomes an AudioBlock whose media type follows
+    ``audio_format``, the format the request asked for. Its ID and expiry are
+    kept in the block metadata under ``audio_id`` and ``audio_expires_at``.
+    When the message has no text content, the audio transcript becomes a
+    TextBlock before it.
+    """
     blocks = []
     if message.content:
         blocks.append(TextBlock(text=message.content))
+    if message.audio is not None:
+        if not message.content and message.audio.transcript:
+            blocks.append(TextBlock(text=message.audio.transcript))
+        blocks.append(_convert_audio(message.audio, audio_format))
     blocks.extend(
         ToolCallBlock(
             call_id=call.id or str(uuid.uuid4()),

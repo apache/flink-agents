@@ -20,7 +20,7 @@
 Checks that the provider accepts the content parts test_openai_multimodal.py
 pins. Skipped unless TEST_API_KEY is set; TEST_API_BASE_URL,
 TEST_MULTIMODAL_MODEL (default gpt-4o-mini) and TEST_AUDIO_MODEL (default
-gpt-4o-audio-preview) override the endpoint and models. Mirrors the Java
+gpt-audio-1.5) override the endpoint and models. Mirrors the Java
 OpenAIChatCompletionsMultimodalLiveTest.
 """
 
@@ -54,7 +54,7 @@ pytestmark = [
 ]
 
 MULTIMODAL_MODEL = os.environ.get("TEST_MULTIMODAL_MODEL") or "gpt-4o-mini"
-AUDIO_MODEL = os.environ.get("TEST_AUDIO_MODEL") or "gpt-4o-audio-preview"
+AUDIO_MODEL = os.environ.get("TEST_AUDIO_MODEL") or "gpt-audio-1.5"
 
 
 def _chat(model: str, *blocks: ContentBlock) -> str:
@@ -159,3 +159,24 @@ def test_unnamed_pdf() -> None:
         DocumentBlock.from_base64("application/pdf", _hello_pdf()),
     )
     assert answer.strip()
+
+
+def test_returned_audio_round_trip() -> None:
+    """Returned audio is accepted by its ID on the next turn."""
+    connection = OpenAIChatModelConnection(
+        api_key=os.environ["TEST_API_KEY"],
+        api_base_url=os.environ.get("TEST_API_BASE_URL"),
+    )
+    parameters = {
+        "model": AUDIO_MODEL,
+        "modalities": ["text", "audio"],
+        "audio": {"voice": "alloy", "format": "wav"},
+    }
+    question = ChatMessage.user("Say hello in three words.")
+
+    reply = connection.chat([question], **parameters).message
+
+    assert any(isinstance(block, AudioBlock) for block in reply.blocks)
+    assert reply.text
+    next_question = ChatMessage.user("Now say goodbye.")
+    assert connection.chat([question, reply, next_question], **parameters).text

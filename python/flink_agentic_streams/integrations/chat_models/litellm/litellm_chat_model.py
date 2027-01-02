@@ -403,6 +403,11 @@ def _chat_result(response: "ModelResponse", group: str | None) -> ChatResult:
         raise ValueError(msg)
     choice = response.choices[0]
     message = ChatCompletionMessage.model_validate(choice.message.model_dump())
+    # Requests through LiteLLM reject media, so returned audio would fail the next
+    # turn. Only its transcript is kept, when the message has no text content.
+    if message.audio is not None:
+        content = message.content or message.audio.transcript
+        message = message.model_copy(update={"audio": None, "content": content})
     # LiteLLM 1.114 also returns all zeros when the provider omits usage.
     counts = getattr(response, "usage", None)
     usage = None

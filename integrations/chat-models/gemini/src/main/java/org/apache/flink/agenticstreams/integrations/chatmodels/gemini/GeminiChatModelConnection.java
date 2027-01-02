@@ -270,12 +270,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             throw new IllegalArgumentException("model is required for Gemini generateContent");
         }
 
-        // Gemini requires the function name in tool results. Recover it from the matching
-        // assistant tool call using the shared call ID.
-        Map<String, String> toolCallIdToName = GeminiChatUtils.buildToolCallIdToNameMap(messages);
-
         try {
-            List<Content> contents = GeminiChatUtils.convertToContents(messages, toolCallIdToName);
+            // Gemini requires the function name in tool results, and matches a result to its call
+            // by ID. Both come from the calls that precede the result in the history.
+            List<Content> contents = GeminiChatUtils.convertToContents(messages);
 
             GenerateContentConfig config = buildConfig(messages, tools, arguments, outputSchema);
 

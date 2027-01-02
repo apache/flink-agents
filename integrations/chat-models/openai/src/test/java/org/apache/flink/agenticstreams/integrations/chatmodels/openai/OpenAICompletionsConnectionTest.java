@@ -217,6 +217,50 @@ class OpenAICompletionsConnectionTest {
     }
 
     @Test
+    @DisplayName("Returned audio comes back as a block and goes out again by its ID")
+    void testReturnedAudioRoundTrip() throws Exception {
+        long expiresAt = java.time.Instant.now().getEpochSecond() + 3600;
+        String message =
+                "{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":{"
+                        + "\"id\":\"audio-1\",\"data\":\"aGVsbG8=\",\"expires_at\":"
+                        + expiresAt
+                        + ",\"transcript\":\"Hello there\"}}";
+        try (FakeOpenAICompletionsEndpoint endpoint =
+                FakeOpenAICompletionsEndpoint.servingMessage(message)) {
+            OpenAICompletionsConnection connection = connection(endpoint.baseUrl());
+            Map<String, Object> parameters = params("gpt-4o-audio-preview");
+            parameters.put("modalities", List.of("text", "audio"));
+            parameters.put("audio", Map.of("voice", "alloy", "format", "mp3"));
+
+            ChatMessage reply = connection.chat(userMessage(), List.of(), parameters).getMessage();
+
+            assertThat(reply.getText()).isEqualTo("Hello there");
+            assertThat(reply.getBlocks().get(1).getMetadata())
+                    .containsEntry("audio_id", "audio-1")
+                    .containsEntry("audio_expires_at", expiresAt);
+            assertThat(
+                            ((org.apache.flink.agenticstreams.api.chat.messages.AudioBlock)
+                                            reply.getBlocks().get(1))
+                                    .getMediaType())
+                    .isEqualTo("audio/mpeg");
+            JsonNode sent = new ObjectMapper().readTree(endpoint.lastRequestBody());
+            assertThat(sent.at("/audio/format").asText()).isEqualTo("mp3");
+            assertThat(sent.at("/modalities/1").asText()).isEqualTo("audio");
+
+            List<ChatMessage> history = new ArrayList<>(userMessage());
+            history.add(reply);
+            history.add(new ChatMessage(MessageRole.USER, "again"));
+            connection.chat(history, List.of(), parameters);
+
+            JsonNode replayed =
+                    new ObjectMapper().readTree(endpoint.lastRequestBody()).at("/messages/1");
+            assertThat(replayed.get("role").asText()).isEqualTo("assistant");
+            assertThat(replayed.at("/audio/id").asText()).isEqualTo("audio-1");
+            assertThat(replayed.has("content")).isFalse();
+        }
+    }
+
+    @Test
     void rejectsFractionalTokenLimit() {
         Map<String, Object> parameters = params("gpt-4o");
         parameters.put("max_completion_tokens", 2.5);

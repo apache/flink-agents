@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.integrations.chatmodels.openai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agenticstreams.api.chat.messages.AudioBlock;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.MessageRole;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
@@ -345,6 +346,59 @@ class OpenAICompletionsSetupTest {
         assertThat(toolsGiven.path("reasoning_effort").asText()).isEqualTo("none");
         assertThat(noTools.has("tools")).isFalse();
         assertThat(noTools.has("reasoning_effort")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Audio requested in additional_kwargs comes back in the requested format")
+    void testAudioRequestedInAdditionalKwargs() throws Exception {
+        String message =
+                "{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":{"
+                        + "\"id\":\"audio-1\",\"data\":\"aGVsbG8=\",\"expires_at\":4102444800,"
+                        + "\"transcript\":\"Hello there\"}}";
+        try (FakeOpenAICompletionsEndpoint endpoint =
+                FakeOpenAICompletionsEndpoint.servingMessage(message)) {
+            OpenAICompletionsConnection connection =
+                    new OpenAICompletionsConnection(
+                            ResourceDescriptor.Builder.newBuilder(
+                                            OpenAICompletionsConnection.class.getName())
+                                    .addInitialArgument("api_key", "test-key")
+                                    .addInitialArgument("api_base_url", endpoint.baseUrl())
+                                    .build(),
+                            NOOP);
+            try {
+                OpenAICompletionsSetup setup =
+                        new OpenAICompletionsSetup(
+                                base().addInitialArgument("model", "gpt-4o-audio-preview")
+                                        .addInitialArgument(
+                                                "additional_kwargs",
+                                                Map.of(
+                                                        "modalities",
+                                                        List.of("text", "audio"),
+                                                        "audio",
+                                                        Map.of("voice", "alloy", "format", "mp3")))
+                                        .build(),
+                                context(connection));
+                setup.open();
+
+                ChatMessage reply =
+                        setup.chat(
+                                        ChatRequest.builder()
+                                                .messages(
+                                                        List.of(
+                                                                new ChatMessage(
+                                                                        MessageRole.USER, "hi")))
+                                                .build())
+                                .getMessage();
+
+                assertThat(reply.getText()).isEqualTo("Hello there");
+                assertThat(((AudioBlock) reply.getBlocks().get(1)).getMediaType())
+                        .isEqualTo("audio/mpeg");
+                assertThat(MAPPER.readTree(endpoint.lastRequestBody()).at("/audio/format").asText())
+                        .isEqualTo("mp3");
+            } finally {
+                connection.close();
+            }
+        }
     }
 
     /**

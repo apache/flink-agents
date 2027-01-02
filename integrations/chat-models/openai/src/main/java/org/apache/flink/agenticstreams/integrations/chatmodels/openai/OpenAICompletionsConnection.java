@@ -257,7 +257,9 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                         .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams));
         ChatCompletion.Choice choice = completion.choicesOrThrow().get(0);
         ChatMessage response =
-                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.messageOrThrow());
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(
+                        choice.messageOrThrow(),
+                        OpenAIChatCompletionsUtils.requestedAudioFormat(modelParams));
 
         return new ChatResult(
                 response,

@@ -66,6 +66,19 @@ final class FakeOpenAICompletionsEndpoint implements AutoCloseable {
         return serving(NO_FINISH_REASON_MEMBER, USAGE_MEMBER);
     }
 
+    /** Serves a completion whose choice holds {@code messageJson}, a JSON message object. */
+    static FakeOpenAICompletionsEndpoint servingMessage(String messageJson) throws IOException {
+        return start(
+                "{\"id\":\"completion-1\",\"object\":\"chat.completion\",\"created\":0,"
+                        + "\"model\":\"gpt-4o-audio-preview\",\"choices\":[{"
+                        + finishReasonMember("\"stop\"")
+                        + "\"index\":0,\"message\":"
+                        + messageJson
+                        + "}]"
+                        + USAGE_MEMBER
+                        + "}");
+    }
+
     private static String finishReasonMember(String value) {
         return "\"finish_reason\":" + value + ",";
     }
@@ -81,7 +94,10 @@ final class FakeOpenAICompletionsEndpoint implements AutoCloseable {
                         + "\"}}]"
                         + usageMember
                         + "}";
+        return start(completion);
+    }
 
+    private static FakeOpenAICompletionsEndpoint start(String completion) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         byte[] body = completion.getBytes(StandardCharsets.UTF_8);
         FakeOpenAICompletionsEndpoint endpoint = new FakeOpenAICompletionsEndpoint(server);
