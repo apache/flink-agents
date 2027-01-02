@@ -34,7 +34,8 @@ import java.util.Objects;
  *       {@code flink_agents.execution.incomplete} attribute — a missing terminal cannot be
  *       distinguished between a crash, a best-effort Trace Log write that dropped the terminal
  *       record, and recovery discarding the transient start/terminal pairing.
- *   <li>{@link #MISSING_START}: a terminal record has no start record (same export policy).
+ *   <li>{@link #MISSING_START}: a terminal record has no start record (same export policy,
+ *       estimating the start timestamp from {@code durationMs} when available).
  *   <li>{@link #MISSING_PARENT}: the parent execution has no records, for example when the Trace
  *       Log targets keep calls but not their Actions. The span is attached to the run root and
  *       keeps the parent id in {@code flink_agents.parent_execution_id}.

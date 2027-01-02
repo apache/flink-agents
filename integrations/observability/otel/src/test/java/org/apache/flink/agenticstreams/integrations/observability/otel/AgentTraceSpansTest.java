@@ -946,4 +946,199 @@ class AgentTraceSpansTest {
         assertThat(failed.getAttributes().get(AgentTraceSpans.FA_MODEL_ROUTER_SELECTED_MODEL))
                 .isNull();
     }
+
+    @Test
+    @DisplayName(
+            "Missing start estimates span start from terminal durationMs and expands synthetic root")
+    void testMissingStartEstimatesFromDurationMsAndExpandsSyntheticRoot() {
+        List<ConverterDiagnostic> diagnostics = new ArrayList<>();
+        List<SpanData> spans =
+                new AgentTraceSpans("test-service")
+                        .assemble(
+                                List.of(
+                                        record(
+                                                "{\"schemaVersion\":1,\"attributes\":{},\"timestamp\":\"2026-01-15T10:30:05Z\","
+                                                        + "\"inputRunId\":\""
+                                                        + RUN
+                                                        + "\","
+                                                        + "\"executionId\":\""
+                                                        + LLM
+                                                        + "\","
+                                                        + "\"entityType\":\"llm\",\"entityName\":\"chatModel\","
+                                                        + "\"entityMetadata\":{\"model\":\"qwen-max\"},"
+                                                        + "\"status\":\"success\",\"durationMs\":1250.5}")),
+                                diagnostics);
+
+        SpanData llm = spanNamed(spans, "chat qwen-max");
+        assertThat(llm.getEndEpochNanos() - llm.getStartEpochNanos()).isEqualTo(1_250_500_000L);
+        assertThat(llm.getAttributes().get(AgentTraceSpans.FA_EXECUTION_INCOMPLETE)).isTrue();
+        assertThat(diagnostics)
+                .singleElement()
+                .satisfies(
+                        d -> {
+                            assertThat(d.getCode()).isEqualTo(ConverterDiagnostic.MISSING_START);
+                            assertThat(d.getExecutionId()).isEqualTo(LLM);
+                            assertThat(d.getMessage()).contains("durationMs");
+                        });
+
+        SpanData syntheticRoot = spanNamed(spans, "invoke_agent");
+        assertThat(syntheticRoot.getStartEpochNanos()).isEqualTo(llm.getStartEpochNanos());
+        assertThat(syntheticRoot.getEndEpochNanos()).isEqualTo(llm.getEndEpochNanos());
+    }
+
+    @Test
+    @DisplayName(
+            "created -> terminal with durationMs (missing started) estimates from durationMs and clamps to created")
+    void testCreatedThenTerminalWithDurationMsUsesDurationInsteadOfCreated() {
+        // Queued 5s before execution, then ran 1s; started record was dropped.
+        List<ConverterDiagnostic> diagnostics = new ArrayList<>();
+        SpanData tool =
+                spanNamed(
+                        new AgentTraceSpans("test-service")
+                                .assemble(
+                                        List.of(
+                                                toolRecord("2026-01-15T10:30:00Z", "created"),
+                                                toolRecord(
+                                                        "2026-01-15T10:30:06Z",
+                                                        "success",
+                                                        ",\"durationMs\":1000.0")),
+                                        diagnostics),
+                        "execute_tool lookup");
+
+        assertThat(tool.getEndEpochNanos() - tool.getStartEpochNanos()).isEqualTo(1_000_000_000L);
+        assertThat(tool.getAttributes().get(AgentTraceSpans.FA_EXECUTION_INCOMPLETE)).isTrue();
+        assertThat(diagnostics)
+                .singleElement()
+                .satisfies(
+                        d -> {
+                            assertThat(d.getCode()).isEqualTo(ConverterDiagnostic.MISSING_START);
+                            assertThat(d.getMessage()).contains("durationMs");
+                        });
+
+        // Monotonic duration slightly exceeds wall-clock gap: clamp estimated start to created.
+        List<ConverterDiagnostic> skewDiagnostics = new ArrayList<>();
+        SpanData skewedTool =
+                spanNamed(
+                        new AgentTraceSpans("test-service")
+                                .assemble(
+                                        List.of(
+                                                toolRecord("2026-01-15T10:30:00Z", "created"),
+                                                toolRecord(
+                                                        "2026-01-15T10:30:00.048Z",
+                                                        "success",
+                                                        ",\"durationMs\":50.0")),
+                                        skewDiagnostics),
+                        "execute_tool lookup");
+        assertThat(skewedTool.getEndEpochNanos() - skewedTool.getStartEpochNanos())
+                .isEqualTo(48_000_000L);
+        assertThat(skewDiagnostics)
+                .extracting(ConverterDiagnostic::getCode)
+                .containsExactly(ConverterDiagnostic.MISSING_START);
+
+        // Zero durationMs is valid and must not fall back to the earlier created timestamp.
+        List<ConverterDiagnostic> zeroDiagnostics = new ArrayList<>();
+        SpanData zeroDurationTool =
+                spanNamed(
+                        new AgentTraceSpans("test-service")
+                                .assemble(
+                                        List.of(
+                                                toolRecord("2026-01-15T10:30:00Z", "created"),
+                                                toolRecord(
+                                                        "2026-01-15T10:30:05Z",
+                                                        "success",
+                                                        ",\"durationMs\":0.0")),
+                                        zeroDiagnostics),
+                        "execute_tool lookup");
+        assertThat(zeroDurationTool.getStartEpochNanos())
+                .isEqualTo(zeroDurationTool.getEndEpochNanos());
+        assertThat(zeroDiagnostics)
+                .extracting(ConverterDiagnostic::getCode)
+                .containsExactly(ConverterDiagnostic.MISSING_START);
+
+        // created -> failed with valid durationMs is an execution failure with a dropped started
+        // record (not a preparation failure): keeps ERROR status, estimates start, and emits
+        // MISSING_START.
+        List<ConverterDiagnostic> failedDiagnostics = new ArrayList<>();
+        SpanData failedTool =
+                spanNamed(
+                        new AgentTraceSpans("test-service")
+                                .assemble(
+                                        List.of(
+                                                toolRecord("2026-01-15T10:30:00Z", "created"),
+                                                toolRecord(
+                                                        "2026-01-15T10:30:06Z",
+                                                        "failed",
+                                                        ",\"durationMs\":1000.0"
+                                                                + ",\"problemCategory\":\"tool_call_failed\"")),
+                                        failedDiagnostics),
+                        "execute_tool lookup");
+        assertThat(failedTool.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(failedTool.getEndEpochNanos() - failedTool.getStartEpochNanos())
+                .isEqualTo(1_000_000_000L);
+        assertThat(failedTool.getAttributes().get(AgentTraceSpans.FA_EXECUTION_INCOMPLETE))
+                .isTrue();
+        assertThat(failedDiagnostics)
+                .extracting(ConverterDiagnostic::getCode)
+                .containsExactly(ConverterDiagnostic.MISSING_START);
+    }
+
+    @Test
+    @DisplayName(
+            "Missing start ignores out-of-range durationMs and created does not suppress MISSING_START")
+    void testMissingStartIgnoresOutOfRangeOrUnusableDurationMs() {
+        // No created + out-of-range durationMs.
+        List<ConverterDiagnostic> diagnostics = new ArrayList<>();
+        SpanData tool =
+                spanNamed(
+                        new AgentTraceSpans("test-service")
+                                .assemble(
+                                        List.of(
+                                                toolRecord(
+                                                        "2026-01-15T10:30:05Z",
+                                                        "success",
+                                                        ",\"durationMs\":1.0e16")),
+                                        diagnostics),
+                        "execute_tool lookup");
+
+        assertThat(tool.getStartEpochNanos()).isEqualTo(tool.getEndEpochNanos());
+        assertThat(tool.getAttributes().get(AgentTraceSpans.FA_EXECUTION_INCOMPLETE)).isTrue();
+        assertThat(diagnostics)
+                .singleElement()
+                .satisfies(
+                        d -> {
+                            assertThat(d.getCode()).isEqualTo(ConverterDiagnostic.MISSING_START);
+                            assertThat(d.getMessage()).contains("zero-duration");
+                        });
+
+        // With created: success without durationMs, success with out-of-range durationMs, and
+        // failed with out-of-range durationMs are all missing-start executions (not preparation
+        // failures) and must collapse to terminal timestamp with MISSING_START.
+        for (TraceRecord terminal :
+                List.of(
+                        toolRecord("2026-01-15T10:30:05Z", "success"),
+                        toolRecord("2026-01-15T10:30:05Z", "success", ",\"durationMs\":1.0e16"),
+                        toolRecord("2026-01-15T10:30:05Z", "failed", ",\"durationMs\":1.0e16"))) {
+            List<ConverterDiagnostic> caseDiagnostics = new ArrayList<>();
+            SpanData span =
+                    spanNamed(
+                            new AgentTraceSpans("test-service")
+                                    .assemble(
+                                            List.of(
+                                                    toolRecord("2026-01-15T10:30:00Z", "created"),
+                                                    terminal),
+                                            caseDiagnostics),
+                            "execute_tool lookup");
+            assertThat(span.getStartEpochNanos()).isEqualTo(span.getEndEpochNanos());
+            assertThat(span.getEndEpochNanos()).isEqualTo(1_768_473_005_000_000_000L);
+            assertThat(span.getAttributes().get(AgentTraceSpans.FA_EXECUTION_INCOMPLETE)).isTrue();
+            assertThat(caseDiagnostics)
+                    .singleElement()
+                    .satisfies(
+                            d -> {
+                                assertThat(d.getCode())
+                                        .isEqualTo(ConverterDiagnostic.MISSING_START);
+                                assertThat(d.getMessage()).contains("zero-duration");
+                            });
+        }
+    }
 }
