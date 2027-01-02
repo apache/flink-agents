@@ -99,6 +99,7 @@ def _collect_config_options(options_class: type) -> dict[str, ConfigOption]:
 
 def test_agent_config_options_are_explicitly_declared() -> None:
     from flink_agentic_streams.api.core_options import (
+        ActionStateReuseMode,
         ActionStateStoreOptions,
         AgentExecutionOptions,
         ConditionEvaluationFailureStrategy,
@@ -114,6 +115,10 @@ def test_agent_config_options_are_explicitly_declared() -> None:
         == "action-state-store.kafka.cleanup-control-topic"
     )
     assert cleanup_control_topic.get_default_value() is None
+    reuse_mode = options["REUSE_MODE"]
+    assert reuse_mode.get_key() == "action-state-store.reuse-mode"
+    assert reuse_mode.get_type() is ActionStateReuseMode
+    assert reuse_mode.get_default_value() is ActionStateReuseMode.STRICT
     condition_failure = AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY
     assert (
         condition_failure.get_key()

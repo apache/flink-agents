@@ -62,6 +62,17 @@ class ConditionEvaluationFailureStrategy(Enum):
     FAIL = "FAIL"
 
 
+@experimental(in_progress=True)
+class ActionStateReuseMode(Enum):
+    """What restore does when the stored Action state can't be reused.
+
+    Mirrors Java ``ActionStateStoreOptions.ActionStateReuseMode``.
+    """
+
+    STRICT = "STRICT"
+    BEST_EFFORT = "BEST_EFFORT"
+
+
 @stable(since=V1_0_0)
 class ActionStateStoreOptions:
     """External action state store configuration."""
@@ -225,6 +236,22 @@ class ActionStateStoreOptions:
             "Password for SASL/PLAIN authentication. Set together with "
             "action-state-store.fluss.sasl.username when "
             "action-state-store.fluss.sasl.jaas-config is unset."
+        ),
+    )
+
+    REUSE_MODE: Annotated[
+        ConfigOption[ActionStateReuseMode], Experimental(in_progress=True)
+    ] = ConfigOption(
+        key="action-state-store.reuse-mode",
+        config_type=ActionStateReuseMode,
+        default=ActionStateReuseMode.STRICT,
+        description=(
+            "Behavior when restore finds that the stored Action state can't be "
+            "reused, for example because the needed records were deleted "
+            "or can't be read. STRICT fails the job. BEST_EFFORT logs a "
+            "warning, ignores the stored records and runs the affected "
+            "Actions again, which can repeat their side effects. Has no "
+            "effect when action-state-store.backend is unset."
         ),
     )
 

@@ -72,6 +72,10 @@ public interface ActionStateStore extends AutoCloseable {
     /**
      * Rebuild the in-memory state from the backend storage using the provided recovery markers.
      *
+     * <p>Throw {@link ActionStateReuseException} only when the stored records are known to be
+     * unusable, and discard any state rebuilt so far before throwing. Report every other failure
+     * with another exception type.
+     *
      * @param recoveryMarkers a list of markers representing the recovery points
      */
     void rebuildState(List<Object> recoveryMarkers) throws Exception;

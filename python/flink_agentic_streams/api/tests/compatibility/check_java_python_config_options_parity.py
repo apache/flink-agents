@@ -41,6 +41,7 @@ from flink_agentic_streams.api.configuration import (
     NumericRange,
 )
 from flink_agentic_streams.api.core_options import (
+    ActionStateReuseMode,
     ActionStateStoreOptions,
     AgentExecutionOptions,
     MemoryEventOptions,
@@ -652,6 +653,13 @@ def main() -> None:
             python_enum,
             class_loader.loadClass(java_enum_name),
         )
+    assert_enum_matches_java(
+        ActionStateReuseMode,
+        class_loader.loadClass(
+            "org.apache.flink.agenticstreams.api.configuration."
+            "ActionStateStoreOptions$ActionStateReuseMode"
+        ),
+    )
     assert_option_contracts_match_java(jvm)
     assert_trace_log_target_factories_match_java(jvm)
     assert_trace_log_target_validation_matches_java(jvm)

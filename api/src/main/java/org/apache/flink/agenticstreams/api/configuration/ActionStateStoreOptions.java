@@ -18,11 +18,22 @@
 package org.apache.flink.agenticstreams.api.configuration;
 
 import org.apache.flink.agenticstreams.api.annotation.ApiVersions;
+import org.apache.flink.agenticstreams.api.annotation.Experimental;
 import org.apache.flink.agenticstreams.api.annotation.Stable;
 
 /** External action state store configuration. */
 @Stable(since = ApiVersions.V1_0_0)
 public final class ActionStateStoreOptions {
+
+    /** What restore does when the stored Action state can't be reused. */
+    @Experimental(inProgress = true)
+    public enum ActionStateReuseMode {
+        /** Fail the restore instead of running the affected Actions again. */
+        STRICT,
+        /** Log a warning, ignore the stored records and run the affected Actions again. */
+        BEST_EFFORT
+    }
+
     public static final ConfigOption<String> BACKEND =
             ConfigOption.builder("action-state-store.backend", String.class)
                     .description(
@@ -147,6 +158,19 @@ public final class ActionStateStoreOptions {
                             "Password for SASL/PLAIN authentication. Set together with "
                                     + "action-state-store.fluss.sasl.username when "
                                     + "action-state-store.fluss.sasl.jaas-config is unset.")
+                    .build();
+
+    @Experimental(inProgress = true)
+    public static final ConfigOption<ActionStateReuseMode> REUSE_MODE =
+            ConfigOption.builder("action-state-store.reuse-mode", ActionStateReuseMode.class)
+                    .defaultValue(ActionStateReuseMode.STRICT)
+                    .description(
+                            "Behavior when restore finds that the stored Action state can't be "
+                                    + "reused, for example because the needed records were deleted "
+                                    + "or can't be read. STRICT fails the job. BEST_EFFORT logs a "
+                                    + "warning, ignores the stored records and runs the affected "
+                                    + "Actions again, which can repeat their side effects. Has no "
+                                    + "effect when action-state-store.backend is unset.")
                     .build();
 
     private ActionStateStoreOptions() {}

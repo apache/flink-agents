@@ -20,11 +20,13 @@ package org.apache.flink.agenticstreams.runtime.operator;
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.InputEvent;
 import org.apache.flink.agenticstreams.api.OutputEvent;
+import org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions.ActionStateReuseMode;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateKeyEncoder;
+import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateReuseException;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateStore;
 import org.apache.flink.agenticstreams.runtime.actionstate.FlussActionStateStore;
 import org.apache.flink.agenticstreams.runtime.actionstate.InMemoryActionStateStore;
@@ -43,6 +45,7 @@ import org.apache.flink.runtime.state.KeyedStateFunction;
 import org.apache.flink.runtime.state.OperatorStateBackend;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedConstruction;
 
@@ -53,6 +56,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions.BACKEND;
+import static org.apache.flink.agenticstreams.api.configuration.ActionStateStoreOptions.REUSE_MODE;
 import static org.apache.flink.agenticstreams.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -133,6 +137,26 @@ class DurableExecutionManagerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("action-state-store.backend")
                 .hasMessageContaining("kafak");
+    }
+
+    @Test
+    void reuseModeIsReadOnlyWhenAStoreIsInUse() throws Exception {
+        AgentConfiguration config =
+                new AgentConfiguration(Map.of(REUSE_MODE.getKey(), "NOT_A_MODE"));
+
+        try (DurableExecutionManager withoutStore = new DurableExecutionManager(null);
+                DurableExecutionManager withStore =
+                        new DurableExecutionManager(new InMemoryActionStateStore(true))) {
+            withoutStore.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
+            assertThat(withoutStore.hasDurableStore()).isFalse();
+
+            assertThatThrownBy(
+                            () ->
+                                    withStore.maybeInitActionStateStore(
+                                            config, 128, LongSerializer.INSTANCE))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("STRICT, BEST_EFFORT");
+        }
     }
 
     @Test
@@ -402,6 +426,73 @@ class DurableExecutionManagerTest {
         verify(spyStore).rebuildState(List.of("test-marker"));
 
         dem.close();
+    }
+
+    @Test
+    void strictReuseModeFailsRestoreWhenStoreRecordsCannotBeReused() throws Exception {
+        ActionStateReuseException reuseFailure =
+                new ActionStateReuseException("requested offset is outside the available range");
+        InMemoryActionStateStore store = spy(new InMemoryActionStateStore(true));
+        doThrow(reuseFailure).when(store).rebuildState(any());
+        DurableExecutionManager dem = new DurableExecutionManager(store);
+        dem.maybeInitActionStateStore(new AgentConfiguration(), 128, LongSerializer.INSTANCE);
+
+        assertThatThrownBy(() -> dem.handleRecovery(recoveryBackend("marker"), null))
+                .isInstanceOf(ActionStateReuseException.class)
+                .hasMessageContaining("action-state-store.reuse-mode is STRICT")
+                .hasMessageContaining("action-state-store.reuse-mode set to BEST_EFFORT")
+                .hasCause(reuseFailure);
+
+        dem.close();
+    }
+
+    @Test
+    void bestEffortReuseModeContinuesRestoreWhenStoreRecordsCannotBeReused() throws Exception {
+        InMemoryActionStateStore store = spy(new InMemoryActionStateStore(true));
+        doThrow(new ActionStateReuseException("recovery marker topic ID differs"))
+                .when(store)
+                .rebuildState(any());
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(REUSE_MODE, ActionStateReuseMode.BEST_EFFORT);
+        DurableExecutionManager dem = new DurableExecutionManager(store);
+        dem.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
+
+        dem.handleRecovery(recoveryBackend("marker"), null);
+
+        verify(store).rebuildState(List.of("marker"));
+        assertThat(dem.hasDurableStore()).isTrue();
+
+        dem.close();
+    }
+
+    @ParameterizedTest
+    @EnumSource(ActionStateReuseMode.class)
+    void otherRebuildFailuresFailRestoreInEveryReuseMode(ActionStateReuseMode mode)
+            throws Exception {
+        // The parent type of ActionStateReuseException, so only the dedicated type is tolerated.
+        IllegalStateException otherFailure =
+                new IllegalStateException(
+                        "Cleanup control topic contains a boundary for another Kafka topic");
+        InMemoryActionStateStore store = spy(new InMemoryActionStateStore(true));
+        doThrow(otherFailure).when(store).rebuildState(any());
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(REUSE_MODE, mode);
+        DurableExecutionManager dem = new DurableExecutionManager(store);
+        dem.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
+
+        assertThatThrownBy(() -> dem.handleRecovery(recoveryBackend("marker"), null))
+                .isSameAs(otherFailure);
+
+        dem.close();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static OperatorStateBackend recoveryBackend(Object... markers) throws Exception {
+        OperatorStateBackend opBackend = mock(OperatorStateBackend.class);
+        ListState<Object> markerState = mock(ListState.class);
+        when(opBackend.getUnionListState(any(ListStateDescriptor.class))).thenReturn(markerState);
+        when(markerState.get()).thenReturn(List.of(markers));
+        return opBackend;
     }
 
     @Test

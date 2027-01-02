@@ -64,10 +64,11 @@ public final class ActionStateSerde {
      * <p>A non-null value is written on disk as {@code
      * {"serde":"kryo","version":1,"payload":<b64>}} where {@code payload} is the base64 of the
      * Flink-native (Kryo) binary of the untyped value. That binary is only guaranteed readable by
-     * the same code and same Flink version that wrote it — which is all that ever happens, because
-     * the durable-execution journal is checkpoint-scoped and never survives a code or Flink
-     * upgrade. Bump {@code version} if the payload encoding ever changes; Kryo is pinned within a
-     * Flink major release (supplied by the cluster).
+     * the same code and same Flink version that wrote it. A restore after a code or Flink upgrade
+     * still replays the journal, and a record the new build can't read fails the rebuild with
+     * {@link ActionStateReuseException}, which {@code action-state-store.reuse-mode} handles. Bump
+     * {@code version} if the payload encoding ever changes; Kryo is pinned within a Flink major
+     * release (supplied by the cluster).
      */
     private static final String ENVELOPE_SERDE = "kryo";
 
@@ -215,10 +216,10 @@ public final class ActionStateSerde {
         @Override
         public Object deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
             JsonNode node = ctxt.readTree(p);
-            // Every non-null value this serializer writes is an envelope, and the durable journal
-            // never outlives the code that wrote it (see the recovery-compat contract above), so a
-            // non-envelope node is an unsupported cross-version restore rather than legacy data to
-            // tolerate. Reject it instead of silently binding it to a wrong-typed stock value.
+            // Every non-null value this serializer writes is an envelope, so a non-envelope node
+            // comes from a journal another version wrote (see the recovery-compat contract above).
+            // Reject it instead of silently binding it to a wrong-typed stock value; the rebuild
+            // then reports the record as unreadable.
             if (!isEnvelope(node)) {
                 throw new IOException(
                         "Expected a Kryo-envelope value but found: " + node.getNodeType());

@@ -335,6 +335,7 @@ For consistency modes, setup examples, and recovery behavior, see
 | Key                          | Default          | Type    | Description                                                                              |
 |------------------------------|------------------|---------|------------------------------------------------------------------------------------------|
 | `action-state-store.backend` | (none) | String | Action State Store backend: `"kafka"` or `"fluss"` (case-insensitive). When unset, no external Action State Store is enabled. An unknown backend fails initialization. |
+| `action-state-store.reuse-mode` | `STRICT` | ActionStateReuseMode | **Experimental.** Behavior when restore finds that the stored Action state can't be reused, for example because the needed records were deleted or can't be read. `STRICT` fails the job; `BEST_EFFORT` logs a warning, ignores the stored records and runs the affected Actions again, which can repeat their side effects. Has no effect when `action-state-store.backend` is unset. See [When saved records cannot be reused]({{< ref "docs/operations/consistency#when-saved-records-cannot-be-reused" >}}). |
 
 #### Kafka-based Action State Store
 
@@ -350,7 +351,7 @@ for passing Kafka client SASL/SSL settings.
 
 | Key                                 | Default                  | Type    | Description                                                                 |
 |-------------------------------------|--------------------------|---------|-----------------------------------------------------------------------------|
-| `action-state-store.kafka.cleanup-control-topic` | (none) | String | Separate topic containing committed checkpoint-aligned cleanup boundaries. When configured, recovery rejects points requiring data below the boundary. Mutually exclusive with `action-state-store.kafka.tombstone-enabled=true`. See [Checkpoint-aligned Kafka cleanup]({{< ref "docs/operations/consistency#checkpoint-aligned-kafka-cleanup" >}}) for prerequisites and procedure. |
+| `action-state-store.kafka.cleanup-control-topic` | (none) | String | Separate topic containing committed checkpoint-aligned cleanup boundaries. When configured, recovery points requiring data below the boundary fail to restore under the default `STRICT` reuse mode. Mutually exclusive with `action-state-store.kafka.tombstone-enabled=true`. See [Checkpoint-aligned Kafka cleanup]({{< ref "docs/operations/consistency#checkpoint-aligned-kafka-cleanup" >}}) for prerequisites and procedure. |
 | `action-state-store.kafka.tombstone-enabled` | false | Boolean | Write deletion markers for execution records covered by completed checkpoints. Enabling this may cause completed Actions to run again when restoring older checkpoints or savepoints. Mutually exclusive with `action-state-store.kafka.cleanup-control-topic`. See [Kafka retention and cleanup]({{< ref "docs/operations/consistency#kafka-retention-and-cleanup" >}}) for the recovery trade-off. |
 | `action-state-store.kafka.topic` | (none) | String | Topic storing Action state. Required when `action-state-store.backend` is `kafka`. |
 | `action-state-store.kafka.num-partitions` | 64 | Integer | Partition count for a new Kafka data topic. Use `-1` for the broker default or a positive integer. Does not change an existing topic. |
@@ -362,9 +363,9 @@ for passing Kafka client SASL/SSL settings.
 When reusing checkpoints or savepoints with this store:
 
 - Keep the original topic and partition count. Increasing the partition count
-  prevents recovery from existing snapshots and causes checkpoints of the running
-  job to fail. Do not delete and recreate the topic or switch to a replacement,
-  even if it has the same name and partition count.
+  prevents existing snapshots from reusing their saved records and causes
+  checkpoints of the running job to fail. Do not delete and recreate the topic or
+  switch to a replacement, even if it has the same name and partition count.
 - Retention changes and manual deletion must preserve the records needed by every
   recovery point you intend to retain. See
   [Kafka retention and cleanup]({{< ref "docs/operations/consistency" >}}#kafka-retention-and-cleanup).

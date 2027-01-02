@@ -25,15 +25,27 @@ import org.apache.fluss.client.admin.Admin;
 import org.apache.fluss.client.admin.ListOffsetsResult;
 import org.apache.fluss.client.admin.OffsetSpec;
 import org.apache.fluss.client.table.Table;
+import org.apache.fluss.client.table.scanner.Scan;
+import org.apache.fluss.client.table.scanner.ScanRecord;
+import org.apache.fluss.client.table.scanner.log.LogScanner;
+import org.apache.fluss.client.table.scanner.log.ScanRecords;
 import org.apache.fluss.client.table.writer.AppendWriter;
+import org.apache.fluss.metadata.TableBucket;
 import org.apache.fluss.metadata.TableInfo;
+import org.apache.fluss.record.ChangeType;
+import org.apache.fluss.row.BinaryString;
+import org.apache.fluss.row.GenericRow;
 import org.apache.fluss.row.InternalRow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -70,6 +82,7 @@ public class FlussActionStateStoreTest {
     private ActionState testActionState;
     private Map<String, ActionState> actionStates;
     private Admin mockAdmin;
+    private Table mockTable;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -88,6 +101,7 @@ public class FlussActionStateStoreTest {
     private FlussActionStateStore createStore(int maxParallelism) {
         Connection connection = mock(Connection.class);
         Table table = mock(Table.class);
+        mockTable = table;
         TableInfo tableInfo = mock(TableInfo.class);
         mockAdmin = mock(Admin.class);
         when(connection.getAdmin()).thenReturn(mockAdmin);
@@ -403,16 +417,100 @@ public class FlussActionStateStoreTest {
     }
 
     @Test
-    void testRebuildStateSkipsOnNonMapMarker() throws Exception {
+    void testRebuildStateRejectsNonMapMarker() throws Exception {
         actionStates.put(
                 generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM), testActionState);
 
-        // A non-Map marker is ignored, resulting in empty bucketStartOffsets.
-        // Note: rebuildState clears the cache before checking offsets,
-        // so the cache will be empty even though no actual rebuild occurs.
-        store.rebuildState(List.of("invalid-marker"));
-
+        // A marker another backend wrote can't locate records in this table.
+        assertThatThrownBy(() -> store.rebuildState(List.of("invalid-marker")))
+                .isInstanceOf(ActionStateReuseException.class)
+                .hasMessage("Unsupported Fluss action-state recovery marker: java.lang.String");
         assertThat(actionStates).isEmpty();
+    }
+
+    @Test
+    void testRebuildStateRejectsChangedBucketSet() throws Exception {
+        actionStates.put(
+                generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM), testActionState);
+
+        assertThatThrownBy(() -> store.rebuildState(List.of(Map.of(1, 0L))))
+                .isInstanceOf(ActionStateReuseException.class)
+                .hasMessageContaining("Recovery marker bucket set [1] does not match");
+        assertThat(actionStates).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {5L, 15L})
+    void testRebuildStateRejectsMarkerOutsideRetainedOffsets(long markerOffset) throws Exception {
+        Scan scan = mock(Scan.class);
+        when(mockTable.newScan()).thenReturn(scan);
+        when(scan.createLogScanner()).thenReturn(mock(LogScanner.class));
+
+        // The table keeps offsets [10, 10]: offset 5 was deleted, and offset 15 is past the end
+        // of a truncated or reset log.
+        assertThatThrownBy(() -> store.rebuildState(List.of(Map.of(0, markerOffset))))
+                .isInstanceOf(ActionStateReuseException.class)
+                .hasMessage("Failed to rebuild state from Fluss log table")
+                .rootCause()
+                .hasMessageStartingWith("Data loss detected for bucket 0");
+        assertThat(actionStates).isEmpty();
+    }
+
+    /** A record that can't be read discards the records replayed before it. */
+    @Test
+    void testRebuildStateDiscardsReplayedRecordsWhenARecordCannotBeRead() throws Exception {
+        when(mockAdmin.listOffsets(any(), any(), any(OffsetSpec.EarliestSpec.class)))
+                .thenReturn(
+                        new ListOffsetsResult(Map.of(0, CompletableFuture.completedFuture(0L))));
+        LogScanner scanner = mock(LogScanner.class);
+        Scan scan = mock(Scan.class);
+        when(mockTable.newScan()).thenReturn(scan);
+        when(scan.createLogScanner()).thenReturn(scanner);
+        String validKey = generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM);
+        String unreadableKey = generateKey(TEST_KEY, 2L, testAction, testEvent, MAX_PARALLELISM);
+        ScanRecord valid =
+                new ScanRecord(
+                        8L,
+                        0L,
+                        ChangeType.APPEND_ONLY,
+                        GenericRow.of(
+                                BinaryString.fromString(validKey),
+                                ActionStateSerde.serialize(testActionState)));
+        ScanRecord unreadable =
+                new ScanRecord(
+                        9L,
+                        0L,
+                        ChangeType.APPEND_ONLY,
+                        GenericRow.of(
+                                BinaryString.fromString(unreadableKey),
+                                "not an action state".getBytes(StandardCharsets.UTF_8)));
+        when(scanner.poll(any(Duration.class)))
+                .thenReturn(
+                        new ScanRecords(
+                                Map.of(new TableBucket(1L, 0), List.of(valid, unreadable))));
+
+        // The table keeps offsets [0, 10], so the replay reads offsets 8 and 9.
+        assertThatThrownBy(() -> store.rebuildState(List.of(Map.of(0, 8L))))
+                .isInstanceOf(ActionStateReuseException.class)
+                .cause()
+                .hasMessage("Cannot read the Fluss action-state record in bucket 0 at offset 9");
+        assertThat(actionStates).isEmpty();
+    }
+
+    /** An offset lookup failure doesn't show whether the records are usable. */
+    @Test
+    void testRebuildStateDoesNotReportOffsetLookupFailureAsReuseFailure() {
+        when(mockAdmin.listOffsets(any(), any(), any(OffsetSpec.class)))
+                .thenReturn(
+                        new ListOffsetsResult(
+                                Map.of(
+                                        0,
+                                        CompletableFuture.failedFuture(
+                                                new IOException("offset lookup timed out")))));
+
+        assertThatThrownBy(() -> store.rebuildState(List.of(Map.of(0, 5L))))
+                .isNotInstanceOf(ActionStateReuseException.class)
+                .hasRootCauseMessage("offset lookup timed out");
     }
 
     @Test

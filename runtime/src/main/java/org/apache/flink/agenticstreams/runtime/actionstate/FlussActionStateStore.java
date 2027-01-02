@@ -284,12 +284,11 @@ public class FlussActionStateStore implements ActionStateStore {
                 bucketEndOffsets);
 
         if (!bucketEndOffsets.keySet().equals(bucketStartOffsets.keySet())) {
-            throw new IllegalStateException(
+            throw new ActionStateReuseException(
                     String.format(
                             "Recovery marker bucket set %s does not match the current table "
                                     + "bucket set %s. The table may have been recreated or the "
-                                    + "bucket count changed since the last checkpoint. "
-                                    + "A fresh start without recovery markers is required.",
+                                    + "bucket count changed since the last checkpoint.",
                             bucketStartOffsets.keySet(), bucketEndOffsets.keySet()));
         }
 
@@ -301,6 +300,11 @@ public class FlussActionStateStore implements ActionStateStore {
 
             pollAndReplay(scanner, remainingBuckets);
         } catch (Exception e) {
+            if (ExceptionUtils.findThrowable(e, ActionStateReuseException.class).isPresent()) {
+                actionStates.clear();
+                throw new ActionStateReuseException(
+                        "Failed to rebuild state from Fluss log table", e);
+            }
             throw new RuntimeException("Failed to rebuild state from Fluss log table", e);
         }
 
@@ -321,9 +325,9 @@ public class FlussActionStateStore implements ActionStateStore {
                     bucketStartOffsets.merge(entry.getKey(), entry.getValue(), Math::min);
                 }
             } else if (marker != null) {
-                LOG.warn(
-                        "Ignoring unrecognized recovery marker type: {}",
-                        marker.getClass().getName());
+                throw new ActionStateReuseException(
+                        "Unsupported Fluss action-state recovery marker: "
+                                + marker.getClass().getName());
             }
         }
         return bucketStartOffsets;
@@ -374,7 +378,7 @@ public class FlussActionStateStore implements ActionStateStore {
 
             // Data loss: retention cleaned the recovery window, or log was truncated/reset
             if (earliestOffset > startOffset || endOffset < startOffset) {
-                throw new IllegalStateException(
+                throw new ActionStateReuseException(
                         String.format(
                                 "Data loss detected for bucket %d: required data is no longer "
                                         + "available in the log (startOffset=%d, endOffset=%d, "
@@ -406,7 +410,8 @@ public class FlussActionStateStore implements ActionStateStore {
             ScanRecords records = scanner.poll(POLL_TIMEOUT);
             for (TableBucket bucket : records.buckets()) {
                 Long endOffset = remainingBuckets.get(bucket.getBucket());
-                long lastSeenOffset = replayRecords(records.records(bucket), endOffset);
+                long lastSeenOffset =
+                        replayRecords(bucket.getBucket(), records.records(bucket), endOffset);
                 if (lastSeenOffset + 1 >= endOffset) {
                     remainingBuckets.remove(bucket.getBucket());
                     scanner.unsubscribe(bucket.getBucket());
@@ -420,7 +425,7 @@ public class FlussActionStateStore implements ActionStateStore {
      * the highest log offset seen (including records past endOffset), used to detect bucket
      * completion.
      */
-    private long replayRecords(Iterable<ScanRecord> records, long endOffset) {
+    private long replayRecords(int bucket, Iterable<ScanRecord> records, long endOffset) {
         long lastSeenOffset = -1;
         for (ScanRecord record : records) {
             lastSeenOffset = record.logOffset();
@@ -428,12 +433,21 @@ public class FlussActionStateStore implements ActionStateStore {
                 break;
             }
             InternalRow row = record.getRow();
-            String stateKey = row.getString(COL_STATE_KEY).toString();
-            if (!keyEncoder.isKeyRetained(ownershipFilter, stateKey)) {
-                continue;
+            String stateKey;
+            ActionState state;
+            try {
+                stateKey = row.getString(COL_STATE_KEY).toString();
+                if (!keyEncoder.isKeyRetained(ownershipFilter, stateKey)) {
+                    continue;
+                }
+                state = ActionStateSerde.deserialize(row.getBytes(COL_STATE_PAYLOAD));
+            } catch (RuntimeException e) {
+                throw new ActionStateReuseException(
+                        String.format(
+                                "Cannot read the Fluss action-state record in bucket %d at offset %d",
+                                bucket, record.logOffset()),
+                        e);
             }
-            byte[] payload = row.getBytes(COL_STATE_PAYLOAD);
-            ActionState state = ActionStateSerde.deserialize(payload);
             actionStates.replay(stateKey, state, ignored -> {});
         }
         return lastSeenOffset;

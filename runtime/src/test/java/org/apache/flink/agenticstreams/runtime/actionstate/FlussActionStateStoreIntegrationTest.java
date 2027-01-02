@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -204,11 +205,51 @@ public class FlussActionStateStoreIntegrationTest {
 
             Throwable failure = catchThrowable(() -> recoveredStore.rebuildState(List.of(marker)));
 
-            assertThat(failure).isInstanceOf(RuntimeException.class);
-            assertThat(failure.getCause())
+            assertThat(failure)
+                    .isInstanceOf(ActionStateReuseException.class)
+                    .cause()
+                    .cause()
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Invalid event UUID")
                     .hasMessageContaining(legacyKey);
+        } finally {
+            recoveredStore.close();
+        }
+    }
+
+    @Test
+    void testRebuildStateReportsUnreadablePayloadAsReuseFailure() throws Exception {
+        Object marker = store.getRecoveryMarker();
+        String stateKey = generateKey(TEST_KEY, 1L, testAction, testEvent, MAX_PARALLELISM);
+        TablePath tablePath = TablePath.of(TEST_DATABASE, TEST_TABLE);
+        try (Connection connection =
+                        ConnectionFactory.createConnection(FLUSS_CLUSTER.getClientConfig());
+                Table table = connection.getTable(tablePath)) {
+            AppendWriter writer = table.newAppend().createWriter();
+            writer.append(
+                            GenericRow.of(
+                                    BinaryString.fromString(stateKey),
+                                    "not an action state".getBytes(StandardCharsets.UTF_8),
+                                    BinaryString.fromString("unreadable-payload")))
+                    .get();
+            writer.flush();
+        }
+
+        store.close();
+        store = null;
+        FlussActionStateStore recoveredStore =
+                new FlussActionStateStore(
+                        createAgentConfiguration(), createKeyEncoder(MAX_PARALLELISM));
+        try {
+            Throwable failure = catchThrowable(() -> recoveredStore.rebuildState(List.of(marker)));
+
+            assertThat(failure)
+                    .isInstanceOf(ActionStateReuseException.class)
+                    .cause()
+                    .isInstanceOf(ActionStateReuseException.class)
+                    .hasMessageStartingWith("Cannot read the Fluss action-state record in bucket")
+                    .cause()
+                    .hasMessage("Failed to deserialize ActionState");
         } finally {
             recoveredStore.close();
         }

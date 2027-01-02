@@ -588,7 +588,7 @@ public class ActionStateDivergenceRecoveryTest {
         ActionStateStore newStore() {
             Map<String, ActionState> cache = new ActionStateCache();
             if (backend.startsWith("kafka")) {
-                MockConsumer<String, ActionState> consumer = new MockConsumer<>("earliest");
+                MockConsumer<String, byte[]> consumer = new MockConsumer<>("earliest");
                 consumer.updatePartitions(
                         "state", List.of(new PartitionInfo("state", 0, null, null, null)));
                 TopicPartition partition = new TopicPartition("state", 0);
@@ -601,11 +601,7 @@ public class ActionStateDivergenceRecoveryTest {
                                 var entry = log.get(i);
                                 consumer.addRecord(
                                         new ConsumerRecord<>(
-                                                "state",
-                                                0,
-                                                i,
-                                                entry.getKey(),
-                                                ActionStateSerde.deserialize(entry.getValue())));
+                                                "state", 0, i, entry.getKey(), entry.getValue()));
                             }
                         });
                 MockProducer<String, ActionState> producer =
@@ -673,9 +669,9 @@ public class ActionStateDivergenceRecoveryTest {
                         // Use the production Fluss record-replay loop; only scanner IO is replaced.
                         var method =
                                 FlussActionStateStore.class.getDeclaredMethod(
-                                        "replayRecords", Iterable.class, long.class);
+                                        "replayRecords", int.class, Iterable.class, long.class);
                         method.setAccessible(true);
-                        method.invoke(this, records, (long) log.size());
+                        method.invoke(this, 0, records, (long) log.size());
                     } catch (ReflectiveOperationException e) {
                         throw new RuntimeException(e);
                     }
