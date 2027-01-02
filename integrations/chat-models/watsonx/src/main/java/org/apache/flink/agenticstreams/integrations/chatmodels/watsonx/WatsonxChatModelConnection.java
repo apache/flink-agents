@@ -274,9 +274,11 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             ChatResult result = parseResponse(MAPPER.readTree(response.body()), modelName);
             if (extractReasoning) {
                 String[] parts = extractReasoning(result.getText());
-                if (parts[1] != null) {
+                if (!parts[0].equals(result.getText())) {
                     List<ContentBlock> blocks = new java.util.ArrayList<>();
-                    blocks.add(new ReasoningBlock(parts[1]));
+                    if (parts[1] != null) {
+                        blocks.add(new ReasoningBlock(parts[1]));
+                    }
                     if (!parts[0].isEmpty()) {
                         blocks.add(new TextBlock(parts[0]));
                     }
@@ -386,7 +388,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             boolean found = false;
             int position = 0;
             while (matcher.find()) {
-                final String chunk = matcher.group(1).trim();
+                final String chunk = stripUnicodeWhitespace(matcher.group(1));
                 if (!chunk.isEmpty()) {
                     reasoningChunks.add(chunk);
                 }
@@ -400,11 +402,28 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             }
         }
         if (reasoningChunks.isEmpty()) {
-            return new String[] {content, null};
+            return new String[] {cleaned, null};
         }
         final String reasoning = String.join("\n\n", reasoningChunks);
         cleaned = cleaned.replaceAll("\\n{3,}", "\n\n").replaceAll(" {2,}", " ").trim();
         return new String[] {cleaned, reasoning};
+    }
+
+    /** Strips leading and trailing Unicode whitespace, as Python's {@code str.strip()} does. */
+    private static String stripUnicodeWhitespace(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && isUnicodeWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && isUnicodeWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(start, end);
+    }
+
+    private static boolean isUnicodeWhitespace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u0085';
     }
 
     @VisibleForTesting
