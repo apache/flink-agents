@@ -101,9 +101,10 @@ request is sent.
 | [IBM watsonx.ai](#watsonx-ibm-watsonxai) | Not supported |
 
 **Media in responses.** Gemini returns media that the model generates as media blocks of the
-response message, and DashScope returns generated images for `task="image_generation"`. The other
-integrations do not return generated media. Only Gemini accepts media in an assistant message, so
-a conversation history that contains a response with media cannot be sent to another integration.
+response message, Amazon Bedrock returns generated images, and DashScope returns generated images
+for `task="image_generation"`. The other integrations do not return generated media. Gemini
+accepts media in an assistant message, and Amazon Bedrock accepts images there, so a conversation
+history that contains a response with media cannot be sent to another integration.
 
 The implementation language does not limit the Agent API you can use: see
 [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}})
@@ -413,7 +414,9 @@ public class MyAgent extends Agent {
 | `VideoBlock` | a `video` block | `video/x-matroska`, `video/quicktime`, `video/mp4`, `video/webm`, `video/x-flv`, `video/mpeg`, `video/x-ms-wmv`, `video/3gpp` |
 | `AudioBlock` | an `audio` block | `audio/mpeg`, `audio/opus`, `audio/wav`, `audio/x-wav`, `audio/aac`, `audio/x-aac`, `audio/flac`, `audio/mp4`, `audio/x-m4a`, `audio/ogg`, `audio/x-matroska`, `audio/webm` |
 
-Other media types, URLs other than `s3://`, and media in assistant messages or tool results raise `UnsupportedContentBlockException` before the request is sent. Which media a model accepts, and whether it can read from S3, varies by model; see [Supported models and model features](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-supported-models-features.html). The Converse API also limits the number and size of images and documents, requires a text block next to a document, and restricts media by role; see the [Converse message restrictions](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Message.html).
+Other media types, URLs other than `s3://`, media in tool results, and media other than images in assistant messages raise `UnsupportedContentBlockException` before the request is sent. Which media a model accepts, and whether it can read from S3, varies by model; see [Supported models and model features](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-supported-models-features.html). The Converse API also limits the number and size of images and documents, requires a text block next to a document, and restricts media by role; see the [Converse message restrictions](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Message.html).
+
+**Multimodal output.** An `image` block in a Converse response becomes an `ImageBlock` of the response message, in content order. Its media type is `image/` followed by the returned format, such as `image/png`, and its source is Base64 data, or an `s3://` URL when the response gives an S3 location. In an assistant message of the conversation history, an `ImageBlock` is sent back as an `image` block, under the same rules as in a user message. Whether a model generates images, and whether it accepts them in an assistant message, depends on the model.
 
 #### Available Models
 

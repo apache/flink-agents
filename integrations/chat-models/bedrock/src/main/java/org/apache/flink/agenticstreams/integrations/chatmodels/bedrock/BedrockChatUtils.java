@@ -130,10 +130,11 @@ final class BedrockChatUtils {
     private BedrockChatUtils() {}
 
     /**
-     * Converts a message to a Converse message. Only user messages can carry media: image,
-     * document, video and audio blocks become the matching Converse blocks, from Base64 data or an
-     * {@code s3://} URI. Other URLs, media types without a Converse format, and media in an
-     * assistant message or a tool result throw {@link UnsupportedContentBlockException}.
+     * Converts a message to a Converse message. A user message can carry media: image, document,
+     * video and audio blocks become the matching Converse blocks, from Base64 data or an {@code
+     * s3://} URI. An assistant message can carry images, so that a response with generated images
+     * can be sent back. Other URLs, media types without a Converse format, other media in an
+     * assistant message, and media in a tool result throw {@link UnsupportedContentBlockException}.
      */
     private static Message toBedrockMessage(ChatMessage message) {
         if (message.getRole() == MessageRole.TOOL) {
@@ -147,8 +148,9 @@ final class BedrockChatUtils {
         for (org.apache.flink.agenticstreams.api.chat.messages.ContentBlock block :
                 message.getBlocks()) {
             if (block instanceof MediaBlock) {
-                if (message.getRole() != MessageRole.USER) {
-                    throw mediaOutsideUserMessage(message, block);
+                if (message.getRole() != MessageRole.USER && !"image".equals(block.getType())) {
+                    throw UnsupportedContentBlockException.forBlock(
+                            PROVIDER, block, "assistant messages can carry images only");
                 }
                 if ("document".equals(block.getType())) {
                     documents++;
@@ -447,6 +449,8 @@ final class BedrockChatUtils {
                 blocks.add(
                         new ToolCallBlock(
                                 call.toolUseId(), call.name(), documentToMap(call.input())));
+            } else if (block.image() != null) {
+                blocks.add(toImageBlock(block.image()));
             }
         }
         if (blocks.stream().allMatch(block -> block instanceof TextBlock)) {
@@ -457,6 +461,22 @@ final class BedrockChatUtils {
             blocks = List.of(new TextBlock(stripMarkdownFences(text)));
         }
         return ChatMessage.assistant(blocks);
+    }
+
+    /** A generated image, as Base64 data or the {@code s3://} URI that Converse returned. */
+    private static org.apache.flink.agenticstreams.api.chat.messages.ImageBlock toImageBlock(
+            ImageBlock image) {
+        String mediaType = "image/" + image.formatAsString();
+        ImageSource source = image.source();
+        if (source != null && source.bytes() != null) {
+            return org.apache.flink.agenticstreams.api.chat.messages.ImageBlock.fromBytes(
+                    mediaType, source.bytes().asByteArray());
+        }
+        if (source != null && source.s3Location() != null) {
+            return org.apache.flink.agenticstreams.api.chat.messages.ImageBlock.fromUrl(
+                    mediaType, source.s3Location().uri());
+        }
+        throw new IllegalStateException("Bedrock returned an image without data.");
     }
 
     private static Map<String, Object> documentToMap(Document doc) {
