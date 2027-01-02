@@ -93,6 +93,7 @@ def test_chroma_collection_overrides_stay_local() -> None:
     doc = Document(content="text", embedding=[1.0])
     with patch.object(chromadb, "EphemeralClient") as factory:
         client = factory.return_value
+        client.get_max_batch_size.return_value = 1
         store.add(doc, collection_name="existing", auto_create_collection="false")
         client.get_collection.assert_called_once_with(name="existing")
         client.get_or_create_collection.assert_not_called()
@@ -465,6 +466,18 @@ def test_writes_respect_client_batch_size() -> None:
                 ["0", "1"],
                 ["2"],
             ]
+
+
+@pytest.mark.parametrize("batch_size", [-1, 0])
+def test_writes_reject_non_positive_batch_size(batch_size: int) -> None:
+    with patch.object(chromadb, "EphemeralClient") as factory:
+        store = ChromaVectorStore()
+        factory.return_value.get_max_batch_size.return_value = batch_size
+        doc = Document(id="1", content="test", embedding=[1.0])
+
+        for write in (store.add, store.update):
+            with pytest.raises(ValueError, match="batch size must be positive"):
+                write([doc])
 
 
 @pytest.mark.integration

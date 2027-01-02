@@ -443,6 +443,10 @@ def _chunk_documents(
     docs: List[Document], max_chunk_size: int
 ) -> Generator[List[Document], None, None]:
     """Yield successive ``max_chunk_size``-sized slices of ``docs``."""
+    if max_chunk_size <= 0:
+        err_msg = f"Chroma batch size must be positive, got {max_chunk_size}."
+        raise ValueError(err_msg)
+
     for i in range(0, len(docs), max_chunk_size):
         yield docs[i : i + max_chunk_size]
 
