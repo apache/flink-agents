@@ -19,6 +19,8 @@
 package org.apache.flink.agenticstreams.runtime.skill;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -52,10 +54,73 @@ class SkillParserTest {
 
     @Test
     void parseMarkdownHandlesCrlfLineEndings() {
-        String md = "---\r\nname: x\r\ndescription: y\r\n---\r\nBody\r\n";
+        String md = "---\r\nname: x\r\ndescription: y\r\n---\r\n\r\n    Body\r\n";
         SkillParser.ParsedMarkdown parsed = SkillParser.parseMarkdown(md);
         assertEquals("x", parsed.metadata.get("name"));
-        assertTrue(parsed.content.contains("Body"));
+        assertEquals("    Body\r\n", parsed.content);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Use --- here", "\"Use --- here\""})
+    void parseSkillPreservesInlineDashes(String description) {
+        String md = "---\nname: x\ndescription: " + description + "\n---\n# Body\n";
+        AgentSkill skill = SkillParser.parseSkill(md);
+        assertEquals("Use --- here", skill.getDescription());
+        assertEquals("# Body\n", skill.getContent());
+    }
+
+    @Test
+    void parseMarkdownOnlyClosesOnStandaloneDashes() {
+        String md =
+                "---\nname: x\ndescription: |\n  First\n  ---\n  Last\n"
+                        + "note: \"one\n---extra\ntwo\"\n--- \t\n# Body\n---\n";
+        SkillParser.ParsedMarkdown parsed = SkillParser.parseMarkdown(md);
+        assertEquals("First\n---\nLast\n", parsed.metadata.get("description"));
+        assertEquals("one ---extra two", parsed.metadata.get("note"));
+        assertEquals("# Body\n---\n", parsed.content);
+    }
+
+    @Test
+    void parseMarkdownLeavesUnclosedFrontmatterIntact() {
+        String md = "---\nname: x\n---extra\nBody";
+        SkillParser.ParsedMarkdown parsed = SkillParser.parseMarkdown(md);
+        assertTrue(parsed.metadata.isEmpty());
+        assertEquals(md, parsed.content);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "# comment\n"})
+    void parseMarkdownAllowsEmptyMetadata(String frontmatter) {
+        String body = "# One\n---\n# Two\n";
+        String md = "---\n" + frontmatter + "---\n" + body;
+        SkillParser.ParsedMarkdown parsed = SkillParser.parseMarkdown(md);
+        assertTrue(parsed.metadata.isEmpty());
+        assertEquals(body, parsed.content);
+        IllegalArgumentException ex =
+                assertThrows(IllegalArgumentException.class, () -> SkillParser.parseSkill(md));
+        assertTrue(ex.getMessage().contains("name"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"- a\n- b", "just a scalar", "42"})
+    void parseMarkdownRejectsNonMappingMetadata(String frontmatter) {
+        String md = "---\n" + frontmatter + "\n---\nBody";
+        IllegalArgumentException ex =
+                assertThrows(IllegalArgumentException.class, () -> SkillParser.parseMarkdown(md));
+        assertTrue(ex.getMessage().contains("YAML mapping"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "name: 123\ndescription: y",
+                "name: x\ndescription: true",
+                "name: '   '\ndescription: y",
+                "name: x\ndescription: '\u3000'"
+            })
+    void parseSkillRejectsInvalidRequiredFields(String metadata) {
+        String md = "---\n" + metadata + "\n---\nBody";
+        assertThrows(IllegalArgumentException.class, () -> SkillParser.parseSkill(md));
     }
 
     @Test
@@ -74,9 +139,10 @@ class SkillParserTest {
         assertTrue(ex.getMessage().contains("description"));
     }
 
-    @Test
-    void parseSkillRequiresBody() {
-        String md = "---\nname: x\ndescription: y\n---\n";
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "\n  \t "})
+    void parseSkillRequiresBody(String suffix) {
+        String md = "---\nname: x\ndescription: y\n---" + suffix;
         IllegalArgumentException ex =
                 assertThrows(IllegalArgumentException.class, () -> SkillParser.parseSkill(md));
         assertTrue(ex.getMessage().contains("markdown content"));
