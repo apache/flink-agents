@@ -113,6 +113,10 @@
                                         <include>org/apache/flink/agenticstreams/**</include>
                                         <include>META-INF/versions/*/org/apache/flink/agenticstreams/**</include>
                                     </includes>
+                                    <excludes>
+                                        <exclude>org/apache/flink/agenticstreams/shaded/**</exclude>
+                                        <exclude>META-INF/versions/*/org/apache/flink/agenticstreams/shaded/**</exclude>
+                                    </excludes>
                                 </filter>
                             </filters>
                             <transformers>
