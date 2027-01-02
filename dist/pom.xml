@@ -208,6 +208,18 @@ under the License.
                             </excludes>
                         </filter>
                     </filters>
+                    <!--
+                        Relocate org.apache.kafka so the bundled kafka-clients does not clash with
+                        kafka-clients in user job JARs or on the Flink classpath. Jackson is
+                        intentionally left unrelocated because ActionStateSerde relies on standard
+                        com.fasterxml.jackson annotations on user-defined Event subclasses.
+                    -->
+                    <relocations>
+                        <relocation>
+                            <pattern>org.apache.kafka</pattern>
+                            <shadedPattern>org.apache.flink.agenticstreams.shaded.org.apache.kafka</shadedPattern>
+                        </relocation>
+                    </relocations>
                 </configuration>
                 <executions>
                     <execution>
@@ -225,6 +237,8 @@ under the License.
                                         <Multi-Release>true</Multi-Release>
                                     </manifestEntries>
                                 </transformer>
+                                <!-- Merge and relocate META-INF/services entries from bundled JARs -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
                         </configuration>
                     </execution>

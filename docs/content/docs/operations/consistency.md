@@ -107,6 +107,23 @@ changing its settings.
 For retention requirements and cleanup options, see
 [Kafka retention and cleanup](#kafka-retention-and-cleanup).
 
+The Flink Agentic Streams distribution JARs (`flink-agentic-streams-dist`)
+relocate the bundled `org.apache.kafka` classes under
+`org.apache.flink.agenticstreams.shaded.org.apache.kafka` to prevent classpath
+conflicts with user jobs:
+
+- **Bundle your own `kafka-clients` for connectors:** If your Flink job uses
+  Flink's Kafka connector or other Kafka client code, include `kafka-clients` in
+  your job JAR (or provide it on the classpath) instead of relying on the
+  distribution JAR.
+- **Relocated class names in Kafka client properties:** When passing
+  `org.apache.kafka.*` class names in Kafka client properties (such as a login
+  module in `sasl.jaas.config`) while running with the distribution JARs, use the
+  relocated prefix `org.apache.flink.agenticstreams.shaded.org.apache.kafka`
+  (for example,
+  `org.apache.flink.agenticstreams.shaded.org.apache.kafka.common.security.plain.PlainLoginModule`),
+  unless your job JAR already provides the unrelocated class on the classpath.
+
 #### Fluss
 
 Set the backend to `fluss` and provide the server address and a dedicated table:
