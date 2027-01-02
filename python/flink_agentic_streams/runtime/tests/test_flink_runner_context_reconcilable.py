@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Sequence
@@ -43,6 +43,8 @@ from flink_agentic_streams.api.core_options import AgentExecutionOptions
 from flink_agentic_streams.api.events.context_retrieval_event import (
     ContextRetrievalRequestEvent,
 )
+from flink_agentic_streams.api.hooks import ChatHookContext
+from flink_agentic_streams.api.resource import ResourceType
 from flink_agentic_streams.api.runner_context import AsyncFuture, DurableFuture
 from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
@@ -221,36 +223,102 @@ def _close_runner_context(ctx: FlinkRunnerContext) -> None:
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_chat_failure_outcome_replays_without_provider_call(asynchronous: bool) -> None:
-    from flink_agentic_streams.plan.actions.chat_model_action import _invoke_chat
+@pytest.mark.parametrize("failure", ["provider", "reject", "post"])
+def test_chat_failure_outcome_replays_without_provider_call(
+    asynchronous: bool, failure: str
+) -> None:
+    from flink_agentic_streams.api.hooks import CallRejectedError, HookExecutionError
+    from flink_agentic_streams.plan.actions.chat_model_action import (
+        _chat_with_retries,
+        _ChatAttemptFailed,
+        _InvocationFailure,
+    )
+    from flink_agentic_streams.plan.chat.chat_hook_chain import (
+        ChatHookChain,
+        ChatRuntimeContext,
+        NamedChatHook,
+    )
+    from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+    from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 
-    calls = []
+    class Runner(ExecutionReporter, ChatRuntimeContext):
+        pass
 
-    class FailingModel:
-        def chat(self, messages: list, prompt_args: dict) -> None:
-            calls.append(1)
-            msg = "provider unavailable"
-            raise ValueError(msg)
+    steps = []
+    prepared_on = []
 
-    def invoke() -> tuple:
-        return _invoke_chat(FailingModel(), [], {})
+    def resolve_tool(name: str, resource_type: ResourceType) -> Tool:
+        assert resource_type == ResourceType.TOOL
+        prepared_on.append((name, threading.current_thread()))
+        tool = MagicMock(spec=Tool)
+        tool.name = name
+        return tool
 
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        steps.append("pre")
+        if failure == "reject":
+            return c.reject_chat_call("denied")
+        return c.replace_arguments(replace(c.request.arguments, tool_names=["extra"]))
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        steps.append("post")
+        msg = "post failed"
+        raise ValueError(msg)
+
+    model = MagicMock(model="m", skills=None)
+    model.resource_context.get_resource.side_effect = resolve_tool
+    model.get_tool_names.return_value = []
+    model._get_tools.return_value = []
+    model.render_prompt.return_value = []
+    if failure == "provider":
+        model.chat.side_effect = ValueError("provider unavailable")
+    else:
+        model.chat.return_value = ChatResult(message=ChatMessage.assistant("draft"))
+    expected, reason = {
+        "provider": (_InvocationFailure, "ValueError: provider unavailable"),
+        "reject": (CallRejectedError, "denied"),
+        "post": (HookExecutionError, "ValueError: post failed"),
+    }[failure]
     store = _FakeJavaRunnerContext()
     for _ in range(2):
         store.current_call_index = 0
-        ctx = _create_runner_context(store)
+        runner = _create_runner_context(store)
+        ctx = MagicMock(spec=Runner)
+        hooks = ChatHookChain(
+            (NamedChatHook("pre", pre),), (NamedChatHook("post", post),)
+        )
+        ctx.action_metric_group = None
+        ctx.sensory_memory = MagicMock()
+        ctx.config = AgentConfiguration(
+            {
+                "chat.async": asynchronous,
+                "model.max-retries": 0 if failure == "provider" else 2,
+            }
+        )
+        ctx.durable_execute = runner.durable_execute
+        ctx.durable_execute_async = runner.durable_execute_async
+        ctx.durable_chat_async = runner.durable_chat_async
+        resolver = ChatToolResolver(
+            model.resource_context, lambda name: name == "extra"
+        )
+        ctx.get_resource = MagicMock(
+            return_value=HookedChatModelSetup("m", model, hooks, resolver)
+        )
         try:
-            outcome = (
-                _run_async(ctx.durable_execute_async(invoke))
-                if asynchronous
-                else ctx.durable_execute(invoke)
-            )
-            assert outcome == (None, "ValueError: provider unavailable")
+            with pytest.raises(_ChatAttemptFailed, match=reason) as exc:
+                _run_async(_chat_with_retries(uuid.uuid4(), "m", [], {}, None, ctx))
+            assert isinstance(exc.value.error, expected)
         finally:
-            _close_runner_context(ctx)
-    assert len(calls) == 1
-    assert len(store.call_results) == 1
-    assert store.call_results[0].exception_payload is None
+            _close_runner_context(runner)
+    assert steps == (["pre", "post"] if failure == "post" else ["pre"])
+    assert model.chat.call_count == (0 if failure == "reject" else 1)
+    assert prepared_on == (
+        [] if failure == "reject" else [("extra", threading.current_thread())]
+    )
+    assert [r.function_id for r in store.call_results] == (
+        ["chat:pre"] if failure == "reject" else ["chat:pre", "chat"]
+    )
+    assert all(r.exception_payload is None for r in store.call_results)
 
 
 @pytest.mark.parametrize("rag_async", [False, True])

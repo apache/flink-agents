@@ -25,12 +25,19 @@ import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
+import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.event.ChatRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ChatResponseEvent;
+import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.routing.ModelRouter;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateSerde;
@@ -269,6 +276,128 @@ class ReActLoopBudgetRecoveryTest {
         assertThat(chargedStates.get(chargedStates.size() - 1))
                 .containsEntry("turns_left", 1L)
                 .containsEntry("tokens_left", 15L);
+    }
+
+    @Test
+    void recoveryBeforeNativeConversionUsesTheSuccessfulRetry() throws Exception {
+        List<String> calls = new ArrayList<>();
+        request.withBudget(ReActLoopBudget.builder().maxTokens(20L).build());
+        long uninterrupted = retryWithNativeConversion(new ActionState(request), calls, false);
+        // The truncated call, successful retry and conversion use 2, 3 and 4 tokens.
+        assertThat(uninterrupted).isEqualTo(11L);
+        calls.clear();
+        assertThatThrownBy(() -> retryWithNativeConversion(new ActionState(request), calls, true))
+                .isInstanceOf(Crash.class);
+        assertThat(calls).containsExactly("pre", "first", "pre", "retry");
+
+        ActionState restored = ActionStateSerde.deserialize(persisted);
+        assertThat(restored.getCallResults())
+                .extracting(CallResult::getFunctionId)
+                .containsExactly("chat:pre", "chat", "chat:pre", "chat");
+        assertThat(retryWithNativeConversion(restored, calls, false)).isEqualTo(uninterrupted);
+        assertThat(calls).containsExactly("pre", "first", "pre", "retry", "convert", "post");
+    }
+
+    private long retryWithNativeConversion(
+            ActionState journal, List<String> calls, boolean interrupt) throws Exception {
+        // Replay starts from action-entry memory. The journal restores call outcomes.
+        ChatRequestEvent inputEvent = ChatRequestEvent.fromEvent(journal.getTaskEvent());
+        RunnerContextImpl ctx = context(journal, null, false);
+        ReActLoopBudgetUtils.initialize(ctx, inputEvent);
+        if (interrupt) {
+            ctx.setDurableExecutionContext(
+                    new RunnerContextImpl.DurableExecutionContext(
+                            "key",
+                            1L,
+                            mock(Action.class),
+                            inputEvent,
+                            journal,
+                            (key, seq, action, event, saved) -> {
+                                // Both attempts record a pre-hook call and a model call.
+                                if (saved.getCallResultCount() == 4) {
+                                    persisted = ActionStateSerde.serialize(saved);
+                                    throw new Crash();
+                                }
+                            }));
+        }
+        NamedHook pre =
+                new NamedHook(
+                        "select",
+                        c -> {
+                            boolean first = calls.isEmpty();
+                            calls.add("pre");
+                            return c.replaceArguments(
+                                    c.getRequest().getArguments().toBuilder()
+                                            .setModelName(first ? "first" : "retry")
+                                            .setModelParam("temperature", first ? 1 : 0)
+                                            .build());
+                        });
+        NamedHook post =
+                new NamedHook(
+                        "audit",
+                        c -> {
+                            calls.add("post");
+                            return c;
+                        });
+        BaseChatModelSetup setup =
+                new TestingChatSetup(
+                        new ResourceDescriptor(
+                                "model", Map.of("connection", "c", "model", "default")),
+                        null) {
+                    @Override
+                    public boolean willApplyNativeStructuredOutput(
+                            Object schema, Map<String, Object> params) {
+                        return true;
+                    }
+
+                    @Override
+                    public ChatResult chat(ChatRequest input) {
+                        Map<String, Object> params = input.getModelParams();
+                        boolean conversion = input.getOutputSchema() != null;
+                        boolean first = "first".equals(params.get("model"));
+                        if (conversion) {
+                            assertThat(params)
+                                    .containsEntry("model", "retry")
+                                    .containsEntry("temperature", 0);
+                        }
+                        String step = conversion ? "convert" : (String) params.get("model");
+                        calls.add(step);
+                        long completionTokens =
+                                Map.of("first", 1L, "retry", 2L, "convert", 3L).get(step);
+                        return new ChatResult(
+                                ChatMessage.assistant(conversion ? "{\"answer\":42}" : "draft"),
+                                null,
+                                null,
+                                new TokenUsage(1L, completionTokens),
+                                first ? "length" : "stop",
+                                Map.of());
+                    }
+                };
+        HookedChatModelSetup hooked =
+                new HookedChatModelSetup(
+                        "model",
+                        setup,
+                        new ChatHookChain(List.of(pre), List.of(post)),
+                        mock(ChatToolResolver.class));
+        doReturn(hooked).when(ctx).getResource("model", ResourceType.CHAT_MODEL);
+        ChatModelInvoker.ChatAttemptResult result =
+                ChatModelInvoker.chatWithRetries(
+                        inputEvent.getId(),
+                        inputEvent.getModel(),
+                        "chat",
+                        inputEvent.getMessages(),
+                        inputEvent.getPromptArgs(),
+                        Map.class,
+                        ctx,
+                        1,
+                        0L);
+        assertThat(result.structuredOutput).isEqualTo(Map.of("answer", 42));
+        assertThat(result.retryCount).isOne();
+        return ((Number)
+                        ReActLoopBudgetUtils.getBudgetState(
+                                        ctx.getSensoryMemory(), inputEvent.getId())
+                                .get("tokens_left"))
+                .longValue();
     }
 
     @ParameterizedTest

@@ -172,13 +172,13 @@ def test_overlapping_targets_run_in_binding_order_once_per_match() -> None:
         agent.add_hooks(target, hook_point=ToolHookPoint.POST_CALL, hooks=[name])
     cache = cache_for(agent)
     with pytest.raises(ValueError, match="other"):
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
     cache.put(
         "other",
         ResourceType.TOOL,
         cache._get_resource("query_order", ResourceType.TOOL),
     )
-    cache.validate_tool_hooks()
+    cache.validate_hook_bindings()
     tool = cache.get_resource("query_order", ResourceType.TOOL)
     assert tool.call(order_id="a", tenant_id="t").get_text() == "t:A:tag:all:tag:named"
     other = cache.get_resource("other", ResourceType.TOOL)
@@ -193,7 +193,7 @@ def test_missing_mcp_server_fails_at_initialization() -> None:
     )
     cache = cache_for(agent)
     with pytest.raises(ValueError, match="Unknown MCP server.*missing"):
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
 
 
 def test_unsupported_tool_hook_point_fails_at_initialization() -> None:
@@ -216,7 +216,7 @@ def test_incompatible_hook_context_is_rejected_at_initialization() -> None:
     )
     cache = cache_for(agent)
     with pytest.raises(TypeError, match="Incompatible context type"):
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
 
 
 def copy_context(ctx: ToolHookContext) -> ToolHookContext:
@@ -254,8 +254,8 @@ def test_scoped_hook_execution() -> None:
         hooks=["add_child_tag"],
     )
     scoped = cache_for(child, root)
-    root.validate_tool_hooks()
-    scoped.validate_tool_hooks()
+    root.validate_hook_bindings()
+    scoped.validate_hook_bindings()
     assert not root._cache.get(ResourceType.TOOL)
     assert not scoped._cache.get(ResourceType.TOOL)
     tool = scoped.get_resource("query_order", ResourceType.TOOL)
@@ -677,7 +677,7 @@ def test_binding_uses_alias_but_context_uses_tool_name(name) -> None:
     cache = cache_for(agent)
     try:
         cache.put("alias", ResourceType.TOOL, QueryOrderTool(metadata=metadata))
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
         wrapped = cache.get_resource("alias", ResourceType.TOOL)
         response = wrapped.call(order_id="ok")
         assert response.get_text() == "ok"
@@ -782,7 +782,7 @@ def test_child_inherits_hooks_on_subagent_tool() -> None:
     setup = _RecordingSubagentSetup(description="Reviewer")
     root.put("reviewer", ResourceType.AGENT, setup)
     cache = cache_for(child, root)
-    cache.validate_tool_hooks()
+    cache.validate_hook_bindings()
     tool = cache.get_resource(target, ResourceType.TOOL)
     assert cache.get_resource_context().get_subagent_tool("reviewer") is tool
 
@@ -957,10 +957,10 @@ def test_discovered_tool_is_wrapped_after_registration() -> None:
     )
     cache = cache_for(agent)
     with pytest.raises(ValueError, match="remote"):
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
     raw = cache.get_resource("query_order", ResourceType.TOOL).delegate
     cache.put("remote", ResourceType.TOOL, raw)
-    cache.validate_tool_hooks()
+    cache.validate_hook_bindings()
     tool = cache.get_resource("remote", ResourceType.TOOL)
     assert tool.call(order_id="a", tenant_id="t").get_text() == "t:a:tag"
 
@@ -1078,7 +1078,7 @@ def test_java_hook_requires_adapter_at_initialization() -> None:
     cache = cache_for(agent)
     cache.set_java_resource_adapter(None)
     with pytest.raises(RuntimeError, match="Java tool hook needs a Java runtime"):
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
 
 
 @pytest.mark.parametrize("stage", [ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL])

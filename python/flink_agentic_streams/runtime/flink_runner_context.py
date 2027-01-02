@@ -52,6 +52,9 @@ from flink_agentic_streams.api.runner_context import (
 )
 from flink_agentic_streams.api.subagent import SubagentFuture, SubagentSetup
 from flink_agentic_streams.api.trace import ExecutionReporter
+from flink_agentic_streams.plan.chat.chat_hook_chain import (
+    ChatRuntimeContext,
+)
 from flink_agentic_streams.plan.exceptions import (
     UncapturableException,
     raise_if_framework_fault_or_cancellation,
@@ -115,7 +118,7 @@ class _PersistedCallResult:
     exception_payload: bytes | None
 
 
-class FlinkRunnerContext(RunnerContext, ExecutionReporter):
+class FlinkRunnerContext(RunnerContext, ExecutionReporter, ChatRuntimeContext):
     """Providing context for agent execution in Flink Environment.
 
     This context allows access to event handling and provides fine-grained
@@ -159,7 +162,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         try:
             discover_mcp_resources(self.__resource_cache)
             if j_resource_adapter is None:
-                self.__resource_cache.validate_tool_hooks()
+                self.__resource_cache.validate_hook_bindings()
         except Exception as failure:
             first_or_logged(
                 failure_of(self.__resource_cache.close), failure, "MCP startup cleanup"
@@ -447,7 +450,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         try:
             discover_mcp_resources(cache)
             if j_resource_adapter is None:
-                cache.validate_tool_hooks()
+                cache.validate_hook_bindings()
         except Exception as failure:
             first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
             raise
@@ -989,6 +992,12 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                 budget=budget,
             ),
         )
+
+    @override
+    def durable_chat_async(
+        self, durable_id: str, prepare: Callable[[], Callable[[], Any]]
+    ) -> DurableFuture[Any]:
+        return SingleDurableFuture(self, durable_id, lambda: (prepare(), None))
 
     @override
     def durable_execute_async(

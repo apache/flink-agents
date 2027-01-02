@@ -23,6 +23,7 @@ from flink_agentic_streams.api.hooks import HookBinding
 from flink_agentic_streams.api.resource import Resource, ResourceType
 from flink_agentic_streams.api.subagent import SubagentSetup
 from flink_agentic_streams.api.tools.tool import MCPServerNameProvider, Tool
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 from flink_agentic_streams.plan.function import JavaFunction
 from flink_agentic_streams.plan.hook import Hook
@@ -32,6 +33,7 @@ from flink_agentic_streams.plan.resource_provider import (
 )
 from flink_agentic_streams.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agentic_streams.plan.tools.function_tool import FunctionTool
+from flink_agentic_streams.runtime.chat_hook_resolver import ChatHookResolver
 from flink_agentic_streams.runtime.close_utils import failure_of, first_or_logged
 from flink_agentic_streams.runtime.java_resource_adapter import JavaResourceAdapterImpl
 from flink_agentic_streams.runtime.resource_context import ResourceContextImpl
@@ -102,6 +104,7 @@ class ResourceCache:
         self._j_resource_adapter: Any = None
         self._resource_context = ResourceContextImpl(self)
         self._tool_hook_resolver = ToolHookResolver(self, hook_bindings or [])
+        self._chat_hook_resolver = ChatHookResolver(self, hook_bindings or [])
 
     def get_java_resource_adapter(self) -> Any:
         """Return this operator's Java bridge, or None in a standalone Python runner."""
@@ -169,6 +172,10 @@ class ResourceCache:
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
             self._tool_hook_resolver.invalidate(name)
+        elif type in (ResourceType.CHAT_MODEL, ResourceType.MODEL_ROUTER):
+            self._chat_hook_resolver.invalidate(name)
+        elif type == ResourceType.HOOK:
+            self._chat_hook_resolver.clear()
 
     def _local_mcp_server_for_tool(self, name: str) -> str | None:
         tool = self._cache.get(ResourceType.TOOL, {}).get(name)
@@ -191,14 +198,25 @@ class ResourceCache:
             resource.set_java_resource_adapter(self._j_resource_adapter)
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
-        """Return the resource with the calling scope's hook chain."""
+        """Return the resource with any applicable hooks."""
         if type == ResourceType.TOOL:
             return self._tool_hook_resolver.resolve(name)
+        if type == ResourceType.CHAT_MODEL:
+            return self._chat_hook_resolver.resolve(name)
         return self._get_resource(name, type)
 
-    def validate_tool_hooks(self) -> None:
-        """Check tool bindings after local MCP tools have been discovered."""
+    def validate_hook_bindings(self) -> None:
+        """Validate hooks after MCP discovery without opening the bound resources."""
         self._tool_hook_resolver.validate_bindings()
+        self._chat_hook_resolver.validate_bindings()
+
+    def get_chat_tool_resolver(self) -> ChatToolResolver:
+        """Capture the calling scope even when the model setup is inherited."""
+        return ChatToolResolver(
+            self._resource_context,
+            lambda name: self.has_resource(name, ResourceType.TOOL),
+            self._j_resource_adapter,
+        )
 
     def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.
@@ -314,6 +332,7 @@ class ResourceCache:
                     failure_of(resource.close), first_failure, "resource"
                 )
         self._tool_hook_resolver.clear()
+        self._chat_hook_resolver.clear()
         self._cache.clear()
         self._subagent_executors.clear()
         first_failure = first_or_logged(

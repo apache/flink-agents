@@ -45,6 +45,7 @@ import org.apache.flink.agenticstreams.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agenticstreams.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agenticstreams.api.chat.model.routing.Strategies;
 import org.apache.flink.agenticstreams.api.function.JavaFunctionUtils;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookPoint;
 import org.apache.flink.agenticstreams.api.hooks.HookBinding;
 import org.apache.flink.agenticstreams.api.hooks.HookTarget;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookPoint;
@@ -592,6 +593,7 @@ public class AgentPlan implements Serializable {
                 addResourceProvider(provider);
             } else if (method.isAnnotationPresent(ChatModelSetup.class)) {
                 extractResource(ResourceType.CHAT_MODEL, method);
+                bindChatHooks(method.getName(), method.getAnnotation(ChatModelSetup.class));
             } else if (method.isAnnotationPresent(ChatModelConnection.class)) {
                 extractResource(ResourceType.CHAT_MODEL_CONNECTION, method);
             } else if (method.isAnnotationPresent(DecisionModelSetup.class)) {
@@ -865,20 +867,21 @@ public class AgentPlan implements Serializable {
         }
     }
 
+    private void bindChatHooks(String name, ChatModelSetup declaration) {
+        HookTarget target = HookTarget.chatModels(List.of(name));
+        bindHooks(target, ChatHookPoint.PRE_CHAT, declaration.preHooks());
+        bindHooks(target, ChatHookPoint.POST_CHAT, declaration.postHooks());
+    }
+
     private void bindToolHooks(String name, Tool declaration) {
-        if (declaration.preHooks().length > 0) {
-            hookBindings.add(
-                    new HookBinding(
-                            HookTarget.tools(List.of(name)),
-                            ToolHookPoint.PRE_CALL,
-                            List.of(declaration.preHooks())));
-        }
-        if (declaration.postHooks().length > 0) {
-            hookBindings.add(
-                    new HookBinding(
-                            HookTarget.tools(List.of(name)),
-                            ToolHookPoint.POST_CALL,
-                            List.of(declaration.postHooks())));
+        HookTarget target = HookTarget.tools(List.of(name));
+        bindHooks(target, ToolHookPoint.PRE_CALL, declaration.preHooks());
+        bindHooks(target, ToolHookPoint.POST_CALL, declaration.postHooks());
+    }
+
+    private void bindHooks(HookTarget target, String point, String[] hooks) {
+        if (hooks.length > 0) {
+            hookBindings.add(new HookBinding(target, point, List.of(hooks)));
         }
     }
 

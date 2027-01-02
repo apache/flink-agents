@@ -21,11 +21,13 @@ import asyncio
 import pickle
 import time
 from concurrent.futures import CancelledError
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, Callable, Sequence
 from unittest.mock import ANY, MagicMock, call
 from uuid import uuid4
 
+import cloudpickle
 import pytest
 from pydantic import BaseModel
 from pyflink.common.typeinfo import RowTypeInfo, Types
@@ -55,9 +57,15 @@ from flink_agentic_streams.api.events.tool_event import (
     ToolRequestEvent,
     ToolResponseEvent,
 )
+from flink_agentic_streams.api.hooks import (
+    CallRejectedError,
+    ChatHookContext,
+    HookExecutionError,
+)
 from flink_agentic_streams.api.metric_group import Counter, MetricGroup
 from flink_agentic_streams.api.prompts.prompt import Prompt
 from flink_agentic_streams.api.react_loop_budget import ReActLoopBudget
+from flink_agentic_streams.api.skills import LOAD_SKILL_TOOL
 from flink_agentic_streams.api.tests.model_configurations import ChatSetupConfiguration
 from flink_agentic_streams.api.tools.tool import Tool
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
@@ -71,9 +79,17 @@ from flink_agentic_streams.plan.actions import react_loop_budget_utils as budget
 from flink_agentic_streams.plan.actions.chat_model_action import (
     _chat_with_retries,
     _ChatAttemptFailed,
+    _InvocationFailure,
     chat,
     process_chat_request_or_tool_response,
 )
+from flink_agentic_streams.plan.chat.chat_hook_chain import (
+    ChatHookChain,
+    ChatRuntimeContext,
+    NamedChatHook,
+)
+from flink_agentic_streams.plan.chat.chat_tool_resolver import ChatToolResolver
+from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
 from flink_agentic_streams.plan.configuration import AgentConfiguration
 
 _LLM_METADATA = {LLMExecutionMetadataKeys.MODEL: "configured-model"}
@@ -172,6 +188,10 @@ def _stub_prompt_rendering(model: MagicMock) -> None:
     model.render_prompt.side_effect = lambda messages, args: messages
 
 
+class _ReportingRunner(ExecutionReporter, ChatRuntimeContext):
+    """The built-in action receives both internal runner capabilities."""
+
+
 def _create_mock_runner_context(
     chat_model: Any,
     max_retries: int = 3,
@@ -211,7 +231,7 @@ def _create_mock_runner_context(
         )
     )
 
-    ctx = MagicMock(spec=ExecutionReporter)
+    ctx = MagicMock(spec=_ReportingRunner)
     ctx.config = config
     ctx.sensory_memory = sensory_memory
     ctx.action_metric_group = metric_group
@@ -1241,7 +1261,7 @@ def test_schema_precedes_examples_and_gate_sees_only_application_prompt(gated, c
         assert sent[2:] == ["skills", "example 1", "demo", "question"]
         assert connection.chat.call_args.kwargs["tools"] == [tool]
     if gated:
-        assert [m.text for m in result.sent_messages] == [
+        assert [m.text for m in result.rendered_messages] == [
             "task",
             "example 1",
             "demo",
@@ -1682,9 +1702,19 @@ class TestNativeStructuredOutputFinalization:
 
 
 @pytest.mark.parametrize("chat_async", [False, True])
-def test_candidate_attempt_exhausts_retries_without_emitting_failure(chat_async):
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RuntimeError("candidate unavailable"), "RuntimeError: candidate unavailable"),
+        (None, "ChatModel returned a null response."),
+    ],
+)
+def test_candidate_attempt_exhausts_retries_without_emitting_failure(
+    chat_async, error, expected
+):
     model = MagicMock()
-    model.chat.side_effect = RuntimeError("candidate unavailable")
+    model.chat.side_effect = error
+    model.chat.return_value = None
     ctx, events, metrics, memory = _create_mock_runner_context(
         model, max_retries=2, retry_wait_interval_sec=0, chat_async=chat_async
     )
@@ -1701,7 +1731,8 @@ def test_candidate_attempt_exhausts_retries_without_emitting_failure(chat_async)
                 durable_id="chat:router:candidate",
             )
         )
-    assert str(caught.value.error) == "RuntimeError: candidate unavailable"
+    assert isinstance(caught.value.error, _InvocationFailure)
+    assert str(caught.value.error) == expected
     assert caught.value.__cause__ is caught.value.error
     assert events == []
     assert model.chat.call_count == 3
@@ -1733,6 +1764,7 @@ def test_candidate_native_finalization_uses_attempt_identity():
         )
     )
     assert result.structured_output is not None
+    assert result.pending_finalization is None
     assert events == []
     assert [c.kwargs["durable_id"] for c in ctx.durable_execute.call_args_list] == [
         "chat:router:candidate",
@@ -2396,35 +2428,20 @@ def test_budget_updates_read_latest_state_and_preserve_memory_snapshots() -> Non
     )
     before = memory.get("_LOOP_BUDGET_CONTEXT")
     assert budget_utils._try_start_turn(memory, request_id, 0) is None
-    budget_utils.update_token_budget_state(
-        memory,
-        request_id,
-        ChatResult(
-            message=ChatMessage.assistant("judge"),
-            usage=TokenUsage(prompt_tokens=10, completion_tokens=5),
-        ),
+    budget_utils.update_token_usage(
+        memory, request_id, TokenUsage(prompt_tokens=10, completion_tokens=5)
     )
     after_judge = budget_utils.get_budget_state(memory, request_id)
-    budget_utils.update_token_budget_state(
-        memory,
-        request_id,
-        ChatResult(
-            message=ChatMessage.assistant("target"),
-            usage=TokenUsage(prompt_tokens=1, completion_tokens=1),
-        ),
+    budget_utils.update_token_usage(
+        memory, request_id, TokenUsage(prompt_tokens=1, completion_tokens=1)
     )
     assert budget_utils.get_budget_state(memory, request_id) == {
         "turns_left": 1,
         "tokens_left": 3,
         "mode": "HARD",
     }
-    budget_utils.update_token_budget_state(
-        memory,
-        request_id,
-        ChatResult(
-            message=ChatMessage.assistant("last"),
-            usage=TokenUsage(prompt_tokens=4, completion_tokens=3),
-        ),
+    budget_utils.update_token_usage(
+        memory, request_id, TokenUsage(prompt_tokens=4, completion_tokens=3)
     )
     assert budget_utils.get_budget_state(memory, request_id) == {
         "turns_left": 1,
@@ -2533,3 +2550,284 @@ def test_first_action_restores_durable_start_time(
     else:
         model.final_chat.assert_called_once()
         assert not events[0].is_failed
+
+
+def _traced_models(ctx: MagicMock) -> list[str]:
+    return [
+        report.args[3][LLMExecutionMetadataKeys.MODEL]
+        for report in ctx.method_calls
+        if report[0].startswith("report_execution_")
+        and report.args[1] == ExecutionEntityTypes.LLM
+    ]
+
+
+def _hooked_candidate(
+    *pre: Callable[[ChatHookContext], ChatHookContext],
+    post: Callable[[ChatHookContext], ChatHookContext] | None = None,
+    max_retries: int = 3,
+    registered_tools: tuple[str, ...] = (),
+) -> tuple:
+    setup = MagicMock()
+    ctx, _, _, memory = _create_mock_runner_context(
+        setup, max_retries=max_retries, retry_wait_interval_sec=0
+    )
+    hooks = ChatHookChain(
+        tuple(NamedChatHook(hook.__name__, hook) for hook in pre),
+        (NamedChatHook("post", post),) if post else (),
+    )
+    resolver = ChatToolResolver(
+        setup.resource_context, lambda name: name in registered_tools
+    )
+    ctx.get_resource.side_effect = lambda name, _: HookedChatModelSetup(
+        name, setup, hooks, resolver
+    )
+    setup.will_apply_native_structured_output_with_params.return_value = False
+    setup.skills = None
+    setup.get_tool_names.return_value = []
+    setup._get_tools.return_value = []
+    setup.render_prompt.side_effect = lambda messages, args: messages
+    setup.skill_discovery_prompt = None
+    setup.inject_framework_instructions.side_effect = (
+        lambda *args, **kwargs: BaseChatModelSetup.inject_framework_instructions(
+            setup, *args, **kwargs
+        )
+    )
+    request_id = uuid4()
+
+    def invoke() -> _StructuredResult:
+        budget_utils.save_budget_state(memory, request_id, {"tokens_left": 100})
+        return asyncio.run(
+            _chat_with_retries(
+                request_id,
+                "m",
+                [ChatMessage.user("question")],
+                None,
+                OutputSchema(output_schema=_StructuredResult),
+                ctx,
+            )
+        ).structured_output
+
+    return (
+        ctx,
+        setup,
+        invoke,
+        lambda: budget_utils.get_budget_state(memory, request_id)["tokens_left"],
+    )
+
+
+@pytest.mark.parametrize("has_post", [False, True])
+def test_resume_native_conversion_with_effective_request_and_replay_both_calls(
+    has_post,
+):
+    steps = []
+    journal = {}
+    interrupt = True
+
+    def durable(fn, *args: Any, durable_id=None, **kwargs: Any) -> Any:
+        nonlocal interrupt
+        if durable_id == "chat:final" and interrupt:
+            interrupt = False
+            msg = "restart before conversion"
+            raise OSError(msg)
+        if durable_id not in journal:
+            journal[durable_id] = cloudpickle.dumps(fn(*args, **kwargs))
+        return cloudpickle.loads(journal[durable_id])
+
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        steps.append("pre")
+        return c.replace_arguments(
+            replace(
+                c.request.arguments,
+                messages=[ChatMessage.user("edited")],
+                model_name="fast",
+                model_params={"options": {"temperature": 0}},
+            )
+        )
+
+    def provider(
+        messages, *, prompt_args, tools, output_schema, **params: Any
+    ) -> ChatResult:
+        steps.append("draft" if output_schema is None else "convert")
+        assert params == {"model": "fast", "options": {"temperature": 0}}
+        params["options"].clear()
+        assert prompt_args is None
+        if output_schema is None:
+            assert "every required field" in messages[0].text
+            assert messages[1].text == "edited"
+        else:
+            assert "draft" in messages[0].text
+        assert tools == []
+        converted = "converted" if has_post else '{"result":42}'
+        return _response_fixture(
+            MessageRole.ASSISTANT,
+            "draft" if output_schema is None else converted,
+            {"promptTokens": 3, "completionTokens": 2},
+        )
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        steps.append("post")
+        assert c.request.arguments.messages[0].text == "edited"
+        assert c.result.text == "converted"
+        return c.set_result_message(ChatMessage.assistant('{"result":42}'))
+
+    ctx, setup, invoke, remaining = _hooked_candidate(
+        pre, post=post if has_post else None
+    )
+    ctx.durable_execute.side_effect = durable
+    setup.will_apply_native_structured_output_with_params.side_effect = (
+        lambda schema, overrides: overrides.get("model") == "fast"
+    )
+    setup.chat.side_effect = provider
+    with pytest.raises(OSError, match="restart before conversion"):
+        invoke()
+    pending = cloudpickle.loads(journal["chat"]).pending_finalization
+    assert (pending.messages is not None) == has_post
+    for _ in range(2):
+        assert invoke().result == 42
+        assert remaining() == 90
+    assert set(_traced_models(ctx)) == {"fast"}
+    assert steps == ["pre", "draft", "convert"] + (["post"] if has_post else [])
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_skill_discovery_follows_final_tool_selection(restore):
+    selected = (LOAD_SKILL_TOOL,) if restore else ()
+    observed = []
+
+    def remove(c: ChatHookContext) -> ChatHookContext:
+        assert c.request.arguments.tool_names == (LOAD_SKILL_TOOL,)
+        return c.replace_arguments(replace(c.request.arguments, tool_names=[]))
+
+    def select(c: ChatHookContext) -> ChatHookContext:
+        assert c.request.arguments.tool_names == ()
+        return c.replace_arguments(replace(c.request.arguments, tool_names=selected))
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        observed.append(c.request.arguments.tool_names)
+        assert [m.text for m in c.request.arguments.messages] == ["question"]
+        return c
+
+    _, setup, invoke, _ = _hooked_candidate(remove, select, post=post)
+    setup.skills = ["example"]
+    setup.skill_discovery_prompt = "Available skills"
+    tool = MagicMock()
+    tool.name = LOAD_SKILL_TOOL
+    setup.get_tool_names.return_value = [tool.name]
+    setup._get_tools.return_value = [tool]
+    setup.will_apply_native_structured_output_with_params.return_value = True
+    setup.chat.side_effect = [
+        _response_fixture(MessageRole.ASSISTANT, "draft"),
+        _response_fixture(MessageRole.ASSISTANT, '{"result":42}'),
+    ]
+    assert invoke().result == 42
+    assert observed == [selected]
+    draft, conversion = setup.chat.call_args_list
+    assert "every required field" in draft.args[0][0].text
+    assert [m.text for m in draft.args[0][1:]] == (
+        ["Available skills", "question"] if restore else ["question"]
+    )
+    assert draft.kwargs["tools"] == ([tool] if restore else [])
+    assert conversion.kwargs["tools"] == []
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_rejects_invalid_model_params_even_for_cached_answers(cached):
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        c.replace_arguments(
+            replace(c.request.arguments, model_params={"extra": float("nan")})
+        )
+        return c.set_result_message(ChatMessage.assistant("cached")) if cached else c
+
+    ctx, setup, invoke, _ = _hooked_candidate(pre)
+    with pytest.raises(_ChatAttemptFailed, match="JSON model parameters") as caught:
+        invoke()
+    assert isinstance(caught.value.error, HookExecutionError)
+    ctx.durable_execute.assert_called_once()
+    setup.chat.assert_not_called()
+
+
+def test_unknown_tool_added_by_pre_hook_skips_retries():
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        return c.replace_arguments(replace(c.request.arguments, tool_names=["missing"]))
+
+    ctx, setup, invoke, _ = _hooked_candidate(pre)
+    with pytest.raises(_ChatAttemptFailed, match="missing") as caught:
+        invoke()
+    assert isinstance(caught.value.error, HookExecutionError)
+    ctx.durable_execute.assert_called_once()
+    assert ctx.durable_execute.call_args.kwargs["durable_id"] == "chat:pre"
+    setup.chat.assert_not_called()
+
+
+@pytest.mark.parametrize("fail_opening_tool", [False, True])
+def test_retries_rerun_pre_hooks_and_only_post_process_success(fail_opening_tool):
+    steps = []
+
+    def pre(c: ChatHookContext) -> ChatHookContext:
+        model = "backup" if steps else "fast"
+        steps.append("pre")
+        return c.replace_arguments(
+            replace(c.request.arguments, model_name=model, tool_names=["lookup"])
+        )
+
+    def post(c: ChatHookContext) -> ChatHookContext:
+        steps.append("post")
+        return c
+
+    def provider(*args: Any, **kwargs: Any) -> ChatResult:
+        steps.append("provider")
+        if not fail_opening_tool and setup.chat.call_count == 1:
+            msg = "provider unavailable"
+            raise RuntimeError(msg)
+        return _response_fixture(MessageRole.ASSISTANT, '{"result":42}')
+
+    ctx, setup, invoke, _ = _hooked_candidate(
+        pre, post=post, registered_tools=("lookup",)
+    )
+    if fail_opening_tool:
+        setup.resource_context.get_resource.side_effect = [
+            KeyError("tool unavailable"),
+            MagicMock(),
+        ]
+    setup.chat.side_effect = provider
+    assert invoke().result == 42
+    assert _traced_models(ctx) == ["fast", "fast", "backup", "backup"]
+    assert steps == (
+        ["pre", "pre", "provider", "post"]
+        if fail_opening_tool
+        else ["pre", "provider", "pre", "provider", "post"]
+    )
+
+
+def test_cached_answer_skips_provider_and_conversion_but_runs_post_and_validation():
+    _, setup, invoke, remaining = _hooked_candidate(
+        lambda c: c.set_result_message(ChatMessage.assistant("cached")),
+        post=lambda c: c.set_result_message(ChatMessage.assistant('{"result":42}')),
+    )
+    assert invoke().result == 42
+    setup.will_apply_native_structured_output_with_params.assert_not_called()
+    setup.chat.assert_not_called()
+    assert remaining() == 100
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_hook_failure_skips_retries_and_charges_only_actual_calls(reject):
+    def post(c: ChatHookContext) -> ChatHookContext:
+        msg = "redaction failed"
+        raise ValueError(msg)
+
+    _, setup, invoke, remaining = _hooked_candidate(
+        lambda c: c.reject_chat_call("denied") if reject else c, post=post
+    )
+    setup.chat.return_value = _response_fixture(
+        MessageRole.ASSISTANT, "answer", {"promptTokens": 3, "completionTokens": 2}
+    )
+    with pytest.raises(
+        _ChatAttemptFailed, match="denied" if reject else "redaction failed"
+    ) as caught:
+        invoke()
+    assert isinstance(
+        caught.value.error, CallRejectedError if reject else HookExecutionError
+    )
+    assert setup.chat.call_count == (0 if reject else 1)
+    assert remaining() == (100 if reject else 95)

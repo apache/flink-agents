@@ -43,6 +43,7 @@ from flink_agentic_streams.api.trace import (
     ToolExecutionMetadataKeys,
 )
 from flink_agentic_streams.plan.actions.action import Action
+from flink_agentic_streams.plan.actions.chat_model_action import _effective_tool_names
 from flink_agentic_streams.plan.actions.tool_result_utils import (
     failed_response,
     to_tool_response,
@@ -157,8 +158,13 @@ def _build_tool_call_executions(
     executions = []
     allowed_tool_names = None
     if event.model is not None:
-        model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
-        allowed_tool_names = set(model.get_tool_names())
+        names = None
+        if event.chat_request_id is not None and ctx.sensory_memory is not None:
+            names = _effective_tool_names(ctx.sensory_memory, event)
+        if names is None:
+            model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
+            names = model.get_tool_names()
+        allowed_tool_names = set(names)
     elif event.chat_request_id is not None:
         msg = "A chat tool request requires a model."
         raise ValueError(msg)

@@ -15,22 +15,46 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Internal tool hook context and result validation."""
+"""Internal hook contexts and result validation."""
 
+import logging
 from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 
+from pydantic import ConfigDict, JsonValue, TypeAdapter
+
+from flink_agentic_streams.api.chat_message import ChatMessage
+from flink_agentic_streams.api.chat_result import ChatResult
 from flink_agentic_streams.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    ChatHookContext,
+    HookContext,
     HookExecutionError,
     ToolCallRequest,
     ToolHookContext,
 )
 from flink_agentic_streams.api.tools.tool_response import ToolResponse
 
+_logger = logging.getLogger(__name__)
 
-def _validate_hook_output(ctx: ToolHookContext, returned: ToolHookContext) -> None:
+_JSON_ARGUMENTS = TypeAdapter(
+    dict[str, JsonValue],
+    config=ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True),
+)
+
+
+def _copy_json_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Validate and copy the JSON values in a hook request."""
+    return _JSON_ARGUMENTS.validate_python(arguments)
+
+
+def _validate_hook_output(ctx: HookContext, returned: HookContext) -> None:
     if returned is not ctx:
-        msg = "A tool hook must return the supplied context"
+        kind = "tool" if isinstance(ctx, ToolHookContext) else "chat"
+        msg = f"A {kind} hook must return the supplied context"
         raise HookExecutionError(msg)
 
 
@@ -88,6 +112,91 @@ class _ToolHookContext(ToolHookContext):
             raise ValueError(msg)
         if not isinstance(reason, str):
             msg = "Tool call rejection reason must be a string"
+            raise TypeError(msg)
+        self._rejection = reason
+        return self
+
+
+class _ChatHookContext(ChatHookContext):
+    """Mutable state for one chat hook invocation."""
+
+    def __init__(
+        self,
+        request: ChatCallRequest,
+        result: ChatResult | None = None,
+    ) -> None:
+        self._request = request
+        self._result = result
+        self._replacement: ChatMessage | None = None
+        self._rejection: str | None = None
+
+    @property
+    def request(self) -> ChatCallRequest:
+        return self._request
+
+    @property
+    def result(self) -> ChatResult | None:
+        return deepcopy(self._result)
+
+    def _check_not_rejected(self) -> None:
+        if self._rejection is not None:
+            msg = "Chat call has already been rejected"
+            raise ValueError(msg)
+
+    def replace_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
+        """Replace all arguments before calling the same setup."""
+        self._check_not_rejected()
+        if self._result is not None:
+            msg = "Can only replace arguments before calling the model"
+            raise ValueError(msg)
+        if (
+            not self.request.tools_allowed
+            and isinstance(arguments, ChatCallArguments)
+            and arguments.tool_names
+        ):
+            _logger.warning(
+                "Ignoring tool selection for setup '%s' because tools are disabled.",
+                self.request.setup_name,
+            )
+            arguments = replace(arguments, tool_names=())
+        self._request = ChatCallRequest(
+            self.request.setup_name,
+            arguments,
+            self.request.output_schema,
+            tools_allowed=self.request.tools_allowed,
+        )
+        return self
+
+    def set_result_message(self, message: ChatMessage) -> "ChatHookContext":
+        """Keep the model invocation metadata when replacing the response."""
+        self._check_not_rejected()
+        if not isinstance(message, ChatMessage):
+            msg = "Chat hooks require a ChatMessage"
+            raise TypeError(msg)
+        previous = self._result
+        self._result = (
+            ChatResult(message=message)
+            if previous is None
+            else ChatResult(
+                message=message,
+                model=previous.model,
+                response_id=previous.response_id,
+                usage=previous.usage,
+                finish_reason=previous.finish_reason,
+                metadata=previous.metadata,
+            )
+        )
+        self._replacement = message
+        return self
+
+    def reject_chat_call(self, reason: str) -> "ChatHookContext":
+        """Reject before execution, skipping all remaining hooks."""
+        self._check_not_rejected()
+        if self._result is not None:
+            msg = "Cannot reject a completed model call"
+            raise ValueError(msg)
+        if not isinstance(reason, str):
+            msg = "Model call rejection reason must be a string"
             raise TypeError(msg)
         self._rejection = reason
         return self

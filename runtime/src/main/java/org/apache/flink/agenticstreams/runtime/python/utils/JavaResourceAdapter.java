@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.ChatRequest;
 import org.apache.flink.agenticstreams.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.prompt.Prompt;
 import org.apache.flink.agenticstreams.api.resource.Resource;
@@ -39,6 +40,9 @@ import org.apache.flink.agenticstreams.api.tools.ToolResponse;
 import org.apache.flink.agenticstreams.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agenticstreams.api.vectorstores.Document;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
+import org.apache.flink.agenticstreams.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonTool;
@@ -78,6 +82,7 @@ public class JavaResourceAdapter {
     private final transient ClassLoader userCodeClassLoader;
 
     private final Map<String, FunctionTool> functionTools = new ConcurrentHashMap<>();
+    private final Map<Method, UnaryOperator<ChatHookContext>> chatHooks = new ConcurrentHashMap<>();
     private final Map<Method, UnaryOperator<ToolHookContext>> toolHooks = new ConcurrentHashMap<>();
 
     public JavaResourceAdapter(ResourceContext resourceContext, ClassLoader userCodeClassLoader) {
@@ -111,7 +116,11 @@ public class JavaResourceAdapter {
      * @throws Exception if the resource cannot be retrieved
      */
     public Resource getResource(String name, String typeValue) throws Exception {
-        return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+        Resource resource = resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+        // The Python cache applies its own scoped hooks to the setup proxy.
+        return resource instanceof HookedChatModelSetup
+                ? ((HookedChatModelSetup) resource).getDelegate()
+                : resource;
     }
 
     /** Share the Java discovery result with the Python cache during scope initialization. */
@@ -199,6 +208,29 @@ public class JavaResourceAdapter {
                         .tools(bindTools ? null : List.of())
                         .schemaInstruction(schemaInstruction)
                         .build());
+    }
+
+    /** Open the selected tools in the caller's Java scope before dispatching async chat. */
+    public void prepareChatTools(BaseChatModelSetup model, List<String> names) throws Exception {
+        ChatToolResolver.resolve(model, names, resourceContext);
+    }
+
+    /** Apply a Python action's prepared request using Java-owned tools. */
+    public ChatResult chatWithToolNames(
+            BaseChatModelSetup model,
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction)
+            throws Exception {
+        return HookedChatModelSetup.callWithTools(
+                model,
+                messages,
+                names,
+                ChatToolResolver.resolve(model, names, resourceContext),
+                params,
+                null,
+                schemaInstruction);
     }
 
     /** Restore a batch of data blocks in one call from Python, preserving input order. */
@@ -344,6 +376,19 @@ public class JavaResourceAdapter {
         result.put("error", response.getError());
         result.put("blocks", DATA_BLOCK_MAPPER.convertValue(response.getBlocks(), List.class));
         return result;
+    }
+
+    public Map<String, Object> invokeJavaChatHook(
+            String clazz, String method, List<String> types, Map<String, Object> data)
+            throws Exception {
+        Method resolved = resolveMethod(clazz, method, types);
+        UnaryOperator<ChatHookContext> hook =
+                chatHooks.computeIfAbsent(resolved, m -> Hook.fromMethod(m).forChat());
+        ChatHookChain.Context context = ChatHookContextCodec.decode(data);
+        if (hook.apply(context) != context) {
+            throw new IllegalArgumentException("A chat hook must return the supplied context");
+        }
+        return ChatHookContextCodec.encodeChanges(context, data.get("result") != null);
     }
 
     public Map<String, Object> invokeJavaToolHook(

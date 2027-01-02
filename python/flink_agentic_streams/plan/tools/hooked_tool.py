@@ -20,7 +20,7 @@
 from copy import deepcopy
 from typing import Any, Callable
 
-from pydantic import ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import ValidationError
 from typing_extensions import override
 
 from flink_agentic_streams.api.hooks import (
@@ -38,13 +38,12 @@ from flink_agentic_streams.plan.actions.tool_result_utils import (
 from flink_agentic_streams.plan.exceptions import (
     raise_if_framework_fault_or_cancellation,
 )
-from flink_agentic_streams.plan.hooks import _ToolHookContext, _validate_hook_output
-from flink_agentic_streams.plan.tools.function_tool import FunctionTool
-
-_JSON_ARGUMENTS = TypeAdapter(
-    dict[str, JsonValue],
-    config=ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True),
+from flink_agentic_streams.plan.hooks import (
+    _copy_json_arguments,
+    _ToolHookContext,
+    _validate_hook_output,
 )
+from flink_agentic_streams.plan.tools.function_tool import FunctionTool
 
 
 class HookedTool(Tool):
@@ -124,7 +123,7 @@ class HookedTool(Tool):
     @staticmethod
     def _copy_request(request: ToolCallRequest) -> ToolCallRequest:
         try:
-            values = _JSON_ARGUMENTS.validate_python(
+            values = _copy_json_arguments(
                 {"args": list(request.args), "kwargs": dict(request.kwargs)}
             )
         except ValidationError as error:

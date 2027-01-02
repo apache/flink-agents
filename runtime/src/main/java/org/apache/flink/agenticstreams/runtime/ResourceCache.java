@@ -26,6 +26,7 @@ import org.apache.flink.agenticstreams.api.subagent.SubagentSetup;
 import org.apache.flink.agenticstreams.api.tools.MCPServerNameProvider;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.plan.chat.ChatToolResolver;
 import org.apache.flink.agenticstreams.plan.hooks.Hook;
 import org.apache.flink.agenticstreams.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agenticstreams.plan.resourceprovider.ResourceProvider;
@@ -73,6 +74,7 @@ public class ResourceCache implements AutoCloseable {
     private final Supplier<PythonInterpreterManager> interpreterManagerSupplier;
     private final ResourceCache parent;
     private final ToolHookResolver toolHookResolver;
+    private final ChatHookResolver chatHookResolver;
     private final ClassLoader userClassLoader;
     private final BooleanSupplier isInitializationThread;
 
@@ -228,6 +230,7 @@ public class ResourceCache implements AutoCloseable {
         }
 
         this.toolHookResolver = new ToolHookResolver(this, hookBindings);
+        this.chatHookResolver = new ChatHookResolver(this, hookBindings);
         this.resourceContext =
                 new ResourceContextImpl(this, classLoader, interpreterManagerSupplier, this.config);
     }
@@ -280,9 +283,18 @@ public class ResourceCache implements AutoCloseable {
         return scope;
     }
 
-    /** Validate tool hook bindings after dynamic tools are visible, without opening tools. */
-    public void validateToolHookBindings() {
+    /** Validate hooks after MCP discovery without opening the bound resources. */
+    public void validateHookBindings() {
         toolHookResolver.validateBindings();
+        chatHookResolver.validateBindings();
+    }
+
+    /** Capture the calling scope even when the model setup is inherited. */
+    public ChatToolResolver getChatToolResolver() {
+        return new ChatToolResolver(
+                resourceContext,
+                name -> hasResource(name, ResourceType.TOOL),
+                pythonResourceAdapter);
     }
 
     public ResourceContextImpl getResourceContext() {
@@ -368,10 +380,13 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
-        if (type != ResourceType.TOOL) {
-            return resolveResource(name, type);
+        if (type == ResourceType.TOOL) {
+            return toolHookResolver.resolve(name);
         }
-        return toolHookResolver.resolve(name);
+        if (type == ResourceType.CHAT_MODEL) {
+            return chatHookResolver.resolve(name);
+        }
+        return resolveResource(name, type);
     }
 
     Resource resolveResource(String name, ResourceType type) throws Exception {
@@ -461,6 +476,10 @@ public class ResourceCache implements AutoCloseable {
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         if (type == ResourceType.TOOL) {
             toolHookResolver.invalidate(name);
+        } else if (type == ResourceType.CHAT_MODEL || type == ResourceType.MODEL_ROUTER) {
+            chatHookResolver.invalidate(name);
+        } else if (type == ResourceType.HOOK) {
+            chatHookResolver.clear();
         }
     }
 
@@ -567,6 +586,7 @@ public class ResourceCache implements AutoCloseable {
             }
         }
         toolHookResolver.clear();
+        chatHookResolver.clear();
         cache.clear();
         if (pythonResourceAdapter != null) {
             try {

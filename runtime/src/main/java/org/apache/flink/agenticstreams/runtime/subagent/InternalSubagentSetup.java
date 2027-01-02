@@ -204,7 +204,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                                     scopeKey);
                     try {
                         cache.initializeResourceScope(planJson);
-                        cache.validateToolHookBindings();
+                        cache.validateHookBindings();
                         return cache;
                     } catch (Exception failure) {
                         try {

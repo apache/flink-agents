@@ -192,22 +192,13 @@ class ChatModelActionRetryTest {
         Map<?, ?> before =
                 (Map<?, ?>) sensoryMemory.get(ReActLoopBudgetUtils.LOOP_BUDGET_CONTEXT).getValue();
         assertThat(ReActLoopBudgetUtils.tryStartTurn(sensoryMemory, id, 0L)).isNull();
-        ReActLoopBudgetUtils.updateTokenBudgetState(
-                sensoryMemory,
-                id,
-                ChatFixtures.response("judge", Map.of("promptTokens", 10, "completionTokens", 5)));
+        ReActLoopBudgetUtils.updateTokenUsage(sensoryMemory, id, new TokenUsage(10L, 5L));
         Map<String, Object> afterJudge = ReActLoopBudgetUtils.getBudgetState(sensoryMemory, id);
-        ReActLoopBudgetUtils.updateTokenBudgetState(
-                sensoryMemory,
-                id,
-                ChatFixtures.response("target", Map.of("promptTokens", 1, "completionTokens", 1)));
+        ReActLoopBudgetUtils.updateTokenUsage(sensoryMemory, id, new TokenUsage(1L, 1L));
         assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, id))
                 .containsEntry("turns_left", 1L)
                 .containsEntry("tokens_left", 3L);
-        ReActLoopBudgetUtils.updateTokenBudgetState(
-                sensoryMemory,
-                id,
-                ChatFixtures.response("last", Map.of("promptTokens", 4, "completionTokens", 3)));
+        ReActLoopBudgetUtils.updateTokenUsage(sensoryMemory, id, new TokenUsage(4L, 3L));
         assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, id))
                 .containsEntry("turns_left", 1L)
                 .containsEntry("tokens_left", 0L);
@@ -225,11 +216,7 @@ class ChatModelActionRetryTest {
     void unlimitedTurnDoesNotCreateState() throws Exception {
         UUID id = UUID.randomUUID();
         assertThat(ReActLoopBudgetUtils.tryStartTurn(sensoryMemory, id, 0L)).isNull();
-        ReActLoopBudgetUtils.updateTokenBudgetState(
-                sensoryMemory,
-                id,
-                ChatFixtures.response(
-                        "unlimited", Map.of("promptTokens", 10, "completionTokens", 5)));
+        ReActLoopBudgetUtils.updateTokenUsage(sensoryMemory, id, new TokenUsage(10L, 5L));
         assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, id)).isNull();
     }
 

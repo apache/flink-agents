@@ -102,13 +102,11 @@ final class LlmJudgeRoutingExecutor implements RoutingExecutor {
             List<ChatMessage> judgeInput =
                     buildJudgeMessages(strategy, context, input.messages, input.hasRequestContent);
             ChatModelInvoker.ChatAttemptResult judgeResult =
-                    ChatModelInvoker.chatWithRetries(
+                    ChatModelInvoker.chatForJudge(
                             context.getRequestId(),
                             judgeModel,
                             "judge:" + context.getRouter(),
                             judgeInput,
-                            Map.of(),
-                            null,
                             ctx,
                             numRetries,
                             retryWaitMillis);

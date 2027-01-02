@@ -1695,7 +1695,7 @@ def test_time_expires_while_parallel_tools_are_running(mode: str, monkeypatch) -
     model.get_tool_names.return_value = [
         call.name for call in tool_request("a", "b").tool_calls
     ]
-    model.prepare_request_messages.side_effect = lambda messages, args: messages
+    model.render_prompt.side_effect = lambda messages, args: messages
     model.chat.side_effect = [
         ChatResult(message=ChatMessage.assistant(tool_request("a", "b").tool_calls)),
         ChatResult(message=ChatMessage.assistant("done")),

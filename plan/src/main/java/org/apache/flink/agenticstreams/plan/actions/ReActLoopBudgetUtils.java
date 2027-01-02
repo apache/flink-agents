@@ -20,7 +20,6 @@ package org.apache.flink.agenticstreams.plan.actions;
 import org.apache.flink.agenticstreams.api.agents.ReActLoopBudget;
 import org.apache.flink.agenticstreams.api.agents.ReActLoopBudget.BudgetMode;
 import org.apache.flink.agenticstreams.api.agents.ReActLoopBudgetOptions;
-import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
 import org.apache.flink.agenticstreams.api.chat.messages.TokenUsage;
 import org.apache.flink.agenticstreams.api.context.DurableCallable;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
@@ -165,11 +164,6 @@ final class ReActLoopBudgetUtils {
             saveBudgetState(memory, requestId, budgetState);
         }
         return null;
-    }
-
-    static void updateTokenBudgetState(MemoryObject memory, UUID id, ChatResult response)
-            throws Exception {
-        if (response != null) updateTokenUsage(memory, id, response.getUsage());
     }
 
     static void updateTokenUsage(MemoryObject memory, UUID id, TokenUsage usage) throws Exception {

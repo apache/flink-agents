@@ -79,8 +79,13 @@ class QualityVerdict:
 class QualityContext:
     """The request, one candidate's answer and the tiers available to a quality signal.
 
-    Messages include the rendered application prompt and conversation. They exclude
+    Messages capture the rendered application prompt and conversation before
+    pre-hooks run. They include prior tool results and exclude framework
     instructions for the output schema, skill discovery and forced final answers.
+
+    The response includes any changes made by post-hooks. Tools reflect additions,
+    removals and reordering by pre-hooks for this round. For a Java setup without
+    chat hooks, the selection is unavailable and the tool list is empty.
     """
 
     request_id: UUID
@@ -106,7 +111,12 @@ class QualityContext:
 
 @experimental(since=V1_0_0)
 class QualitySignal(ABC):
-    """A user-defined check that accepts an answer or asks to escalate it."""
+    """A user-defined check that accepts an answer or asks to escalate it.
+
+    For a final answer with an output schema, signals see the response after
+    any native conversion and successful validation. Invalid answers escalate
+    without running signals.
+    """
 
     @abstractmethod
     def evaluate(self, context: QualityContext) -> QualityVerdict:

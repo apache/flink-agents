@@ -215,6 +215,34 @@ class JavaChatModelSetup(BaseChatModelSetup):
             )
         )
 
+    def prepare_chat_tools(
+        self, names: Sequence[str], caller: JavaResourceAdapter | None
+    ) -> None:
+        """Initialize selected tools in the Java caller's scope before dispatch."""
+        if caller is None:
+            msg = "No Java bridge for the calling scope"
+            raise RuntimeError(msg)
+        caller.prepareChatTools(self._j_resource, list(names))
+
+    def chat_with_tool_names(
+        self,
+        messages: Sequence[ChatMessage],
+        names: Sequence[str],
+        params: dict[str, Any],
+        schema_instruction: str | None,
+        caller: JavaResourceAdapter | None,
+    ) -> ChatResult:
+        """Keep the setup in its declaring scope and resolve tools in the caller's."""
+        if caller is None:
+            msg = "No Java bridge for the calling scope"
+            raise RuntimeError(msg)
+        java_messages = [_to_java_chat_message(caller, m) for m in messages]
+        return from_java_chat_result(
+            caller.chatWithToolNames(
+                self._j_resource, java_messages, list(names), params, schema_instruction
+            )
+        )
+
     @override
     def prepare_request_messages(
         self,

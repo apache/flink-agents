@@ -761,8 +761,13 @@ class BaseChatModelTest {
                 new RecordingChatModelSetup(
                         connection, null, StructuredOutputStrategy.AUTO, paramsWithToolChoice());
 
-        setup.willApplyNativeStructuredOutput(String.class);
+        setup.willApplyNativeStructuredOutput(
+                String.class, Map.of("model", "fast", "temperature", 0.1));
+        assertEquals(
+                Map.of("model", "fast", "temperature", 0.1, "top_p", 0.5),
+                connection.queriedModelParams);
 
+        setup.willApplyNativeStructuredOutput(String.class);
         assertEquals(Map.of("model", "setup-model", "top_p", 0.5), connection.queriedModelParams);
     }
 

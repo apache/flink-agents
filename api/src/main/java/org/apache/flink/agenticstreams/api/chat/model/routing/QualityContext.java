@@ -32,9 +32,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * What a {@link QualitySignal} sees for one model round: the conversation the candidate received
- * (the original request plus every completed round, tool results included), the candidate's
- * response, the tools the candidate had, and where the request stands in the escalation tiers.
+ * The inputs to a {@link QualitySignal} for one round of an escalation tier.
+ *
+ * <p>Signals evaluate the response after post-hooks against the original application messages
+ * before pre-hooks. Tool checks use the selection after pre-hooks.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class QualityContext {
@@ -100,8 +101,9 @@ public final class QualityContext {
     }
 
     /**
-     * The candidate's rendered application prompt and conversation. Framework instructions for the
-     * output schema, skill discovery and forced final answers are excluded.
+     * The rendered application prompt and conversation, including prior tool results, before
+     * pre-hooks run. Excludes framework instructions for the output schema, skill discovery and
+     * forced final answers.
      */
     public List<ChatMessage> getMessages() {
         return Collections.unmodifiableList(messages);
@@ -112,12 +114,15 @@ public final class QualityContext {
         return Collections.unmodifiableMap(promptArgs);
     }
 
-    /** The candidate's response for this round: text, tool calls, or both. */
+    /** The response for this round, including any changes made by post-hooks. */
     public ChatResult getResponse() {
         return response;
     }
 
-    /** The tools bound to the candidate, in declaration order; empty when it has none. */
+    /**
+     * The tools selected for this round, including additions, removals and reordering by pre-hooks.
+     * For a Python setup without chat hooks, the selection is unavailable and this list is empty.
+     */
     public List<Tool> getTools() {
         return Collections.unmodifiableList(tools);
     }

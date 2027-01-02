@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.plan.resource.python;
 
 import org.apache.flink.agenticstreams.api.chat.messages.ChatMessage;
 import org.apache.flink.agenticstreams.api.chat.messages.ChatResult;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.hooks.ToolHookContext;
 import org.apache.flink.agenticstreams.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agenticstreams.api.resource.ResourceType;
@@ -27,6 +28,8 @@ import org.apache.flink.agenticstreams.api.vectorstores.Document;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agenticstreams.api.vectorstores.VectorStoreQueryResult;
 import pemja.core.object.PyObject;
+
+import javax.annotation.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -171,9 +174,35 @@ public interface PythonResourceAdapter extends AutoCloseable {
     Object invokePythonTool(
             String module, String qualName, Map<String, Object> kwargs, List<String> injectedArgs);
 
+    /** Prepare tools in the Python cache without exporting live Python objects. */
+    default void prepareChatTools(PyObject setup, List<String> names) {
+        throw new UnsupportedOperationException("Python chat tool preparation is unavailable");
+    }
+
+    /** Invoke a prepared setup with tool names resolved through this scope's Python cache. */
+    default ChatResult chatWithToolNames(
+            PyObject setup,
+            List<ChatMessage> messages,
+            List<String> names,
+            Map<String, Object> params,
+            @Nullable String schemaInstruction) {
+        throw new UnsupportedOperationException("Python chat with selected tools is unavailable");
+    }
+
     /** Resolve and validate a Python tool hook without invoking it. */
     default void validatePythonToolHook(String module, String qualName) {
         throw new UnsupportedOperationException("Python tool hook validation is unavailable");
+    }
+
+    /** Check a Python chat hook without calling the model or hook. */
+    default void validatePythonChatHook(String module, String qualName) {
+        throw new UnsupportedOperationException("Python chat hook validation is unavailable");
+    }
+
+    /** Apply a Python chat hook to the supplied context. */
+    default ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context) {
+        throw new UnsupportedOperationException("Python chat hook execution is unavailable");
     }
 
     /** Apply a Python tool hook to the encoded context and return the updated context. */

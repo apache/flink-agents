@@ -49,6 +49,7 @@ import org.apache.flink.agenticstreams.api.trace.TraceRecords;
 import org.apache.flink.agenticstreams.api.utils.JacksonMapperFactory;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
 import org.apache.flink.agenticstreams.plan.actions.Action;
+import org.apache.flink.agenticstreams.plan.chat.ChatRuntimeContext;
 import org.apache.flink.agenticstreams.plan.exceptions.UncapturableException;
 import org.apache.flink.agenticstreams.plan.utils.CancellationUtils;
 import org.apache.flink.agenticstreams.plan.utils.JsonUtils;
@@ -110,7 +111,7 @@ import java.util.concurrent.TimeoutException;
  * The implementation class of {@link RunnerContext}, which serves as the execution context for
  * actions.
  */
-public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
+public class RunnerContextImpl implements RunnerContext, ExecutionReporter, ChatRuntimeContext {
 
     protected static final ObjectMapper OBJECT_MAPPER = JacksonMapperFactory.builder().build();
 
@@ -1166,6 +1167,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
      * skips preparation; ordinary preparation failures are recorded in the same slot as execution.
      * The prepared callable must use the supplied id and result class.
      */
+    @Override
     public <T> DurableFuture<T> durableExecuteAsync(
             String id, Class<T> resultClass, Callable<DurableCallable<T>> preparation) {
         return new SingleDurableFuture<>(

@@ -188,10 +188,40 @@ def get_tool_names(model_setup: Any) -> list[str]:
     return model_setup.get_tool_names()
 
 
+def prepare_chat_tools(setup: Any, names: list, cache: ResourceCache) -> None:
+    """Initialize tools in the Java caller's peer Python cache before dispatch."""
+    cache.get_chat_tool_resolver().resolve(setup, names)
+
+
+def chat_with_tool_names(
+    setup: Any,
+    messages: list,
+    names: list,
+    params: dict,
+    schema_instruction: str | None,
+    cache: ResourceCache,
+) -> dict:
+    """Resolve tools in the Java caller's peer Python cache."""
+    from flink_agentic_streams.api.chat_message import ChatMessage
+    from flink_agentic_streams.plan.chat.hooked_chat_model import call_with_tools
+
+    prepared = [ChatMessage.model_validate(message) for message in messages]
+    tools = cache.get_chat_tool_resolver().resolve(setup, names)
+    result = call_with_tools(
+        setup, prepared, names, tools, params, None, schema_instruction
+    )
+    return result.model_dump(mode="json")
+
+
 def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resource:
     """Look up an instance in the native cache that owns this scope."""
-    # The calling Java scope applies its own hooks to the proxy.
-    return cache._get_resource(name, ResourceType(resource_type))
+    from flink_agentic_streams.plan.chat.hooked_chat_model import HookedChatModelSetup
+
+    # A parent may have returned a view. Java applies its own hooks to the proxy.
+    resource = cache._get_resource(name, ResourceType(resource_type))
+    return (
+        resource._delegate if isinstance(resource, HookedChatModelSetup) else resource
+    )
 
 
 def get_mcp_resources(
@@ -725,7 +755,7 @@ def _compiled_python_hook(module: str, qualname: str) -> Hook:
     return Hook(function=PythonFunction(module=module, qualname=qualname))
 
 
-def clear_compiled_tool_caches() -> None:
+def clear_compiled_function_caches() -> None:
     """Release tools and hooks bound to the previous dependency generation."""
     _compiled_function_tool.cache_clear()
     _compiled_python_hook.cache_clear()
@@ -752,3 +782,31 @@ def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
         updated,
         data["kwargs"] if post else updated.request.kwargs,
     )
+
+
+def validate_python_chat_hook(module: str, qualname: str) -> None:
+    """Resolve a Python chat hook without executing it."""
+    _compiled_python_hook(module, qualname).validate_for_chat()
+
+
+def invoke_python_chat_hook(module: str, qualname: str, data: dict) -> dict:
+    """Invoke a Python hook from Java without returning Python object handles."""
+    from flink_agentic_streams.plan.chat.hook_context_codec import (
+        decode_context,
+        encode_changes,
+    )
+    from flink_agentic_streams.plan.exceptions import (
+        is_cancellation,
+        raise_if_uncapturable,
+    )
+
+    try:
+        context = decode_context(data)
+        _compiled_python_hook(module, qualname).call_chat(context)
+        return encode_changes(context, post=data["result"] is not None)
+    except BaseException as error:
+        raise_if_uncapturable(error)
+        if is_cancellation(error):
+            # Pemja otherwise erases Python cancellation types.
+            return {"cancelled": str(error)}
+        raise

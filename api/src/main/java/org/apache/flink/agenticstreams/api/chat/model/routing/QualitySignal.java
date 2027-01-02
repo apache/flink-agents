@@ -38,8 +38,9 @@ import org.apache.flink.agenticstreams.api.annotation.Experimental;
  *
  * <p>Structural checks (an empty answer, a call to a tool the candidate does not have, arguments
  * that fail the tool's schema, a tool call repeated with identical arguments in the same turn) run
- * before custom signals and need no implementation here. Once the answer is accepted, the request's
- * output schema, if any, is applied; an answer that cannot be shaped into it is rejected as well.
+ * before custom signals. For a final answer with an output schema, signals see the response after
+ * any native conversion and successful validation. Invalid answers escalate without running
+ * signals.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public interface QualitySignal {

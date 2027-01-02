@@ -36,7 +36,9 @@ candidate or **abstains** (makes no selection), in which case the router uses it
 default model.
 
 Use the router's resource name in a `ChatRequestEvent` or a `ctx.chat` call.
-The selected model uses its own prompt, tools, skills, and generation settings.
+The router selects a registered chat model setup with its own prompt, tools,
+skills, and generation settings. A [pre-hook]({{< ref "docs/development/calling-llms/hooks#chat-hook-execution" >}})
+can change the model requested through that setup on each attempt.
 Routing can also try another candidate if the initial model call fails, and can
 [escalate](#quality-triggered-escalation) a request to a stronger model when the
 answer it received does not pass a quality check.
@@ -492,7 +494,9 @@ Java awaits require the runtime configuration described in
 {{< /tab >}}
 {{< /tabs >}}
 
-Both paths handle tool calls automatically. Tool results go back to the model that requested them. Its next answer can still trigger [escalation](#quality-triggered-escalation) to a stronger tier.
+Both paths handle tool calls automatically. Tool results go back to the same
+candidate setup. Its next answer can still trigger
+[escalation](#quality-triggered-escalation) to a stronger tier.
 
 To bypass routing, call a candidate by its registered name. See [Chat with Models]({{< ref "docs/development/calling-llms/chat" >}}) for message construction, structured output, and response handling.
 
@@ -520,7 +524,8 @@ directly to the next candidate without retries.
 
 Candidate failures include call exceptions, an unresolved model resource, a null response, and a response reported as truncated or content-filtered. If an answer fails schema validation, the router can escalate while an upgrade remains. Otherwise, normal retries and fallback apply.
 
-An accepted response containing tool calls starts the tool loop. Later rounds can still escalate, but a failed model call ends the request without fallback.
+Once an accepted response starts the tool loop, a failed model call ends the
+request without fallback. Quality checks can still trigger escalation.
 
 For event-based requests, failures arrive as failed `ChatResponseEvent` instances.
 For `ctx.chat`, awaiting a failed call throws. See
@@ -553,7 +558,9 @@ that its answer satisfies the request, the router asks `big` instead.
 
 Built-in checks require no configuration. They detect empty answers, unknown tools, invalid tool arguments, and identical tool calls repeated in consecutive responses to the same user turn.
 
-Both Java and Python agents check tool availability and argument validity for chat models declared in the same language. A Java agent using a Python-declared chat model or a Python agent using a Java-declared chat model skips only these two checks.
+Tool availability and argument checks use the tools selected after pre-hooks
+run. For cross-language setups, these checks run when chat hooks record the
+effective tool selection. Otherwise, they are skipped.
 
 Add application-specific checks with either kind of signal below. Built-in checks
 run first, then signals in declaration order, stopping at the first rejection.
@@ -608,7 +615,7 @@ Custom signals also evaluate responses containing tool calls.
 | `strategy(...)` | Optional with escalation. Selects the starting model; otherwise use `defaultModel`, or the first tier when no default is set. |
 | `maxEscalations(n)` | Maximum upgrades across the whole request, including tool calls. Defaults to the number of tiers minus one. |
 
-After an upgrade, subsequent tool results go to the stronger model, which can escalate further. An answer that fails schema validation can also trigger escalation.
+After an upgrade, subsequent tool results go to the new candidate setup, which can escalate further. If an answer fails schema validation and another upgrade is available, the router escalates without running quality signals.
 
 In Python, unresolved Pydantic forward references raise an error when you construct `OutputSchema`, before routing starts. In Java, if Jackson throws `InvalidDefinitionException` while parsing an answer, the request fails without another model call. Other errors, such as failures to generate JSON Schema during a native structured output attempt, can still trigger retries or escalation.
 
@@ -665,7 +672,7 @@ include it.
 
 | Response field | Description |
 |----------------|-------------|
-| `selected_model`, `final_model` | The initially selected model and the model that produced the final answer. |
+| `selected_model`, `final_model` | The registered names of the initially selected setup and the setup that produced the final answer. |
 | `fallback_attempted`, `fallback_models_tried` | Whether fallback was attempted and which fallback candidates were tried. |
 | `escalation_attempted`, `escalations` | Whether escalation occurred and its history across the request, including tool calls. Each record contains `from`, `to`, `signal`, `reason`, optional `score`, and `discarded_tokens`. |
 | `escalated_tokens` | Tokens consumed by discarded answers, where usage was reported by the providers. |

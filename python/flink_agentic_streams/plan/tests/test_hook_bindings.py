@@ -23,8 +23,10 @@ from pathlib import Path
 import pytest
 
 from flink_agentic_streams.api.agents.agent import Agent
-from flink_agentic_streams.api.decorators import hook, tool
+from flink_agentic_streams.api.decorators import chat_model_setup, hook, tool
 from flink_agentic_streams.api.hooks import (
+    ChatHookContext,
+    ChatHookPoint,
     Hook,
     HookBinding,
     HookContext,
@@ -32,7 +34,7 @@ from flink_agentic_streams.api.hooks import (
     ToolCallRequest,
     ToolHookPoint,
 )
-from flink_agentic_streams.api.resource import ResourceType
+from flink_agentic_streams.api.resource import JavaResourceDescriptor, ResourceType
 from flink_agentic_streams.api.yaml.loader import build_agents
 from flink_agentic_streams.plan.agent_plan import AgentPlan
 from flink_agentic_streams.plan.configuration import AgentConfiguration
@@ -54,6 +56,54 @@ def audit(ctx: HookContext) -> HookContext:
 def restore(agent: Agent) -> AgentPlan:
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
     return AgentPlan.model_validate_json(plan.model_dump_json(serialize_as_any=True))
+
+
+class ModelAgent(Agent):
+    @hook
+    @staticmethod
+    def audit(ctx: ChatHookContext) -> ChatHookContext:
+        return ctx
+
+    @chat_model_setup(pre_hooks=["audit"], post_hooks=["audit"])
+    @staticmethod
+    def model() -> JavaResourceDescriptor:
+        return JavaResourceDescriptor(clazz="custom.vendor.Chat", connection="server")
+
+
+def test_model_declarations_and_yaml_bindings_survive_transport(tmp_path: Path) -> None:
+    pattern = HookTarget.chat_models_matching("m.*")
+    agent = ModelAgent().add_hooks(
+        pattern, hook_point=ChatHookPoint.PRE_CHAT, hooks=["audit"]
+    )
+    path = tmp_path / "model.yaml"
+    path.write_text(
+        "agents:\n  - name: agent\n"
+        f"    hooks: [{{name: audit, function: '{__name__}:audit'}}]\n"
+        "    chat_model_setups:\n"
+        "      - {name: model, clazz: ollama, connection: server,"
+        " pre_hooks: [audit], post_hooks: [audit]}\n"
+        "      - {name: plain, clazz: ollama, pre_hooks: []}\n"
+        "    hook_bindings:\n"
+        "      - target: {chat_models_matching: 'm.*'}\n"
+        "        hook_point: pre_chat\n"
+        "        hooks: [audit]\n"
+    )
+    agents, _, _ = build_agents(path)
+    loaded = agents["agent"]
+    args = loaded.resources[ResourceType.CHAT_MODEL]["model"].arguments
+    assert args["connection"] == "server"
+    assert "pre_hooks" not in args
+    assert "post_hooks" not in args
+    model = HookTarget.chat_models(["model"])
+    expected = [
+        HookBinding(target=model, hook_point=ChatHookPoint.PRE_CHAT, hooks=("audit",)),
+        HookBinding(target=model, hook_point=ChatHookPoint.POST_CHAT, hooks=("audit",)),
+        HookBinding(
+            target=pattern, hook_point=ChatHookPoint.PRE_CHAT, hooks=("audit",)
+        ),
+    ]
+    assert restore(agent).hook_bindings == expected
+    assert restore(loaded).hook_bindings == expected
 
 
 class StaticMethodOutsideHook(Agent):
@@ -243,12 +293,16 @@ def test_plan_binding_rejects_non_string_fields(point, hooks) -> None:
         )
 
 
-def test_named_tool_target_rejects_none() -> None:
+def test_named_targets_reject_none() -> None:
+    with pytest.raises(ValueError):
+        HookTarget.chat_models(None)
     with pytest.raises(ValueError):
         HookTarget.tools(None)
 
 
 def test_invalid_target_pattern_fails_at_declaration() -> None:
+    with pytest.raises(ValueError, match="Invalid chat_model name pattern"):
+        HookTarget.chat_models_matching("[")
     with pytest.raises(ValueError, match="Invalid tool name pattern"):
         HookTarget.tools_matching("[")
     with pytest.raises(ValueError, match="Invalid tool name pattern"):

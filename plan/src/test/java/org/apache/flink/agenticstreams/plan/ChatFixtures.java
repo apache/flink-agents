@@ -27,18 +27,30 @@ import org.apache.flink.agenticstreams.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agenticstreams.api.chat.model.TestingChatSetup;
 import org.apache.flink.agenticstreams.api.event.ToolRequestEvent;
 import org.apache.flink.agenticstreams.api.event.ToolResponseEvent;
+import org.apache.flink.agenticstreams.api.hooks.ChatHookContext;
 import org.apache.flink.agenticstreams.api.resource.ResourceDescriptor;
 import org.apache.flink.agenticstreams.api.tools.ToolResponse;
+import org.apache.flink.agenticstreams.plan.hooks.ChatHookChain.NamedHook;
 import org.apache.flink.agenticstreams.plan.tools.FunctionTool;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Builders for scripted model replies and tool requests in execution tests. */
 public final class ChatFixtures {
     private ChatFixtures() {}
+
+    @SafeVarargs
+    public static List<NamedHook> namedHooks(UnaryOperator<ChatHookContext>... hooks) {
+        List<NamedHook> named = new ArrayList<>();
+        for (int i = 0; i < hooks.length; i++) {
+            named.add(new NamedHook("hook" + i, hooks[i]));
+        }
+        return named;
+    }
 
     public static FunctionTool functionTool(Class<?> owner, String methodName, Class<?>... types)
             throws Exception {
