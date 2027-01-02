@@ -49,6 +49,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -78,9 +79,14 @@ class GeminiMultimodalTest {
         return ChatMessage.tool(new ToolResultBlock("call-1", List.of(blocks), isError));
     }
 
-    /** The tool message's turn, for a result of a call to {@code lookup}. */
+    /** The tool message's turn, for a result of a call to {@code lookup} with no Gemini ID. */
     private static Content toolTurn(ChatMessage message) {
-        return GeminiChatUtils.convertToContent(message, Map.of("call-1", "lookup"));
+        return GeminiChatUtils.convertToContent(
+                message,
+                Map.of(
+                        "call-1",
+                        new ToolCallBlock(
+                                "call-1", "lookup", Map.of(), Map.of("synthetic_id", true))));
     }
 
     private static JsonNode json(JsonSerializable value) {
@@ -91,24 +97,27 @@ class GeminiMultimodalTest {
         }
     }
 
-    /** The expected turn: one function response with the result's text and the media parts. */
     private static JsonNode functionResponseTurn(
             String name, String text, List<Map<String, Object>> parts) {
+        return functionResponseTurn(null, name, text, parts);
+    }
+
+    /** The expected turn: one function response with the call's ID, text and media parts. */
+    private static JsonNode functionResponseTurn(
+            String id, String name, String text, List<Map<String, Object>> parts) {
+        Map<String, Object> functionResponse = new LinkedHashMap<>();
+        if (id != null) {
+            functionResponse.put("id", id);
+        }
+        functionResponse.put("name", name);
+        functionResponse.put("response", Map.of("result", text));
+        functionResponse.put("parts", parts);
         return MAPPER.valueToTree(
                 Map.of(
                         "role",
                         "user",
                         "parts",
-                        List.of(
-                                Map.of(
-                                        "functionResponse",
-                                        Map.of(
-                                                "name",
-                                                name,
-                                                "response",
-                                                Map.of("result", text),
-                                                "parts",
-                                                parts)))));
+                        List.of(Map.of("functionResponse", functionResponse))));
     }
 
     private static Map<String, Object> inlineData(String mimeType) {
@@ -569,23 +578,31 @@ class GeminiMultimodalTest {
                                                 TextBlock.of("Map:"),
                                                 ImageBlock.fromUrl("image/png", URL)),
                                         false)));
-        Map<String, String> names = GeminiChatUtils.buildToolCallIdToNameMap(messages);
+        Map<String, ToolCallBlock> calls = new LinkedHashMap<>();
+        messages.get(0).getToolCalls().forEach(call -> calls.put(call.getCallId(), call));
 
-        assertThat(json(GeminiChatUtils.convertToContent(messages.get(1), names)))
-                .isEqualTo(functionResponseTurn("weather", "Sunny", List.of()));
-        assertThat(json(GeminiChatUtils.convertToContent(messages.get(2), names)))
+        assertThat(json(GeminiChatUtils.convertToContent(messages.get(1), calls)))
+                .isEqualTo(functionResponseTurn("call-1", "weather", "Sunny", List.of()));
+        assertThat(json(GeminiChatUtils.convertToContent(messages.get(2), calls)))
                 .isEqualTo(
-                        functionResponseTurn("map", "Map:", List.of(fileData(URL, "image/png"))));
+                        functionResponseTurn(
+                                "call-2", "map", "Map:", List.of(fileData(URL, "image/png"))));
 
-        List<Content> contents = GeminiChatUtils.convertToContents(messages, names);
+        List<Content> contents = GeminiChatUtils.convertToContents(messages);
         assertThat(contents).hasSize(2);
         assertThat(contents.get(0).role()).hasValue("model");
         JsonNode mergedToolTurn = json(contents.get(1));
         assertThat(mergedToolTurn.path("role").asText()).isEqualTo("user");
         assertThat(mergedToolTurn.path("parts"))
                 .containsExactly(
-                        functionResponseTurn("weather", "Sunny", List.of()).path("parts").get(0),
-                        functionResponseTurn("map", "Map:", List.of(fileData(URL, "image/png")))
+                        functionResponseTurn("call-1", "weather", "Sunny", List.of())
+                                .path("parts")
+                                .get(0),
+                        functionResponseTurn(
+                                        "call-2",
+                                        "map",
+                                        "Map:",
+                                        List.of(fileData(URL, "image/png")))
                                 .path("parts")
                                 .get(0));
     }

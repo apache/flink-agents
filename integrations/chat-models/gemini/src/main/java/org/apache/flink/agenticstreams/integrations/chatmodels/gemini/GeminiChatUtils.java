@@ -26,6 +26,7 @@ import com.google.genai.types.Content;
 import com.google.genai.types.FileData;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionDeclaration;
+import com.google.genai.types.FunctionResponse;
 import com.google.genai.types.FunctionResponsePart;
 import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.Part;
@@ -79,21 +80,6 @@ final class GeminiChatUtils {
 
     private GeminiChatUtils() {}
 
-    // Package-visible for testing. Walks ASSISTANT messages and records every tool-call's
-    // call ID to function name mapping so tool results can resolve their function name.
-    static Map<String, String> buildToolCallIdToNameMap(List<ChatMessage> messages) {
-        Map<String, String> map = new HashMap<>();
-        for (ChatMessage message : messages) {
-            if (message.getRole() != MessageRole.ASSISTANT) {
-                continue;
-            }
-            for (ToolCallBlock call : message.getToolCalls()) {
-                map.put(call.getCallId(), call.getName());
-            }
-        }
-        return map;
-    }
-
     static Content extractSystemInstruction(List<ChatMessage> messages) {
         Part[] parts =
                 messages.stream()
@@ -106,7 +92,7 @@ final class GeminiChatUtils {
     static Part convertToolCallToPart(ToolCallBlock call) {
         FunctionCall.Builder function =
                 FunctionCall.builder().name(call.getName()).args(call.getInput());
-        if (!Boolean.TRUE.equals(call.getMetadata().get(SYNTHETIC_ID))) {
+        if (hasProviderId(call)) {
             function.id(call.getCallId());
         }
         Part.Builder part = Part.builder().functionCall(function.build());
@@ -250,19 +236,30 @@ final class GeminiChatUtils {
      * belong in {@code systemInstruction}) and merging consecutive {@link MessageRole#TOOL}
      * messages into a single {@code user} turn whose {@code parts} hold all {@code
      * functionResponse} entries in order, as required by Gemini's parallel function calling API.
+     *
+     * <p>A tool result resolves its function name and the ID Gemini supplied against the tool calls
+     * that precede it. A call ID is unique only within one request, so the lookup is built while
+     * walking the history, the way tool-result truncation builds its own: it holds every call seen
+     * so far, and the latest preceding call wins an ID that two turns reuse. A later turn therefore
+     * cannot lend its name or ID to a result that came before it, while a result still finds its
+     * call across an intervening turn.
      */
     // Package-visible for unit testing of the conversation conversion.
-    static List<Content> convertToContents(
-            List<ChatMessage> messages, Map<String, String> toolCallIdToName) {
+    static List<Content> convertToContents(List<ChatMessage> messages) {
         List<Content> contents = new ArrayList<>();
         List<Part> pendingToolParts = new ArrayList<>();
+        // Every tool call so far, by call ID. A result follows its call.
+        Map<String, ToolCallBlock> toolCalls = new HashMap<>();
         for (ChatMessage message : messages) {
             if (message.getRole() == MessageRole.SYSTEM) {
                 continue;
             }
             if (message.getRole() == MessageRole.TOOL) {
-                pendingToolParts.add(convertToolResultToPart(message, toolCallIdToName));
+                pendingToolParts.add(convertToolResultToPart(message, toolCalls));
                 continue;
+            }
+            for (ToolCallBlock call : message.getToolCalls()) {
+                toolCalls.put(call.getCallId(), call);
             }
             if (!pendingToolParts.isEmpty()) {
                 contents.add(
@@ -272,7 +269,7 @@ final class GeminiChatUtils {
                                 .build());
                 pendingToolParts.clear();
             }
-            contents.add(convertToContent(message, toolCallIdToName));
+            contents.add(convertToContent(message, toolCalls));
         }
         if (!pendingToolParts.isEmpty()) {
             contents.add(Content.builder().role("user").parts(pendingToolParts).build());
@@ -287,14 +284,16 @@ final class GeminiChatUtils {
      * media in an assistant message go back with the thought signature Gemini returned for them. A
      * tool result can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become
      * the parts of its function response, in block order, and its text stays in the response's
-     * {@code result}. Other media in a tool result throws {@link UnsupportedContentBlockException}.
+     * {@code result}. A tool result carries the ID Gemini supplied for its call, and no ID where
+     * the call had none or is not among {@code toolCalls}, the calls that precede it. Other media
+     * in a tool result throws {@link UnsupportedContentBlockException}.
      */
     // Package-visible for unit testing of the message conversion.
-    static Content convertToContent(ChatMessage message, Map<String, String> toolCallIdToName) {
+    static Content convertToContent(ChatMessage message, Map<String, ToolCallBlock> toolCalls) {
         if (message.getRole() == MessageRole.TOOL) {
             return Content.builder()
                     .role("user")
-                    .parts(List.of(convertToolResultToPart(message, toolCallIdToName)))
+                    .parts(List.of(convertToolResultToPart(message, toolCalls)))
                     .build();
         }
         List<Part> parts = new ArrayList<>();
@@ -335,7 +334,7 @@ final class GeminiChatUtils {
     }
 
     private static Part convertToolResultToPart(
-            ChatMessage message, Map<String, String> toolCallIdToName) {
+            ChatMessage message, Map<String, ToolCallBlock> toolCalls) {
         ToolResultBlock result = (ToolResultBlock) message.getBlocks().get(0);
         List<FunctionResponsePart> media = new ArrayList<>();
         for (DataContentBlock block : result.getBlocks()) {
@@ -351,10 +350,16 @@ final class GeminiChatUtils {
                         "Gemini cannot send tool result block " + block.getType());
             }
         }
-        return Part.fromFunctionResponse(
-                resolveToolFunctionName(message, toolCallIdToName),
-                Map.of("result", result.getText()),
-                media.toArray(new FunctionResponsePart[0]));
+        ToolCallBlock call = toolCalls == null ? null : toolCalls.get(result.getCallId());
+        FunctionResponse.Builder response =
+                FunctionResponse.builder()
+                        .name(resolveToolFunctionName(message, call))
+                        .response(Map.of("result", result.getText()))
+                        .parts(media);
+        if (call != null && hasProviderId(call)) {
+            response.id(result.getCallId());
+        }
+        return Part.builder().functionResponse(response.build()).build();
     }
 
     /**
@@ -401,17 +406,22 @@ final class GeminiChatUtils {
                 block.getMediaType());
     }
 
-    private static String resolveToolFunctionName(ChatMessage message, Map<String, String> names) {
+    /** Whether Gemini supplied the call's ID, rather than it being generated here. */
+    private static boolean hasProviderId(ToolCallBlock call) {
+        return !Boolean.TRUE.equals(call.getMetadata().get(SYNTHETIC_ID));
+    }
+
+    private static String resolveToolFunctionName(ChatMessage message, ToolCallBlock call) {
         Object explicit = message.getMetadata().get("name");
         if (explicit != null) {
             return explicit.toString();
         }
-        String id = ((ToolResultBlock) message.getBlocks().get(0)).getCallId();
-        String name = names == null ? null : names.get(id);
-        if (name == null) {
-            throw new IllegalArgumentException("Tool result has no matching tool call name: " + id);
+        if (call == null) {
+            throw new IllegalArgumentException(
+                    "Tool result has no matching tool call name: "
+                            + ((ToolResultBlock) message.getBlocks().get(0)).getCallId());
         }
-        return name;
+        return call.getName();
     }
 
     private static Object parseSchema(String schemaJson) {

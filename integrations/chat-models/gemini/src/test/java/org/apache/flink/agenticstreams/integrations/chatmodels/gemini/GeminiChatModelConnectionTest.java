@@ -29,6 +29,7 @@ import com.google.genai.Client;
 import com.google.genai.types.Content;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionDeclaration;
+import com.google.genai.types.FunctionResponse;
 import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.HttpOptions;
 import com.google.genai.types.Part;
@@ -479,9 +480,10 @@ class GeminiChatModelConnectionTest {
                         new ToolResultBlock(
                                 "call_abc", List.of(new TextBlock("sunny, 22C")), false));
 
-        Map<String, String> idToName = Map.of("call_abc", "get_weather");
+        Map<String, ToolCallBlock> calls =
+                Map.of("call_abc", new ToolCallBlock("call_abc", "get_weather", Map.of()));
 
-        Content content = GeminiChatUtils.convertToContent(tool, idToName);
+        Content content = GeminiChatUtils.convertToContent(tool, calls);
         assertThat(content.role()).hasValue("user");
         Part part = content.parts().orElseThrow().get(0);
         assertThat(part.functionResponse()).isPresent();
@@ -582,13 +584,245 @@ class GeminiChatModelConnectionTest {
                         new ToolResultBlock(
                                 syntheticId, List.of(new TextBlock("sunny, 22C")), false));
 
-        Map<String, String> idToName =
-                GeminiChatUtils.buildToolCallIdToNameMap(List.of(assistant, tool));
-        Content content = GeminiChatUtils.convertToContent(tool, idToName);
+        Content content = GeminiChatUtils.convertToContents(List.of(assistant, tool)).get(1);
 
         Part part = content.parts().orElseThrow().get(0);
         assertThat(part.functionResponse()).isPresent();
         assertThat(part.functionResponse().orElseThrow().name()).hasValue("get_weather");
+    }
+
+    private static ToolCallBlock lookupCall(String callId, String city) {
+        return GeminiChatUtils.convertFunctionCall(
+                FunctionCall.builder().id(callId).name("lookup").args(Map.of("city", city)).build(),
+                null);
+    }
+
+    private static ChatMessage lookupResult(String callId, String text) {
+        return ChatMessage.tool(new ToolResultBlock(callId, List.of(new TextBlock(text)), false));
+    }
+
+    private static FunctionResponse functionResponse(
+            ChatMessage message, Map<String, ToolCallBlock> calls) {
+        Content content = GeminiChatUtils.convertToContent(message, calls);
+        return content.parts().orElseThrow().get(0).functionResponse().orElseThrow();
+    }
+
+    @Test
+    @DisplayName(
+            "Parallel calls to one function send each result back with the id Gemini gave its own"
+                    + " call")
+    void testToolResultsCarryTheProviderIdOfTheirCall() {
+        ToolCallBlock paris = lookupCall("call_b", "Paris");
+        ToolCallBlock berlin = lookupCall("call_a", "Berlin");
+        ChatMessage assistant = ChatMessage.assistant(List.of(paris, berlin));
+        ChatMessage parisResult = lookupResult("call_b", "18C");
+        ChatMessage berlinResult = lookupResult("call_a", "11C");
+
+        Map<String, ToolCallBlock> calls = Map.of("call_b", paris, "call_a", berlin);
+
+        assertThat(functionResponse(parisResult, calls).id()).hasValue("call_b");
+        assertThat(functionResponse(berlinResult, calls).id()).hasValue("call_a");
+        assertThat(functionResponse(parisResult, calls).response().orElseThrow())
+                .containsEntry("result", "18C");
+    }
+
+    @Test
+    @DisplayName(
+            "chat sends two parallel calls to one function back in one user turn, each response"
+                    + " with the id Gemini gave its own call")
+    void testChatSendsParallelCallsToOneFunctionInOneTurnWithTheirIds() throws Exception {
+        JsonNode contents =
+                outgoingContents(
+                        List.of(
+                                ChatMessage.user("weather in Paris and Berlin?"),
+                                ChatMessage.assistant(
+                                        List.of(
+                                                lookupCall("call_b", "Paris"),
+                                                lookupCall("call_a", "Berlin"))),
+                                lookupResult("call_b", "18C"),
+                                lookupResult("call_a", "11C")));
+
+        assertThat(contents).hasSize(3);
+        JsonNode toolTurn = contents.get(2);
+        assertThat(toolTurn.path("role").asText()).isEqualTo("user");
+        JsonNode parts = toolTurn.path("parts");
+        assertThat(parts).hasSize(2);
+
+        JsonNode paris = parts.get(0).path("functionResponse");
+        assertThat(paris.path("name").asText()).isEqualTo("lookup");
+        assertThat(paris.path("id").asText()).isEqualTo("call_b");
+        assertThat(paris.path("response").path("result").asText()).isEqualTo("18C");
+
+        JsonNode berlin = parts.get(1).path("functionResponse");
+        assertThat(berlin.path("name").asText()).isEqualTo("lookup");
+        assertThat(berlin.path("id").asText()).isEqualTo("call_a");
+        assertThat(berlin.path("response").path("result").asText()).isEqualTo("11C");
+    }
+
+    /**
+     * The {@code contents} one {@code chat} request carried, captured from a loopback stub, so a
+     * test asserts what reaches Gemini rather than what the conversion returns on its own.
+     */
+    private static JsonNode outgoingContents(List<ChatMessage> messages) throws Exception {
+        AtomicReference<JsonNode> contents = new AtomicReference<>();
+        ObjectMapper mapper = new ObjectMapper();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/",
+                exchange -> {
+                    try {
+                        contents.set(mapper.readTree(exchange.getRequestBody()).path("contents"));
+                        byte[] body =
+                                ("{\"candidates\":[{\"content\":{\"role\":\"model\","
+                                                + "\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, body.length);
+                        exchange.getResponseBody().write(body);
+                    } finally {
+                        exchange.close();
+                    }
+                });
+        server.start();
+        try {
+            GeminiChatModelConnection connection =
+                    new GeminiChatModelConnection(
+                            descriptor(
+                                    "test-key",
+                                    "http://127.0.0.1:" + server.getAddress().getPort()),
+                            NOOP);
+            try {
+                connection.chat(messages, List.of(), Map.of("model", CAPABLE_MODEL));
+            } finally {
+                connection.close();
+            }
+        } finally {
+            server.stop(0);
+        }
+        return contents.get();
+    }
+
+    /** A tool call carrying the ID Gemini gave it, as {@code convertResponse} builds it. */
+    private static ToolCallBlock providerCall(String callId, String name) {
+        return GeminiChatUtils.convertFunctionCall(
+                FunctionCall.builder().id(callId).name(name).args(Map.of()).build(), null);
+    }
+
+    /** The function response of part {@code part} of a converted turn. */
+    private static FunctionResponse functionResponse(Content content, int part) {
+        return content.parts().orElseThrow().get(part).functionResponse().orElseThrow();
+    }
+
+    @Test
+    @DisplayName(
+            "chat sends each result of two turns reusing one call ID under its own call's name"
+                    + " and id")
+    void testChatSendsEachResultUnderItsOwnTurnsCall() throws Exception {
+        JsonNode contents =
+                outgoingContents(
+                        List.of(
+                                ChatMessage.user("weather and time in Tokyo?"),
+                                ChatMessage.assistant(List.of(providerCall("1", "weather"))),
+                                lookupResult("1", "sunny"),
+                                ChatMessage.assistant(List.of(providerCall("1", "time"))),
+                                lookupResult("1", "10:00")));
+
+        assertThat(contents).hasSize(5);
+        JsonNode first = contents.get(2).path("parts").get(0).path("functionResponse");
+        assertThat(first.path("name").asText()).isEqualTo("weather");
+        assertThat(first.path("id").asText()).isEqualTo("1");
+        assertThat(first.path("response").path("result").asText()).isEqualTo("sunny");
+
+        JsonNode second = contents.get(4).path("parts").get(0).path("functionResponse");
+        assertThat(second.path("name").asText()).isEqualTo("time");
+        assertThat(second.path("id").asText()).isEqualTo("1");
+        assertThat(second.path("response").path("result").asText()).isEqualTo("10:00");
+    }
+
+    @Test
+    @DisplayName(
+            "Results that follow two call turns each resolve against their own call, not only"
+                    + " the latest turn's")
+    void testResultsFollowingTwoCallTurnsResolve() {
+        List<Content> contents =
+                GeminiChatUtils.convertToContents(
+                        List.of(
+                                ChatMessage.assistant(List.of(providerCall("a", "weather"))),
+                                ChatMessage.assistant(List.of(providerCall("b", "time"))),
+                                lookupResult("a", "sunny"),
+                                lookupResult("b", "10:00")));
+
+        assertThat(contents).hasSize(3);
+        assertThat(functionResponse(contents.get(2), 0).name()).hasValue("weather");
+        assertThat(functionResponse(contents.get(2), 0).id()).hasValue("a");
+        assertThat(functionResponse(contents.get(2), 1).name()).hasValue("time");
+        assertThat(functionResponse(contents.get(2), 1).id()).hasValue("b");
+    }
+
+    @Test
+    @DisplayName("A text-only assistant turn between a call and its result does not hide the call")
+    void testTextOnlyTurnBetweenACallAndItsResult() {
+        List<Content> contents =
+                GeminiChatUtils.convertToContents(
+                        List.of(
+                                ChatMessage.assistant(List.of(providerCall("a", "weather"))),
+                                ChatMessage.assistant("checking that now"),
+                                lookupResult("a", "sunny")));
+
+        assertThat(functionResponse(contents.get(2), 0).name()).hasValue("weather");
+        assertThat(functionResponse(contents.get(2), 0).id()).hasValue("a");
+    }
+
+    @Test
+    @DisplayName(
+            "A result with an explicit `name` and no preceding call is sent without an id, even"
+                    + " when a later turn uses its call ID")
+    void testResultWithoutAPrecedingCallOmitsALaterTurnsId() {
+        ChatMessage orphan = lookupResult("1", "sunny");
+        orphan.getMetadata().put("name", "weather");
+        ChatMessage reuse = ChatMessage.assistant(List.of(providerCall("1", "time")));
+
+        List<Content> contents = GeminiChatUtils.convertToContents(List.of(orphan, reuse));
+
+        FunctionResponse response = functionResponse(contents.get(0), 0);
+        assertThat(response.name()).hasValue("weather");
+        assertThat(response.id()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A result without `name` metadata whose call appears only after it raises")
+    void testResultBeforeItsOnlyCallRaises() {
+        ChatMessage early = lookupResult("1", "sunny");
+        ChatMessage call = ChatMessage.assistant(List.of(providerCall("1", "weather")));
+
+        assertThatThrownBy(() -> GeminiChatUtils.convertToContents(List.of(early, call)))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Tool result has no matching tool call name: 1");
+    }
+
+    @Test
+    @DisplayName("A synthetic id stays internal: the tool result is sent without an id")
+    void testSyntheticIdNotEchoedOnToolResult() {
+        FunctionCall fc = FunctionCall.builder().name("lookup").args(Map.of()).build();
+        ToolCallBlock toolCall = GeminiChatUtils.convertFunctionCall(fc, null);
+        ChatMessage result = lookupResult(toolCall.getCallId(), "18C");
+
+        Map<String, ToolCallBlock> calls = Map.of(toolCall.getCallId(), toolCall);
+
+        FunctionResponse response = functionResponse(result, calls);
+        assertThat(response.id()).isEmpty();
+        assertThat(response.name()).hasValue("lookup");
+    }
+
+    @Test
+    @DisplayName("A tool result whose call is not in the history is sent without an id")
+    void testToolResultWithoutMatchingCallOmitsId() {
+        ChatMessage result = lookupResult("call_b", "18C");
+        result.getMetadata().put("name", "lookup");
+
+        FunctionResponse response = functionResponse(result, Collections.emptyMap());
+        assertThat(response.id()).isEmpty();
+        assertThat(response.name()).hasValue("lookup");
     }
 
     @Test
@@ -633,7 +867,7 @@ class GeminiChatModelConnectionTest {
 
     @Test
     @DisplayName(
-            "buildToolCallIdToNameMap mirrors what ChatModelAction emits: ASSISTANT turn carries "
+            "convertToContents mirrors what ChatModelAction emits: ASSISTANT turn carries "
                     + "tool-call block, follow-up TOOL turn carries only callId")
     void testRuntimeShapeMultiTurn() {
         // Step 1: simulate the assistant's tool-call turn produced by convertFunctionCall.
@@ -655,11 +889,8 @@ class GeminiChatModelConnectionTest {
         List<ChatMessage> conversation =
                 List.of(ChatMessage.user("weather in Tokyo?"), assistantTurn, toolTurn);
 
-        Map<String, String> idToName = GeminiChatUtils.buildToolCallIdToNameMap(conversation);
-        assertThat(idToName).containsEntry("call_xyz", "get_weather");
-
         // Round-trip: TOOL message converts to a functionResponse with the recovered name.
-        Content content = GeminiChatUtils.convertToContent(toolTurn, idToName);
+        Content content = GeminiChatUtils.convertToContents(conversation).get(2);
         assertThat(content.parts().orElseThrow().get(0).functionResponse().orElseThrow().name())
                 .hasValue("get_weather");
     }
