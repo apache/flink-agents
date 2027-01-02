@@ -22,7 +22,10 @@ these cases pin the wire shape all three send. They mirror the Java
 OpenAIChatCompletionsMultimodalTest.
 """
 
+import time
+
 import pytest
+from openai.types.chat import ChatCompletionAudio, ChatCompletionMessage
 
 from flink_agentic_streams.api.chat_message import (
     AudioBlock,
@@ -38,7 +41,9 @@ from flink_agentic_streams.api.chat_message import (
     VideoBlock,
 )
 from flink_agentic_streams.integrations.chat_models.openai.openai_utils import (
+    convert_from_openai_message,
     convert_to_openai_message,
+    requested_audio_format,
 )
 
 IMAGE_URL = "https://example.com/cat.png?sig=secret"
@@ -177,3 +182,114 @@ def test_raw_bytes_preserved_in_provider_content_parts() -> None:
         convert_to_openai_message(
             ChatMessage.user([VideoBlock.from_bytes("video/mp4", data)])
         )
+
+
+def _returned_audio(content: str | None, expires_at: int) -> ChatCompletionMessage:
+    return ChatCompletionMessage(
+        role="assistant",
+        content=content,
+        audio=ChatCompletionAudio(
+            id="audio-1", data=BASE64, expires_at=expires_at, transcript="Hello there"
+        ),
+    )
+
+
+def test_returned_audio_becomes_audio_block() -> None:
+    """Returned audio becomes an audio block after its transcript."""
+    message = convert_from_openai_message(_returned_audio(None, 1_700_000_000), "wav")
+
+    assert len(message.blocks) == 2
+    assert message.text == "Hello there"
+    audio = message.blocks[1]
+    assert isinstance(audio, AudioBlock)
+    assert audio.media_type == "audio/wav"
+    assert audio.source == Base64Source(data=BASE64)
+    assert audio.metadata == {"audio_id": "audio-1", "audio_expires_at": 1_700_000_000}
+
+
+def test_returned_audio_without_data_fails() -> None:
+    """Returned audio without data fails."""
+    message = ChatCompletionMessage(
+        role="assistant",
+        content=None,
+        audio=ChatCompletionAudio(
+            id="audio-1", data="", expires_at=0, transcript="Hello there"
+        ),
+    )
+    with pytest.raises(ValueError, match="audio without data"):
+        convert_from_openai_message(message, "wav")
+
+
+def test_returned_audio_keeps_text_content() -> None:
+    """Text content is kept and the transcript is not added again."""
+    message = convert_from_openai_message(_returned_audio("Hi", 1_700_000_000), "wav")
+
+    assert len(message.blocks) == 2
+    assert message.text == "Hi"
+
+
+@pytest.mark.parametrize(
+    ("audio_format", "media_type"),
+    [
+        ("mp3", "audio/mpeg"),
+        ("pcm16", "audio/pcm;rate=24000"),
+        ("flac", "audio/flac"),
+        ("opus", "audio/opus"),
+        ("aac", "audio/aac"),
+        (None, "application/octet-stream"),
+    ],
+)
+def test_returned_audio_media_type_follows_requested_format(
+    audio_format: str | None, media_type: str
+) -> None:
+    """The media type follows the requested audio format."""
+    message = convert_from_openai_message(_returned_audio(None, 0), audio_format)
+
+    assert message.blocks[-1].media_type == media_type
+
+
+def test_requested_audio_format() -> None:
+    """The requested audio format is read from the audio parameter."""
+    assert requested_audio_format({}) is None
+    assert requested_audio_format(None) is None
+    assert requested_audio_format({"audio": {"voice": "alloy", "format": "mp3"}}) == (
+        "mp3"
+    )
+
+
+def test_returned_audio_is_sent_back_by_id_until_it_expires() -> None:
+    """Returned audio is sent back by its ID until the ID expires."""
+    later = int(time.time()) + 3600
+    live = convert_to_openai_message(
+        convert_from_openai_message(_returned_audio(None, later), "wav")
+    )
+    assert live == {"role": "assistant", "audio": {"id": "audio-1"}}
+
+    earlier = int(time.time()) - 1
+    expired = convert_to_openai_message(
+        convert_from_openai_message(_returned_audio(None, earlier), "wav")
+    )
+    assert expired == {"role": "assistant", "content": "Hello there"}
+
+    without_expiry = AudioBlock(
+        media_type="audio/wav",
+        source=Base64Source(data=BASE64),
+        metadata={"audio_id": "audio-1"},
+    )
+    assert convert_to_openai_message(
+        ChatMessage.assistant([TextBlock(text="Hello there"), without_expiry])
+    ) == {"role": "assistant", "audio": {"id": "audio-1"}}
+
+
+def test_other_audio_outside_user_messages_fails() -> None:
+    """Audio outside user messages fails unless an assistant returned it."""
+    returned = convert_from_openai_message(_returned_audio(None, 0), "wav").blocks[-1]
+    messages = [
+        ChatMessage.assistant([AudioBlock.from_base64("audio/wav", BASE64)]),
+        ChatMessage.tool(ToolResultBlock(call_id="call-1", blocks=[returned])),
+    ]
+    for message in messages:
+        with pytest.raises(
+            UnsupportedContentBlockError, match="only user messages can carry media"
+        ):
+            convert_to_openai_message(message)

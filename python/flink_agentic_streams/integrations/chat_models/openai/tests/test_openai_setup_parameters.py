@@ -443,3 +443,52 @@ def test_logprobs_are_only_available_as_provider_extras() -> None:
         {"additional_kwargs": {"top_logprobs": 1}}, logprobs=True, top_logprobs=3
     )
     assert sent["extra_body"] == {"logprobs": True, "top_logprobs": 3}
+
+
+def test_audio_requested_in_additional_kwargs() -> None:
+    """Audio requested in additional_kwargs comes back in the requested format."""
+    conn = OpenAIChatModelConnection(
+        api_key="test-key", api_base_url="http://localhost"
+    )
+    client = MagicMock()
+    client.chat.completions.create.return_value = ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4o-audio-preview",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "audio": {
+                            "id": "audio-1",
+                            "data": "aGVsbG8=",
+                            "expires_at": 4102444800,
+                            "transcript": "Hello there",
+                        },
+                    },
+                }
+            ],
+        }
+    )
+    conn._client = client
+    setup = OpenAIChatModelSetup(
+        connection="conn",
+        resource_context=_Context(conn),
+        model="gpt-4o-audio-preview",
+        additional_kwargs={
+            "modalities": ["text", "audio"],
+            "audio": {"voice": "alloy", "format": "mp3"},
+        },
+    )
+    setup.open()
+
+    reply = setup.chat([ChatMessage.user("hi")]).message
+
+    assert reply.text == "Hello there"
+    assert reply.blocks[1].media_type == "audio/mpeg"
+    assert _sent(conn)["extra_body"]["audio"]["format"] == "mp3"
