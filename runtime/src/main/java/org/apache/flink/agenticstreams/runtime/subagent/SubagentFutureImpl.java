@@ -84,10 +84,14 @@ public class SubagentFutureImpl extends SubagentFuture
         return getSessionId() + "#" + getCallId();
     }
 
-    private AsyncFuture<SubagentResult> delegate() {
+    private void checkCancelled() {
         if (cancelled) {
             throw new CancellationException("Sub-agent call cancelled: " + identity());
         }
+    }
+
+    private AsyncFuture<SubagentResult> delegate() {
+        checkCancelled();
         if (delegate == null) {
             delegate = factory.get();
         }
@@ -114,9 +118,7 @@ public class SubagentFutureImpl extends SubagentFuture
     @Override
     public void validate(RunnerContextImpl owner) throws Exception {
         SchedulableFuture.super.validate(owner);
-        if (cancelled) {
-            throw new CancellationException("Sub-agent call cancelled: " + identity());
-        }
+        checkCancelled();
         schedulable().validate(owner);
     }
 
@@ -129,6 +131,8 @@ public class SubagentFutureImpl extends SubagentFuture
 
     @Override
     public CompletableFuture<?> start() throws Exception {
+        // A prepared call can be cancelled while waiting for a gather slot.
+        checkCancelled();
         return schedulable().start();
     }
 

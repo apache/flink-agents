@@ -110,10 +110,19 @@ class SubagentFutureImpl(MappedAsyncFuture, SubagentFuture):
 
     @override
     def prepare(self) -> Outcome | None:
+        self._check_cancelled()
+        return super().prepare()
+
+    @override
+    def start(self) -> None:
+        # A prepared call can be cancelled while waiting for a gather slot.
+        self._check_cancelled()
+        super().start()
+
+    def _check_cancelled(self) -> None:
         if self._cancelled:
             message = f"Sub-agent call cancelled: {self.identity}"
             raise CancelledError(message)
-        return super().prepare()
 
     @override
     def cancel(self) -> None:

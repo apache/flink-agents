@@ -140,6 +140,30 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
         }
     }
 
+    @Test
+    void cancelledDeferredSubagentDoesNotStartWhenGatherSlotOpens() throws Exception {
+        ActionState state = new ActionState(null);
+        RecoveryDeferredSetup setup = new RecoveryDeferredSetup();
+        try (var executor = new InspectingContinuationActionExecutor()) {
+            JavaRunnerContextImpl context = createContext(state, executor);
+            ((Configuration) context.getConfig())
+                    .set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 1);
+            var subagent = SubagentExecutor.create(setup, "test");
+            var first = subagent.submit(context, "first", "session", "1");
+            var second = subagent.submit(context, "second", "session", "2");
+            // Both calls have been prepared when gather submits the first one.
+            executor.setBeforeSubmit(second::cancel);
+
+            assertThrows(
+                    CancellationException.class,
+                    () -> context.gather(List.of(first, second)).await());
+            assertEquals(2, setup.preparations);
+            assertEquals(1, setup.calls);
+            assertTrue(state.getCallResult(0).isSuccess());
+            assertTrue(state.getCallResult(1).isPending());
+        }
+    }
+
     private static final class RecoveryDeferredSetup extends BaseDeferredSubagentSetup {
         private int preparations;
         private int calls;
