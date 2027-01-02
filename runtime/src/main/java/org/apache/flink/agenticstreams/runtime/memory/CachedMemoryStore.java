@@ -17,49 +17,130 @@
  */
 package org.apache.flink.agenticstreams.runtime.memory;
 
+import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl.MemoryItem;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.state.MapState;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
-public class CachedMemoryStore implements MemoryStore {
+/**
+ * One Action's private view of keyed Memory, retained across suspensions. The cache holds values
+ * written by the Action and the names it added to each object.
+ *
+ * <p>For example, writing {@code user.left} adds {@code left} to the local index for {@code user}.
+ * If another Action commits {@code user.right} during a wait, enumerating {@code user} combines the
+ * local names with the current committed index and sees both fields.
+ */
+public final class CachedMemoryStore implements MemoryStore {
+    private final Map<String, MemoryItem> cache = new HashMap<>();
+    private final KeyedMemory store;
 
-    private final Map<String, MemoryObjectImpl.MemoryItem> cache;
-    private final MapState<String, MemoryObjectImpl.MemoryItem> store;
+    /** Creates a view for tests with TTL disabled. */
+    @VisibleForTesting
+    public CachedMemoryStore(MapState<String, MemoryItem> store) {
+        this(new KeyedMemory(store));
+    }
 
-    public CachedMemoryStore(MapState<String, MemoryObjectImpl.MemoryItem> store) {
+    CachedMemoryStore(KeyedMemory store) {
         this.store = store;
-        this.cache = new HashMap<>();
     }
 
     @Override
-    public MemoryObjectImpl.MemoryItem get(String key) throws Exception {
-        if (cache.containsKey(key)) {
-            return cache.get(key);
+    public MemoryItem get(String key) throws Exception {
+        MemoryItem local = cache.get(key);
+        if (local != null) {
+            return local;
         }
-
-        return store.get(key);
-    }
-
-    @Override
-    public void put(String key, MemoryObjectImpl.MemoryItem value) throws Exception {
-        cache.put(key, value);
+        return maskedByLocalValue(key) ? null : store.get(key);
     }
 
     @Override
     public boolean contains(String key) throws Exception {
-        return cache.containsKey(key) || store.contains(key);
+        return cache.containsKey(key) || (!maskedByLocalValue(key) && store.contains(key));
     }
 
-    public void persistCache() throws Exception {
-        for (Map.Entry<String, MemoryObjectImpl.MemoryItem> entry : cache.entrySet()) {
-            store.put(entry.getKey(), entry.getValue());
+    // A local value has no children, even if another Action has committed a subtree at
+    // the same path. The mailbox checks for this conflict when the Action commits.
+    private boolean maskedByLocalValue(String key) {
+        for (int i = key.indexOf('.'); i >= 0; i = key.indexOf('.', i + 1)) {
+            MemoryItem ancestor = cache.get(key.substring(0, i));
+            if (ancestor == null) {
+                // Every local write includes its complete path to the root.
+                return false;
+            }
+            if (ancestor.isValue()) {
+                return true;
+            }
         }
-        cache.clear();
+        return false;
     }
 
-    public void clear() throws Exception {
-        cache.clear();
-        store.clear();
+    @Override
+    public MemoryItem getWithChildIndex(String key) throws Exception {
+        MemoryItem local = cache.get(key);
+        if (local == null || local.isValue()) {
+            return get(key);
+        }
+        MemoryItem committed = store.get(key);
+        if (committed == null || committed.isValue() || committed.getSubKeys().isEmpty()) {
+            return local;
+        }
+        if (local.getSubKeys().isEmpty()) {
+            return committed;
+        }
+        // Keep the union private to this read so later enumerations see commits and expiry.
+        MemoryItem merged = new MemoryItem();
+        merged.getSubKeys().addAll(committed.getSubKeys());
+        merged.getSubKeys().addAll(local.getSubKeys());
+        return merged;
+    }
+
+    @Override
+    public List<String> getFieldNames(String key) throws Exception {
+        if (!store.checksAncestorLinks()) {
+            return MemoryStore.super.getFieldNames(key);
+        }
+        List<String> names = new ArrayList<>();
+        forEachField(key, (name, item) -> names.add(name));
+        return names;
+    }
+
+    @Override
+    public void forEachField(String key, BiConsumer<String, MemoryItem> consumer) throws Exception {
+        MemoryItem parent = getWithChildIndex(key);
+        if (parent != null) {
+            store.forEachChild(key, parent, cache, consumer);
+        }
+    }
+
+    @Override
+    public MemoryItem[] readPath(String[] keys) throws Exception {
+        return store.readPath(keys, cache);
+    }
+
+    @Override
+    public void put(String key, MemoryItem value) {
+        cache.put(key, value);
+    }
+
+    @Override
+    public boolean declareObject(String key, MemoryItem existing) {
+        // newObject records the object's presence for this Action. Its committed children
+        // can expire independently while the Action is suspended.
+        MemoryItem local = cache.get(key);
+        if (local != null && !local.isValue()) {
+            return false;
+        }
+        cache.put(key, new MemoryItem());
+        return true;
+    }
+
+    @Override
+    public void linkChild(String key, MemoryItem existing, String childName) {
+        cache.computeIfAbsent(key, ignored -> new MemoryItem()).getSubKeys().add(childName);
     }
 }

@@ -46,8 +46,8 @@ import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agenticstreams.runtime.memory.ForTestMemoryMapState;
+import org.apache.flink.agenticstreams.runtime.memory.KeyedMemory;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
-import org.apache.flink.agenticstreams.runtime.memory.MemoryUpdateReplayer;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -245,8 +245,14 @@ class ChatModelActionContextRecoveryTest {
         assertThat(((ChatRequestEvent) restored.getTaskEvent()).getContextManagement())
                 .isEqualTo(requestPolicy);
 
-        MemoryObject recovered = newMemory(new ArrayList<>());
-        MemoryUpdateReplayer.replay(recovered, restored.getSensoryMemoryUpdates());
+        var restoredMemory = new KeyedMemory(new ForTestMemoryMapState<>());
+        restoredMemory.prepare(restored.getSensoryMemoryUpdates()).run();
+        MemoryObject recovered =
+                new MemoryObjectImpl(
+                        MemoryObject.MemoryType.SENSORY,
+                        restoredMemory.newView(),
+                        MemoryObjectImpl.ROOT_KEY,
+                        new ArrayList<>());
         when(ctx.getSensoryMemory()).thenReturn(recovered);
         sentEvents.clear();
 

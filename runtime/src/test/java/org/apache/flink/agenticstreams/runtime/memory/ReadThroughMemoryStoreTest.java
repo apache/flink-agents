@@ -18,6 +18,7 @@
 package org.apache.flink.agenticstreams.runtime.memory;
 
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -29,12 +30,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ReadThroughMemoryStoreTest {
     @Test
-    void readsPersistedAndUncommittedValuesWithoutFlushingOrChangingParent() throws Exception {
+    void readsCallerFieldsAndKeepsWritesLocal() throws Exception {
         ForTestMemoryMapState<MemoryObjectImpl.MemoryItem> state = new ForTestMemoryMapState<>();
         CachedMemoryStore parentStore = new CachedMemoryStore(state);
         MemoryObject parent = memory(parentStore);
-        parent.set("counter", 0);
-        parentStore.persistCache();
+        new KeyedMemory(state)
+                .prepare(
+                        List.of(new MemoryUpdate("counter", 0), new MemoryUpdate("request.id", 42)))
+                .run();
         parent.set("counter", 1);
         parent.set("request.tenant", "tenant");
 
@@ -44,11 +47,11 @@ class ReadThroughMemoryStoreTest {
         assertThat(child.get("request.tenant").getValue()).isEqualTo("tenant");
         child.set("counter", 9);
         child.set("request.internal", true);
-        childStore.persistCache();
 
         assertThat(child.get("counter").getValue()).isEqualTo(9);
+        assertThat(child.get("request").getFields()).containsOnlyKeys("id", "tenant", "internal");
         assertThat(parent.get("counter").getValue()).isEqualTo(1);
-        assertThat(parent.get("request").getFields()).containsOnlyKeys("tenant");
+        assertThat(parent.get("request").getFields()).containsOnlyKeys("id", "tenant");
         assertThat(state.get("counter").getValue()).isEqualTo(0);
         assertThat(state.contains("request.tenant")).isFalse();
 
@@ -72,31 +75,12 @@ class ReadThroughMemoryStoreTest {
         Map<String, Object> copy = (Map<String, Object>) child.get("payload").getValue();
         ((List<String>) copy.get("items")).add("child");
         ((byte[]) copy.get("bytes"))[0] = 2;
-        childStore.persistCache();
         assertThat((List<String>) payload.get("items")).containsExactly("parent");
         assertThat((byte[]) payload.get("bytes")).containsExactly((byte) 1);
         assertThat(child.get("payload").getValue()).isSameAs(copy);
     }
 
-    @Test
-    void clearHidesParentAndRetainsNewLocalWrites() throws Exception {
-        CachedMemoryStore parentStore = new CachedMemoryStore(new ForTestMemoryMapState<>());
-        MemoryObject parent = memory(parentStore);
-        parent.set("parent", 1);
-        ReadThroughMemoryStore childStore = new ReadThroughMemoryStore(parentStore);
-        MemoryObject child = memory(childStore);
-        assertThat(child.get("parent").getValue()).isEqualTo(1);
-        childStore.clear();
-        child = memory(childStore);
-        assertThat(child.isExist("parent")).isFalse();
-        assertThat(child.get("parent")).isNull();
-        child.set("local", 2);
-        childStore.persistCache();
-        assertThat(child.getFields()).containsOnlyKeys("local");
-        assertThat(parent.getFields()).containsOnlyKeys("parent");
-    }
-
-    private static MemoryObject memory(MemoryStore store) throws Exception {
+    private static MemoryObject memory(MemoryStore store) {
         return new MemoryObjectImpl(
                 MemoryObject.MemoryType.SHORT_TERM,
                 store,

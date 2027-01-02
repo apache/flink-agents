@@ -57,12 +57,12 @@ import org.apache.flink.agenticstreams.runtime.actionstate.ActionState;
 import org.apache.flink.agenticstreams.runtime.actionstate.CallResult;
 import org.apache.flink.agenticstreams.runtime.chat.ChatSubgraphDefinition;
 import org.apache.flink.agenticstreams.runtime.lifecycle.ComponentExecutionListener;
-import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agenticstreams.runtime.memory.EventAttachmentUtils;
 import org.apache.flink.agenticstreams.runtime.memory.InteranlBaseLongTermMemory;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryEventBuilder;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryEventSettings;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
+import org.apache.flink.agenticstreams.runtime.memory.MemoryStore;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryValueObservation;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.subagent.InternalSubagentSetup;
@@ -114,16 +114,20 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     protected static final ObjectMapper OBJECT_MAPPER = JacksonMapperFactory.builder().build();
 
+    /**
+     * Memory bound to one Action across execution and suspension. The stores determine which writes
+     * the Action can see. The update and observation lists always belong to this Action, including
+     * when several Actions share the stores of one subgraph call.
+     */
     public static class MemoryContext {
-        private final CachedMemoryStore sensoryMemStore;
-        private final CachedMemoryStore shortTermMemStore;
+        private final MemoryStore sensoryMemStore;
+        private final MemoryStore shortTermMemStore;
         private final List<MemoryUpdate> sensoryMemoryUpdates;
         private final List<MemoryUpdate> shortTermMemoryUpdates;
         private final List<MemoryValueObservation> sensoryMemoryReads;
         private final List<MemoryValueObservation> shortTermMemoryReads;
 
-        public MemoryContext(
-                CachedMemoryStore sensoryMemStore, CachedMemoryStore shortTermMemStore) {
+        public MemoryContext(MemoryStore sensoryMemStore, MemoryStore shortTermMemStore) {
             this.sensoryMemStore = sensoryMemStore;
             this.shortTermMemStore = shortTermMemStore;
             this.sensoryMemoryUpdates = new LinkedList<>();
@@ -153,11 +157,11 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             shortTermMemoryReads.clear();
         }
 
-        public CachedMemoryStore getShortTermMemStore() {
+        public MemoryStore getShortTermMemStore() {
             return shortTermMemStore;
         }
 
-        public CachedMemoryStore getSensoryMemStore() {
+        public MemoryStore getSensoryMemStore() {
             return sensoryMemStore;
         }
     }
@@ -831,18 +835,13 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return this.executionReportingContext;
     }
 
+    /** Returns a snapshot of the current Action's Sensory Memory writes in execution order. */
     public List<MemoryUpdate> getSensoryMemoryUpdates() {
         mailboxThreadChecker.run();
         return List.copyOf(memoryContext.getSensoryMemoryUpdates());
     }
 
-    /**
-     * Gets all the updates made to this MemoryObject since it was created or the last time this
-     * method was called. This method lives here because it is internally used by the ActionTask to
-     * persist memory updates after an action is executed.
-     *
-     * @return list of memory updates
-     */
+    /** Returns a snapshot of the current Action's Short-Term Memory writes in execution order. */
     public List<MemoryUpdate> getShortTermMemoryUpdates() {
         mailboxThreadChecker.run();
         return List.copyOf(memoryContext.getShortTermMemoryUpdates());
@@ -1517,15 +1516,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     public String getActionName() {
         return actionName;
-    }
-
-    public void persistMemory() throws Exception {
-        memoryContext.getSensoryMemStore().persistCache();
-        memoryContext.getShortTermMemStore().persistCache();
-    }
-
-    public void clearSensoryMemory() throws Exception {
-        memoryContext.getSensoryMemStore().clear();
     }
 
     public void setDurableExecutionContext(

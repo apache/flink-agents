@@ -20,6 +20,7 @@ package org.apache.flink.agenticstreams.runtime.memory;
 import org.apache.flink.agenticstreams.api.context.MemoryObject;
 import org.apache.flink.agenticstreams.api.context.MemoryRef;
 import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate.Operation;
 
 import javax.annotation.Nullable;
 
@@ -32,6 +33,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * A view rooted at one absolute path in Sensory or Short-Term Memory.
+ *
+ * <p>Nested views share the Action's store and its lists of writes and read observations. Direct
+ * lookup uses an absolute path. Enumeration starts from the parent's child names, so each write
+ * must maintain the index at every level of the path.
+ */
 public class MemoryObjectImpl implements MemoryObject {
 
     private enum ItemType {
@@ -51,8 +59,7 @@ public class MemoryObjectImpl implements MemoryObject {
     private final Runnable mailboxThreadChecker;
 
     public MemoryObjectImpl(
-            MemoryType type, MemoryStore store, String prefix, List<MemoryUpdate> memoryUpdates)
-            throws Exception {
+            MemoryType type, MemoryStore store, String prefix, List<MemoryUpdate> memoryUpdates) {
         this(type, store, prefix, () -> {}, memoryUpdates, null);
     }
 
@@ -62,22 +69,18 @@ public class MemoryObjectImpl implements MemoryObject {
             String prefix,
             Runnable mailboxThreadChecker,
             List<MemoryUpdate> memoryUpdates,
-            @Nullable List<MemoryValueObservation> memoryReads)
-            throws Exception {
+            @Nullable List<MemoryValueObservation> memoryReads) {
         this.type = type;
         this.store = store;
         this.prefix = prefix;
         this.mailboxThreadChecker = mailboxThreadChecker;
-        if (!store.contains(ROOT_KEY)) {
-            store.put(ROOT_KEY, new MemoryItem());
-        }
         this.memoryUpdates = memoryUpdates;
         this.memoryReads = memoryReads;
     }
 
     @Override
     public MemoryObject get(String path) throws Exception {
-        return getByAbsolutePath(type, fullPath(path));
+        return getByAbsolutePath(type, fullPath(prefix, path));
     }
 
     @Override
@@ -96,78 +99,48 @@ public class MemoryObjectImpl implements MemoryObject {
             throw new IllegalArgumentException(
                     "Cannot read a " + memoryType + " MemoryRef from " + type + " memory.");
         }
-        if (store.contains(absPath)) {
-            return new MemoryObjectImpl(
-                    type, store, absPath, mailboxThreadChecker, memoryUpdates, memoryReads);
-        }
-        return null;
+        return exists(absPath) ? view(absPath) : null;
+    }
+
+    private MemoryObjectImpl view(String absPath) {
+        return new MemoryObjectImpl(
+                type, store, absPath, mailboxThreadChecker, memoryUpdates, memoryReads);
+    }
+
+    // The root exists logically even when the store has no entries.
+    private boolean exists(String absPath) throws Exception {
+        return ROOT_KEY.equals(absPath) || store.contains(absPath);
     }
 
     @Override
     public MemoryRef set(String path, Object value) throws Exception {
         mailboxThreadChecker.run();
-        String absPath = fullPath(path);
-        String[] parts = checkWritePath(absPath);
-        fillParents(parts);
-
-        String parent =
-                absPath.contains(SEPARATOR)
-                        ? absPath.substring(0, absPath.lastIndexOf(SEPARATOR))
-                        : ROOT_KEY;
-        MemoryItem parentItem = store.get(parent);
-        parentItem.getSubKeys().add(parts[parts.length - 1]);
-        store.put(parent, parentItem);
-
-        MemoryItem existing = store.get(absPath);
-        if (existing != null && existing.getType() == ItemType.OBJECT) {
-            throw new IllegalArgumentException("Cannot overwrite object with value: " + absPath);
-        }
-
-        MemoryItem val = new MemoryItem(value);
-        store.put(absPath, val);
-        memoryUpdates.add(new MemoryUpdate(absPath, value));
-
+        String absPath = fullPath(prefix, path);
+        write(new MemoryUpdate(absPath, value));
         return MemoryRef.create(type, absPath);
     }
 
     @Override
     public MemoryObject newObject(String path, boolean overwrite) throws Exception {
         mailboxThreadChecker.run();
-        String absPath = fullPath(path);
-        String[] parts = checkWritePath(absPath);
-        fillParents(parts);
+        String absPath = fullPath(prefix, path);
+        write(MemoryUpdate.newObject(absPath, overwrite));
+        return view(absPath);
+    }
 
-        if (store.contains(absPath)) {
-            MemoryItem existing = store.get(absPath);
-            if (existing.getType() != ItemType.OBJECT) {
-                if (!overwrite) {
-                    throw new IllegalArgumentException(
-                            "Field '" + absPath + "' exists but is not an object.");
-                }
-                store.put(absPath, new MemoryItem());
-            }
-        } else {
-            store.put(absPath, new MemoryItem());
-        }
-        memoryUpdates.add(new MemoryUpdate(absPath, null, true));
-
-        String parent =
-                absPath.contains(SEPARATOR)
-                        ? absPath.substring(0, absPath.lastIndexOf(SEPARATOR))
-                        : ROOT_KEY;
-        MemoryItem parentItem = store.get(parent);
-        parentItem.getSubKeys().add(parts[parts.length - 1]);
-        store.put(parent, parentItem);
-
-        return new MemoryObjectImpl(
-                type, store, absPath, mailboxThreadChecker, memoryUpdates, memoryReads);
+    /**
+     * Record only successful local operations. An Action may catch a rejected write and continue.
+     */
+    private void write(MemoryUpdate update) throws Exception {
+        apply(store, update);
+        memoryUpdates.add(update);
     }
 
     @Override
     public boolean isExist(String path) {
         mailboxThreadChecker.run();
         try {
-            return store.contains(fullPath(path));
+            return exists(fullPath(prefix, path));
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -176,51 +149,36 @@ public class MemoryObjectImpl implements MemoryObject {
     @Override
     public List<String> getFieldNames() throws Exception {
         mailboxThreadChecker.run();
-        Set<String> candidates = indexedFieldNames();
         if (type == MemoryType.SENSORY) {
             // Sensory fields share the parent's lifetime, so the index alone is sufficient.
-            return new ArrayList<>(candidates);
+            MemoryItem parent = store.getWithChildIndex(prefix);
+            return parent == null ? new ArrayList<>() : new ArrayList<>(parent.getSubKeys());
         }
-        List<String> names = new ArrayList<>();
-        for (String name : candidates) {
-            if (store.contains(fullPath(name))) {
-                names.add(name);
-            }
-        }
-        return names;
+        return store.getFieldNames(prefix);
     }
 
     @Override
     public Map<String, Object> getFields() throws Exception {
         mailboxThreadChecker.run();
         Map<String, Object> result = new HashMap<>();
-        for (String name : indexedFieldNames()) {
-            String absPath = fullPath(name);
-            MemoryItem memItem = store.get(absPath);
-            if (memItem == null) {
-                continue;
-            }
-            if (memItem.getType() == ItemType.OBJECT) {
-                result.put(name, "NestedObject");
-            } else {
-                result.put(name, memItem.getValue());
-                recordValueRead(absPath, memItem.getValue());
-            }
-        }
+        store.forEachField(
+                prefix,
+                (name, item) -> {
+                    if (item.isValue()) {
+                        result.put(name, item.getValue());
+                        recordValueRead(fullPath(prefix, name), item.getValue());
+                    } else {
+                        result.put(name, "NestedObject");
+                    }
+                });
         return result;
-    }
-
-    /** A short-term memory field can expire while its name is still in the parent index. */
-    private Set<String> indexedFieldNames() throws Exception {
-        MemoryItem parent = store.get(prefix);
-        return parent == null ? Collections.emptySet() : parent.getSubKeys();
     }
 
     @Override
     public boolean isNestedObject() throws Exception {
         mailboxThreadChecker.run();
         MemoryItem memItem = store.get(prefix);
-        return memItem != null && memItem.getType() == ItemType.OBJECT;
+        return ROOT_KEY.equals(prefix) || (memItem != null && memItem.getType() == ItemType.OBJECT);
     }
 
     @Override
@@ -240,17 +198,33 @@ public class MemoryObjectImpl implements MemoryObject {
         }
     }
 
-    private String fullPath(String path) {
-        return (prefix.isEmpty() ? path : prefix + SEPARATOR + path);
+    static String fullPath(String prefix, String path) {
+        return prefix.isEmpty() ? path : prefix + SEPARATOR + path;
     }
 
     /**
-     * Splits a write path into its components and rejects a path that has an empty component
-     * (leading, trailing or doubled separator) or runs through a field that holds a value. Must run
-     * before any mutation, so that a rejected write leaves neither intermediate nodes nor a
-     * recorded update behind.
+     * Applies one Action's recorded writes in order to a commit batch or a recovering subgraph's
+     * local store. Each write sees the preceding writes in this list. Applying the list does not
+     * record another set of updates or observations.
+     *
+     * @param store destination view for one kind of Memory
+     * @param updates writes with absolute paths, including the original object overwrite policy
+     * @throws Exception if a state access fails or a write conflicts with the tree in this view
      */
-    private String[] checkWritePath(String absPath) throws Exception {
+    public static void applyUpdates(MemoryStore store, List<MemoryUpdate> updates)
+            throws Exception {
+        for (MemoryUpdate update : updates) {
+            apply(store, update);
+        }
+    }
+
+    /**
+     * Applies the same structural rules during execution, commit and recovery. Resolve all
+     * ancestors and validate the target before modifying any index. A rejected write must leave no
+     * intermediate objects or child names behind.
+     */
+    private static void apply(MemoryStore store, MemoryUpdate update) throws Exception {
+        String absPath = update.getPath();
         // Keep trailing empty components, so that every component is checked.
         String[] parts = absPath.split("\\.", -1);
         for (String part : parts) {
@@ -260,60 +234,77 @@ public class MemoryObjectImpl implements MemoryObject {
             }
         }
 
-        StringBuilder path = new StringBuilder();
-        for (int i = 0; i < parts.length - 1; i++) {
-            if (i > 0) path.append(SEPARATOR);
-            path.append(parts[i]);
-
-            MemoryItem ancestor = store.get(path.toString());
-            if (ancestor != null && ancestor.getType() != ItemType.OBJECT) {
+        // Each path component belongs to the index one level above it. Resolve the entire
+        // path once so validation and mutation use the same nodes, even with State TTL.
+        String[] keys = new String[parts.length + 1];
+        keys[0] = ROOT_KEY;
+        for (int i = 1; i < parts.length; i++) {
+            keys[i] = fullPath(keys[i - 1], parts[i - 1]);
+        }
+        keys[parts.length] = absPath;
+        MemoryItem[] nodes = store.readPath(keys);
+        for (int i = 0; i < parts.length; i++) {
+            if (nodes[i] != null && nodes[i].isValue()) {
                 throw new IllegalArgumentException(
                         "Cannot write field '"
                                 + absPath
                                 + "': '"
-                                + path
+                                + keys[i]
                                 + "' exists but is not an object.");
             }
         }
-        return parts;
-    }
 
-    private void fillParents(String[] parts) throws Exception {
-        StringBuilder path = new StringBuilder();
-        for (int i = 0; i < parts.length - 1; i++) {
-            if (i > 0) path.append(SEPARATOR);
-            path.append(parts[i]);
-
-            String cur = path.toString();
-            String parent = (i == 0) ? ROOT_KEY : path.substring(0, path.lastIndexOf(SEPARATOR));
-
-            if (!store.contains(cur)) {
-                store.put(cur, new MemoryItem()); // OBJECT node
-            }
-            if (!store.contains(parent)) {
-                store.put(parent, new MemoryItem()); // make sure parent exists
-            }
-            // update parent.subKeys
-            MemoryItem parentNode = store.get(parent);
-            parentNode.getSubKeys().add(parts[i]);
-            store.put(parent, parentNode);
+        if (!writeTarget(store, update, nodes[parts.length])) {
+            return;
+        }
+        for (int i = 0; i < parts.length; i++) {
+            store.linkChild(keys[i], nodes[i], parts[i]);
         }
     }
 
-    /** Represents an item (nested object or primitive value) stored in the short-term memory. */
+    /**
+     * Writes the target after validating its ancestors. A value, including null, can create or
+     * replace a leaf. Creating an object preserves existing children and requires explicit
+     * overwrite permission to replace a value at the target.
+     *
+     * @return true if the caller must update the ancestor indexes for this write
+     */
+    private static boolean writeTarget(MemoryStore store, MemoryUpdate update, MemoryItem existing)
+            throws Exception {
+        String absPath = update.getPath();
+        if (update.getOperation() == Operation.SET_VALUE) {
+            if (existing != null && !existing.isValue()) {
+                throw new IllegalArgumentException(
+                        "Cannot overwrite object with value: " + absPath);
+            }
+            store.put(absPath, new MemoryItem(update.getValue()));
+            return true;
+        }
+
+        if (existing != null
+                && existing.isValue()
+                && update.getOperation() != Operation.NEW_OBJECT_OVERWRITE) {
+            throw new IllegalArgumentException(
+                    "Field '" + absPath + "' exists but is not an object.");
+        }
+        return store.declareObject(absPath, existing);
+    }
+
+    /**
+     * A node identified by its path. An object holds immediate child names. A leaf holds a value,
+     * which may be null. A missing node has no entry in the store.
+     */
     public static final class MemoryItem implements Serializable {
         private final ItemType type;
         private final Object value;
         private final Set<String> subKeys;
 
-        // if the field stores a primitive value
         MemoryItem(Object value) {
             this.type = ItemType.VALUE;
             this.value = value;
             this.subKeys = Collections.emptySet();
         }
 
-        // if the field represents a nested object
         MemoryItem() {
             this.type = ItemType.OBJECT;
             this.value = null;

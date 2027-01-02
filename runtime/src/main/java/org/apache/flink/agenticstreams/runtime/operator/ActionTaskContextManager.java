@@ -28,9 +28,7 @@ import org.apache.flink.agenticstreams.runtime.async.ContinuationContext;
 import org.apache.flink.agenticstreams.runtime.context.JavaRunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl.ExecutionReportingContext;
-import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agenticstreams.runtime.memory.InteranlBaseLongTermMemory;
-import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryScope;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.operator.parallel.ParallelExecutionContextLifecycle;
@@ -43,7 +41,6 @@ import org.apache.flink.agenticstreams.runtime.timer.TimerOperation;
 import org.apache.flink.agenticstreams.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agenticstreams.runtime.utils.IdAllocatorSource;
 import org.apache.flink.agenticstreams.runtime.utils.RuntimeIdentity;
-import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.Preconditions;
@@ -56,6 +53,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Owns the per-{@link ActionTask} runtime context bookkeeping for {@link ActionExecutionOperator}.
@@ -305,7 +303,7 @@ class ActionTaskContextManager implements AutoCloseable {
      *   <li>Selects a Java or Python runner context based on the action's {@code Exec} type.
      *   <li>Reuses any existing {@link RunnerContextImpl.MemoryContext} for this task; otherwise
      *       builds one over the enclosing subgraph call's {@link MemoryScope} stores when it
-     *       carries any, or over the supplied sensory/short-term memory states.
+     *       carries any, or obtains one from {@code memoryFactory}.
      *   <li>Creates or reuses the per-Action call reporting context and wires it onto the runner
      *       context.
      *   <li>Calls {@link RunnerContextImpl#switchActionContext} so the shared context now points at
@@ -325,8 +323,7 @@ class ActionTaskContextManager implements AutoCloseable {
      * @param jobIdentifier the job identifier.
      * @param mailboxThreadChecker hook used to assert mailbox-thread access from runner contexts.
      * @param subgraphBootstrapDispatcher starts a graph call immediately on a worker.
-     * @param sensoryMemState keyed map state backing sensory memory.
-     * @param shortTermMemState keyed map state backing short-term memory.
+     * @param memoryFactory creates an Action's private views of keyed Memory.
      * @param pythonRunnerContext the Python runner context, or {@code null} when no Python runtime
      *     is initialized.
      * @return the task's bound contexts, retained by the execution through mailbox handoff.
@@ -340,8 +337,7 @@ class ActionTaskContextManager implements AutoCloseable {
             String jobIdentifier,
             Runnable mailboxThreadChecker,
             @Nullable ThrowingRunnable<Exception> subgraphBootstrapDispatcher,
-            MapState<String, MemoryObjectImpl.MemoryItem> sensoryMemState,
-            MapState<String, MemoryObjectImpl.MemoryItem> shortTermMemState,
+            Supplier<RunnerContextImpl.MemoryContext> memoryFactory,
             PythonRunnerContextImpl pythonRunnerContext,
             @Nullable InteranlBaseLongTermMemory longTermMemory,
             @Nullable
@@ -370,7 +366,7 @@ class ActionTaskContextManager implements AutoCloseable {
             taskContexts.resourceScope = call.getResourceScope();
             MemoryScope memoryScope = call.getMemoryScope();
             // Share the call's stores, not the per-action update/observation journal. A call
-            // without a memory scope inherits the root stores wired below.
+            // without a memory scope gets a private view from the memory factory below.
             if (memoryScope != null && taskContexts.memoryContext == null) {
                 taskContexts.memoryContext =
                         new RunnerContextImpl.MemoryContext(
@@ -407,10 +403,7 @@ class ActionTaskContextManager implements AutoCloseable {
         }
 
         if (taskContexts.memoryContext == null) {
-            taskContexts.memoryContext =
-                    new RunnerContextImpl.MemoryContext(
-                            new CachedMemoryStore(sensoryMemState),
-                            new CachedMemoryStore(shortTermMemState));
+            taskContexts.memoryContext = memoryFactory.get();
         }
         taskContexts.contextKey = contextKey;
         taskContexts.subgraphBootstrapDispatcher = subgraphBootstrapDispatcher;

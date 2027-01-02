@@ -205,22 +205,35 @@ To match saved records to the correct work, replay must preserve the following:
 
 #### Shared Memory ordering
 
-The Action State Store saves each Action's Memory updates and output Events, but
-does not record and reproduce the original interleaving of asynchronous Actions.
-A completed Action can replay without the asynchronous waits that occurred during
-its original execution. Actions that share Sensory or Short-Term Memory must
-therefore not depend on those waits to establish their read/write order.
+Actions in the same chat or internal sub-agent call share Memory for the duration
+of that call. Their writes are immediately visible to each other.
 
-If Actions A and B overwrite the same Memory value, applying A's saved update
-before B's can produce a different final value from applying B's before A's.
-Likewise, an unfinished Action may observe a different value if its reads occur
-in a different order relative to other Actions' replayed updates. Reusing saved
-Action completions alone does not guarantee the same result in these cases.
+The following rules apply to Sensory and Short-Term Memory backed by Flink
+keyed state. Each Action can read its own pending writes. At commit, the runtime
+validates them against the latest state before recording completion or sending
+output Events. The same validation applies to saved writes during replay.
 
-Keep concurrent Actions' Memory accesses independent, or express required
-ordering through explicit Event dependencies: emit an Event after the preceding
-Action's update and use it to trigger the dependent Action. Do not rely on
-asynchronous call timing to order shared Memory access.
+- Writes to independent paths such as `user.name` and `user.city` preserve both
+  fields. Reading a missing field does not create it or change the field index.
+- When Actions write to the same value field, the last write in commit order wins.
+- A value cannot replace a nested object or have children. To replace a value
+  with an object, use `newObject(path, true)` in Java or
+  `new_object(path, overwrite=True)` in Python. Existing objects keep their children.
+
+If another Action commits a conflicting change while an Action is waiting, a
+write that succeeded locally can fail validation at commit. The task then fails
+without publishing that Action's pending Memory changes or output Events.
+Concurrent Actions can also read the same value before either commits. For
+example, two Actions that both read `0` and write back `1` leave the counter at `1`.
+
+Replaying a completed Action skips its asynchronous waits. The order of commits
+during recovery can therefore differ from the original order. Writes to the
+same field can leave a different final value. If reversing two writes would
+violate the tree structure, a run that succeeded can fail on every restore
+from the same checkpoint with the same saved completions.
+
+Keep concurrent Memory accesses independent. When order matters, use an Event
+from the first Action to trigger the next.
 
 #### External side effects
 

@@ -25,17 +25,17 @@ package org.apache.flink.agenticstreams.runtime.memory;
  * the stores are what a scope shares across its actions.
  */
 public final class MemoryScope {
-    private final CachedMemoryStore sensoryMemStore;
-    private final CachedMemoryStore shortTermMemStore;
+    private final MemoryStore sensoryMemStore;
+    private final MemoryStore shortTermMemStore;
 
-    public MemoryScope(CachedMemoryStore sensoryMemStore, CachedMemoryStore shortTermMemStore) {
+    public MemoryScope(MemoryStore sensoryMemStore, MemoryStore shortTermMemStore) {
         this.sensoryMemStore = sensoryMemStore;
         this.shortTermMemStore = shortTermMemStore;
     }
 
     /**
-     * Self-contained stores: nothing is seeded from a parent view and writes never reach durable
-     * state. This is the internal sub-agent's policy.
+     * Self-contained stores: nothing is seeded from a parent view and writes never reach the
+     * caller's keyed state. This is the internal sub-agent's policy.
      */
     public static MemoryScope isolated() {
         return new MemoryScope(new IsolatedCachedMemoryStore(), new IsolatedCachedMemoryStore());
@@ -43,17 +43,17 @@ public final class MemoryScope {
 
     /** Call-local stores with read-only access to the caller's memory. Used by chat graphs. */
     public static MemoryScope readThrough(
-            CachedMemoryStore sensoryMemStore, CachedMemoryStore shortTermMemStore) {
+            MemoryStore sensoryMemStore, MemoryStore shortTermMemStore) {
         return new MemoryScope(
                 new ReadThroughMemoryStore(sensoryMemStore),
                 new ReadThroughMemoryStore(shortTermMemStore));
     }
 
-    public CachedMemoryStore getSensoryMemStore() {
+    public MemoryStore getSensoryMemStore() {
         return sensoryMemStore;
     }
 
-    public CachedMemoryStore getShortTermMemStore() {
+    public MemoryStore getShortTermMemStore() {
         return shortTermMemStore;
     }
 }

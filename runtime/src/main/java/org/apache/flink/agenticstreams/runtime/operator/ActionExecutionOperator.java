@@ -52,7 +52,6 @@ import org.apache.flink.agenticstreams.runtime.lifecycle.TaskLifecycleListener;
 import org.apache.flink.agenticstreams.runtime.memory.Mem0LongTermMemory;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryEventBuilder;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
-import org.apache.flink.agenticstreams.runtime.memory.MemoryUpdateReplayer;
 import org.apache.flink.agenticstreams.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.operator.ActionTaskContextManager.ActionTaskContexts;
@@ -1099,7 +1098,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         private ActionTaskContexts contexts;
         @Nullable private RunnerContextImpl.DurableExecutionContext durableContext;
         private long sequenceNumber;
-        private boolean replay;
+        @Nullable private ActionState replayState;
         private ActionTask.ActionTaskResult result;
 
         private ActionExecution(
@@ -1130,8 +1129,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             jobIdentifier,
                             threadCheck,
                             bootstrapDispatcher,
-                            stateManager.getSensoryMemState(),
-                            stateManager.getShortTermMemState(),
+                            stateManager::createMemoryContext,
                             pythonBridge.getPythonRunnerContext(),
                             ltm,
                             ActionExecutionOperator.this::createExecutionReportingContext);
@@ -1147,13 +1145,17 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 ActionState state =
                         durableExecManager.maybeGetActionState(
                                 task.getKey(), sequenceNumber, task.action, task.event);
-                replay = state != null && state.isCompleted();
-                if (replay) {
+                if (state != null && state.isCompleted()) {
+                    // Keep the saved writes until this Action's turn to commit. Earlier
+                    // commits in this run may change the paths that these writes target.
+                    replayState = state;
                     LOG.debug(
                             "Skipping already completed action: {} for key: {}",
                             task.action.getName(),
                             task.getKey());
-                    result = replayCompletedAction(state);
+                    List<Event> outputs = completedActionOutputEvents(state);
+                    result = task.new ActionTaskResult(true, outputs, null);
+                    task.getRunnerContext().getTimerOperations().addAll(state.getTimerOperations());
                     return;
                 }
 
@@ -1174,23 +1176,29 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
 
         /**
-         * Commits on the mailbox and dispatches output before applying memory and timer updates.
+         * A suspended Action keeps its Memory context and can dispatch subgraph bootstraps.
+         *
+         * <p>The mailbox validates keyed Memory writes before recording a new completion or reusing
+         * a saved one. In the same turn it dispatches the Action's output, publishes the prepared
+         * writes and applies timer operations.
          */
         private void commit() throws Exception {
+            ThrowingRunnable<Exception> commitMemory;
             try {
                 contextManager.removeContexts(task);
                 durableExecManager.removeDurableContext(task);
-                if (replay) {
-                    if (reportsLifecycle) {
-                        notifyActionReused(task);
-                    }
-                } else {
+                if (!result.isFinished()) {
+                    // Bootstraps dispatched on yield are part of the caller's invocation.
+                    assignOutputIdentities();
+                    dispatchActionOutputEvents();
+                    return;
+                }
+
+                commitMemory = prepareMemory();
+                if (replayState == null) {
                     commitActionResult();
-                    if (!result.isFinished()) {
-                        // Bootstraps dispatched on yield are part of the caller's invocation.
-                        dispatchActionOutputEvents();
-                        return;
-                    }
+                } else if (reportsLifecycle) {
+                    notifyActionReused(task);
                 }
             } catch (Throwable failure) {
                 reportFailure(failure);
@@ -1199,7 +1207,36 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
             // Completed actions report output and retirement failures at the input level.
             dispatchActionOutputEvents();
-            retireAction();
+            retireAction(commitMemory);
+        }
+
+        /**
+         * Actions with a Memory scope write directly to the stores shared by their invocation. All
+         * other Actions prepare their live or saved writes against the current keyed state.
+         */
+        private ThrowingRunnable<Exception> prepareMemory() throws Exception {
+            RunnerContextImpl context = task.getRunnerContext();
+            var call = context.getSubgraphInvocation();
+            var scope = call == null ? null : call.getMemoryScope();
+            if (scope != null) {
+                // Live writes are already visible within the call. Replay restores that local view.
+                if (replayState != null) {
+                    MemoryObjectImpl.applyUpdates(
+                            scope.getSensoryMemStore(), replayState.getSensoryMemoryUpdates());
+                    MemoryObjectImpl.applyUpdates(
+                            scope.getShortTermMemStore(), replayState.getShortTermMemoryUpdates());
+                }
+                return () -> {};
+            }
+
+            if (replayState != null) {
+                return stateManager.prepareMemoryCommit(
+                        replayState.getSensoryMemoryUpdates(),
+                        replayState.getShortTermMemoryUpdates());
+            }
+            var memory = context.getMemoryContext();
+            return stateManager.prepareMemoryCommit(
+                    memory.getSensoryMemoryUpdates(), memory.getShortTermMemoryUpdates());
         }
 
         private void persistInFlightRoot() throws Exception {
@@ -1224,19 +1261,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             }
             durableExecManager.setupDurableExecutionContext(task, state, sequenceNumber);
             durableContext = task.getRunnerContext().getDurableExecutionContext();
-        }
-
-        private ActionTask.ActionTaskResult replayCompletedAction(ActionState state)
-                throws Exception {
-            ActionTask.ActionTaskResult replayed =
-                    task.new ActionTaskResult(true, completedActionOutputEvents(state), null);
-            RunnerContextImpl context = task.getRunnerContext();
-            MemoryUpdateReplayer.replay(
-                    context.getShortTermMemory(), state.getShortTermMemoryUpdates());
-            MemoryUpdateReplayer.replay(
-                    context.getSensoryMemory(), state.getSensoryMemoryUpdates());
-            context.getTimerOperations().addAll(state.getTimerOperations());
-            return replayed;
         }
 
         private List<Event> completedActionOutputEvents(ActionState actionState) {
@@ -1313,25 +1337,27 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         private void commitActionResult() throws Exception {
             RunnerContextImpl context = task.getRunnerContext();
-            if (result.isFinished()) {
-                if (reportsLifecycle) {
-                    notifyActionFinishing(task);
-                }
-                context.resolveTimerOperations(
-                        timerService.currentProcessingTime(),
-                        task.getTraceContext(),
-                        task.event.getSourceTimestamp(),
-                        RuntimeIdentity.deriveActionExecutionId(task.event, task.action.getName()));
+            if (reportsLifecycle) {
+                notifyActionFinishing(task);
             }
-            for (Event emitted : result.getOutputEvents()) {
-                if (emitted.getOccurrenceId() == null) {
-                    context.assignOutputIdentity(emitted);
-                }
-            }
+            context.resolveTimerOperations(
+                    timerService.currentProcessingTime(),
+                    task.getTraceContext(),
+                    task.event.getSourceTimestamp(),
+                    RuntimeIdentity.deriveActionExecutionId(task.event, task.action.getName()));
+            assignOutputIdentities();
             durableExecManager.maybePersistTaskResult(
                     task.getKey(), sequenceNumber, task.action, task.event, context, result);
-            if (result.isFinished() && reportsLifecycle) {
+            if (reportsLifecycle) {
                 notifyActionFinished(task);
+            }
+        }
+
+        private void assignOutputIdentities() {
+            for (Event emitted : result.getOutputEvents()) {
+                if (emitted.getOccurrenceId() == null) {
+                    task.getRunnerContext().assignOutputIdentity(emitted);
+                }
             }
         }
 
@@ -1366,7 +1392,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             }
         }
 
-        private void retireAction() throws Exception {
+        private void retireAction(ThrowingRunnable<Exception> commitMemory) throws Exception {
             if (task.isSubgraphEvent()) {
                 contextManager
                         .getSubgraphCalls()
@@ -1374,7 +1400,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         .completeAction();
             }
             RunnerContextImpl context = task.getRunnerContext();
-            context.persistMemory();
+            commitMemory.run();
             applyTimerOperations(context.getTimerOperations(), task.getTraceContext());
         }
     }

@@ -20,12 +20,15 @@ package org.apache.flink.agenticstreams.runtime.operator;
 
 import org.apache.flink.agenticstreams.api.Event;
 import org.apache.flink.agenticstreams.api.configuration.DurationUtils;
+import org.apache.flink.agenticstreams.api.context.MemoryUpdate;
 import org.apache.flink.agenticstreams.api.context.TimerMode;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlUpdate;
 import org.apache.flink.agenticstreams.api.memory.ShortTermMemoryOptions.TtlVisibility;
 import org.apache.flink.agenticstreams.plan.AgentConfiguration;
 import org.apache.flink.agenticstreams.plan.AgentPlan;
+import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl.MemoryContext;
+import org.apache.flink.agenticstreams.runtime.memory.KeyedMemory;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agenticstreams.runtime.timer.TimerOperation;
 import org.apache.flink.agenticstreams.runtime.timer.TimerOperationSerializer;
@@ -48,6 +51,7 @@ import org.apache.flink.runtime.state.KeyedStateFunction;
 import org.apache.flink.runtime.state.OperatorStateBackend;
 import org.apache.flink.runtime.state.VoidNamespace;
 import org.apache.flink.runtime.state.VoidNamespaceSerializer;
+import org.apache.flink.util.function.ThrowingRunnable;
 
 import javax.annotation.Nullable;
 
@@ -105,6 +109,8 @@ class OperatorStateManager {
     private ValueState<Long> sequenceNumberKState;
     private MapState<String, MemoryObjectImpl.MemoryItem> sensoryMemState;
     private MapState<String, MemoryObjectImpl.MemoryItem> shortTermMemState;
+    private KeyedMemory sensoryMemory;
+    private KeyedMemory shortTermMemory;
     private MapState<String, TimerOperation> timerRegistrations;
 
     OperatorStateManager() {}
@@ -130,6 +136,7 @@ class OperatorStateManager {
                         TypeInformation.of(String.class),
                         TypeInformation.of(MemoryObjectImpl.MemoryItem.class));
         sensoryMemState = runtimeContext.getMapState(sensoryMemStateDescriptor);
+        sensoryMemory = new KeyedMemory(sensoryMemState);
 
         // init shortTermMemState
         MapStateDescriptor<String, MemoryObjectImpl.MemoryItem> shortTermMemStateDescriptor =
@@ -139,6 +146,8 @@ class OperatorStateManager {
                         TypeInformation.of(MemoryObjectImpl.MemoryItem.class));
         maybeEnableShortTermMemoryTTL(shortTermMemStateDescriptor, agentConfiguration);
         shortTermMemState = runtimeContext.getMapState(shortTermMemStateDescriptor);
+        shortTermMemory =
+                new KeyedMemory(shortTermMemState, shortTermMemStateDescriptor.getTtlConfig());
 
         // init sequence number state for per key message ordering
         sequenceNumberKState =
@@ -385,12 +394,38 @@ class OperatorStateManager {
         return currentProcessingKeysOpState.get();
     }
 
+    /** Creates private Sensory and Short-Term Memory views for an Action using keyed state. */
+    MemoryContext createMemoryContext() {
+        return new MemoryContext(sensoryMemory.newView(), shortTermMemory.newView());
+    }
+
     MapState<String, MemoryObjectImpl.MemoryItem> getSensoryMemState() {
         return sensoryMemState;
     }
 
     MapState<String, MemoryObjectImpl.MemoryItem> getShortTermMemState() {
         return shortTermMemState;
+    }
+
+    /**
+     * Validates an Action's Sensory and Short-Term Memory updates before publishing either. A
+     * conflict in either memory discards all pending updates from the Action. Backend failures
+     * during publication follow Flink's recovery rules.
+     *
+     * @return the prepared writes to run in the same mailbox turn after output dispatch
+     */
+    ThrowingRunnable<Exception> prepareMemoryCommit(
+            List<MemoryUpdate> sensoryUpdates, List<MemoryUpdate> shortTermUpdates)
+            throws Exception {
+        if (sensoryUpdates.isEmpty() && shortTermUpdates.isEmpty()) {
+            return () -> {};
+        }
+        var sensory = sensoryMemory.prepare(sensoryUpdates);
+        var shortTerm = shortTermMemory.prepare(shortTermUpdates);
+        return () -> {
+            sensory.run();
+            shortTerm.run();
+        };
     }
 
     MapState<String, TimerOperation> getTimerRegistrations() {

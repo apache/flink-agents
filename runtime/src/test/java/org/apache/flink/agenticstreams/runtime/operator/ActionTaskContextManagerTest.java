@@ -37,9 +37,9 @@ import org.apache.flink.agenticstreams.runtime.context.JavaRunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl;
 import org.apache.flink.agenticstreams.runtime.context.RunnerContextImpl.ExecutionReportingContext;
 import org.apache.flink.agenticstreams.runtime.lifecycle.ComponentExecutionListener;
+import org.apache.flink.agenticstreams.runtime.memory.CachedMemoryStore;
+import org.apache.flink.agenticstreams.runtime.memory.ForTestMemoryMapState;
 import org.apache.flink.agenticstreams.runtime.memory.InteranlBaseLongTermMemory;
-import org.apache.flink.agenticstreams.runtime.memory.IsolatedCachedMemoryStore;
-import org.apache.flink.agenticstreams.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agenticstreams.runtime.memory.MemoryScope;
 import org.apache.flink.agenticstreams.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agenticstreams.runtime.python.context.PythonRunnerContextImpl;
@@ -50,7 +50,6 @@ import org.apache.flink.agenticstreams.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agenticstreams.runtime.subgraph.SubgraphInvocation;
 import org.apache.flink.agenticstreams.runtime.utils.IdAllocatorSource;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
-import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.core.memory.DataInputDeserializer;
@@ -203,7 +202,7 @@ class ActionTaskContextManagerTest {
     }
 
     @Test
-    void subgraphCallSharesItsMemoryScopeStoresButNotThePerActionJournal() throws Exception {
+    void subgraphActionsShareStoresAndKeepSeparateMemoryContexts() throws Exception {
         try (ActionTaskContextManager mgr = newManager()) {
             MemoryScope scope = MemoryScope.isolated();
             mgr.getSubgraphCalls()
@@ -238,14 +237,15 @@ class ActionTaskContextManagerTest {
             // The update/observation journal belongs to the action ...
             assertThat(memoryB).isNotSameAs(memoryA);
             // ... while the stores belong to the call, so one action's writes stay readable.
+            assertThat(memoryA.getSensoryMemStore()).isSameAs(scope.getSensoryMemStore());
+            assertThat(memoryA.getShortTermMemStore()).isSameAs(scope.getShortTermMemStore());
             assertThat(memoryB.getSensoryMemStore()).isSameAs(scope.getSensoryMemStore());
             assertThat(memoryB.getShortTermMemStore()).isSameAs(scope.getShortTermMemStore());
-            assertThat(memoryA.getSensoryMemStore()).isInstanceOf(IsolatedCachedMemoryStore.class);
         }
     }
 
     @Test
-    void subgraphCallWithoutMemoryScopeInheritsRootStoresInsteadOfIsolating() throws Exception {
+    void subgraphWithoutMemoryScopeUsesKeyedMemory() throws Exception {
         try (ActionTaskContextManager mgr = newManager()) {
             mgr.getSubgraphCalls()
                     .register(
@@ -262,13 +262,9 @@ class ActionTaskContextManagerTest {
                             1L);
             invokeCreateAndSetRunnerContext(mgr, task);
 
-            // A call that declares no memory policy gets no isolation: the root branch supplies
-            // stores over the keyed memory state.
             RunnerContextImpl.MemoryContext memory = task.getRunnerContext().getMemoryContext();
-            assertThat(memory.getSensoryMemStore())
-                    .isNotInstanceOf(IsolatedCachedMemoryStore.class);
-            assertThat(memory.getShortTermMemStore())
-                    .isNotInstanceOf(IsolatedCachedMemoryStore.class);
+            assertThat(memory.getSensoryMemStore()).isInstanceOf(CachedMemoryStore.class);
+            assertThat(memory.getShortTermMemStore()).isInstanceOf(CachedMemoryStore.class);
         }
     }
 
@@ -794,7 +790,6 @@ class ActionTaskContextManagerTest {
         invokeCreateAndSetRunnerContext(mgr, task, null, executionReportingContextFactory);
     }
 
-    @SuppressWarnings("unchecked")
     private static void invokeCreateAndSetRunnerContext(
             ActionTaskContextManager mgr,
             ActionTask task,
@@ -804,8 +799,6 @@ class ActionTaskContextManagerTest {
         ResourceCache cache = mock(ResourceCache.class);
         FlinkAgentsMetricGroupImpl metricGroup =
                 mock(FlinkAgentsMetricGroupImpl.class, RETURNS_DEEP_STUBS);
-        MapState<String, MemoryObjectImpl.MemoryItem> sensoryMem = mock(MapState.class);
-        MapState<String, MemoryObjectImpl.MemoryItem> shortTermMem = mock(MapState.class);
         mgr.createAndSetRunnerContext(
                 task,
                 "k",
@@ -815,8 +808,10 @@ class ActionTaskContextManagerTest {
                 "job",
                 () -> {},
                 /* subgraphBootstrapDispatcher */ null,
-                sensoryMem,
-                shortTermMem,
+                () ->
+                        new RunnerContextImpl.MemoryContext(
+                                new CachedMemoryStore(new ForTestMemoryMapState<>()),
+                                new CachedMemoryStore(new ForTestMemoryMapState<>())),
                 /* pythonRunnerContext */ null,
                 longTermMemory,
                 executionReportingContextFactory);
